@@ -10,6 +10,7 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
     case leaseRejected
     case managementAuthorizationRequired
     case managementOwnerMismatch
+    case busy(retryAfterMilliseconds: Int)
     case importFailed(String)
     case catalogCorrupt(String)
 
@@ -27,6 +28,8 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
             "An approved management owner must be established before this machine-wide operation."
         case .managementOwnerMismatch:
             "This local user is not the approved PXE Studio management owner."
+        case .busy(let retryAfterMilliseconds):
+            "PXE Studio is busy; retry after \(max(retryAfterMilliseconds, 1)) ms."
         case .importFailed(let message): message
         case .catalogCorrupt(let message): "The image catalog is corrupt: \(message)"
         }

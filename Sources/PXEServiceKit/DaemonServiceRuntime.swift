@@ -42,6 +42,12 @@ public struct DaemonDiagnosticPayload: Codable, Sendable, Equatable {
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
     private enum MutationPhase { case starting, stopping, importing, removing }
+    private static let maximumPendingCommands = 24
+    private static let maximumPendingCommandsWithControl = 32
+    private static let maximumPendingPerClient = 8
+    private static let maximumPendingGeneralPerClient = 6
+    private static let maximumDuplicateWaiters = 4
+    private static let maximumMutationWaiters = 8
     private struct CommandKey: Hashable {
         let processIdentifier: Int32
         let effectiveUserIdentifier: UInt32
@@ -118,6 +124,7 @@ public actor DaemonServiceRuntime {
         await refreshExpiredSession()
         let response: DaemonXPCResponse
         do {
+            try Task.checkCancellation()
             switch request.kind {
             case .snapshot:
                 response = try await encodedSnapshot(commandID: request.commandID)
@@ -201,7 +208,7 @@ public actor DaemonServiceRuntime {
                 target: "import:\(payload.originalFilename)",
                 client: client
             )
-            await acquireMutation(.importing)
+            try await acquireMutation(.importing)
             defer { releaseMutation() }
             try authorizeLibraryMutation(client)
             let jobID = request.commandID
@@ -272,7 +279,7 @@ public actor DaemonServiceRuntime {
     /// Stops every child process and temporary share before the launch daemon exits.
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
-        await acquireMutation(.stopping)
+        try await acquireMutation(.stopping, control: true)
         defer { releaseMutation() }
         if let coordinator {
             try await coordinator.shutdown(maximumAttempts: 3)
@@ -300,7 +307,7 @@ public actor DaemonServiceRuntime {
             target: "server:\(payload.interfaceName)",
             client: client
         )
-        await acquireMutation(.starting)
+        try await acquireMutation(.starting)
         defer { releaseMutation() }
         guard !cleanupBlocked else {
             throw ServiceError.serviceAlreadyRunning
@@ -433,7 +440,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func stop(client: DaemonXPCClientIdentity) async throws {
-        await acquireMutation(.stopping)
+        try await acquireMutation(.stopping, control: true)
         defer { releaseMutation() }
         guard let owner, owner == client, let coordinator, let lease else {
             if self.owner == nil { return }
@@ -488,7 +495,7 @@ public actor DaemonServiceRuntime {
             target: "image-removal-confirmation:\(request.confirmationToken.uuidString)",
             client: client
         )
-        await acquireMutation(.removing)
+        try await acquireMutation(.removing)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         guard let library = try existingManagedLibrary() else {
@@ -801,11 +808,28 @@ public actor DaemonServiceRuntime {
                     errorMessage: "The command ID is already in flight for a different request."
                 ))
             }
+            guard pending.waiters.count < Self.maximumDuplicateWaiters else {
+                return .respond(busyResponse(commandID: request.commandID))
+            }
             let response = await withCheckedContinuation { continuation in
                 pending.waiters.append(continuation)
                 pendingCommands[key] = pending
             }
             return .respond(response)
+        }
+        let isControl = request.kind == .snapshot || request.kind == .stop || request.kind == .heartbeat
+        let clientPending = pendingCommands.keys.filter {
+            $0.processIdentifier == client.processIdentifier &&
+            $0.effectiveUserIdentifier == client.effectiveUserIdentifier
+        }.count
+        let globalLimit = isControl
+            ? Self.maximumPendingCommandsWithControl
+            : Self.maximumPendingCommands
+        let clientLimit = isControl
+            ? Self.maximumPendingPerClient
+            : Self.maximumPendingGeneralPerClient
+        guard pendingCommands.count < globalLimit, clientPending < clientLimit else {
+            return .respond(busyResponse(commandID: request.commandID))
         }
         pendingCommands[key] = PendingCommand(fingerprint: fingerprint, waiters: [])
         return .execute(key, fingerprint)
@@ -846,13 +870,25 @@ public actor DaemonServiceRuntime {
         return policy
     }
 
-    private func acquireMutation(_ phase: MutationPhase) async {
+    private func acquireMutation(_ phase: MutationPhase, control: Bool = false) async throws {
+        try Task.checkCancellation()
         while mutationPhase != nil {
+            guard control || mutationWaiters.count < Self.maximumMutationWaiters else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
             await withCheckedContinuation { continuation in
                 mutationWaiters.append(continuation)
             }
+            try Task.checkCancellation()
         }
         mutationPhase = phase
+    }
+
+    private func busyResponse(commandID: UUID) -> DaemonXPCResponse {
+        DaemonXPCResponse(
+            commandID: commandID,
+            errorMessage: ServiceError.busy(retryAfterMilliseconds: 250).localizedDescription
+        )
     }
 
     private func releaseMutation() {

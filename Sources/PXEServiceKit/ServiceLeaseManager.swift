@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct ServiceLeaseStateMachine: Sendable, Equatable {
@@ -45,22 +46,76 @@ public struct ServiceLeaseStateMachine: Sendable, Equatable {
 }
 
 public actor ServiceLeaseManager {
-    private var machine: ServiceLeaseStateMachine
+    private let timeToLive: TimeInterval
+    private let timeToLiveNanoseconds: UInt64
+    private let monotonicNow: @Sendable () -> UInt64
+    private var currentLease: ServiceLease?
+    private var monotonicDeadline: UInt64?
 
-    public init(timeToLive: TimeInterval = 30) {
-        machine = ServiceLeaseStateMachine(timeToLive: timeToLive)
+    public init(
+        timeToLive: TimeInterval = 30,
+        monotonicNow: @escaping @Sendable () -> UInt64 = ServiceLeaseManager.systemMonotonicNanoseconds
+    ) {
+        let boundedTTL = max(5, timeToLive)
+        self.timeToLive = boundedTTL
+        self.timeToLiveNanoseconds = UInt64(min(boundedTTL, 86_400) * 1_000_000_000)
+        self.monotonicNow = monotonicNow
     }
 
     public func acquire(ownerPID: Int32, now: Date = Date()) -> ServiceLease {
-        machine.acquire(ownerPID: ownerPID, now: now)
+        let lease = ServiceLease(ownerPID: ownerPID, expiresAt: now.addingTimeInterval(timeToLive))
+        currentLease = lease
+        monotonicDeadline = deadline(after: monotonicNow())
+        return lease
     }
 
     public func heartbeat(leaseID: UUID, ownerPID: Int32, now: Date = Date()) throws -> ServiceLease {
-        try machine.heartbeat(leaseID: leaseID, ownerPID: ownerPID, now: now)
+        let elapsedNow = monotonicNow()
+        guard var lease = currentLease,
+              lease.id == leaseID,
+              lease.ownerPID == ownerPID,
+              let deadline = monotonicDeadline,
+              elapsedNow < deadline else {
+            throw ServiceError.leaseRejected
+        }
+        lease.expiresAt = now.addingTimeInterval(timeToLive)
+        currentLease = lease
+        monotonicDeadline = self.deadline(after: elapsedNow)
+        return lease
     }
 
-    public func current() -> ServiceLease? { machine.current }
-    public func isExpired(at date: Date = Date()) -> Bool { machine.isExpired(at: date) }
-    public func release(leaseID: UUID) -> Bool { machine.release(leaseID: leaseID) }
-    public func clear() { machine.clear() }
+    public func current() -> ServiceLease? { currentLease }
+
+    public func isExpired() -> Bool {
+        guard let monotonicDeadline else { return false }
+        return monotonicNow() >= monotonicDeadline
+    }
+
+    public func release(leaseID: UUID) -> Bool {
+        guard currentLease?.id == leaseID else { return false }
+        currentLease = nil
+        monotonicDeadline = nil
+        return true
+    }
+
+    public func clear() {
+        currentLease = nil
+        monotonicDeadline = nil
+    }
+
+    private func deadline(after value: UInt64) -> UInt64 {
+        let (result, overflow) = value.addingReportingOverflow(timeToLiveNanoseconds)
+        return overflow ? UInt64.max : result
+    }
+
+    public nonisolated static func systemMonotonicNanoseconds() -> UInt64 {
+        var value = timespec()
+        guard clock_gettime(CLOCK_MONOTONIC_RAW, &value) == 0 else { return 0 }
+        let seconds = UInt64(max(value.tv_sec, 0))
+        let nanoseconds = UInt64(max(value.tv_nsec, 0))
+        let (scaled, overflow) = seconds.multipliedReportingOverflow(by: 1_000_000_000)
+        if overflow { return UInt64.max }
+        let (combined, addOverflow) = scaled.addingReportingOverflow(nanoseconds)
+        return addOverflow ? UInt64.max : combined
+    }
 }

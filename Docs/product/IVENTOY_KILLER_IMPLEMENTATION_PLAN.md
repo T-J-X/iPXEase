@@ -90,5 +90,6 @@ Migrations execute one version at a time inside an exclusive transaction, verify
 | Required design documents | Complete | Plan, data/storage, recipe-pack, provider, and Wi-Fi/IPv6 specifications pass consistency review. |
 | 0A owner authorization | Complete | Persistent owner/audit policy, explicit proof contract, UID gates, and deterministic tests. |
 | 0B readiness/removal | Complete | Integrity revalidation, bounded source copying, fail-closed menus, exact removal preflight/staging/rollback tests. |
-| 0C lifecycle/interface | In progress | Add bounded XPC work, monotonic lease enforcement, and daemon Ethernet truth. |
-| 1–8 | Not started | Sequential dependencies above. |
+| 0C lifecycle/interface | Complete | Admission occurs before task creation with global/client/class caps and a reserved control lane; invalidation cancels owned tasks, runtime waiters are bounded, leases enforce monotonic time, and daemon start requires active Ethernet. Full gate: 45 service + 27 core tests and universal arm64/x86_64 build. |
+| 1 LibrarySource/manual discovery | In progress | Add catalog schema 2, bookmark/access contracts, CRUD, bounded scan metadata, cancellation, and availability state. |
+| 2–8 | Not started | Sequential dependencies above. |

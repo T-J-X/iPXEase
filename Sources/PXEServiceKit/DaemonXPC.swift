@@ -127,10 +127,12 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
     private let validator: XPCClientCodeSigningValidator
     private let handler: DaemonXPCRequestHandler
     private let importHandler: DaemonXPCImportHandler
+    private let admissionController: XPCWorkAdmissionController
 
     public init(
         machServiceName: String = defaultMachServiceName,
         clientRequirement: String,
+        admissionController: XPCWorkAdmissionController = XPCWorkAdmissionController(),
         handler: @escaping DaemonXPCRequestHandler,
         importHandler: @escaping DaemonXPCImportHandler
     ) {
@@ -138,6 +140,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         self.validator = XPCClientCodeSigningValidator(requirement: clientRequirement)
         self.handler = handler
         self.importHandler = importHandler
+        self.admissionController = admissionController
         super.init()
         listener.setConnectionCodeSigningRequirement(clientRequirement)
         listener.delegate = self
@@ -153,11 +156,16 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
             processIdentifier: connection.processIdentifier,
             effectiveUserIdentifier: connection.effectiveUserIdentifier
         )
-        connection.exportedObject = DaemonXPCExportedService(
+        let exportedService = DaemonXPCExportedService(
             identity: identity,
+            connectionID: UUID(),
+            admissionController: admissionController,
             handler: handler,
             importHandler: importHandler
         )
+        connection.exportedObject = exportedService
+        connection.interruptionHandler = { [weak exportedService] in exportedService?.invalidate() }
+        connection.invalidationHandler = { [weak exportedService] in exportedService?.invalidate() }
         connection.resume()
         return true
     }
@@ -168,13 +176,20 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
     private let handler: DaemonXPCRequestHandler
     private let importHandler: DaemonXPCImportHandler
     private let identity: DaemonXPCClientIdentity
+    private let connectionID: UUID
+    private let admissionController: XPCWorkAdmissionController
+    private let taskRegistry = XPCConnectionTaskRegistry()
 
     init(
         identity: DaemonXPCClientIdentity,
+        connectionID: UUID,
+        admissionController: XPCWorkAdmissionController,
         handler: @escaping DaemonXPCRequestHandler,
         importHandler: @escaping DaemonXPCImportHandler
     ) {
         self.identity = identity
+        self.connectionID = connectionID
+        self.admissionController = admissionController
         self.handler = handler
         self.importHandler = importHandler
     }
@@ -191,9 +206,16 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         let replyBox = XPCReplyBox(reply)
         do {
             let request = try Self.decodeRequest(requestData)
-            Task {
-                let response = await handler(request, identity)
-                Self.encode(response, replyTo: replyBox)
+            guard let permit = admissionController.acquire(
+                connectionID: connectionID,
+                workClass: request.kind.workClass
+            ) else {
+                Self.replyBusy(admissionController, replyBox: replyBox)
+                return
+            }
+            launch(permit: permit, replyBox: replyBox) { [self] in
+                let response = await self.handler(request, self.identity)
+                return response
             }
         } catch {
             replyBox.call(nil, Self.error("The XPC request could not be decoded."))
@@ -212,13 +234,67 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
                 replyBox.call(nil, Self.error("The file-handle request is not an import operation."))
                 return
             }
-            Task {
-                let response = await importHandler(request, readOnlyFileHandle, identity)
-                Self.encode(response, replyTo: replyBox)
+            guard let permit = admissionController.acquire(
+                connectionID: connectionID,
+                workClass: .importDescriptor
+            ) else {
+                Self.replyBusy(admissionController, replyBox: replyBox)
+                return
+            }
+            launch(permit: permit, replyBox: replyBox) { [self] in
+                let response = await self.importHandler(request, readOnlyFileHandle, self.identity)
+                return response
             }
         } catch {
             replyBox.call(nil, Self.error("The XPC import request could not be decoded."))
         }
+    }
+
+    func invalidate() {
+        taskRegistry.cancelAll()
+    }
+
+    private func launch(
+        permit: XPCWorkPermit,
+        replyBox: XPCReplyBox,
+        operation: @escaping @Sendable () async -> DaemonXPCResponse
+    ) {
+        let taskID = UUID()
+        let registry = taskRegistry
+        let task = Task {
+            await Task.yield()
+            defer {
+                permit.release()
+                registry.complete(taskID)
+            }
+            guard !Task.isCancelled else {
+                replyBox.call(nil, Self.error("The XPC request was cancelled because its connection ended."))
+                return
+            }
+            let response = await operation()
+            guard !Task.isCancelled else {
+                replyBox.call(nil, Self.error("The XPC request was cancelled because its connection ended."))
+                return
+            }
+            Self.encode(response, replyTo: replyBox)
+        }
+        taskRegistry.register(task, id: taskID)
+    }
+
+    private static func replyBusy(
+        _ controller: XPCWorkAdmissionController,
+        replyBox: XPCReplyBox
+    ) {
+        let retry = controller.retryAfterMilliseconds
+        replyBox.call(nil, NSError(
+            domain: "dev.pxestudio.xpc",
+            code: 2,
+            userInfo: [
+                NSLocalizedDescriptionKey: "PXE Studio is busy; retry after \(retry) ms.",
+                NSLocalizedRecoverySuggestionErrorKey: "Retry this operation after \(retry) milliseconds.",
+                "retryAfterMilliseconds": retry,
+            ]
+        ))
     }
 
     private static func decodeRequest(_ data: Data) throws -> DaemonXPCRequest {
@@ -248,6 +324,56 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
 
     private static func error(_ message: String) -> NSError {
         NSError(domain: "dev.pxestudio.xpc", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
+private extension DaemonXPCRequestKind {
+    var workClass: XPCWorkClass {
+        switch self {
+        case .snapshot, .stop, .heartbeat: .control
+        case .diagnostics: .diagnostics
+        case .importImage: .importDescriptor
+        case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage: .mutation
+        }
+    }
+}
+
+private final class XPCConnectionTaskRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var completedBeforeRegistration: Set<UUID> = []
+    private var invalidated = false
+
+    func register(_ task: Task<Void, Never>, id: UUID) {
+        let shouldCancel = lock.withLock { () -> Bool in
+            if completedBeforeRegistration.remove(id) != nil { return false }
+            if invalidated { return true }
+            tasks[id] = task
+            return false
+        }
+        if shouldCancel { task.cancel() }
+    }
+
+    func complete(_ id: UUID) {
+        lock.withLock {
+            if tasks.removeValue(forKey: id) == nil, !invalidated {
+                completedBeforeRegistration.insert(id)
+                if completedBeforeRegistration.count > 64 {
+                    completedBeforeRegistration.removeAll(keepingCapacity: true)
+                }
+            }
+        }
+    }
+
+    func cancelAll() {
+        let running = lock.withLock { () -> [Task<Void, Never>] in
+            invalidated = true
+            completedBeforeRegistration.removeAll(keepingCapacity: false)
+            let running = Array(tasks.values)
+            tasks.removeAll(keepingCapacity: false)
+            return running
+        }
+        for task in running { task.cancel() }
     }
 }
 
