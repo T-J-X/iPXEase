@@ -16,6 +16,16 @@ enum StudioServerPhase: String, Sendable {
         case .degraded: "Needs attention"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .offline: "circle"
+        case .starting: "ellipsis.circle.fill"
+        case .online: "dot.radiowaves.left.and.right"
+        case .stopping: "stop.circle.fill"
+        case .degraded: "exclamationmark.octagon.fill"
+        }
+    }
 }
 
 enum StudioImageFamily: String, CaseIterable, Sendable {
@@ -154,6 +164,15 @@ enum StudioServiceKind: String, CaseIterable, Sendable {
         case .smb: "On demand"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .proxyDHCP: "point.3.connected.trianglepath.dotted"
+        case .tftp: "arrow.down.to.line"
+        case .http: "globe"
+        case .smb: "folder.badge.gearshape"
+        }
+    }
 }
 
 struct StudioServiceState: Identifiable, Hashable, Sendable {
@@ -190,6 +209,24 @@ enum StudioDiagnosticStatus: String, Sendable {
     case warning = "Review"
     case failed = "Failed"
     case running = "Checking"
+
+    var symbol: String {
+        switch self {
+        case .passed: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .failed: "xmark.octagon.fill"
+        case .running: "clock.fill"
+        }
+    }
+
+    var priority: Int {
+        switch self {
+        case .failed: 0
+        case .warning: 1
+        case .running: 2
+        case .passed: 3
+        }
+    }
 }
 
 struct StudioDiagnosticCheck: Identifiable, Hashable, Sendable {
@@ -242,10 +279,10 @@ struct StudioSnapshot: Sendable {
     }
 
     static var demo: StudioSnapshot {
-        let now = Date()
-        let ubuntuID = UUID()
-        let windowsID = UUID()
-        let fedoraID = UUID()
+        let now = Date(timeIntervalSince1970: 1_769_299_200)
+        let ubuntuID = UUID(uuidString: "20000000-0000-0000-0000-000000000001")!
+        let windowsID = UUID(uuidString: "20000000-0000-0000-0000-000000000002")!
+        let fedoraID = UUID(uuidString: "20000000-0000-0000-0000-000000000003")!
 
         let images = [
             StudioBootImage(
@@ -290,20 +327,20 @@ struct StudioSnapshot: Sendable {
         ]
 
         let profiles = [
-            StudioBootProfile(id: UUID(), name: "Ubuntu Server", subtitle: "Automated network bootstrap", imageID: ubuntuID, isEnabled: true, isDefault: true, timeoutSeconds: 8, firmware: "BIOS + UEFI"),
-            StudioBootProfile(id: UUID(), name: "Windows 11 Setup", subtitle: "Interactive installer over WinPE", imageID: windowsID, isEnabled: true, isDefault: false, timeoutSeconds: 8, firmware: "UEFI + Secure Boot"),
-            StudioBootProfile(id: UUID(), name: "Local disk", subtitle: "Return control to the client", imageID: nil, isEnabled: true, isDefault: false, timeoutSeconds: 8, firmware: "All firmware")
+            StudioBootProfile(id: UUID(uuidString: "30000000-0000-0000-0000-000000000001")!, name: "Ubuntu Server", subtitle: "Automated network bootstrap", imageID: ubuntuID, isEnabled: true, isDefault: true, timeoutSeconds: 8, firmware: "BIOS + UEFI"),
+            StudioBootProfile(id: UUID(uuidString: "30000000-0000-0000-0000-000000000002")!, name: "Windows 11 Setup", subtitle: "Interactive installer over WinPE", imageID: windowsID, isEnabled: true, isDefault: false, timeoutSeconds: 8, firmware: "UEFI + Secure Boot"),
+            StudioBootProfile(id: UUID(uuidString: "30000000-0000-0000-0000-000000000003")!, name: "Local disk", subtitle: "Return control to the client", imageID: nil, isEnabled: true, isDefault: false, timeoutSeconds: 8, firmware: "All firmware")
         ]
 
         let sessions = [
             StudioClientSession(
-                id: UUID(), deviceName: "ASUS Zephyrus", manufacturer: "ASUSTeK",
+                id: UUID(uuidString: "40000000-0000-0000-0000-000000000001")!, deviceName: "ASUS Zephyrus", manufacturer: "ASUSTeK",
                 macAddress: "2C:F0:5D:8A:14:7E", ipAddress: "192.168.1.84", firmware: "UEFI",
                 architecture: "x86-64", imageName: "Ubuntu Server 26.04", stage: .transferring,
                 progress: 0.68, bytesPerSecond: 87_400_000, startedAt: now.addingTimeInterval(-94), lastSeen: now
             ),
             StudioClientSession(
-                id: UUID(), deviceName: "ThinkPad T14", manufacturer: "Lenovo",
+                id: UUID(uuidString: "40000000-0000-0000-0000-000000000002")!, deviceName: "ThinkPad T14", manufacturer: "Lenovo",
                 macAddress: "98:FA:9B:31:0C:52", ipAddress: "192.168.1.92", firmware: "UEFI Secure Boot",
                 architecture: "x86-64", imageName: "Windows 11 26H2", stage: .menu,
                 progress: 0.12, bytesPerSecond: 2_600_000, startedAt: now.addingTimeInterval(-31), lastSeen: now.addingTimeInterval(-2)
@@ -336,8 +373,8 @@ struct StudioSnapshot: Sendable {
             services: StudioServiceKind.allCases.map { StudioServiceState(kind: $0, isHealthy: false, detail: "Stopped") },
             throughput: throughput.map { StudioThroughputPoint(date: $0.date, megabytesPerSecond: 0) },
             activity: [
-                StudioActivityEvent(id: UUID(), date: now.addingTimeInterval(-540), level: .success, title: "Image verified", detail: "Windows 11 26H2 matched the signed WinPE recipe.", symbol: "checkmark.seal.fill"),
-                StudioActivityEvent(id: UUID(), date: now.addingTimeInterval(-1_940), level: .info, title: "Library indexed", detail: "3 boot images · 12.2 GB managed storage", symbol: "externaldrive.fill")
+                StudioActivityEvent(id: UUID(uuidString: "50000000-0000-0000-0000-000000000001")!, date: now.addingTimeInterval(-540), level: .success, title: "Image verified", detail: "Windows 11 26H2 matched the signed WinPE recipe.", symbol: "checkmark.seal.fill"),
+                StudioActivityEvent(id: UUID(uuidString: "50000000-0000-0000-0000-000000000002")!, date: now.addingTimeInterval(-1_940), level: .info, title: "Library indexed", detail: "3 boot images · 12.2 GB managed storage", symbol: "externaldrive.fill")
             ],
             diagnostics: [
                 StudioDiagnosticCheck(id: "interface", title: "Wired interface", detail: "2.5 Gigabit Ethernet is connected at 2.5 Gbps.", remediation: nil, symbol: "cable.connector", status: .passed),
@@ -348,6 +385,102 @@ struct StudioSnapshot: Sendable {
             libraryBytes: images.reduce(0) { $0 + $1.sizeBytes },
             revision: 1
         )
+    }
+
+    static func visualFixture(named name: String?) -> StudioSnapshot {
+        var fixture = StudioSnapshot.demo
+
+        switch name?.lowercased() {
+        case "starting":
+            fixture.phase = .starting
+            fixture.services = StudioServiceKind.allCases.map {
+                StudioServiceState(kind: $0, isHealthy: false, detail: $0 == .proxyDHCP ? "Checking interface and ports…" : "Waiting for dependency")
+            }
+        case "online", "active-client":
+            fixture.phase = .online
+            fixture.services = StudioServiceKind.allCases.map {
+                StudioServiceState(kind: $0, isHealthy: $0 != .smb, detail: $0 == .smb ? "Ready on demand" : "Listening · \($0.endpoint())")
+            }
+            if !fixture.sessions.isEmpty {
+                fixture.sessions[0].stage = .transferring
+                fixture.sessions[0].progress = 0.68
+                fixture.sessions[0].bytesPerSecond = 87_400_000
+                fixture.sessions[0].bytesTransferred = 1_420_000_000
+                fixture.sessions[0].events = [
+                    StudioSessionEvent(id: UUID(uuidString: "60000000-0000-0000-0000-000000000001")!, date: Date(timeIntervalSince1970: 1_769_298_980), stage: .discovering, message: "Firmware requested network boot"),
+                    StudioSessionEvent(id: UUID(uuidString: "60000000-0000-0000-0000-000000000002")!, date: Date(timeIntervalSince1970: 1_769_299_010), stage: .transferring, message: "Streaming Ubuntu boot assets")
+                ]
+            }
+            fixture.throughput = (0..<30).map { index in
+                StudioThroughputPoint(
+                    date: Date(timeIntervalSince1970: 1_769_299_020 + Double(index * 6)),
+                    megabytesPerSecond: 18 + Double((index * 7) % 29)
+                )
+            }
+        case "degraded":
+            fixture.phase = .degraded
+            fixture.services = StudioServiceKind.allCases.map {
+                StudioServiceState(
+                    kind: $0,
+                    isHealthy: $0 == .proxyDHCP || $0 == .tftp,
+                    detail: $0 == .http ? "Failed · TCP 8080 is unavailable" : $0 == .smb ? "Unavailable while HTTP is degraded" : "Healthy"
+                )
+            }
+            fixture.diagnostics.insert(
+                StudioDiagnosticCheck(
+                    id: "http-binding",
+                    title: "HTTP boot service",
+                    detail: "TCP 8080 could not be opened. Clients can chainload but cannot retrieve boot assets.",
+                    remediation: "Close the process using TCP 8080, then run diagnostics again.",
+                    symbol: "globe.badge.chevron.backward",
+                    status: .failed
+                ),
+                at: 0
+            )
+        case "empty-library":
+            fixture.images = []
+            fixture.profiles = fixture.profiles.filter { $0.imageID == nil }
+            fixture.libraryBytes = 0
+        case "importing-image", "active-operation":
+            if !fixture.images.isEmpty {
+                fixture.images[0].readiness = .importing
+                fixture.images[0].release = "Verifying…"
+                fixture.images[0].note = "Checksum and recipe validation are in progress."
+            }
+            fixture.authoritativeActiveWorkCount = 1
+        case "failed-operation":
+            if !fixture.images.isEmpty {
+                fixture.images[0].readiness = .unsupported
+                fixture.images[0].note = "No bundled recipe matches this media. It will not be advertised to clients."
+            }
+        case "no-devices":
+            fixture.sessions = []
+        case "failed-client":
+            if !fixture.sessions.isEmpty {
+                fixture.sessions[0].stage = .failed
+                fixture.sessions[0].progress = 0.34
+                fixture.sessions[0].bytesPerSecond = 0
+                fixture.sessions[0].events = [
+                    StudioSessionEvent(id: UUID(uuidString: "60000000-0000-0000-0000-000000000003")!, date: Date(timeIntervalSince1970: 1_769_299_020), stage: .chainloading, message: "iPXE chainload completed"),
+                    StudioSessionEvent(id: UUID(uuidString: "60000000-0000-0000-0000-000000000004")!, date: Date(timeIntervalSince1970: 1_769_299_050), stage: .failed, message: "Client could not retrieve the boot script")
+                ]
+            }
+        case "diagnostics-passed":
+            fixture.diagnostics = fixture.diagnostics.map {
+                var check = $0
+                check.status = .passed
+                return check
+            }
+        case "diagnostics-blocked":
+            if let helperIndex = fixture.diagnostics.firstIndex(where: { $0.id == "helper" }) {
+                fixture.diagnostics[helperIndex].status = .failed
+                fixture.diagnostics[helperIndex].detail = "The privileged helper is not approved, so service preflight cannot complete."
+            }
+        default:
+            break
+        }
+
+        return fixture
     }
 }
 

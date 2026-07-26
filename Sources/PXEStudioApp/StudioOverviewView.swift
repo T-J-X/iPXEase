@@ -5,20 +5,34 @@ import SwiftUI
 struct StudioOverviewView: View {
     @Environment(StudioAppModel.self) private var model
 
-    private let metricColumns = [GridItem(.adaptive(minimum: 180), spacing: 14)]
+    private let metricColumns = [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: StudioSpacing.medium)]
+
+    private var blockers: [StudioDiagnosticCheck] {
+        model.snapshot.diagnostics.filter { $0.status == .failed || $0.status == .warning }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 StudioPageHeader(
                     title: "Overview",
-                    subtitle: "Your network boot environment at a glance.",
+                    subtitle: "Server readiness, active work, and recent network boots.",
                     symbol: StudioDestination.overview.symbol
                 )
 
-                serverHero
+                operationalStatus
 
-                LazyVGrid(columns: metricColumns, alignment: .leading, spacing: 14) {
+                if let blocker = blockers.first {
+                    StudioNotice(
+                        title: blocker.title,
+                        detail: blocker.remediation ?? blocker.detail,
+                        symbol: blocker.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
+                        tint: StudioPalette.diagnosticColor(blocker.status),
+                        actionTitle: "Open Diagnostics"
+                    ) { model.destination = .diagnostics }
+                }
+
+                LazyVGrid(columns: metricColumns, alignment: .leading, spacing: StudioSpacing.medium) {
                     StudioMetricCard(
                         title: "Ready images",
                         value: "\(model.readyImageCount)",
@@ -29,7 +43,7 @@ struct StudioOverviewView: View {
                     StudioMetricCard(
                         title: "Active clients",
                         value: "\(model.snapshot.activeSessions.count)",
-                        detail: model.isOnline ? "Live PXE sessions" : "Starts with the server",
+                        detail: model.isOnline ? "Live PXE sessions" : "Server offline",
                         symbol: "laptopcomputer.and.arrow.down",
                         tint: StudioPalette.cyan
                     )
@@ -49,18 +63,23 @@ struct StudioOverviewView: View {
                     )
                 }
 
-                HStack(alignment: .top, spacing: 16) {
-                    throughputCard
-                        .frame(maxWidth: .infinity)
-                    activeSessionsCard
-                        .frame(width: 340)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudioSpacing.large) {
+                        throughputGroup.frame(minWidth: 420, maxWidth: .infinity)
+                        activeSessionsGroup.frame(width: 340)
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                        throughputGroup
+                        activeSessionsGroup
+                    }
                 }
 
+                recentBoots
                 recentActivity
             }
-            .padding(24)
+            .studioContentWidth()
+            .padding(StudioSpacing.xLarge)
         }
-        .background(Color.clear)
         .navigationTitle("Overview")
     }
 
@@ -69,180 +88,244 @@ struct StudioOverviewView: View {
         return value < 0.1 ? "—" : String(format: "%.1f MB/s", value)
     }
 
-    private var serverHero: some View {
-        StudioCard(padding: 0) {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 9) {
-                        StudioLiveDot(isLive: model.isOnline)
-                        Text(model.snapshot.phase.title.uppercased())
-                            .font(.caption.weight(.bold))
-                            .tracking(1.3)
-                            .foregroundStyle(StudioPalette.phaseColor(model.snapshot.phase))
-                    }
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(model.isOnline ? "The network is ready to boot." : "Bring your boot network online.")
-                            .font(.system(size: 29, weight: .bold, design: .rounded))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(
-                            model.isOnline
-                                ? "PXE Studio is advertising signed boot options without replacing your router’s DHCP service."
-                                : "Preflight the wired interface, then safely advertise your Linux and Windows installers."
-                        )
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 490, alignment: .leading)
-                    }
-
-                    HStack(spacing: 13) {
-                        StudioServerToggle()
-                        Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+    private var operationalStatus: some View {
+        StudioCard(padding: StudioSpacing.xLarge) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudioSpacing.xLarge) {
+                    serverSummary
+                    Spacer(minLength: StudioSpacing.large)
+                    if model.isOnline {
+                        StudioNetworkConstellation(sessions: model.snapshot.activeSessions)
+                            .frame(width: 260, height: 128)
+                    } else {
+                        preflightSummary.frame(width: 260)
                     }
                 }
-                .padding(26)
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                StudioNetworkConstellation(
-                    isOnline: model.isOnline,
-                    sessions: model.snapshot.activeSessions
-                )
-                .frame(width: 390, height: 236)
-                .clipped()
-            }
-            .background {
-                LinearGradient(
-                    colors: [StudioPalette.indigo.opacity(0.08), StudioPalette.cyan.opacity(0.03), .clear],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                    serverSummary
+                    Divider()
+                    if model.isOnline {
+                        StudioNetworkConstellation(sessions: model.snapshot.activeSessions).frame(height: 128)
+                    } else {
+                        preflightSummary
+                    }
+                }
             }
         }
     }
 
-    private var throughputCard: some View {
+    private var serverSummary: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            StudioStatusPill(
+                text: model.snapshot.phase.title,
+                symbol: model.snapshot.phase.symbol,
+                color: StudioPalette.phaseColor(model.snapshot.phase)
+            )
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Text(statusHeadline).font(.title3.weight(.semibold))
+                Text(statusDetail)
+                    .font(StudioTypography.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 560, alignment: .leading)
+            }
+            HStack(spacing: StudioSpacing.medium) {
+                StudioServerToggle()
+                Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var preflightSummary: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            Text("Preflight").font(StudioTypography.groupTitle)
+            StudioPropertyRow(title: "Interface", value: model.snapshot.interfaceLabel)
+            StudioPropertyRow(title: "Ready media", value: "\(model.readyImageCount)")
+            StudioPropertyRow(
+                title: "Checks",
+                value: model.snapshot.diagnostics.isEmpty ? "Not run" : blockers.isEmpty ? "Passed" : "\(blockers.count) need attention"
+            )
+            Button("Run Diagnostics") {
+                model.destination = .diagnostics
+                model.runDiagnostics()
+            }
+            .disabled(model.isPerformingCommand)
+        }
+    }
+
+    private var statusHeadline: String {
+        switch model.snapshot.phase {
+        case .offline: "Ready when the wired network is"
+        case .starting: "Validating and starting services"
+        case .online: "The boot network is online"
+        case .stopping: "Closing services safely"
+        case .degraded: "A service needs attention"
+        }
+    }
+
+    private var statusDetail: String {
+        switch model.snapshot.phase {
+        case .offline: "Review preflight, then advertise validated Linux and Windows boot entries without replacing router DHCP."
+        case .starting: model.lastCommandLabel ?? "PXE Studio is checking the interface, ports, and service dependencies."
+        case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
+        case .stopping: "Listeners and temporary shares are being closed."
+        case .degraded: "Open Diagnostics for evidence and safe remediation before retrying."
+        }
+    }
+
+    private var throughputGroup: some View {
         StudioCard {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioSectionHeader("Network throughput", subtitle: "Last three minutes · HTTP boot assets")
-
-                Chart(model.snapshot.throughput) { point in
-                    AreaMark(
-                        x: .value("Time", point.date),
-                        y: .value("Megabytes per second", point.megabytesPerSecond)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(
-                        .linearGradient(
-                            colors: [StudioPalette.cyan.opacity(0.34), StudioPalette.indigo.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
+                if model.isOnline || model.snapshot.throughput.contains(where: { $0.megabytesPerSecond > 0 }) {
+                    Chart(model.snapshot.throughput) { point in
+                        AreaMark(
+                            x: .value("Time", point.date),
+                            y: .value("Megabytes per second", point.megabytesPerSecond)
                         )
-                    )
+                        .interpolationMethod(.catmullRom)
+                        .foregroundStyle(
+                            .linearGradient(
+                                colors: [StudioPalette.cyan.opacity(0.24), StudioPalette.indigo.opacity(0.015)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
 
-                    LineMark(
-                        x: .value("Time", point.date),
-                        y: .value("Megabytes per second", point.megabytesPerSecond)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(StudioPalette.cyan)
-                }
-                .chartXAxis(.hidden)
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-                        AxisGridLine().foregroundStyle(Color.primary.opacity(0.07))
-                        AxisValueLabel {
-                            if let rate = value.as(Double.self) {
-                                Text("\(rate, specifier: "%.0f")")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                        LineMark(
+                            x: .value("Time", point.date),
+                            y: .value("Megabytes per second", point.megabytesPerSecond)
+                        )
+                        .interpolationMethod(.catmullRom)
+                        .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(StudioPalette.cyan)
+                    }
+                    .chartXAxis(.hidden)
+                    .chartYAxis {
+                        AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                            AxisGridLine().foregroundStyle(Color.primary.opacity(0.06))
+                            AxisValueLabel {
+                                if let rate = value.as(Double.self) {
+                                    Text("\(rate, specifier: "%.0f")").font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
+                    .frame(height: 130)
+                    .accessibilityLabel("Network throughput chart")
+                    .accessibilityValue(currentThroughput)
+                } else {
+                    Text("No transfer telemetry while the server is offline.")
+                        .font(StudioTypography.body)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 130, alignment: .center)
                 }
-                .frame(height: 180)
-                .accessibilityLabel("Network throughput chart")
-                .accessibilityValue(currentThroughput)
             }
         }
     }
 
-    private var activeSessionsCard: some View {
+    private var activeSessionsGroup: some View {
         StudioCard {
-            VStack(alignment: .leading, spacing: 14) {
-                StudioSectionHeader("Live sessions", subtitle: model.isOnline ? "Clients seen on this subnet" : "Server is offline")
-
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                StudioSectionHeader("Active clients", subtitle: model.isOnline ? "Current network boot sessions" : "Server is offline")
                 if model.snapshot.activeSessions.isEmpty {
                     StudioEmptyState(
                         symbol: "laptopcomputer.slash",
                         title: "No active clients",
-                        detail: model.isOnline ? "Waiting for a device to request network boot." : "Start the server to discover PXE clients."
+                        detail: model.isOnline ? "Waiting for a device to request network boot." : "Start the server to discover clients."
                     )
-                    .frame(minHeight: 178)
+                    .frame(minHeight: 130)
                 } else {
-                    ForEach(model.snapshot.activeSessions.prefix(3)) { session in
+                    ForEach(model.snapshot.activeSessions.prefix(4)) { session in
                         Button {
                             model.selectedSessionID = session.id
                             model.destination = .devices
+                            model.isInspectorPresented = true
                         } label: {
-                            HStack(spacing: 11) {
+                            HStack(spacing: StudioSpacing.small) {
                                 Image(systemName: session.stage.symbol)
                                     .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                                    .frame(width: 20)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(session.deviceName)
-                                        .font(.callout.weight(.medium))
-                                    Text(session.stage.rawValue)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    .frame(width: 18)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(session.deviceName).font(StudioTypography.groupTitle)
+                                    Text(session.stage.rawValue).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if session.stage == .transferring {
-                                    Text(session.bytesPerSecond > 0 ? session.formattedRate : "In progress")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(StudioPalette.cyan)
+                                if session.bytesPerSecond > 0 {
+                                    Text(session.formattedRate).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
                                 }
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if session.id != model.snapshot.activeSessions.prefix(3).last?.id {
-                            Divider()
-                        }
                     }
-                    Spacer(minLength: 2)
                 }
             }
-            .frame(minHeight: 220, alignment: .top)
+        }
+    }
+
+    private var recentBoots: some View {
+        StudioCard {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                StudioSectionHeader("Recent boots", subtitle: "Latest completed or failed client sessions", actionTitle: "View sessions") {
+                    model.destination = .devices
+                }
+                let completed = model.snapshot.sessions.filter { $0.stage == .complete || $0.stage == .failed }
+                if completed.isEmpty {
+                    Text("No completed boots have been reported in this session.")
+                        .font(StudioTypography.body)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(completed.prefix(4)) { session in
+                        HStack(spacing: StudioSpacing.medium) {
+                            Label(session.deviceName, systemImage: session.stage.symbol)
+                                .font(StudioTypography.groupTitle)
+                                .foregroundStyle(StudioPalette.sessionColor(session.stage))
+                            Text(session.imageName).font(StudioTypography.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(session.lastSeen.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
         }
     }
 
     private var recentActivity: some View {
         StudioCard {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioSectionHeader("Recent activity", subtitle: "Important server and library events", actionTitle: "View all") {
                     model.destination = .activity
                 }
-
-                ForEach(model.snapshot.activity.prefix(4)) { event in
-                    HStack(spacing: 12) {
-                        Image(systemName: event.symbol)
-                            .foregroundStyle(StudioPalette.activityColor(event.level))
-                            .frame(width: 22)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(event.title).font(.callout.weight(.medium))
-                            Text(event.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if model.snapshot.activity.isEmpty {
+                    Text("No activity has been reported in this session.")
+                        .font(StudioTypography.body)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.snapshot.activity.prefix(4)) { event in
+                        HStack(spacing: StudioSpacing.medium) {
+                            Image(systemName: event.symbol)
+                                .foregroundStyle(StudioPalette.activityColor(event.level))
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(event.title).font(StudioTypography.groupTitle)
+                                Text(event.detail).font(StudioTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Text(event.date.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
                         }
-                        Spacer()
-                        Text(event.date, style: .relative)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                        .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -250,60 +333,38 @@ struct StudioOverviewView: View {
 }
 
 private struct StudioNetworkConstellation: View {
-    let isOnline: Bool
     let sessions: [StudioClientSession]
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !isOnline)) { timeline in
-            Canvas { context, size in
-                let center = CGPoint(x: size.width * 0.52, y: size.height * 0.52)
-                let nodes = [
-                    CGPoint(x: size.width * 0.18, y: size.height * 0.28),
-                    CGPoint(x: size.width * 0.84, y: size.height * 0.22),
-                    CGPoint(x: size.width * 0.83, y: size.height * 0.76),
-                    CGPoint(x: size.width * 0.24, y: size.height * 0.82)
-                ]
+        Canvas { context, size in
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let radius = min(size.width, size.height) * 0.38
+            let visibleSessions = Array(sessions.prefix(6))
 
-                for (index, node) in nodes.enumerated() {
-                    var path = Path()
-                    path.move(to: center)
-                    path.addLine(to: node)
-                    context.stroke(path, with: .color(StudioPalette.cyan.opacity(isOnline ? 0.34 : 0.12)), lineWidth: 1)
-
-                    if isOnline, index < max(1, sessions.count), !reduceMotion {
-                        let time = timeline.date.timeIntervalSinceReferenceDate
-                        let progress = (time * 0.34 + Double(index) * 0.21).truncatingRemainder(dividingBy: 1)
-                        let point = CGPoint(
-                            x: center.x + (node.x - center.x) * progress,
-                            y: center.y + (node.y - center.y) * progress
-                        )
-                        context.fill(Path(ellipseIn: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)), with: .color(StudioPalette.cyan))
-                    }
-
-                    let nodeColor = index < sessions.count && isOnline ? StudioPalette.mint : StudioPalette.indigo
-                    context.fill(Path(ellipseIn: CGRect(x: node.x - 8, y: node.y - 8, width: 16, height: 16)), with: .color(nodeColor.opacity(0.18)))
-                    context.stroke(Path(ellipseIn: CGRect(x: node.x - 5, y: node.y - 5, width: 10, height: 10)), with: .color(nodeColor.opacity(0.8)), lineWidth: 1.5)
-                }
-
-                context.fill(Path(ellipseIn: CGRect(x: center.x - 31, y: center.y - 31, width: 62, height: 62)), with: .color(StudioPalette.indigo.opacity(0.13)))
-                context.stroke(Path(ellipseIn: CGRect(x: center.x - 24, y: center.y - 24, width: 48, height: 48)), with: .color(StudioPalette.cyan.opacity(0.7)), lineWidth: 1.5)
-                context.draw(
-                    Text("PXE").font(.caption.bold()).foregroundStyle(StudioPalette.cyan),
-                    at: center
-                )
+            for (index, session) in visibleSessions.enumerated() {
+                let angle = (Double(index) / Double(max(1, visibleSessions.count))) * Double.pi * 2 - Double.pi / 2
+                let node = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+                var path = Path()
+                path.move(to: center)
+                path.addLine(to: node)
+                context.stroke(path, with: .color(StudioPalette.cyan.opacity(0.25)), lineWidth: 1)
+                let color = StudioPalette.sessionColor(session.stage)
+                context.fill(Path(ellipseIn: CGRect(x: node.x - 7, y: node.y - 7, width: 14, height: 14)), with: .color(color.opacity(0.16)))
+                context.stroke(Path(ellipseIn: CGRect(x: node.x - 4, y: node.y - 4, width: 8, height: 8)), with: .color(color), lineWidth: 1.5)
             }
+
+            context.fill(Path(ellipseIn: CGRect(x: center.x - 24, y: center.y - 24, width: 48, height: 48)), with: .color(StudioPalette.indigo.opacity(0.13)))
+            context.stroke(Path(ellipseIn: CGRect(x: center.x - 19, y: center.y - 19, width: 38, height: 38)), with: .color(StudioPalette.cyan.opacity(0.72)), lineWidth: 1.5)
+            context.draw(Text("PXE").font(.caption.bold()).foregroundStyle(StudioPalette.cyan), at: center)
         }
         .overlay(alignment: .bottomTrailing) {
-            Text(isOnline ? "LIVE TOPOLOGY" : "TOPOLOGY STANDBY")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .tracking(1.1)
+            Text(sessions.isEmpty ? "AWAITING CLIENTS" : "\(sessions.count) ACTIVE")
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .tracking(1)
                 .foregroundStyle(.tertiary)
-                .padding(14)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Network constellation")
-        .accessibilityValue(isOnline ? "Server connected to \(sessions.count) active clients" : "Server offline")
+        .accessibilityLabel("Network topology")
+        .accessibilityValue(sessions.isEmpty ? "Server online, awaiting clients" : "Server connected to \(sessions.count) active clients")
     }
 }

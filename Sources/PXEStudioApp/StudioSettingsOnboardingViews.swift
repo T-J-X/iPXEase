@@ -1,167 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct StudioSettingsView: View {
-    @Environment(StudioAppModel.self) private var model
-    @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @State private var automaticallyCheckForUpdates = false
-    @State private var sendAnonymousDiagnostics = false
-    @State private var updateChannel = "Stable"
-    @State private var verboseLogging = false
-
-    var body: some View {
-        TabView {
-            generalSettings
-                .tabItem { Label("General", systemImage: "gearshape") }
-            networkSettings
-                .tabItem { Label("Network", systemImage: "network") }
-            updateSettings
-                .tabItem { Label("Updates", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }
-            advancedSettings
-                .tabItem { Label("Advanced", systemImage: "slider.horizontal.3") }
-        }
-        .padding(20)
-    }
-
-    private var generalSettings: some View {
-        Form {
-            Section("Managed library") {
-                LabeledContent("Location") {
-                    HStack {
-                        Text(model.libraryLocation)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("Managed by helper")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                LabeledContent("Stored images") {
-                    Text(ByteCountFormatter.string(fromByteCount: model.snapshot.libraryBytes, countStyle: .file))
-                }
-            }
-
-            Section("App behavior") {
-                Toggle("Show PXE Studio in the menu bar", isOn: binding(\.showMenuBarItem))
-                Toggle("Share anonymous crash diagnostics", isOn: $sendAnonymousDiagnostics)
-                    .disabled(true)
-                Text("Closing the main window keeps the menu-bar service running. Quitting PXE Studio stops all listeners and temporary shares.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private var networkSettings: some View {
-        Form {
-            Section("Server binding") {
-                Picker("Interface", selection: interfaceSelection) {
-                    if model.availableInterfaces.isEmpty {
-                        Text("No active wired IPv4 interface").tag("")
-                    }
-                    ForEach(model.availableInterfaces) { interface in
-                        Text(interface.menuTitle).tag(interface.name)
-                    }
-                }
-                TextField("IPv4 address", text: binding(\.serverAddress))
-                TextField("HTTP port", value: binding(\.httpPort), format: .number)
-                Toggle("ProxyDHCP only", isOn: binding(\.proxyModeOnly))
-                    .disabled(true)
-            }
-
-            Section {
-                Label("Settings are locked while the PXE server is online.", systemImage: "lock.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .disabled(model.isOnline)
-    }
-
-    private var updateSettings: some View {
-        Form {
-            Section("Secure updates") {
-                Toggle("Automatically check for updates", isOn: $automaticallyCheckForUpdates)
-                    .disabled(true)
-                Picker("Update channel", selection: $updateChannel) {
-                    Text("Stable").tag("Stable")
-                    Text("Preview").tag("Preview")
-                }
-                .disabled(true)
-                LabeledContent("Current version", value: "0.1.0 (Prototype)")
-                Button("Check for Updates…") {}
-                    .disabled(true)
-            }
-
-            Section {
-                Text("Update checks remain disabled until a production HTTPS appcast and EdDSA public key are configured. Active services must stop before the app and helper are replaced.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private var advancedSettings: some View {
-        Form {
-            Section("Diagnostics") {
-                Toggle("Verbose service logging", isOn: $verboseLogging)
-                    .disabled(true)
-                Button("Copy Diagnostic Summary") {
-                    let checks = model.snapshot.diagnostics.map {
-                        "[\($0.status.rawValue)] \($0.title): \($0.detail)"
-                    }
-                    let activity = model.snapshot.activity.map { "[Activity] \($0.title): \($0.detail)" }
-                    let text = (checks + activity).joined(separator: "\n")
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                }
-            }
-
-            Section("Onboarding") {
-                Button("Show Setup Assistant Again") {
-                    hasCompletedOnboarding = false
-                    model.isShowingOnboarding = true
-                }
-            }
-
-            Section("Service adapter") {
-                LabeledContent("Current mode", value: model.serviceModeDescription)
-                LabeledContent("Privileged helper", value: model.helperStatusTitle)
-                StudioHelperApprovalControl()
-                Text("The GUI never installs a helper or starts network listeners just by launching. Registration and server start are explicit actions.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if model.helperStatus == .enabled {
-                    Button("Remove Privileged Helper", role: .destructive) {
-                        model.unregisterHelper()
-                    }
-                    .disabled(!model.canUnregisterHelper)
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func binding<Value>(_ keyPath: ReferenceWritableKeyPath<StudioAppModel, Value>) -> Binding<Value> {
-        Binding(
-            get: { model[keyPath: keyPath] },
-            set: { model[keyPath: keyPath] = $0 }
-        )
-    }
-
-    private var interfaceSelection: Binding<String> {
-        Binding(
-            get: { model.interfaceName },
-            set: { model.selectNetworkInterface($0) }
-        )
-    }
-
-}
-
 struct StudioOnboardingView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -176,8 +15,8 @@ struct StudioOnboardingView: View {
 
             VStack(spacing: 0) {
                 stepIndicator
-                    .padding(.horizontal, 34)
-                    .padding(.top, 28)
+                    .padding(.horizontal, StudioSpacing.page)
+                    .padding(.top, StudioSpacing.xLarge)
 
                 Group {
                     switch step {
@@ -211,10 +50,10 @@ struct StudioOnboardingView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(step == 2 && !model.canCompleteNetworkOnboarding)
                 }
-                .padding(22)
+                .padding(StudioSpacing.large)
             }
         }
-        .frame(width: 780, height: 610)
+        .frame(minWidth: 640, idealWidth: 720, maxWidth: 780, minHeight: 520, idealHeight: 580, maxHeight: 640)
         .interactiveDismissDisabled()
         .accessibilityElement(children: .contain)
     }
@@ -254,16 +93,16 @@ struct StudioOnboardingView: View {
     }
 
     private var welcomeStep: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: StudioSpacing.xLarge) {
             ZStack {
                 Circle()
                     .fill(StudioPalette.indigo.opacity(0.12))
-                    .frame(width: 142, height: 142)
+                    .frame(width: 98, height: 98)
                 Circle()
                     .stroke(StudioPalette.cyan.opacity(0.45), lineWidth: 1)
-                    .frame(width: 112, height: 112)
+                    .frame(width: 76, height: 76)
                 Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 52, weight: .medium))
+                    .font(.system(size: 36, weight: .medium))
                     .foregroundStyle(
                         LinearGradient(colors: [StudioPalette.indigo, StudioPalette.cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
                     )
@@ -272,9 +111,9 @@ struct StudioOnboardingView: View {
 
             VStack(spacing: 9) {
                 Text("Welcome to PXE Studio")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.title.weight(.semibold))
                 Text("Turn this Mac into a safe, beautiful network boot host—without replacing your router or hiding what is happening.")
-                    .font(.title3)
+                    .font(StudioTypography.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 560)
@@ -286,7 +125,7 @@ struct StudioOnboardingView: View {
                 welcomeFeature("Live sessions", "waveform.path.ecg")
             }
         }
-        .padding(44)
+        .padding(StudioSpacing.section)
     }
 
     private var storageStep: some View {
@@ -392,9 +231,9 @@ struct StudioOnboardingView: View {
 
     private func onboardingSymbol(_ symbol: String, tint: Color) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 40, weight: .medium))
+            .font(.system(size: 30, weight: .medium))
             .foregroundStyle(tint)
-            .frame(width: 94, height: 94)
+            .frame(width: 70, height: 70)
             .background(tint.opacity(0.11), in: Circle())
             .accessibilityHidden(true)
     }

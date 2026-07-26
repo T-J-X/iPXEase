@@ -11,14 +11,23 @@ struct PXEStudioApp: App {
         _model = State(initialValue: StudioAppModel())
     }
 
+    private var fixtureWidth: CGFloat {
+        ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init).map { CGFloat($0) } ?? 1_420
+    }
+
+    private var fixtureHeight: CGFloat {
+        ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_HEIGHT"].flatMap(Double.init).map { CGFloat($0) } ?? 880
+    }
+
     var body: some Scene {
         WindowGroup("PXE Studio", id: "main") {
             StudioRootView()
                 .environment(model)
-                .frame(minWidth: 1_080, minHeight: 700)
+                .frame(minWidth: 900, minHeight: 620)
                 .onAppear { appDelegate.model = model }
         }
-        .defaultSize(width: 1_420, height: 880)
+        .defaultSize(width: fixtureWidth, height: fixtureHeight)
+        .defaultPosition(.center)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -41,6 +50,21 @@ struct PXEStudioApp: App {
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(model.isPerformingCommand)
             }
+
+            CommandMenu("Navigate") {
+                ForEach(Array(StudioDestination.allCases.enumerated()), id: \.element.id) { index, destination in
+                    Button(destination.title) { model.destination = destination }
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                }
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button(model.isInspectorPresented ? "Hide Inspector" : "Show Inspector") {
+                    model.isInspectorPresented.toggle()
+                }
+                .disabled(!model.canPresentInspector)
+                .keyboardShortcut("i", modifiers: [.command, .option])
+            }
         }
 
         MenuBarExtra(
@@ -59,7 +83,7 @@ struct PXEStudioApp: App {
         Settings {
             StudioSettingsView()
                 .environment(model)
-                .frame(width: 620, height: 510)
+                .frame(minWidth: 720, minHeight: 520)
         }
     }
 }

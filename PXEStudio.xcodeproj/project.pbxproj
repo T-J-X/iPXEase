@@ -56,6 +56,7 @@
 		7CF0EAF61A9CC50189B3F2B7 /* StudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B573080C4CB8CC2CCAA241C9 /* StudioService.swift */; };
 		7EA45B10D958880447AF6531 /* NetworkAndPathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 699F58838B21AEF0F64F6A4E /* NetworkAndPathTests.swift */; };
 		8896E65E5361AE8D26597875 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		8EDE29D7A2818455F14D355C /* StudioNativeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A641A9A5D96A1A0FD1AC5BB /* StudioNativeSettingsView.swift */; };
 		9044738609A9CE5D8D2ABC03 /* CatalogStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D061331B008A0B5E13608C1 /* CatalogStoreTests.swift */; };
 		915D84ABA8A7E40362149211 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = CA69C9753E0993B0F64944CD /* Sparkle */; };
 		91DA59A88CA310F5D7C17597 /* IPXERenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BDB484F0B30196D324BCD90 /* IPXERenderer.swift */; };
@@ -229,6 +230,7 @@
 		02CF36D9A923AF2BADACC211 /* CommandRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRunner.swift; sourceTree = "<group>"; };
 		04E421B5273FFCE02786C1C6 /* Recipes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recipes.swift; sourceTree = "<group>"; };
 		077DA91843D000D480C06B28 /* LibrarySourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySourceTests.swift; sourceTree = "<group>"; };
+		0A641A9A5D96A1A0FD1AC5BB /* StudioNativeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNativeSettingsView.swift; sourceTree = "<group>"; };
 		0B8AE98CCF09DEBFA9DD2D39 /* PXEStudioDaemonMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PXEStudioDaemonMain.swift; sourceTree = "<group>"; };
 		0D6B74B1065DE0F99D8417A8 /* DaemonXPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonXPC.swift; sourceTree = "<group>"; };
 		0DE340583513CAEBBD3A4E25 /* DiskImageMounter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageMounter.swift; sourceTree = "<group>"; };
@@ -476,6 +478,7 @@
 				D139BBDB468ABBD50CF9795F /* StudioDevicesView.swift */,
 				6D25C678DD7B8C8006DAF3BF /* StudioImageLibraryView.swift */,
 				BC132C4467507928D9C62993 /* StudioModels.swift */,
+				0A641A9A5D96A1A0FD1AC5BB /* StudioNativeSettingsView.swift */,
 				2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */,
 				4A7F8F924D67BB2A94DA5A27 /* StudioNetworkServicesView.swift */,
 				6B4E5B3B819057BBADCCFB63 /* StudioOverviewView.swift */,
@@ -863,6 +866,7 @@
 				0DE880FF62A9ECD587CB0506 /* StudioDevicesView.swift in Sources */,
 				9D522CDA0030A593C11B0D15 /* StudioImageLibraryView.swift in Sources */,
 				35B5F305E39AB8CA2BF2F908 /* StudioModels.swift in Sources */,
+				8EDE29D7A2818455F14D355C /* StudioNativeSettingsView.swift in Sources */,
 				BCE6AD5138BA10EF44A5B66E /* StudioNetworkInterface.swift in Sources */,
 				17BC6C6354ECBA0A699D7C1E /* StudioNetworkServicesView.swift in Sources */,
 				62264C5C49BEDECAD165E16D /* StudioOverviewView.swift in Sources */,

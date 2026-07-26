@@ -56,9 +56,23 @@ final class StudioAppModel {
     @ObservationIgnored private var isReconcilingSnapshot = false
 
     var snapshot: StudioSnapshot
-    var destination: StudioDestination = .overview
-    var selectedImageID: UUID?
+    var destination: StudioDestination = .overview {
+        didSet {
+            if destination == .devices, snapshot.sessions.isEmpty {
+                isInspectorPresented = false
+            }
+        }
+    }
+    var selectedImageIDs: Set<UUID> = []
     var selectedSessionID: UUID?
+    var selectedProfileID: UUID?
+    var isInspectorPresented: Bool {
+        didSet {
+            if ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] != "1" {
+                UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
+            }
+        }
+    }
     var isPerformingCommand = false
     var isImporting = false
     var isShowingImporter = false
@@ -84,14 +98,42 @@ final class StudioAppModel {
     init(service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault()) {
         let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
         let selectedInterface = interfaces.first
+        let initialSnapshot = service.initialSnapshot
+        var initialInterfaceName = selectedInterface?.name ?? ""
+        var initialServerAddress = selectedInterface?.address ?? ""
+        if !service.requiresEnabledHelper, initialInterfaceName.isEmpty {
+            initialInterfaceName = initialSnapshot.selectedInterface == "—" ? "preview0" : initialSnapshot.selectedInterface
+            initialServerAddress = initialSnapshot.serverAddress == "Not configured" ? "192.168.1.24" : initialSnapshot.serverAddress
+        }
         availableInterfaces = interfaces
-        interfaceName = selectedInterface?.name ?? ""
-        serverAddress = selectedInterface?.address ?? ""
+        interfaceName = initialInterfaceName
+        serverAddress = initialServerAddress
         self.service = service
-        snapshot = service.initialSnapshot
-        selectedImageID = snapshot.images.first?.id
-        selectedSessionID = snapshot.sessions.first?.id
+        snapshot = initialSnapshot
+        let inspectorPreference = UserDefaults.standard.object(forKey: "PXEStudio.isInspectorPresented") as? Bool
+        isInspectorPresented = ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] == "1"
+            ? true
+            : inspectorPreference ?? true
+        if ProcessInfo.processInfo.environment["PXE_STUDIO_INSPECTOR"] == "hidden" {
+            isInspectorPresented = false
+        }
+        if let fixtureWidth = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init),
+           fixtureWidth < 1_100 {
+            isInspectorPresented = false
+        }
+        selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
+        selectedSessionID = initialSnapshot.sessions.first?.id
+        selectedProfileID = initialSnapshot.profiles.first?.id
         helperStatus = helperRegistration.status
+
+        if let requestedDestination = ProcessInfo.processInfo.environment["PXE_STUDIO_DESTINATION"],
+           let fixtureDestination = StudioDestination(rawValue: requestedDestination) {
+            destination = fixtureDestination
+            if fixtureDestination == .devices, initialSnapshot.sessions.isEmpty {
+                isInspectorPresented = false
+            }
+        }
+
     }
 
     var serviceModeDescription: String { service.modeDescription }
@@ -100,6 +142,16 @@ final class StudioAppModel {
     var isOnline: Bool { snapshot.phase == .online }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
+    var serverToggleHelp: String {
+        if isImporting { return "Wait for the current image import to finish" }
+        if isPerformingCommand { return lastCommandLabel ?? "PXE Studio is completing a server command" }
+        if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
+        if interfaceName.isEmpty || serverAddress.isEmpty { return "Connect and select an active wired IPv4 interface" }
+        if service.requiresEnabledHelper && helperStatus != .enabled {
+            return "Register and approve the privileged helper before starting services"
+        }
+        return "Run preflight checks and start PXE services"
+    }
     var canToggleServer: Bool {
         guard !isPerformingCommand, !isImporting else { return false }
         if shouldOfferServerStop { return true }
@@ -107,8 +159,15 @@ final class StudioAppModel {
             && !serverAddress.isEmpty
             && (!service.requiresEnabledHelper || helperStatus == .enabled)
     }
-    var selectedImage: StudioBootImage? { snapshot.images.first { $0.id == selectedImageID } }
+    var selectedImageID: UUID? {
+        get { selectedImageIDs.first }
+        set { selectedImageIDs = Set(newValue.map { [$0] } ?? []) }
+    }
+    var selectedImages: [StudioBootImage] { snapshot.images.filter { selectedImageIDs.contains($0.id) } }
+    var selectedImage: StudioBootImage? { selectedImages.count == 1 ? selectedImages.first : nil }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
+    var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
+    var canPresentInspector: Bool { destination != .devices || !snapshot.sessions.isEmpty }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
     var activeWorkCount: Int {
         max(snapshot.authoritativeActiveWorkCount, snapshot.activeSessions.count) + (isImporting ? 1 : 0)
@@ -206,7 +265,7 @@ final class StudioAppModel {
             }
             do {
                 snapshot = try await service.importImage(from: url)
-                selectedImageID = snapshot.images.first?.id
+                selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
             } catch {
                 presentedError = error.localizedDescription
             }
@@ -214,13 +273,13 @@ final class StudioAppModel {
     }
 
     func removeSelectedImage() {
-        guard let selectedImageID else { return }
+        guard selectedImageIDs.count == 1, let selectedImageID else { return }
         isPerformingCommand = true
         Task {
             defer { isPerformingCommand = false }
             do {
                 snapshot = try await service.removeImage(id: selectedImageID)
-                self.selectedImageID = snapshot.images.first?.id
+                self.selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
             } catch {
                 presentedError = error.localizedDescription
             }
@@ -277,6 +336,18 @@ final class StudioAppModel {
         let destination = source + direction
         guard snapshot.profiles.indices.contains(destination) else { return }
         snapshot.profiles.swapAt(source, destination)
+        snapshot.revision += 1
+    }
+
+    func moveProfiles(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard canEditProfiles, !offsets.isEmpty else { return }
+        let moved = offsets.sorted().map { snapshot.profiles[$0] }
+        for index in offsets.sorted(by: >) {
+            snapshot.profiles.remove(at: index)
+        }
+        let removedBeforeDestination = offsets.filter { $0 < destination }.count
+        let insertionIndex = max(0, min(snapshot.profiles.count, destination - removedBeforeDestination))
+        snapshot.profiles.insert(contentsOf: moved, at: insertionIndex)
         snapshot.revision += 1
     }
 
@@ -342,6 +413,7 @@ final class StudioAppModel {
         let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
         availableInterfaces = interfaces
         if isOnline { return }
+        if !usesPrivilegedService && interfaces.isEmpty { return }
         guard let selected = interfaces.first(where: { $0.name == interfaceName }) ?? interfaces.first else {
             interfaceName = ""
             serverAddress = ""
