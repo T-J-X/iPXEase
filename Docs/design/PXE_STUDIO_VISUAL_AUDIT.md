@@ -155,3 +155,12 @@ This audit does not claim WCAG conformance, VoiceOver certification, real networ
 5. Add deterministic local visual fixture states without changing backend contracts.
 6. Complete keyboard, VoiceOver, Reduce Motion/Transparency, Increase Contrast, and responsive walkthroughs.
 
+## Post-implementation verification
+
+The UI-only correction pass implements the prioritized structural work without changing helper, daemon, XPC, or package contracts. The shipping shell now uses a two-column `NavigationSplitView` with a native optional inspector; Overview is readiness-first; image selection is set-based; Devices uses a native `Table`; Diagnostics is severity-ordered; Activity is a compact searchable timeline; Network presents an ordered dependency chain; and Settings uses a conventional selectable sidebar.
+
+The accepted external evidence set is `/Users/terry/Documents/PXE-ui-artifacts-20260726/after`. It contains 28 deterministic captures covering server phases, library states and selection cardinality, active/failed operations, device states, diagnostics outcomes, three viewport classes, light/dark appearance, Reduce Transparency, Increase Contrast, Settings, and onboarding. The filenames form the fixture manifest; capture environments and acceptance rules remain documented in the visual-regression playbook.
+
+Verification was limited to the inert local adapter. No privileged helper was installed or registered, no listener was started, and no network behavior was exercised. Keyboard semantics were verified through native `List`/`Table` selection and menu commands; accessibility metadata and system appearance hooks were source-reviewed; Reduce Transparency, Increase Contrast, light mode, dark mode, and responsive layouts were visually captured. A physical VoiceOver, Accessibility Inspector, localization, and production-helper walkthrough remains release validation rather than a claim of this audit.
+
+Capabilities that still require backend contracts are intentionally disabled or labelled as unavailable: bulk image mutation, persisted production profile editing, download management, recipe-pack management, update delivery, crash-report transport, verbose service logging, per-dependency last-check telemetry, and complete per-client transfer evidence.
