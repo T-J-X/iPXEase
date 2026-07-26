@@ -91,5 +91,6 @@ Migrations execute one version at a time inside an exclusive transaction, verify
 | 0A owner authorization | Complete | Persistent owner/audit policy, explicit proof contract, UID gates, and deterministic tests. |
 | 0B readiness/removal | Complete | Integrity revalidation, bounded source copying, fail-closed menus, exact removal preflight/staging/rollback tests. |
 | 0C lifecycle/interface | Complete | Admission occurs before task creation with global/client/class caps and a reserved control lane; invalidation cancels owned tasks, runtime waiters are bounded, leases enforce monotonic time, and daemon start requires active Ethernet. Full gate: 45 service + 27 core tests and universal arm64/x86_64 build. |
-| 1 LibrarySource/manual discovery | In progress | Add catalog schema 2, bookmark/access contracts, CRUD, bounded scan metadata, cancellation, and availability state. |
-| 2–8 | Not started | Sequential dependencies above. |
+| 1 LibrarySource/manual discovery | Complete | Catalog schema 2 migration/rollback, persistent source/discovery metadata, owner-gated XPC CRUD/commit contracts, balanced bookmark resolver, bounded non-recursive manual scanning, stable discovered IDs, filters, cancellation, and stale/unavailable states. Existing descriptor import and boot publication are unchanged. |
+| 2 reconciliation/identity | Not started | Next: canonical image/location identity, recursive reconciliation, hash-cache rules, checkpoints, and disappearance/rename/change handling. |
+| 3–8 | Not started | Sequential dependencies above. |

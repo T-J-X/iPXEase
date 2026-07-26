@@ -41,7 +41,7 @@ public struct DaemonDiagnosticPayload: Codable, Sendable, Equatable {
 /// Stateful production request dispatcher. Construction is read-only; managed directories and listeners
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
-    private enum MutationPhase { case starting, stopping, importing, removing }
+    private enum MutationPhase { case starting, stopping, importing, removing, configuringLibrary }
     private static let maximumPendingCommands = 24
     private static let maximumPendingCommandsWithControl = 32
     private static let maximumPendingPerClient = 8
@@ -128,6 +128,20 @@ public actor DaemonServiceRuntime {
             switch request.kind {
             case .snapshot:
                 response = try await encodedSnapshot(commandID: request.commandID)
+            case .listLibrarySources:
+                try await ensureManagementPolicy().authorize(
+                    operationID: request.commandID,
+                    operation: .changeLibraryConfiguration,
+                    target: "library-source-listing",
+                    client: client
+                )
+                let listingRequest = request.payload.isEmpty
+                    ? PXECore.LibrarySourceListingRequest()
+                    : try JSONDecoder().decode(PXECore.LibrarySourceListingRequest.self, from: request.payload)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(listingRequest))
+                )
             case .claimManagementOwner:
                 let claim = try JSONDecoder().decode(PXECore.ManagementOwnerClaim.self, from: request.payload)
                 _ = try await ensureManagementPolicy().claimInitialOwner(
@@ -168,6 +182,29 @@ public actor DaemonServiceRuntime {
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
                     payload: try JSONEncoder().encode(result)
+                )
+            case .upsertLibrarySource:
+                let payload = try JSONDecoder().decode(PXECore.LibrarySourceUpsertRequest.self, from: request.payload)
+                try await upsertLibrarySource(payload.source, operationID: request.commandID, client: client)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
+                )
+            case .removeLibrarySource:
+                let payload = try JSONDecoder().decode(PXECore.LibrarySourceRemovalRequest.self, from: request.payload)
+                try await removeLibrarySource(payload.sourceID, operationID: request.commandID, client: client)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
+                )
+            case .commitLibrarySourceScan:
+                let payload = try JSONDecoder().decode(PXECore.LibrarySourceScanCommitRequest.self, from: request.payload)
+                try await commitLibrarySourceScan(payload.result, operationID: request.commandID, client: client)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(
+                        .init(sourceID: payload.result.sourceID)
+                    ))
                 )
             case .diagnostics:
                 let payload = try JSONDecoder().decode(DaemonDiagnosticPayload.self, from: request.payload)
@@ -511,6 +548,81 @@ public actor DaemonServiceRuntime {
         return result
     }
 
+    private func librarySourceListing(
+        _ request: PXECore.LibrarySourceListingRequest
+    ) async throws -> PXECore.LibrarySourceListing {
+        guard let library = try existingManagedLibrary() else {
+            return PXECore.LibrarySourceListing(sources: [], images: [])
+        }
+        let sources = try await library.librarySources()
+        let filteredSources = request.sourceID.map { id in sources.filter { $0.id == id } } ?? sources
+        let images = try await library.discoveredLibraryImages(
+            sourceID: request.sourceID,
+            limit: max(1, min(request.imageLimit, PXECore.LibrarySourceScanResult.maximumImages))
+        )
+        return PXECore.LibrarySourceListing(sources: filteredSources, images: images)
+    }
+
+    private func upsertLibrarySource(
+        _ source: PXECore.LibrarySource,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try source.validateForPersistence()
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source:\(source.id.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        try await ensureManagedLibrary().upsertLibrarySource(source)
+        revision &+= 1
+    }
+
+    private func removeLibrarySource(
+        _ sourceID: UUID,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source-removal:\(sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else { return }
+        _ = try await library.removeLibrarySource(id: sourceID)
+        revision &+= 1
+    }
+
+    private func commitLibrarySourceScan(
+        _ result: PXECore.LibrarySourceScanResult,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try result.validateForPersistence()
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source-scan:\(result.sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        try await library.commitLibrarySourceScan(result)
+        revision &+= 1
+    }
+
     private func authoritativeActiveWorkCount() async -> Int {
         let imports = importJobs.values.filter { $0.state == .running || $0.state == .queued }.count
         guard let backend = await coordinator?.snapshot() else { return imports }
@@ -817,7 +929,8 @@ public actor DaemonServiceRuntime {
             }
             return .respond(response)
         }
-        let isControl = request.kind == .snapshot || request.kind == .stop || request.kind == .heartbeat
+        let isControl = request.kind == .snapshot || request.kind == .listLibrarySources ||
+            request.kind == .stop || request.kind == .heartbeat
         let clientPending = pendingCommands.keys.filter {
             $0.processIdentifier == client.processIdentifier &&
             $0.effectiveUserIdentifier == client.effectiveUserIdentifier

@@ -73,6 +73,30 @@ public actor ManagedLibrary {
         return catalog
     }
 
+    public func librarySources() async throws -> [PXECore.LibrarySource] {
+        try await catalogStore.listLibrarySources()
+    }
+
+    public func discoveredLibraryImages(
+        sourceID: UUID? = nil,
+        limit: Int = 512
+    ) async throws -> [PXECore.DiscoveredLibraryImage] {
+        try await catalogStore.listDiscoveredLibraryImages(sourceID: sourceID, limit: limit)
+    }
+
+    public func upsertLibrarySource(_ source: PXECore.LibrarySource) async throws {
+        try await catalogStore.upsertLibrarySource(source)
+    }
+
+    @discardableResult
+    public func removeLibrarySource(id: UUID) async throws -> Bool {
+        try await catalogStore.removeLibrarySource(id: id)
+    }
+
+    public func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws {
+        try await catalogStore.commitLibrarySourceScan(result)
+    }
+
     @discardableResult
     public func importISO(
         from sourceURL: URL,

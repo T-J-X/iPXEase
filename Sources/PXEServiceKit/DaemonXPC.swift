@@ -3,6 +3,7 @@ import Security
 
 public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case snapshot
+    case listLibrarySources
     case claimManagementOwner
     case start
     case stop
@@ -10,6 +11,9 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case importImage
     case preflightImageRemoval
     case removeImage
+    case upsertLibrarySource
+    case removeLibrarySource
+    case commitLibrarySourceScan
     case diagnostics
 }
 
@@ -330,10 +334,11 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
 private extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
-        case .snapshot, .stop, .heartbeat: .control
+        case .snapshot, .listLibrarySources, .stop, .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
-        case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage: .mutation
+        case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
+             .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan: .mutation
         }
     }
 }

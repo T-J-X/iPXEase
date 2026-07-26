@@ -16,10 +16,58 @@ func SQLiteCatalogRoundTrip() async throws {
 
     let header = try Data(contentsOf: databaseURL).prefix(16)
     #expect(header == Data("SQLite format 3\0".utf8))
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 1)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 2)
     #expect(try SQLiteCatalogProbe.text(at: databaseURL, sql: "PRAGMA journal_mode")?.lowercased() == "wal")
     let permissions = try FileManager.default.attributesOfItem(atPath: databaseURL.path)[.posixPermissions] as? NSNumber
     #expect(permissions?.intValue == 0o600)
+}
+
+@Test("catalog schema 1 migrates to source schema 2 without replacing catalog state")
+func catalogSchemaOneMigratesToTwo() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    try createExactCatalogSchemaOne(at: databaseURL)
+
+    let store = CatalogStore(catalogURL: databaseURL)
+    #expect(try await store.listLibrarySources().isEmpty)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 2)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'catalog_state'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'library_source'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'discovered_library_image_source_path'"
+    ) == 1)
+}
+
+@Test("a failed schema 2 migration rolls back its tables and version")
+func catalogSchemaTwoMigrationRollback() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    try createExactCatalogSchemaOne(at: databaseURL)
+
+    let failingStore = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 2)
+    await #expect(throws: ServiceError.self) { _ = try await failingStore.listLibrarySources() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'library_source'"
+    ) == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'discovered_library_image'"
+    ) == 0)
+
+    let recoveryStore = CatalogStore(catalogURL: databaseURL)
+    #expect(try await recoveryStore.listLibrarySources().isEmpty)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 2)
 }
 
 @Test("legacy JSON catalog migrates once without discarding its backup")
@@ -240,4 +288,20 @@ private func makeCatalogTestDirectory() throws -> URL {
         .appendingPathComponent("PXECatalogStoreTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func createExactCatalogSchemaOne(at url: URL) throws {
+    try SQLiteCatalogProbe.execute(
+        at: url,
+        sql: """
+            CREATE TABLE catalog_state (
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                catalog_schema_version INTEGER NOT NULL CHECK (catalog_schema_version > 0),
+                revision TEXT NOT NULL CHECK (length(revision) > 0),
+                payload BLOB NOT NULL,
+                updated_at REAL NOT NULL
+            ) WITHOUT ROWID;
+            PRAGMA user_version = 1;
+            """
+    )
 }

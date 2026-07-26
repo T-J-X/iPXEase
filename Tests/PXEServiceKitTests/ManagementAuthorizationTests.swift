@@ -171,6 +171,81 @@ struct ManagementAuthorizationTests {
         #expect(rejectedInterface.errorMessage?.contains("not active") == true)
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("TFTP").path))
     }
+
+    @Test("library source XPC contracts protect opaque bookmark grants with owner policy")
+    func librarySourceMutationGate() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8))
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 90, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 91, effectiveUserIdentifier: 502)
+        let source = LibrarySource(
+            name: "Install media",
+            bookmarkData: Data("opaque-bookmark".utf8),
+            folderDisplayHint: "Install Media",
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_001)
+        )
+        let upsertPayload = try JSONEncoder().encode(LibrarySourceUpsertRequest(source: source))
+
+        let beforeClaim = await runtime.handle(
+            DaemonXPCRequest(kind: .upsertLibrarySource, payload: upsertPayload),
+            client: owner
+        )
+        #expect(beforeClaim.errorMessage?.contains("management owner") == true)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Library").path))
+
+        _ = await runtime.handle(
+            DaemonXPCRequest(
+                kind: .claimManagementOwner,
+                payload: try JSONEncoder().encode(ManagementOwnerClaim(
+                    authorizationExternalForm: Data("approved".utf8)
+                ))
+            ),
+            client: owner
+        )
+        let rejectedOther = await runtime.handle(
+            DaemonXPCRequest(kind: .upsertLibrarySource, payload: upsertPayload),
+            client: other
+        )
+        #expect(rejectedOther.errorMessage?.contains("not the approved") == true)
+
+        let accepted = await runtime.handle(
+            DaemonXPCRequest(kind: .upsertLibrarySource, payload: upsertPayload),
+            client: owner
+        )
+        #expect(accepted.errorMessage == nil)
+        let acceptedListing = try JSONDecoder().decode(LibrarySourceListing.self, from: accepted.payload)
+        #expect(acceptedListing.sources == [source])
+
+        let listed = await runtime.handle(
+            DaemonXPCRequest(kind: .listLibrarySources),
+            client: other
+        )
+        #expect(listed.errorMessage?.contains("not the approved") == true)
+
+        let ownerListingResponse = await runtime.handle(
+            DaemonXPCRequest(kind: .listLibrarySources),
+            client: owner
+        )
+        #expect(ownerListingResponse.errorMessage == nil)
+        let ownerListing = try JSONDecoder().decode(LibrarySourceListing.self, from: ownerListingResponse.payload)
+        #expect(ownerListing.sources == [source])
+
+        let rejectedRemoval = await runtime.handle(
+            DaemonXPCRequest(
+                kind: .removeLibrarySource,
+                payload: try JSONEncoder().encode(LibrarySourceRemovalRequest(sourceID: source.id))
+            ),
+            client: other
+        )
+        #expect(rejectedRemoval.errorMessage?.contains("not the approved") == true)
+    }
 }
 
 private struct FixedManagementVerifier: ManagementAuthorizationVerifying {
