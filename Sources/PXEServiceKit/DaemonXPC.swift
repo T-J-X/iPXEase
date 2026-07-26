@@ -3,6 +3,7 @@ import Security
 
 public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case snapshot
+    case claimManagementOwner
     case start
     case stop
     case heartbeat

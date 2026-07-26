@@ -8,6 +8,8 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
     case serviceAlreadyRunning
     case serviceNotRunning
     case leaseRejected
+    case managementAuthorizationRequired
+    case managementOwnerMismatch
     case importFailed(String)
     case catalogCorrupt(String)
 
@@ -21,6 +23,10 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
         case .serviceAlreadyRunning: "The PXE service is already running."
         case .serviceNotRunning: "The PXE service is not running."
         case .leaseRejected: "The service lease is missing, expired, or does not match."
+        case .managementAuthorizationRequired:
+            "An approved management owner must be established before this machine-wide operation."
+        case .managementOwnerMismatch:
+            "This local user is not the approved PXE Studio management owner."
         case .importFailed(let message): message
         case .catalogCorrupt(let message): "The image catalog is corrupt: \(message)"
         }

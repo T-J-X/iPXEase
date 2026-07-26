@@ -71,6 +71,7 @@ public actor DaemonServiceRuntime {
     private let interfaceResolver: IPv4InterfaceResolver
     private let diagnosticEngine: DiagnosticEngine
 
+    private var managementPolicy: ManagementOwnerPolicy?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
     private var publisher: BootScriptPublisher?
@@ -93,13 +94,15 @@ public actor DaemonServiceRuntime {
         thirdPartyRoot: URL? = nil,
         httpExecutableURL: URL? = nil,
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
-        diagnosticEngine: DiagnosticEngine = DiagnosticEngine()
+        diagnosticEngine: DiagnosticEngine = DiagnosticEngine(),
+        managementPolicy: ManagementOwnerPolicy? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
         self.httpExecutableOverride = httpExecutableURL
         self.interfaceResolver = interfaceResolver
         self.diagnosticEngine = diagnosticEngine
+        self.managementPolicy = managementPolicy
     }
 
     public func handle(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> DaemonXPCResponse {
@@ -118,9 +121,17 @@ public actor DaemonServiceRuntime {
             switch request.kind {
             case .snapshot:
                 response = try await encodedSnapshot(commandID: request.commandID)
+            case .claimManagementOwner:
+                let claim = try JSONDecoder().decode(PXECore.ManagementOwnerClaim.self, from: request.payload)
+                _ = try await ensureManagementPolicy().claimInitialOwner(
+                    operationID: request.commandID,
+                    proof: claim.authorizationExternalForm,
+                    client: client
+                )
+                response = try await encodedSnapshot(commandID: request.commandID)
             case .start:
                 let payload = try JSONDecoder().decode(DaemonStartPayload.self, from: request.payload)
-                try await start(payload, client: client)
+                try await start(payload, operationID: request.commandID, client: client)
                 response = try await encodedSnapshot(commandID: request.commandID)
             case .stop:
                 try await stop(client: client)
@@ -131,7 +142,7 @@ public actor DaemonServiceRuntime {
                 response = try await encodedSnapshot(commandID: request.commandID)
             case .removeImage:
                 let id = try JSONDecoder().decode(UUID.self, from: request.payload)
-                try await removeImage(id, client: client)
+                try await removeImage(id, operationID: request.commandID, client: client)
                 response = try await encodedSnapshot(commandID: request.commandID)
             case .diagnostics:
                 let payload = try JSONDecoder().decode(DaemonDiagnosticPayload.self, from: request.payload)
@@ -165,10 +176,16 @@ public actor DaemonServiceRuntime {
         let response: DaemonXPCResponse
         var trackedJobID: UUID?
         do {
+            let payload = try JSONDecoder().decode(DaemonImportPayload.self, from: request.payload)
+            try await ensureManagementPolicy().authorize(
+                operationID: request.commandID,
+                operation: .importImage,
+                target: "import:\(payload.originalFilename)",
+                client: client
+            )
             await acquireMutation(.importing)
             defer { releaseMutation() }
             try authorizeLibraryMutation(client)
-            let payload = try JSONDecoder().decode(DaemonImportPayload.self, from: request.payload)
             let jobID = request.commandID
             trackedJobID = jobID
             importJobs[jobID] = PXECore.ImportJob(
@@ -251,12 +268,22 @@ public actor DaemonServiceRuntime {
         try await cleanUpOrphanedShares()
     }
 
-    private func start(_ payload: DaemonStartPayload, client: DaemonXPCClientIdentity) async throws {
-        await acquireMutation(.starting)
-        defer { releaseMutation() }
+    private func start(
+        _ payload: DaemonStartPayload,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
         guard payload.proxyModeOnly else {
             throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .startServer,
+            target: "server:\(payload.interfaceName)",
+            client: client
+        )
+        await acquireMutation(.starting)
+        defer { releaseMutation() }
         guard !cleanupBlocked else {
             throw ServiceError.serviceAlreadyRunning
         }
@@ -412,7 +439,17 @@ public actor DaemonServiceRuntime {
         if let owner, owner != client { throw ServiceError.leaseRejected }
     }
 
-    private func removeImage(_ id: UUID, client: DaemonXPCClientIdentity) async throws {
+    private func removeImage(
+        _ id: UUID,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .removeImage,
+            target: "image:\(id.uuidString)",
+            client: client
+        )
         await acquireMutation(.removing)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
@@ -741,6 +778,15 @@ public actor DaemonServiceRuntime {
         let library = try ManagedLibrary(root: libraryRoot)
         self.library = library
         return library
+    }
+
+    private func ensureManagementPolicy() -> ManagementOwnerPolicy {
+        if let managementPolicy { return managementPolicy }
+        let policy = ManagementOwnerPolicy(store: ManagementPolicyStore(
+            databaseURL: baseRoot.appendingPathComponent("State/management.sqlite3")
+        ))
+        managementPolicy = policy
+        return policy
     }
 
     private func acquireMutation(_ phase: MutationPhase) async {

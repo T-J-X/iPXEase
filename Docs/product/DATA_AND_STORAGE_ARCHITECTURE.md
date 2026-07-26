@@ -55,6 +55,8 @@ Required persisted fields are: UUID, friendly name, enabled flag, opaque bookmar
 
 The app creates a read-only security-scoped bookmark after `NSOpenPanel` folder selection. The app resolves and refreshes stale bookmarks because it owns the sandbox grant. Enumeration occurs in a bounded app-side access session for the first slice. The daemon receives discovered metadata and, only when privileged inspection/import is requested, a read-only file descriptor. The daemon never treats a client path string as authority. Later revisions may use a brokered enumerator, but the trust boundary remains bookmark/descriptor based.
 
+The integration calls are explicit: configure `NSOpenPanel` for one directory, call `url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: …, relativeTo: nil)`, persist only the opaque bookmark through the source contract, resolve it with `URL(resolvingBookmarkData:options:.withSecurityScope,relativeTo:bookmarkDataIsStale:)`, call `startAccessingSecurityScopedResource()` for the bounded enumeration, and balance it with `stopAccessingSecurityScopedResource()` on every exit. A stale result is reported to the daemon and replaced only after the user selects/repairs the folder.
+
 Logout, reboot, app crash, and external-volume removal end active security scopes. Stored bookmarks persist, but each new access must resolve again. A volume identity mismatch or stale bookmark becomes unavailable/action-required until the user repairs it. A daemon service lease never prolongs a GUI security-scoped access session.
 
 ## Stable image identity
@@ -82,5 +84,6 @@ The API distinguishes catalog record, one location, managed ISO copy, extracted/
 
 The baseline schema-1 document remains readable throughout incremental migration. New relational tables use foreign keys, explicit unique indexes, UTC audit timestamps plus monotonic runtime deadlines where elapsed time matters, and bounded text/blob sizes. Migrations are sequential and transactional. Database bytes are never auto-recreated over corrupt or unknown data. WAL/FULL durability remains enabled.
 
-Authoritative reconciliation treats filesystem events as hints. Full scans establish truth. Interrupted jobs retain a last committed checkpoint; on restart they become interrupted/recoverable rather than silently succeeded. Source disappearance changes location availability without deleting the image or user metadata.
+For the initial management owner, the app creates an `AuthorizationRef`, requests `system.privilege.admin` with explicit Authorization Services interaction, calls `AuthorizationMakeExternalForm`, sends the 32 opaque bytes in `claimManagementOwner`, and immediately discards the external form. The daemon calls `AuthorizationCreateFromExternalForm` and checks the right without interaction. The authenticated XPC effective UID—not any payload UID—becomes the singleton owner. The UI must claim before enabling Start, Import, Remove, machine-wide storage changes, recipe-pack mutation, or future Windows-share mutation.
 
+Authoritative reconciliation treats filesystem events as hints. Full scans establish truth. Interrupted jobs retain a last committed checkpoint; on restart they become interrupted/recoverable rather than silently succeeded. Source disappearance changes location availability without deleting the image or user metadata.
