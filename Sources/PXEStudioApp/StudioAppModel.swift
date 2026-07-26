@@ -57,8 +57,14 @@ final class StudioAppModel {
 
     var snapshot: StudioSnapshot
     var destination: StudioDestination = .overview
-    var selectedImageID: UUID?
+    var selectedImageIDs: Set<UUID> = []
     var selectedSessionID: UUID?
+    var selectedProfileID: UUID?
+    var isInspectorPresented: Bool {
+        didSet {
+            UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
+        }
+    }
     var isPerformingCommand = false
     var isImporting = false
     var isShowingImporter = false
@@ -88,10 +94,22 @@ final class StudioAppModel {
         interfaceName = selectedInterface?.name ?? ""
         serverAddress = selectedInterface?.address ?? ""
         self.service = service
-        snapshot = service.initialSnapshot
-        selectedImageID = snapshot.images.first?.id
-        selectedSessionID = snapshot.sessions.first?.id
+        let initialSnapshot = service.initialSnapshot
+        snapshot = initialSnapshot
+        let inspectorPreference = UserDefaults.standard.object(forKey: "PXEStudio.isInspectorPresented") as? Bool
+        isInspectorPresented = inspectorPreference ?? true
+        selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
+        selectedSessionID = initialSnapshot.sessions.first?.id
+        selectedProfileID = initialSnapshot.profiles.first?.id
         helperStatus = helperRegistration.status
+
+        if let requestedDestination = ProcessInfo.processInfo.environment["PXE_STUDIO_DESTINATION"],
+           let fixtureDestination = StudioDestination(rawValue: requestedDestination) {
+            destination = fixtureDestination
+        }
+        if ProcessInfo.processInfo.environment["PXE_STUDIO_IMAGE_SELECTION"] == "multiple" {
+            selectedImageIDs = Set(snapshot.images.prefix(2).map(\.id))
+        }
     }
 
     var serviceModeDescription: String { service.modeDescription }
@@ -100,6 +118,16 @@ final class StudioAppModel {
     var isOnline: Bool { snapshot.phase == .online }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
+    var serverToggleHelp: String {
+        if isImporting { return "Wait for the current image import to finish" }
+        if isPerformingCommand { return lastCommandLabel ?? "PXE Studio is completing a server command" }
+        if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
+        if interfaceName.isEmpty || serverAddress.isEmpty { return "Connect and select an active wired IPv4 interface" }
+        if service.requiresEnabledHelper && helperStatus != .enabled {
+            return "Register and approve the privileged helper before starting services"
+        }
+        return "Run preflight checks and start PXE services"
+    }
     var canToggleServer: Bool {
         guard !isPerformingCommand, !isImporting else { return false }
         if shouldOfferServerStop { return true }
@@ -107,8 +135,14 @@ final class StudioAppModel {
             && !serverAddress.isEmpty
             && (!service.requiresEnabledHelper || helperStatus == .enabled)
     }
-    var selectedImage: StudioBootImage? { snapshot.images.first { $0.id == selectedImageID } }
+    var selectedImageID: UUID? {
+        get { selectedImageIDs.first }
+        set { selectedImageIDs = Set(newValue.map { [$0] } ?? []) }
+    }
+    var selectedImages: [StudioBootImage] { snapshot.images.filter { selectedImageIDs.contains($0.id) } }
+    var selectedImage: StudioBootImage? { selectedImages.count == 1 ? selectedImages.first : nil }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
+    var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
     var activeWorkCount: Int {
         max(snapshot.authoritativeActiveWorkCount, snapshot.activeSessions.count) + (isImporting ? 1 : 0)
@@ -206,7 +240,7 @@ final class StudioAppModel {
             }
             do {
                 snapshot = try await service.importImage(from: url)
-                selectedImageID = snapshot.images.first?.id
+                selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
             } catch {
                 presentedError = error.localizedDescription
             }
@@ -214,13 +248,13 @@ final class StudioAppModel {
     }
 
     func removeSelectedImage() {
-        guard let selectedImageID else { return }
+        guard selectedImageIDs.count == 1, let selectedImageID else { return }
         isPerformingCommand = true
         Task {
             defer { isPerformingCommand = false }
             do {
                 snapshot = try await service.removeImage(id: selectedImageID)
-                self.selectedImageID = snapshot.images.first?.id
+                self.selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
             } catch {
                 presentedError = error.localizedDescription
             }
@@ -277,6 +311,18 @@ final class StudioAppModel {
         let destination = source + direction
         guard snapshot.profiles.indices.contains(destination) else { return }
         snapshot.profiles.swapAt(source, destination)
+        snapshot.revision += 1
+    }
+
+    func moveProfiles(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard canEditProfiles, !offsets.isEmpty else { return }
+        let moved = offsets.sorted().map { snapshot.profiles[$0] }
+        for index in offsets.sorted(by: >) {
+            snapshot.profiles.remove(at: index)
+        }
+        let removedBeforeDestination = offsets.filter { $0 < destination }.count
+        let insertionIndex = max(0, min(snapshot.profiles.count, destination - removedBeforeDestination))
+        snapshot.profiles.insert(contentsOf: moved, at: insertionIndex)
         snapshot.revision += 1
     }
 

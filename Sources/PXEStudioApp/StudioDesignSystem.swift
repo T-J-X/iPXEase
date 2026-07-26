@@ -54,9 +54,54 @@ enum StudioPalette {
     }
 }
 
+enum StudioSpacing {
+    static let xSmall: CGFloat = 4
+    static let small: CGFloat = 8
+    static let medium: CGFloat = 12
+    static let large: CGFloat = 16
+    static let xLarge: CGFloat = 20
+    static let page: CGFloat = 24
+    static let section: CGFloat = 32
+}
+
+enum StudioRadius {
+    static let control: CGFloat = 8
+    static let group: CGFloat = 10
+    static let elevated: CGFloat = 12
+}
+
+enum StudioTypography {
+    static let screenTitle = Font.title2.weight(.semibold)
+    static let sectionTitle = Font.headline
+    static let groupTitle = Font.callout.weight(.semibold)
+    static let body = Font.callout
+    static let secondaryBody = Font.callout
+    static let caption = Font.caption
+    static let status = Font.caption.weight(.semibold)
+    static let networkData = Font.callout.monospaced()
+    static let log = Font.caption.monospaced()
+    static let metric = Font.title3.weight(.semibold).monospacedDigit()
+}
+
+enum StudioVisualEnvironment {
+    static let forceReduceTransparency = ProcessInfo.processInfo.environment["PXE_STUDIO_REDUCE_TRANSPARENCY"] == "1"
+    static let forceIncreaseContrast = ProcessInfo.processInfo.environment["PXE_STUDIO_INCREASE_CONTRAST"] == "1"
+}
+
+enum StudioSurface {
+    case content
+    case grouped
+    case elevated
+    case inspector
+}
+
 struct StudioWorkspaceBackground: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+
+    private var reduceTransparency: Bool {
+        systemReduceTransparency || StudioVisualEnvironment.forceReduceTransparency
+    }
 
     var body: some View {
         ZStack {
@@ -64,21 +109,15 @@ struct StudioWorkspaceBackground: View {
             if !reduceTransparency {
                 LinearGradient(
                     colors: colorScheme == .dark
-                        ? [StudioPalette.graphite, Color(red: 0.08, green: 0.075, blue: 0.14)]
-                        : [Color(nsColor: .windowBackgroundColor), StudioPalette.indigo.opacity(0.06)],
+                        ? [StudioPalette.graphite, Color(red: 0.065, green: 0.07, blue: 0.105)]
+                        : [Color(nsColor: .windowBackgroundColor), StudioPalette.indigo.opacity(0.035)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
                 RadialGradient(
-                    colors: [StudioPalette.cyan.opacity(colorScheme == .dark ? 0.12 : 0.07), .clear],
+                    colors: [StudioPalette.cyan.opacity(colorScheme == .dark ? 0.055 : 0.035), .clear],
                     center: .topTrailing,
-                    startRadius: 10,
-                    endRadius: 620
-                )
-                RadialGradient(
-                    colors: [StudioPalette.indigo.opacity(colorScheme == .dark ? 0.16 : 0.08), .clear],
-                    center: .bottomLeading,
-                    startRadius: 10,
+                    startRadius: 8,
                     endRadius: 720
                 )
             }
@@ -91,39 +130,61 @@ struct StudioWorkspaceBackground: View {
 struct StudioCard<Content: View>: View {
     private let content: Content
     private let padding: CGFloat
+    private let surface: StudioSurface
 
-    init(padding: CGFloat = 18, @ViewBuilder content: () -> Content) {
+    init(
+        padding: CGFloat = StudioSpacing.large,
+        surface: StudioSurface = .grouped,
+        @ViewBuilder content: () -> Content
+    ) {
         self.padding = padding
+        self.surface = surface
         self.content = content()
     }
 
     var body: some View {
         content
             .padding(padding)
-            .background(StudioCardBackground())
+            .background(StudioSurfaceBackground(surface: surface))
     }
 }
 
-private struct StudioCardBackground: View {
+struct StudioSurfaceBackground: View {
+    let surface: StudioSurface
+
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+
+    private var reduceTransparency: Bool {
+        systemReduceTransparency || StudioVisualEnvironment.forceReduceTransparency
+    }
+
+    private var increasedContrast: Bool {
+        systemContrast == .increased || StudioVisualEnvironment.forceIncreaseContrast
+    }
+
+    private var fill: AnyShapeStyle {
+        if reduceTransparency {
+            return AnyShapeStyle(Color(nsColor: surface == .inspector ? .underPageBackgroundColor : .controlBackgroundColor))
+        }
+        switch surface {
+        case .content: return AnyShapeStyle(Color.clear)
+        case .grouped: return AnyShapeStyle(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.74 : 0.88))
+        case .elevated, .inspector: return AnyShapeStyle(.regularMaterial)
+        }
+    }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(
-                reduceTransparency
-                    ? AnyShapeStyle(Color(nsColor: .controlBackgroundColor))
-                    : AnyShapeStyle(.regularMaterial)
-            )
+        RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
+            .fill(fill)
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
                     .strokeBorder(
-                        Color.primary.opacity(contrast == .increased ? 0.22 : colorScheme == .dark ? 0.10 : 0.08),
-                        lineWidth: contrast == .increased ? 1.5 : 1
+                        Color.primary.opacity(increasedContrast ? 0.28 : colorScheme == .dark ? 0.105 : 0.075),
+                        lineWidth: increasedContrast ? 1.5 : 1
                     )
             }
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.08), radius: 18, y: 8)
     }
 }
 
@@ -131,17 +192,18 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        let reduceTransparency = systemReduceTransparency || StudioVisualEnvironment.forceReduceTransparency
         if #available(macOS 27.0, *), !reduceTransparency {
             content.glassEffect(.regular.tint(tint).interactive(), in: shape)
         } else {
             content
                 .background(tint ?? .clear, in: shape)
                 .background(.regularMaterial, in: shape)
-                .overlay { shape.strokeBorder(Color.primary.opacity(0.11), lineWidth: 1) }
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) }
         }
     }
 }
@@ -152,6 +214,11 @@ extension View {
         tint: Color? = StudioPalette.indigo.opacity(0.12)
     ) -> some View {
         modifier(LiquidControlModifier(shape: shape, tint: tint))
+    }
+
+    func studioContentWidth(_ maximum: CGFloat = 1_180) -> some View {
+        frame(maxWidth: maximum, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -169,21 +236,19 @@ struct StudioSectionHeader: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.title2.weight(.semibold))
+        HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.medium) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Text(title).font(StudioTypography.sectionTitle)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.callout)
+                        .font(StudioTypography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
+            Spacer(minLength: StudioSpacing.medium)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.borderless)
-                    .foregroundStyle(StudioPalette.cyan)
             }
         }
     }
@@ -196,13 +261,76 @@ struct StudioStatusPill: View {
 
     var body: some View {
         Label(text, systemImage: symbol)
-            .font(.caption.weight(.semibold))
+            .font(StudioTypography.status)
             .foregroundStyle(color)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(color.opacity(0.11), in: Capsule())
-            .overlay { Capsule().strokeBorder(color.opacity(0.22), lineWidth: 1) }
+            .padding(.horizontal, StudioSpacing.small)
+            .padding(.vertical, StudioSpacing.xSmall)
+            .background(color.opacity(0.105), in: Capsule())
+            .overlay { Capsule().strokeBorder(color.opacity(0.24), lineWidth: 1) }
             .accessibilityElement(children: .combine)
+    }
+}
+
+struct StudioNotice: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let tint: Color
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: StudioSpacing.medium) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Text(title).font(StudioTypography.groupTitle)
+                Text(detail)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: StudioSpacing.medium)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+            }
+        }
+        .padding(StudioSpacing.medium)
+        .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct StudioPropertyRow: View {
+    let title: String
+    let value: String
+    var symbol: String?
+    var monospaced = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.small) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(StudioPalette.cyan)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: StudioSpacing.medium)
+            Text(value)
+                .font(monospaced ? StudioTypography.log : StudioTypography.body)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -214,25 +342,18 @@ struct StudioMetricCard: View {
     let tint: Color
 
     var body: some View {
-        StudioCard(padding: 16) {
-            HStack(spacing: 14) {
+        StudioCard(padding: StudioSpacing.medium) {
+            HStack(spacing: StudioSpacing.medium) {
                 Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 38, height: 38)
-                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .frame(width: 30, height: 30)
+                    .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.control))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(value)
-                        .font(.title3.weight(.semibold))
-                        .monospacedDigit()
-                    Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(StudioTypography.caption).foregroundStyle(.secondary)
+                    Text(value).font(StudioTypography.metric)
+                    Text(detail).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -249,26 +370,26 @@ struct StudioEmptyState: View {
     var action: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: StudioSpacing.medium) {
             Image(systemName: symbol)
-                .font(.system(size: 34, weight: .medium))
+                .font(.system(size: 28, weight: .medium))
                 .foregroundStyle(StudioPalette.cyan)
                 .symbolRenderingMode(.hierarchical)
-            Text(title)
-                .font(.headline)
+                .accessibilityHidden(true)
+            Text(title).font(StudioTypography.sectionTitle)
             Text(detail)
-                .font(.callout)
+                .font(StudioTypography.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
+                .frame(maxWidth: 420)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.borderedProminent)
                     .tint(StudioPalette.indigo)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 220)
-        .padding(24)
+        .frame(maxWidth: .infinity, minHeight: 180)
+        .padding(StudioSpacing.page)
         .accessibilityElement(children: .contain)
     }
 }
@@ -279,22 +400,20 @@ struct StudioPageHeader: View {
     let symbol: String
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: StudioSpacing.medium) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(StudioPalette.cyan)
-                .frame(width: 42, height: 42)
-                .background(StudioPalette.cyan.opacity(0.11), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .frame(width: 34, height: 34)
+                .background(StudioPalette.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: StudioRadius.control))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.largeTitle.weight(.bold))
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(StudioTypography.screenTitle)
+                Text(subtitle).font(StudioTypography.caption).foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: StudioSpacing.medium)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -303,63 +422,39 @@ struct StudioServerToggle: View {
 
     var body: some View {
         Button(action: model.toggleServer) {
-            HStack(spacing: 9) {
+            HStack(spacing: StudioSpacing.small) {
                 if model.isPerformingCommand {
-                    ProgressView()
-                        .controlSize(.small)
+                    ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: model.isOnline ? "stop.fill" : "play.fill")
+                    Image(systemName: model.shouldOfferServerStop ? "stop.fill" : "play.fill")
                 }
                 Text(model.isPerformingCommand ? (model.lastCommandLabel ?? "Working…") : model.serverToggleTitle)
                     .fontWeight(.semibold)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(model.isOnline ? StudioPalette.rose : .white)
-        .studioLiquidControl(
-            in: Capsule(),
-            tint: model.isOnline ? StudioPalette.rose.opacity(0.14) : StudioPalette.indigo.opacity(0.38)
-        )
+        .buttonStyle(.borderedProminent)
+        .controlSize(.regular)
+        .tint(model.shouldOfferServerStop ? StudioPalette.rose : StudioPalette.indigo)
         .disabled(!model.canToggleServer)
         .keyboardShortcut("r", modifiers: [.command, .shift])
-        .help(
-            model.isOnline
-                ? "Stop all PXE services"
-                : model.canToggleServer
-                    ? "Run preflight checks and start PXE services"
-                    : "Enable the privileged helper before starting production services"
-        )
+        .help(model.serverToggleHelp)
         .accessibilityLabel(model.shouldOfferServerStop ? "Stop PXE server" : "Start PXE server")
+        .accessibilityHint(model.serverToggleHelp)
     }
 }
 
 struct StudioLiveDot: View {
     let isLive: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
-
     var body: some View {
-        Circle()
-            .fill(isLive ? StudioPalette.mint : Color.secondary)
-            .frame(width: 8, height: 8)
-            .overlay {
-                if isLive && !reduceMotion {
-                    Circle()
-                        .stroke(StudioPalette.mint.opacity(0.65), lineWidth: 2)
-                        .scaleEffect(pulse ? 2.1 : 1)
-                        .opacity(pulse ? 0 : 0.8)
-                }
-            }
-            .onAppear {
-                guard isLive, !reduceMotion else { return }
-                withAnimation(.easeOut(duration: 1.5).repeatForever(autoreverses: false)) {
-                    pulse = true
-                }
-            }
-            .accessibilityHidden(true)
+        ZStack {
+            Circle()
+                .strokeBorder((isLive ? StudioPalette.mint : Color.secondary).opacity(0.32), lineWidth: 1)
+                .frame(width: 10, height: 10)
+            Circle()
+                .fill(isLive ? StudioPalette.mint : Color.secondary)
+                .frame(width: 6, height: 6)
+        }
+        .accessibilityHidden(true)
     }
 }

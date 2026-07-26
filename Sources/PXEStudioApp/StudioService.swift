@@ -35,12 +35,16 @@ enum StudioServiceError: LocalizedError {
 /// the PXEServiceKit XPC client at composition time once the helper is approved.
 @MainActor
 final class LocalStudioService: StudioServiceFacade {
-    private var snapshot = StudioSnapshot.demo
+    private var snapshot: StudioSnapshot
 
     let modeDescription = "Local preview · no network changes"
     var initialSnapshot: StudioSnapshot { snapshot }
     let requiresEnabledHelper = false
     let supportsProfileEditing = true
+
+    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+        snapshot = StudioSnapshot.visualFixture(named: environment["PXE_STUDIO_FIXTURE_STATE"])
+    }
 
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
         snapshot.phase = .starting
