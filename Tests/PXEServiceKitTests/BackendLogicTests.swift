@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import PXECore
 import Testing
@@ -95,6 +96,124 @@ func leaseHeartbeat() throws {
     }
 }
 
+@Test("lease enforcement uses monotonic elapsed time across wall-clock changes")
+func monotonicLeaseEnforcement() async throws {
+    let clock = TestMonotonicClock()
+    let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: { clock.read() })
+    let wallStart = Date(timeIntervalSince1970: 10_000)
+    let lease = await manager.acquire(ownerPID: 42, now: wallStart)
+
+    clock.advance(seconds: 10)
+    _ = try await manager.heartbeat(
+        leaseID: lease.id,
+        ownerPID: 42,
+        now: wallStart.addingTimeInterval(-3_600)
+    )
+    clock.advance(seconds: 29)
+    #expect(!(await manager.isExpired()))
+    clock.advance(seconds: 1)
+    #expect(await manager.isExpired())
+}
+
+@Test("daemon interface resolution requires active wired Ethernet")
+func daemonWiredInterfaceValidation() throws {
+    let wifi = IPv4InterfaceCandidate(
+        name: "en0",
+        address: "192.168.50.10",
+        netmask: "255.255.255.0",
+        isUp: true,
+        isRunning: true,
+        isLoopback: false,
+        linkKind: .wifi
+    )
+    let inactiveEthernet = IPv4InterfaceCandidate(
+        name: "en7",
+        address: "192.168.50.11",
+        netmask: "255.255.255.0",
+        isUp: true,
+        isRunning: false,
+        isLoopback: false,
+        linkKind: .ethernet
+    )
+    let ethernet = IPv4InterfaceCandidate(
+        name: "en8",
+        address: "192.168.50.12",
+        netmask: "255.255.255.0",
+        isUp: true,
+        isRunning: true,
+        isLoopback: false,
+        linkKind: .ethernet
+    )
+    let resolver = IPv4InterfaceResolver(candidates: { [wifi, inactiveEthernet, ethernet] })
+
+    #expect(throws: ServiceError.self) {
+        try resolver.resolve(interfaceName: "en0", address: "192.168.50.10")
+    }
+    #expect(throws: ServiceError.self) {
+        try resolver.resolve(interfaceName: "en7", address: "192.168.50.11")
+    }
+    let binding = try resolver.resolve(interfaceName: "en8", address: "192.168.50.12")
+    #expect(binding.network == "192.168.50.0")
+    #expect(binding.prefixLength == 24)
+}
+
+@Test("XPC admission reserves control capacity and enforces class limits")
+func xpcWorkAdmissionLimits() throws {
+    let controller = XPCWorkAdmissionController(limits: XPCWorkLimits(
+        globalTotal: 3,
+        globalGeneral: 2,
+        perConnectionTotal: 3,
+        perConnectionGeneral: 2,
+        diagnostics: 1,
+        importDescriptors: 1,
+        mutations: 1
+    ))
+    let connection = UUID()
+
+    let diagnostic = try #require(controller.acquire(connectionID: connection, workClass: .diagnostics))
+    #expect(controller.acquire(connectionID: connection, workClass: .diagnostics) == nil)
+    let mutation = try #require(controller.acquire(connectionID: connection, workClass: .mutation))
+    #expect(controller.acquire(connectionID: connection, workClass: .regular) == nil)
+
+    let control = try #require(controller.acquire(connectionID: connection, workClass: .control))
+    #expect(controller.snapshot().total == 3)
+    #expect(controller.snapshot().general == 2)
+    #expect(controller.acquire(connectionID: UUID(), workClass: .control) == nil)
+
+    diagnostic.release()
+    diagnostic.release()
+    mutation.release()
+    control.release()
+    #expect(controller.snapshot().total == 0)
+    #expect(controller.snapshot().general == 0)
+}
+
+@Test("XPC admission isolates noisy connections")
+func xpcWorkAdmissionPerConnection() throws {
+    let controller = XPCWorkAdmissionController(limits: XPCWorkLimits(
+        globalTotal: 6,
+        globalGeneral: 4,
+        perConnectionTotal: 2,
+        perConnectionGeneral: 1,
+        diagnostics: 2,
+        importDescriptors: 2,
+        mutations: 2
+    ))
+    let noisyConnection = UUID()
+    let otherConnection = UUID()
+
+    let noisy = try #require(controller.acquire(connectionID: noisyConnection, workClass: .regular))
+    #expect(controller.acquire(connectionID: noisyConnection, workClass: .mutation) == nil)
+    let reserved = try #require(controller.acquire(connectionID: noisyConnection, workClass: .control))
+    #expect(controller.acquire(connectionID: noisyConnection, workClass: .control) == nil)
+    let other = try #require(controller.acquire(connectionID: otherConnection, workClass: .mutation))
+
+    noisy.release()
+    reserved.release()
+    other.release()
+    #expect(controller.snapshot().total == 0)
+}
+
 @Test("mounted ISO classifier requires known kernel assets")
 func ISOClassification() async throws {
     let root = try makeTemporaryDirectory()
@@ -105,8 +224,8 @@ func ISOClassification() async throws {
     try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("Ubuntu 24.04.2 LTS".utf8).write(to: diskInfo)
-    try Data().write(to: kernel)
-    try Data().write(to: initrd)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu.iso", mountedAt: root)
     #expect(classification.family == .ubuntu)
@@ -114,7 +233,7 @@ func ISOClassification() async throws {
     #expect(classification.requiredRelativePaths == ["casper/vmlinuz", "casper/initrd"])
     #expect(classification.recipeID == "org.pxestudio.ubuntu.lts")
     #expect(classification.kernelArguments == ["ip=dhcp", "boot=casper"])
-    #expect(classification.supportedFirmware.contains(.secureBootX64))
+    #expect(!classification.supportedFirmware.contains(.secureBootX64))
 }
 
 @Test("SMB manager invokes sharing directly and removes only owned names")
@@ -155,8 +274,8 @@ func unvalidatedReleaseGate() async throws {
     try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("Ubuntu 25.10".utf8).write(to: diskInfo)
-    try Data().write(to: kernel)
-    try Data().write(to: initrd)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu-25.10.iso", mountedAt: root)
     #expect(classification.recipeID == nil)
@@ -172,8 +291,8 @@ func FedoraTreeGate() async throws {
     let initrd = root.appendingPathComponent("images/pxeboot/initrd.img")
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("[general]\nfamily = Fedora\nversion = 44\n".utf8).write(to: treeInfo)
-    try Data().write(to: kernel)
-    try Data().write(to: initrd)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(
         sourceFilename: "Fedora-Server-dvd-x86_64-44.iso",
@@ -201,19 +320,34 @@ func publishedUbuntuRoutes() async throws {
         originalFilename: "ubuntu-24.04.2.iso",
         storedFilename: "\(imageID.uuidString).iso",
         byteCount: 3,
-        sha256: String(repeating: "0", count: 64),
+        sha256: testSHA256(Data("iso".utf8)),
         importedAt: Date(),
         classification: ISOClassification(
             family: .ubuntu,
             displayName: "Ubuntu",
             version: "24.04.2",
             architecture: .x86_64,
-            supportedFirmware: [.bios, .uefiX64, .secureBootX64],
+            supportedFirmware: [.bios, .uefiX64],
             requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
             recipeID: "org.pxestudio.ubuntu.lts",
             kernelArguments: ["ip=dhcp", "boot=casper"]
         ),
-        state: .ready
+        state: .ready,
+        sourceIntegrityState: .verified,
+        sourceIntegrity: SourceIntegrityRecord(byteCount: 3, sha256: testSHA256(Data("iso".utf8))),
+        extractedAssetIntegrityState: .verified,
+        extractedAssetIntegrity: [
+            ExtractedAssetIntegrityRecord(
+                relativePath: "casper/vmlinuz",
+                byteCount: 6,
+                sha256: testSHA256(Data("kernel".utf8))
+            ),
+            ExtractedAssetIntegrityRecord(
+                relativePath: "casper/initrd",
+                byteCount: 6,
+                sha256: testSHA256(Data("initrd".utf8))
+            ),
+        ]
     )
     try await BootScriptPublisher(libraryRoot: root).publish(
         catalog: ImageCatalog(images: [image]),
@@ -416,6 +550,17 @@ private actor StaticCommandRunner: CommandRunning {
     }
 }
 
+private final class TestMonotonicClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var nanoseconds: UInt64 = 0
+
+    func read() -> UInt64 { lock.withLock { nanoseconds } }
+
+    func advance(seconds: UInt64) {
+        lock.withLock { nanoseconds += seconds * 1_000_000_000 }
+    }
+}
+
 private actor DiskImageStateRunner: CommandRunning {
     let imagePath: String
     let device: String
@@ -530,4 +675,8 @@ private func makeTemporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("PXEServiceKitTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func testSHA256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }

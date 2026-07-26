@@ -1,0 +1,251 @@
+import CryptoKit
+import Darwin
+import Foundation
+import PXECore
+
+public struct BootReadinessAssessment: Sendable, Equatable {
+    public var isReady: Bool
+    public var message: String?
+    public var sourceIntegrity: SourceIntegrityRecord?
+    public var assetIntegrity: [ExtractedAssetIntegrityRecord]
+
+    public init(
+        isReady: Bool,
+        message: String? = nil,
+        sourceIntegrity: SourceIntegrityRecord? = nil,
+        assetIntegrity: [ExtractedAssetIntegrityRecord] = []
+    ) {
+        self.isReady = isReady
+        self.message = message
+        self.sourceIntegrity = sourceIntegrity
+        self.assetIntegrity = assetIntegrity
+    }
+}
+
+public struct BootReadinessValidator: Sendable {
+    public init() {}
+
+    /// Computes fresh integrity evidence. When `requireRecordedIntegrity` is true,
+    /// every computed value must also match the catalog record. This is used before
+    /// publishing so stale or replaced assets cannot remain advertised.
+    public func assess(
+        image: ManagedBootImage,
+        libraryRoot: URL,
+        endpoint: PXECore.HTTPServerEndpoint,
+        requireRecordedIntegrity: Bool
+    ) -> BootReadinessAssessment {
+        guard image.classification.family != .unknown,
+              image.classification.recommendation == nil,
+              let recipeID = image.classification.recipeID,
+              let recipe = PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID }),
+              image.classification.kernelArguments == recipe.kernelArguments,
+              !image.classification.requiredRelativePaths.isEmpty else {
+            return failed("A validated recipe, release, and complete boot layout are required.")
+        }
+        guard recipe.strategy == .linuxKernel else {
+            return failed("This recipe's complete boot source strategy is not enabled.")
+        }
+
+        do {
+            let inspection = try PXECore.ISOInspection(
+                volumeLabel: recipeVolumeLabel(for: image.classification.family),
+                architecture: coreArchitecture(image.classification.architecture),
+                release: image.classification.version,
+                rawRelativePaths: image.classification.requiredRelativePaths
+            )
+            guard let layoutMatch = PXECore.RecipeMatcher.match(recipe: recipe, inspection: inspection),
+                  Set(layoutMatch.resolvedAssets.values.map(\.rawValue)) == Set(image.classification.requiredRelativePaths),
+                  let release = image.classification.version,
+                  recipe.validatedReleasePatterns.contains(where: { releaseMatches($0, release: release) }) else {
+                return failed("The image architecture, release, or asset layout does not match its recipe.")
+            }
+        } catch {
+            return failed("The image layout cannot be represented safely: \(error.localizedDescription)")
+        }
+
+        do {
+            let sourceURL = libraryRoot.appendingPathComponent("Images/\(image.storedFilename)")
+            let sourceFile = try inspectRegularFile(sourceURL, containedBy: libraryRoot.appendingPathComponent("Images"))
+            guard sourceFile.byteCount == image.byteCount else {
+                return failed("The managed ISO size no longer matches the catalog.")
+            }
+            let sourceDigest = try sha256(of: sourceURL)
+            guard sourceDigest == image.sha256 else {
+                return failed("The managed ISO checksum no longer matches the catalog.")
+            }
+            let sourceIntegrity = SourceIntegrityRecord(
+                byteCount: sourceFile.byteCount,
+                sha256: sourceDigest
+            )
+            if requireRecordedIntegrity {
+                guard image.sourceIntegrityState == .verified,
+                      let recorded = image.sourceIntegrity,
+                      recorded.byteCount == sourceIntegrity.byteCount,
+                      recorded.sha256 == sourceIntegrity.sha256 else {
+                    return failed("The managed ISO has no matching recorded integrity evidence.")
+                }
+            }
+
+            let assetRoot = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)", isDirectory: true)
+            var assets: [ExtractedAssetIntegrityRecord] = []
+            for relativePath in image.classification.requiredRelativePaths {
+                _ = try PXECore.ManagedRelativePath(relativePath)
+                let url = assetRoot.appendingPathComponent(relativePath)
+                let file = try inspectRegularFile(url, containedBy: assetRoot)
+                assets.append(ExtractedAssetIntegrityRecord(
+                    relativePath: relativePath,
+                    byteCount: file.byteCount,
+                    sha256: try sha256(of: url)
+                ))
+            }
+            assets.sort { $0.relativePath < $1.relativePath }
+            if requireRecordedIntegrity {
+                guard image.extractedAssetIntegrityState == .verified,
+                      image.extractedAssetIntegrity?.sorted(by: { $0.relativePath < $1.relativePath }) == assets else {
+                    return failed("Extracted boot assets are stale or have no matching recorded integrity evidence.")
+                }
+            }
+
+            guard let entry = try BootImageScriptFactory.makeBootEntry(
+                image,
+                endpoint: endpoint,
+                libraryRoot: libraryRoot
+            ) else {
+                return failed("The validated recipe could not produce a complete boot entry.")
+            }
+            let script = try PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: entry)
+            guard script.hasPrefix("#!ipxe\n"), !script.contains("\0") else {
+                return failed("The generated iPXE script failed static validation.")
+            }
+            return BootReadinessAssessment(
+                isReady: true,
+                sourceIntegrity: sourceIntegrity,
+                assetIntegrity: assets
+            )
+        } catch {
+            return failed("Boot readiness validation failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func failed(_ message: String) -> BootReadinessAssessment {
+        BootReadinessAssessment(isReady: false, message: message)
+    }
+
+    private func coreArchitecture(_ architecture: ImageArchitecture) -> PXECore.MachineArchitecture {
+        switch architecture {
+        case .x86_64: .x86_64
+        case .arm64: .arm64
+        case .unknown: .unknown
+        }
+    }
+
+    private func recipeVolumeLabel(for family: OperatingSystemFamily) -> String {
+        switch family {
+        case .ubuntu: "Ubuntu"
+        case .debian: "Debian"
+        case .fedora: "Fedora-"
+        case .archLinux: "ARCH_"
+        case .windows10, .windows11: "Windows"
+        case .unknown: "Unknown"
+        }
+    }
+
+    private func releaseMatches(_ pattern: String, release: String) -> Bool {
+        let pattern = pattern.lowercased()
+        let release = release.lowercased()
+        return pattern.hasSuffix("*")
+            ? release.hasPrefix(pattern.dropLast())
+            : release == pattern
+    }
+
+    private func inspectRegularFile(_ url: URL, containedBy root: URL) throws -> (byteCount: Int64, mode: mode_t) {
+        let canonicalRoot = root.standardizedFileURL
+        let candidate = url.standardizedFileURL
+        let prefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        guard candidate.path.hasPrefix(prefix), candidate.path != canonicalRoot.path else {
+            throw ServiceError.unsafePath("The readiness file is outside its managed root.")
+        }
+
+        var rootInfo = stat()
+        guard lstat(canonicalRoot.path, &rootInfo) == 0,
+              rootInfo.st_mode & S_IFMT == S_IFDIR else {
+            throw ServiceError.unsafePath("The readiness root is missing, linked, or not a directory.")
+        }
+        let relative = candidate.path.dropFirst(prefix.count)
+        var current = canonicalRoot
+        let components = relative.split(separator: "/").map(String.init)
+        for (index, component) in components.enumerated() {
+            current.appendPathComponent(component)
+            var info = stat()
+            guard lstat(current.path, &info) == 0 else {
+                throw ServiceError.unsafePath("A required readiness file is missing.")
+            }
+            guard info.st_mode & S_IFMT != S_IFLNK else {
+                throw ServiceError.unsafePath("Symbolic links are not accepted as boot assets.")
+            }
+            if index < components.count - 1 {
+                guard info.st_mode & S_IFMT == S_IFDIR else {
+                    throw ServiceError.unsafePath("A boot-asset path component is not a directory.")
+                }
+            } else {
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else {
+                    throw ServiceError.unsafePath("A required boot asset is not a regular non-empty file.")
+                }
+                return (Int64(info.st_size), info.st_mode)
+            }
+        }
+        throw ServiceError.unsafePath("A required readiness path is empty.")
+    }
+
+    private func sha256(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let data = try handle.read(upToCount: 4 * 1_024 * 1_024), !data.isEmpty {
+            hasher.update(data: data)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+enum BootImageScriptFactory {
+    static func makeBootEntry(
+        _ image: ManagedBootImage,
+        endpoint: PXECore.HTTPServerEndpoint,
+        libraryRoot: URL
+    ) throws -> PXECore.IPXEBootEntry? {
+        guard image.classification.recommendation == nil,
+              let recipeID = image.classification.recipeID,
+              let recipe = PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID }),
+              image.classification.kernelArguments == recipe.kernelArguments else { return nil }
+        let assetPrefix = "assets/\(image.id.uuidString)/"
+        let paths = image.classification.requiredRelativePaths
+        switch image.classification.family {
+        case .ubuntu, .debian, .fedora, .archLinux:
+            guard let kernel = paths.first(where: { $0.lowercased().contains("vmlinuz") }),
+                  let initrd = paths.first(where: { $0.lowercased().contains("initrd") }) else { return nil }
+            let sourceISO = endpoint.url(for: try PXECore.ManagedRelativePath("assets/\(image.id.uuidString)/source.iso"))
+            var arguments = recipe.kernelArguments
+            switch image.classification.family {
+            case .ubuntu: arguments.append("url=\(sourceISO)")
+            case .fedora:
+                let treeInfo = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)/tree/.treeinfo")
+                guard FileManager.default.isReadableFile(atPath: treeInfo.path) else { return nil }
+                arguments.append("inst.stage2=\(endpoint.origin)/assets/\(image.id.uuidString)/tree/")
+            case .archLinux: arguments.append("archiso_http_srv=\(endpoint.origin)/assets/\(image.id.uuidString)")
+            default: break
+            }
+            return try PXECore.IPXEBootEntry(
+                id: "image-\(image.id.uuidString.lowercased())",
+                title: image.classification.displayName,
+                payload: .linux(
+                    kernel: PXECore.ManagedRelativePath(assetPrefix + kernel),
+                    initrds: [PXECore.ManagedRelativePath(assetPrefix + initrd)],
+                    arguments: arguments
+                )
+            )
+        case .windows10, .windows11, .unknown:
+            return nil
+        }
+    }
+}

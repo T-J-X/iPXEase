@@ -8,6 +8,9 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
     case serviceAlreadyRunning
     case serviceNotRunning
     case leaseRejected
+    case managementAuthorizationRequired
+    case managementOwnerMismatch
+    case busy(retryAfterMilliseconds: Int)
     case importFailed(String)
     case catalogCorrupt(String)
 
@@ -21,6 +24,12 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
         case .serviceAlreadyRunning: "The PXE service is already running."
         case .serviceNotRunning: "The PXE service is not running."
         case .leaseRejected: "The service lease is missing, expired, or does not match."
+        case .managementAuthorizationRequired:
+            "An approved management owner must be established before this machine-wide operation."
+        case .managementOwnerMismatch:
+            "This local user is not the approved PXE Studio management owner."
+        case .busy(let retryAfterMilliseconds):
+            "PXE Studio is busy; retry after \(max(retryAfterMilliseconds, 1)) ms."
         case .importFailed(let message): message
         case .catalogCorrupt(let message): "The image catalog is corrupt: \(message)"
         }
@@ -55,6 +64,36 @@ public enum ManagedImageState: String, Codable, Sendable {
     case actionRequired
     case unsupported
     case failed
+}
+
+public enum IntegrityVerificationState: String, Codable, Sendable, Equatable {
+    case unverified
+    case verified
+    case failed
+}
+
+public struct SourceIntegrityRecord: Codable, Sendable, Equatable {
+    public var byteCount: Int64
+    public var sha256: String
+    public var verifiedAt: Date
+
+    public init(byteCount: Int64, sha256: String, verifiedAt: Date = Date()) {
+        self.byteCount = byteCount
+        self.sha256 = sha256
+        self.verifiedAt = verifiedAt
+    }
+}
+
+public struct ExtractedAssetIntegrityRecord: Codable, Sendable, Equatable {
+    public var relativePath: String
+    public var byteCount: Int64
+    public var sha256: String
+
+    public init(relativePath: String, byteCount: Int64, sha256: String) {
+        self.relativePath = relativePath
+        self.byteCount = byteCount
+        self.sha256 = sha256
+    }
 }
 
 public struct ISOClassification: Codable, Sendable, Equatable {
@@ -109,6 +148,12 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
     public var classification: ISOClassification
     public var state: ManagedImageState
     public var statusMessage: String?
+    /// Missing on legacy records and therefore interpreted as unverified.
+    public var sourceIntegrityState: IntegrityVerificationState?
+    public var sourceIntegrity: SourceIntegrityRecord?
+    /// Missing on legacy records and therefore interpreted as unverified.
+    public var extractedAssetIntegrityState: IntegrityVerificationState?
+    public var extractedAssetIntegrity: [ExtractedAssetIntegrityRecord]?
 
     public init(
         id: UUID,
@@ -119,7 +164,11 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
         importedAt: Date,
         classification: ISOClassification,
         state: ManagedImageState,
-        statusMessage: String? = nil
+        statusMessage: String? = nil,
+        sourceIntegrityState: IntegrityVerificationState? = nil,
+        sourceIntegrity: SourceIntegrityRecord? = nil,
+        extractedAssetIntegrityState: IntegrityVerificationState? = nil,
+        extractedAssetIntegrity: [ExtractedAssetIntegrityRecord]? = nil
     ) {
         self.id = id
         self.originalFilename = originalFilename
@@ -130,6 +179,10 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
         self.classification = classification
         self.state = state
         self.statusMessage = statusMessage
+        self.sourceIntegrityState = sourceIntegrityState
+        self.sourceIntegrity = sourceIntegrity
+        self.extractedAssetIntegrityState = extractedAssetIntegrityState
+        self.extractedAssetIntegrity = extractedAssetIntegrity
     }
 }
 

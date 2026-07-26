@@ -61,6 +61,7 @@ targets:
       - sdk: libsqlite3.tbd
       - sdk: Security.framework
       - sdk: ServiceManagement.framework
+      - sdk: SystemConfiguration.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.servicekit

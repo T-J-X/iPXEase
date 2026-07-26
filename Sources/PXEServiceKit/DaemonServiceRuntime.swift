@@ -41,7 +41,13 @@ public struct DaemonDiagnosticPayload: Codable, Sendable, Equatable {
 /// Stateful production request dispatcher. Construction is read-only; managed directories and listeners
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
-    private enum MutationPhase { case starting, stopping, importing, removing }
+    private enum MutationPhase { case starting, stopping, importing, removing, configuringLibrary }
+    private static let maximumPendingCommands = 24
+    private static let maximumPendingCommandsWithControl = 32
+    private static let maximumPendingPerClient = 8
+    private static let maximumPendingGeneralPerClient = 6
+    private static let maximumDuplicateWaiters = 4
+    private static let maximumMutationWaiters = 8
     private struct CommandKey: Hashable {
         let processIdentifier: Int32
         let effectiveUserIdentifier: UInt32
@@ -71,6 +77,7 @@ public actor DaemonServiceRuntime {
     private let interfaceResolver: IPv4InterfaceResolver
     private let diagnosticEngine: DiagnosticEngine
 
+    private var managementPolicy: ManagementOwnerPolicy?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
     private var publisher: BootScriptPublisher?
@@ -93,13 +100,15 @@ public actor DaemonServiceRuntime {
         thirdPartyRoot: URL? = nil,
         httpExecutableURL: URL? = nil,
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
-        diagnosticEngine: DiagnosticEngine = DiagnosticEngine()
+        diagnosticEngine: DiagnosticEngine = DiagnosticEngine(),
+        managementPolicy: ManagementOwnerPolicy? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
         self.httpExecutableOverride = httpExecutableURL
         self.interfaceResolver = interfaceResolver
         self.diagnosticEngine = diagnosticEngine
+        self.managementPolicy = managementPolicy
     }
 
     public func handle(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> DaemonXPCResponse {
@@ -115,12 +124,35 @@ public actor DaemonServiceRuntime {
         await refreshExpiredSession()
         let response: DaemonXPCResponse
         do {
+            try Task.checkCancellation()
             switch request.kind {
             case .snapshot:
                 response = try await encodedSnapshot(commandID: request.commandID)
+            case .listLibrarySources:
+                try await ensureManagementPolicy().authorize(
+                    operationID: request.commandID,
+                    operation: .changeLibraryConfiguration,
+                    target: "library-source-listing",
+                    client: client
+                )
+                let listingRequest = request.payload.isEmpty
+                    ? PXECore.LibrarySourceListingRequest()
+                    : try JSONDecoder().decode(PXECore.LibrarySourceListingRequest.self, from: request.payload)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(listingRequest))
+                )
+            case .claimManagementOwner:
+                let claim = try JSONDecoder().decode(PXECore.ManagementOwnerClaim.self, from: request.payload)
+                _ = try await ensureManagementPolicy().claimInitialOwner(
+                    operationID: request.commandID,
+                    proof: claim.authorizationExternalForm,
+                    client: client
+                )
+                response = try await encodedSnapshot(commandID: request.commandID)
             case .start:
                 let payload = try JSONDecoder().decode(DaemonStartPayload.self, from: request.payload)
-                try await start(payload, client: client)
+                try await start(payload, operationID: request.commandID, client: client)
                 response = try await encodedSnapshot(commandID: request.commandID)
             case .stop:
                 try await stop(client: client)
@@ -129,10 +161,51 @@ public actor DaemonServiceRuntime {
                 let claimedPID = try JSONDecoder().decode(Int32.self, from: request.payload)
                 try await heartbeat(claimedPID: claimedPID, client: client)
                 response = try await encodedSnapshot(commandID: request.commandID)
+            case .preflightImageRemoval:
+                let payload = try JSONDecoder().decode(PXECore.ImageRemovalPreflightRequest.self, from: request.payload)
+                let result = try await preflightImageRemoval(
+                    payload,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(result)
+                )
             case .removeImage:
-                let id = try JSONDecoder().decode(UUID.self, from: request.payload)
-                try await removeImage(id, client: client)
-                response = try await encodedSnapshot(commandID: request.commandID)
+                let payload = try JSONDecoder().decode(PXECore.ImageRemovalExecutionRequest.self, from: request.payload)
+                let result = try await executeImageRemoval(
+                    payload,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(result)
+                )
+            case .upsertLibrarySource:
+                let payload = try JSONDecoder().decode(PXECore.LibrarySourceUpsertRequest.self, from: request.payload)
+                try await upsertLibrarySource(payload.source, operationID: request.commandID, client: client)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
+                )
+            case .removeLibrarySource:
+                let payload = try JSONDecoder().decode(PXECore.LibrarySourceRemovalRequest.self, from: request.payload)
+                try await removeLibrarySource(payload.sourceID, operationID: request.commandID, client: client)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
+                )
+            case .commitLibrarySourceScan:
+                let payload = try JSONDecoder().decode(PXECore.LibrarySourceScanCommitRequest.self, from: request.payload)
+                try await commitLibrarySourceScan(payload.result, operationID: request.commandID, client: client)
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(try await librarySourceListing(
+                        .init(sourceID: payload.result.sourceID)
+                    ))
+                )
             case .diagnostics:
                 let payload = try JSONDecoder().decode(DaemonDiagnosticPayload.self, from: request.payload)
                 try await runDiagnostics(payload)
@@ -165,10 +238,16 @@ public actor DaemonServiceRuntime {
         let response: DaemonXPCResponse
         var trackedJobID: UUID?
         do {
-            await acquireMutation(.importing)
+            let payload = try JSONDecoder().decode(DaemonImportPayload.self, from: request.payload)
+            try await ensureManagementPolicy().authorize(
+                operationID: request.commandID,
+                operation: .importImage,
+                target: "import:\(payload.originalFilename)",
+                client: client
+            )
+            try await acquireMutation(.importing)
             defer { releaseMutation() }
             try authorizeLibraryMutation(client)
-            let payload = try JSONDecoder().decode(DaemonImportPayload.self, from: request.payload)
             let jobID = request.commandID
             trackedJobID = jobID
             importJobs[jobID] = PXECore.ImportJob(
@@ -237,7 +316,7 @@ public actor DaemonServiceRuntime {
     /// Stops every child process and temporary share before the launch daemon exits.
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
-        await acquireMutation(.stopping)
+        try await acquireMutation(.stopping, control: true)
         defer { releaseMutation() }
         if let coordinator {
             try await coordinator.shutdown(maximumAttempts: 3)
@@ -251,12 +330,22 @@ public actor DaemonServiceRuntime {
         try await cleanUpOrphanedShares()
     }
 
-    private func start(_ payload: DaemonStartPayload, client: DaemonXPCClientIdentity) async throws {
-        await acquireMutation(.starting)
-        defer { releaseMutation() }
+    private func start(
+        _ payload: DaemonStartPayload,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
         guard payload.proxyModeOnly else {
             throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .startServer,
+            target: "server:\(payload.interfaceName)",
+            client: client
+        )
+        try await acquireMutation(.starting)
+        defer { releaseMutation() }
         guard !cleanupBlocked else {
             throw ServiceError.serviceAlreadyRunning
         }
@@ -388,7 +477,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func stop(client: DaemonXPCClientIdentity) async throws {
-        await acquireMutation(.stopping)
+        try await acquireMutation(.stopping, control: true)
         defer { releaseMutation() }
         guard let owner, owner == client, let coordinator, let lease else {
             if self.owner == nil { return }
@@ -412,14 +501,135 @@ public actor DaemonServiceRuntime {
         if let owner, owner != client { throw ServiceError.leaseRejected }
     }
 
-    private func removeImage(_ id: UUID, client: DaemonXPCClientIdentity) async throws {
-        await acquireMutation(.removing)
+    private func preflightImageRemoval(
+        _ request: PXECore.ImageRemovalPreflightRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageRemovalPreflight {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .removeImage,
+            target: "image-preflight:\(request.imageID.uuidString)",
+            client: client
+        )
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        return try await library.preflightRemoval(
+            request,
+            activeWorkCount: await authoritativeActiveWorkCount()
+        )
+    }
+
+    private func executeImageRemoval(
+        _ request: PXECore.ImageRemovalExecutionRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageRemovalAuditResult {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .removeImage,
+            target: "image-removal-confirmation:\(request.confirmationToken.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.removing)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
-        let library = try existingManagedLibrary()
-        _ = try await library?.removeImage(id: id)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        let result = try await library.executeRemoval(
+            confirmationToken: request.confirmationToken,
+            operationID: operationID,
+            activeWorkCount: await authoritativeActiveWorkCount()
+        )
         try await publishCurrentCatalogIfConfigured()
         revision &+= 1
+        return result
+    }
+
+    private func librarySourceListing(
+        _ request: PXECore.LibrarySourceListingRequest
+    ) async throws -> PXECore.LibrarySourceListing {
+        guard let library = try existingManagedLibrary() else {
+            return PXECore.LibrarySourceListing(sources: [], images: [])
+        }
+        let sources = try await library.librarySources()
+        let filteredSources = request.sourceID.map { id in sources.filter { $0.id == id } } ?? sources
+        let images = try await library.discoveredLibraryImages(
+            sourceID: request.sourceID,
+            limit: max(1, min(request.imageLimit, PXECore.LibrarySourceScanResult.maximumImages))
+        )
+        return PXECore.LibrarySourceListing(sources: filteredSources, images: images)
+    }
+
+    private func upsertLibrarySource(
+        _ source: PXECore.LibrarySource,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try source.validateForPersistence()
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source:\(source.id.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        try await ensureManagedLibrary().upsertLibrarySource(source)
+        revision &+= 1
+    }
+
+    private func removeLibrarySource(
+        _ sourceID: UUID,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source-removal:\(sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else { return }
+        _ = try await library.removeLibrarySource(id: sourceID)
+        revision &+= 1
+    }
+
+    private func commitLibrarySourceScan(
+        _ result: PXECore.LibrarySourceScanResult,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try result.validateForPersistence()
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source-scan:\(result.sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        try await library.commitLibrarySourceScan(result)
+        revision &+= 1
+    }
+
+    private func authoritativeActiveWorkCount() async -> Int {
+        let imports = importJobs.values.filter { $0.state == .running || $0.state == .queued }.count
+        guard let backend = await coordinator?.snapshot() else { return imports }
+        // Until HTTP/TFTP per-image telemetry exists, an online data plane is a
+        // conservative active-work blocker for destructive catalog operations.
+        let unknownOnlineTransfers = backend.state == .running ? 1 : 0
+        return imports + backend.activeSMBShares.count + unknownOnlineTransfers
     }
 
     private func runDiagnostics(_ proposed: DaemonDiagnosticPayload) async throws {
@@ -547,9 +757,12 @@ public actor DaemonServiceRuntime {
             }
         }).sorted { $0.rawValue < $1.rawValue }
         let assets = try image.classification.requiredRelativePaths.map { path in
-            PXECore.BootAsset(
+            let integrity = image.extractedAssetIntegrity?.first(where: { $0.relativePath == path })
+            return PXECore.BootAsset(
                 kind: assetKind(path),
-                relativePath: try PXECore.ManagedRelativePath("Assets/\(image.id.uuidString)/\(path)")
+                relativePath: try PXECore.ManagedRelativePath("Assets/\(image.id.uuidString)/\(path)"),
+                byteCount: integrity?.byteCount,
+                sha256: integrity?.sha256
             )
         }
         return PXECore.BootImage(
@@ -567,7 +780,7 @@ public actor DaemonServiceRuntime {
                 edition: image.classification.family == .windows11 ? "Windows 11" : image.classification.family == .windows10 ? "Windows 10" : nil,
                 architecture: architecture
             ),
-            recipeID: image.classification.family == .unknown ? nil : image.classification.family.rawValue,
+            recipeID: image.classification.recipeID,
             status: status,
             statusMessage: image.statusMessage,
             relativeISOPath: try PXECore.ManagedRelativePath("Images/\(image.storedFilename)"),
@@ -707,11 +920,29 @@ public actor DaemonServiceRuntime {
                     errorMessage: "The command ID is already in flight for a different request."
                 ))
             }
+            guard pending.waiters.count < Self.maximumDuplicateWaiters else {
+                return .respond(busyResponse(commandID: request.commandID))
+            }
             let response = await withCheckedContinuation { continuation in
                 pending.waiters.append(continuation)
                 pendingCommands[key] = pending
             }
             return .respond(response)
+        }
+        let isControl = request.kind == .snapshot || request.kind == .listLibrarySources ||
+            request.kind == .stop || request.kind == .heartbeat
+        let clientPending = pendingCommands.keys.filter {
+            $0.processIdentifier == client.processIdentifier &&
+            $0.effectiveUserIdentifier == client.effectiveUserIdentifier
+        }.count
+        let globalLimit = isControl
+            ? Self.maximumPendingCommandsWithControl
+            : Self.maximumPendingCommands
+        let clientLimit = isControl
+            ? Self.maximumPendingPerClient
+            : Self.maximumPendingGeneralPerClient
+        guard pendingCommands.count < globalLimit, clientPending < clientLimit else {
+            return .respond(busyResponse(commandID: request.commandID))
         }
         pendingCommands[key] = PendingCommand(fingerprint: fingerprint, waiters: [])
         return .execute(key, fingerprint)
@@ -743,13 +974,34 @@ public actor DaemonServiceRuntime {
         return library
     }
 
-    private func acquireMutation(_ phase: MutationPhase) async {
+    private func ensureManagementPolicy() -> ManagementOwnerPolicy {
+        if let managementPolicy { return managementPolicy }
+        let policy = ManagementOwnerPolicy(store: ManagementPolicyStore(
+            databaseURL: baseRoot.appendingPathComponent("State/management.sqlite3")
+        ))
+        managementPolicy = policy
+        return policy
+    }
+
+    private func acquireMutation(_ phase: MutationPhase, control: Bool = false) async throws {
+        try Task.checkCancellation()
         while mutationPhase != nil {
+            guard control || mutationWaiters.count < Self.maximumMutationWaiters else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
             await withCheckedContinuation { continuation in
                 mutationWaiters.append(continuation)
             }
+            try Task.checkCancellation()
         }
         mutationPhase = phase
+    }
+
+    private func busyResponse(commandID: UUID) -> DaemonXPCResponse {
+        DaemonXPCResponse(
+            commandID: commandID,
+            errorMessage: ServiceError.busy(retryAfterMilliseconds: 250).localizedDescription
+        )
     }
 
     private func releaseMutation() {
