@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 import Observation
+import Security
+import PXECore
 import PXEServiceKit
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -77,9 +79,16 @@ final class StudioAppModel {
     var isImporting = false
     var isShowingImporter = false
     var isShowingOnboarding = false
+    var isScanningLibrarySource = false
     var presentedError: String?
     var lastCommandLabel: String?
     var helperStatus: HelperRegistrationStatus = .notFound
+    var librarySources: [StudioLibrarySource] = []
+    var discoveredLibraryImages: [StudioDiscoveredLibraryImage] = []
+    var imageRemovalPreflight: StudioImageRemovalPreflight?
+    var isRefreshingLibrarySources = false
+    var isClaimingManagementOwner = false
+    var hasManagementOwner = false
 
     var availableInterfaces: [StudioNetworkInterface]
     var interfaceName: String {
@@ -165,10 +174,21 @@ final class StudioAppModel {
     }
     var selectedImages: [StudioBootImage] { snapshot.images.filter { selectedImageIDs.contains($0.id) } }
     var selectedImage: StudioBootImage? { selectedImages.count == 1 ? selectedImages.first : nil }
+    var pendingRemovalImage: StudioBootImage? {
+        guard let preflightImageID = imageRemovalPreflight?.imageID else { return nil }
+        return snapshot.images.first { $0.id == preflightImageID }
+    }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
     var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
     var canPresentInspector: Bool { destination != .devices || !snapshot.sessions.isEmpty }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
+    var sortedDiscoveredLibraryImages: [StudioDiscoveredLibraryImage] {
+        discoveredLibraryImages.sorted { lhs, rhs in
+            lhs.sourceName.localizedCaseInsensitiveCompare(rhs.sourceName) == .orderedAscending
+                || (lhs.sourceName == rhs.sourceName && lhs.discoveredAt > rhs.discoveredAt)
+        }
+    }
+    var canRunManualScan: Bool { usesPrivilegedService ? hasManagementOwner : true }
     var activeWorkCount: Int {
         max(snapshot.authoritativeActiveWorkCount, snapshot.activeSessions.count) + (isImporting ? 1 : 0)
     }
@@ -267,21 +287,171 @@ final class StudioAppModel {
                 snapshot = try await service.importImage(from: url)
                 selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
             } catch {
-                presentedError = error.localizedDescription
+                presentedError = mapServiceError(error, action: "import image")
             }
         }
     }
 
-    func removeSelectedImage() {
-        guard selectedImageIDs.count == 1, let selectedImageID else { return }
+    func prepareImageRemoval() {
+        guard selectedImageIDs.count == 1, let selectedImage else { return }
+        prepareImageRemoval(for: selectedImage.id)
+    }
+
+    func prepareImageRemoval(for imageID: UUID) {
+        guard !isPerformingCommand else { return }
+        selectedImageIDs = [imageID]
+        imageRemovalPreflight = nil
         isPerformingCommand = true
         Task {
             defer { isPerformingCommand = false }
             do {
-                snapshot = try await service.removeImage(id: selectedImageID)
-                self.selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                imageRemovalPreflight = try await service.preflightImageRemoval(imageID: imageID)
             } catch {
-                presentedError = error.localizedDescription
+                presentedError = mapServiceError(error, action: "prepare image removal")
+                imageRemovalPreflight = nil
+            }
+        }
+    }
+
+    func executeImageRemoval() {
+        guard let preflight = imageRemovalPreflight else {
+            presentedError = "Prepare image removal first."
+            return
+        }
+        guard preflight.canExecute else {
+            presentedError = "Image removal was blocked: \(preflight.blockers.joined(separator: ", "))"
+            return
+        }
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        Task {
+            defer {
+                isPerformingCommand = false
+                imageRemovalPreflight = nil
+            }
+            do {
+                snapshot = try await service.executeImageRemoval(preflight)
+                selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                await refreshLibrarySources()
+            } catch {
+                presentedError = mapServiceError(error, action: "remove image")
+            }
+        }
+    }
+
+    func cancelImageRemoval() {
+        imageRemovalPreflight = nil
+    }
+
+    func removeSelectedImage() {
+        guard selectedImage != nil else { return }
+        prepareImageRemoval()
+    }
+
+    func refreshLibrarySources() async {
+        guard !isRefreshingLibrarySources else { return }
+        isRefreshingLibrarySources = true
+        defer { isRefreshingLibrarySources = false }
+        do {
+            let listing = try await service.listLibrarySources()
+            librarySources = listing.sources
+            discoveredLibraryImages = listing.discoveredImages
+        } catch {
+            guard usesPrivilegedService && helperStatus != .enabled else {
+                return
+            }
+            presentedError = mapServiceError(error, action: "load library sources")
+        }
+    }
+
+    func refreshLibrarySources() {
+        Task { await refreshLibrarySources() }
+    }
+
+    func claimManagementOwner() {
+        guard usesPrivilegedService, !isClaimingManagementOwner else { return }
+        if helperStatus != .enabled {
+            presentedError = "Register and approve the privileged helper before claiming the management owner."
+            return
+        }
+        isClaimingManagementOwner = true
+        isPerformingCommand = true
+        Task {
+            defer {
+                isClaimingManagementOwner = false
+                isPerformingCommand = false
+            }
+            do {
+                let proof = try makeManagementOwnerProof()
+                try await service.claimManagementOwner(proof: proof)
+                hasManagementOwner = true
+            } catch {
+                hasManagementOwner = false
+                presentedError = mapServiceError(error, action: "claim management owner")
+            }
+        }
+    }
+
+    func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {
+        guard !isPerformingCommand else { return }
+        guard let bookmark = try? folderURL.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: [.volumeIdentifierKey],
+            relativeTo: nil
+        ) else {
+            presentedError = "Could not create a security-scoped folder grant."
+            return
+        }
+        let source = source(from: folderURL, bookmark: bookmark, existingID: existingID)
+        isPerformingCommand = true
+        Task {
+            defer { isPerformingCommand = false }
+            do {
+                let listing = try await service.upsertLibrarySource(source)
+                applyLibrarySourceListing(listing)
+            } catch {
+                presentedError = mapServiceError(error, action: "save source")
+            }
+        }
+    }
+
+    func removeLibrarySource(_ sourceID: UUID) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        Task {
+            defer { isPerformingCommand = false }
+            do {
+                let listing = try await service.removeLibrarySource(sourceID)
+                applyLibrarySourceListing(listing)
+            } catch {
+                presentedError = mapServiceError(error, action: "remove source")
+            }
+        }
+    }
+
+    func scanLibrarySource(_ sourceID: UUID) {
+        guard !isPerformingCommand, canRunManualScan else {
+            presentedError = "Claim a management owner before scanning library sources."
+            return
+        }
+        guard let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
+        isScanningLibrarySource = true
+        isPerformingCommand = true
+        Task {
+            defer {
+                isScanningLibrarySource = false
+                isPerformingCommand = false
+            }
+            do {
+                let scanner = LibrarySourceScanner()
+                let result = try await scanner.scan(source.asCore())
+                let listing = try await service.commitLibrarySourceScan(result)
+                applyLibrarySourceListing(listing)
+                if result.outcome != .completed {
+                    presentedError = result.errorMessage
+                }
+            } catch {
+                presentedError = mapServiceError(error, action: "scan source")
             }
         }
     }
@@ -310,6 +480,98 @@ final class StudioAppModel {
                 presentedError = error.localizedDescription
             }
         }
+    }
+
+    private func source(from folderURL: URL, bookmark: Data, existingID: UUID?) -> StudioLibrarySource {
+        let values = try? folderURL.resourceValues(forKeys: [.volumeIdentifierKey])
+        let sourceName = folderURL.lastPathComponent.isEmpty ? folderURL.path : folderURL.lastPathComponent
+        let prior = existingID.flatMap { id in librarySources.first(where: { $0.id == id }) }
+        return StudioLibrarySource(
+            id: prior?.id ?? UUID(),
+            name: sourceName,
+            isEnabled: true,
+            bookmarkData: bookmark,
+            bookmarkSHA256: PXECore.LibrarySource.digest(bookmark),
+            folderDisplayHint: sourceName,
+            isRecursive: false,
+            includePatterns: ["*.iso"],
+            excludePatterns: [],
+            createdAt: prior?.createdAt ?? Date(),
+            updatedAt: Date(),
+            availability: prior?.availability ?? .unknown,
+            errorCode: prior?.errorCode,
+            errorMessage: prior?.errorMessage,
+            volumeIdentifierHint: values?.volumeIdentifier.map { String(describing: $0) }
+        )
+    }
+
+    private func applyLibrarySourceListing(_ listing: StudioLibrarySourceListing) {
+        librarySources = listing.sources
+        discoveredLibraryImages = listing.discoveredImages
+    }
+
+    private func makeManagementOwnerProof() throws -> Data {
+        var authorization: AuthorizationRef?
+        let createStatus = AuthorizationCreate(nil, nil, [], &authorization)
+        guard createStatus == errAuthorizationSuccess, let authorization else {
+            throw ServiceError.invalidConfiguration("The administrator authorization context is unavailable.")
+        }
+        defer { AuthorizationFree(authorization, []) }
+
+        let rightName = AuthorizationServicesManagementVerifier.rightName
+        let copyStatus = rightName.withCString { name in
+            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+            return withUnsafeMutablePointer(to: &item) { itemPointer in
+                var rights = AuthorizationRights(count: 1, items: itemPointer)
+                return AuthorizationCopyRights(
+                    authorization,
+                    &rights,
+                    nil,
+                    [.interactionAllowed, .extendRights],
+                    nil
+                )
+            }
+        }
+        guard copyStatus == errAuthorizationSuccess else {
+            throw ServiceError.invalidConfiguration("Administrator authorization is required to establish the management owner.")
+        }
+
+        var externalForm = AuthorizationExternalForm()
+        let makeStatus = AuthorizationMakeExternalForm(authorization, &externalForm)
+        guard makeStatus == errAuthorizationSuccess else {
+            throw ServiceError.invalidConfiguration("The administration proof could not be created.")
+        }
+        return Data(bytes: &externalForm, count: MemoryLayout<AuthorizationExternalForm>.size)
+    }
+
+    private func mapServiceError(_ error: Error, action: String) -> String {
+        if let serviceError = error as? ServiceError {
+            switch serviceError {
+            case .managementAuthorizationRequired:
+                hasManagementOwner = false
+                return "Management-owner authorization is required before you can \(action). Open Security and claim the management owner with administrator approval."
+            case .managementOwnerMismatch:
+                hasManagementOwner = false
+                return "The current local user is not the approved management owner. Claim ownership as the approved user first."
+            case .catalogCorrupt(let message):
+                return "The catalog database is invalid: \(message)"
+            case .busy(let retryAfterMilliseconds):
+                return "PXE Studio is busy. Retry in \(max(retryAfterMilliseconds, 1)) ms."
+            default:
+                return serviceError.localizedDescription
+            }
+        }
+
+        let localized = error.localizedDescription
+        if localized.localizedCaseInsensitiveContains("management owner") {
+            hasManagementOwner = false
+            return "Management ownership must be established before \(action). Open Security settings to claim the management owner."
+        }
+        if localized.localizedCaseInsensitiveContains("administrat") {
+            hasManagementOwner = false
+            return "Administrator authorization is required for \(action)."
+        }
+        return localized
     }
 
     func setProfileEnabled(_ id: UUID, enabled: Bool) {

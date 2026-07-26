@@ -1,4 +1,6 @@
 import Foundation
+import PXECore
+import SwiftUI
 
 enum StudioServerPhase: String, Sendable {
     case offline
@@ -492,5 +494,242 @@ struct StudioServerConfiguration: Codable, Sendable, Equatable {
 
     var fingerprint: String {
         "\(interfaceName)|\(address)|\(httpPort)|\(proxyModeOnly)"
+    }
+}
+
+enum StudioLibrarySourceAvailability: String, Sendable {
+    case unknown
+    case available
+    case unavailable
+    case staleBookmark
+    case permissionDenied
+    case volumeMissing
+    case failed
+
+    var toneColor: Color {
+        switch self {
+        case .available: .green
+        case .staleBookmark: .orange
+        case .permissionDenied, .volumeMissing, .failed, .unavailable: .red
+        case .unknown: .secondary
+        }
+    }
+
+    init(core value: PXECore.LibrarySourceAvailability) {
+        self = StudioLibrarySourceAvailability(rawValue: value.rawValue) ?? .unknown
+    }
+}
+
+struct StudioLibrarySource: Identifiable, Hashable, Sendable {
+    let id: UUID
+    var name: String
+    var isEnabled: Bool
+    var bookmarkData: Data
+    var bookmarkSHA256: String
+    var folderDisplayHint: String
+    var isRecursive: Bool
+    var includePatterns: [String]
+    var excludePatterns: [String]
+    var createdAt: Date
+    var updatedAt: Date
+    var lastScanAttemptedAt: Date?
+    var lastScanSucceededAt: Date?
+    var availability: StudioLibrarySourceAvailability
+    var errorCode: String?
+    var errorMessage: String?
+    var volumeIdentifierHint: String?
+    var bookmarkIsStale: Bool
+
+    var isHealthy: Bool {
+        availability == .available
+    }
+
+    init(core source: PXECore.LibrarySource) {
+        id = source.id
+        name = source.name
+        isEnabled = source.isEnabled
+        bookmarkData = source.bookmarkData
+        bookmarkSHA256 = source.bookmarkSHA256
+        folderDisplayHint = source.folderDisplayHint
+        isRecursive = source.isRecursive
+        includePatterns = source.includePatterns
+        excludePatterns = source.excludePatterns
+        createdAt = source.createdAt
+        updatedAt = source.updatedAt
+        lastScanAttemptedAt = source.lastScanAttemptedAt
+        lastScanSucceededAt = source.lastScanSucceededAt
+        availability = StudioLibrarySourceAvailability(core: source.availability)
+        errorCode = source.errorCode
+        errorMessage = source.errorMessage
+        volumeIdentifierHint = source.volumeIdentifierHint
+        bookmarkIsStale = source.bookmarkIsStale
+    }
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        isEnabled: Bool,
+        bookmarkData: Data,
+        bookmarkSHA256: String,
+        folderDisplayHint: String,
+        isRecursive: Bool = false,
+        includePatterns: [String] = ["*.iso"],
+        excludePatterns: [String] = [],
+        createdAt: Date = .now,
+        updatedAt: Date = .now,
+        lastScanAttemptedAt: Date? = nil,
+        lastScanSucceededAt: Date? = nil,
+        availability: StudioLibrarySourceAvailability = .unknown,
+        errorCode: String? = nil,
+        errorMessage: String? = nil,
+        volumeIdentifierHint: String? = nil,
+        bookmarkIsStale: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.isEnabled = isEnabled
+        self.bookmarkData = bookmarkData
+        self.bookmarkSHA256 = bookmarkSHA256
+        self.folderDisplayHint = folderDisplayHint
+        self.isRecursive = isRecursive
+        self.includePatterns = includePatterns
+        self.excludePatterns = excludePatterns
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.lastScanAttemptedAt = lastScanAttemptedAt
+        self.lastScanSucceededAt = lastScanSucceededAt
+        self.availability = availability
+        self.errorCode = errorCode
+        self.errorMessage = errorMessage
+        self.volumeIdentifierHint = volumeIdentifierHint
+        self.bookmarkIsStale = bookmarkIsStale
+    }
+
+    func asCore() -> PXECore.LibrarySource {
+        PXECore.LibrarySource(
+            id: id,
+            name: name,
+            isEnabled: isEnabled,
+            bookmarkData: bookmarkData,
+            bookmarkSHA256: bookmarkSHA256,
+            folderDisplayHint: folderDisplayHint,
+            isRecursive: isRecursive,
+            includePatterns: includePatterns,
+            excludePatterns: excludePatterns,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            lastScanAttemptedAt: lastScanAttemptedAt,
+            lastScanSucceededAt: lastScanSucceededAt,
+            availability: coreAvailability,
+            errorCode: errorCode,
+            errorMessage: errorMessage,
+            volumeIdentifierHint: volumeIdentifierHint,
+            bookmarkIsStale: bookmarkIsStale
+        )
+    }
+
+    private var coreAvailability: PXECore.LibrarySourceAvailability {
+        PXECore.LibrarySourceAvailability(rawValue: availability.rawValue) ?? .unknown
+    }
+}
+
+struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let sourceID: UUID
+    let sourceName: String
+    var relativePath: String
+    var filename: String
+    var byteCount: Int64
+    var modificationDate: Date
+    var discoveredAt: Date
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
+    }
+
+    init(core: PXECore.DiscoveredLibraryImage, sourceName: String) {
+        id = core.id
+        sourceID = core.sourceID
+        self.sourceName = sourceName
+        relativePath = core.relativePath
+        filename = core.filename
+        byteCount = core.byteCount
+        modificationDate = core.modificationDate
+        discoveredAt = core.discoveredAt
+    }
+}
+
+struct StudioLibrarySourceListing: Sendable {
+    var sources: [StudioLibrarySource]
+    var discoveredImages: [StudioDiscoveredLibraryImage]
+}
+
+struct StudioResolvedImageRemovalTarget: Hashable, Sendable {
+    enum Ownership: String, Sendable {
+        case metadata
+        case pxeStudioManaged
+        case userOwned
+
+        init(core value: PXECore.RemovalTargetOwnership) {
+            self = Ownership(rawValue: value.rawValue) ?? .metadata
+        }
+
+        var label: String {
+            switch self {
+            case .metadata: "Metadata"
+            case .pxeStudioManaged: "PXE-managed"
+            case .userOwned: "User-owned"
+            }
+        }
+    }
+
+    let target: String
+    let ownership: Ownership
+    let exists: Bool
+
+    init(core: PXECore.ResolvedImageRemovalTarget) {
+        target = String(describing: core.target)
+        ownership = Ownership(core: core.ownership)
+        exists = core.exists
+    }
+}
+
+struct StudioImageRemovalPreflight: Sendable {
+    let imageID: UUID
+    let catalogRevision: UInt64
+    let resolvedTargets: [StudioResolvedImageRemovalTarget]
+    let blockers: [String]
+    let confirmationToken: UUID?
+    let expiresAt: Date?
+
+    var canExecute: Bool { blockers.isEmpty && confirmationToken != nil }
+
+    init(core preflight: PXECore.ImageRemovalPreflight) {
+        imageID = preflight.imageID
+        catalogRevision = preflight.catalogRevision
+        resolvedTargets = preflight.resolvedTargets.map(StudioResolvedImageRemovalTarget.init)
+        blockers = preflight.blockers
+        confirmationToken = preflight.confirmationToken
+        expiresAt = preflight.expiresAt
+    }
+
+    func asCore() -> PXECore.ImageRemovalExecutionRequest {
+        PXECore.ImageRemovalExecutionRequest(confirmationToken: confirmationToken ?? UUID())
+    }
+
+    init(
+        imageID: UUID,
+        catalogRevision: UInt64,
+        resolvedTargets: [StudioResolvedImageRemovalTarget],
+        blockers: [String],
+        confirmationToken: UUID?,
+        expiresAt: Date?
+    ) {
+        self.imageID = imageID
+        self.catalogRevision = catalogRevision
+        self.resolvedTargets = resolvedTargets
+        self.blockers = blockers
+        self.confirmationToken = confirmationToken
+        self.expiresAt = expiresAt
     }
 }

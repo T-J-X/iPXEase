@@ -114,6 +114,7 @@ struct StudioRootView: View {
             model.refreshNetworkInterfaces()
             model.startHeartbeatLoop()
             model.reconcileServiceState()
+            model.refreshLibrarySources()
             if ProcessInfo.processInfo.environment["PXE_STUDIO_IMAGE_SELECTION"] == "multiple" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     model.selectedImageIDs = Set(model.snapshot.images.prefix(2).map(\.id))

@@ -8,7 +8,6 @@ struct StudioImageLibraryView: View {
     @State private var filter: ImageFilter = .all
     @State private var sort: ImageSort = .name
     @State private var isDropTargeted = false
-    @State private var pendingRemoval: StudioBootImage?
     @State private var selectionAnchor: UUID?
 
     private enum LibraryLayout: String, CaseIterable, Identifiable {
@@ -83,56 +82,86 @@ struct StudioImageLibraryView: View {
             return true
         } isTargeted: { isDropTargeted = $0 }
         .confirmationDialog(
-            "Remove \(pendingRemoval?.name ?? "image")?",
+            "Remove \(model.pendingRemovalImage?.name ?? "image")?",
             isPresented: Binding(
-                get: { pendingRemoval != nil },
-                set: { if !$0 { pendingRemoval = nil } }
+                get: { model.imageRemovalPreflight != nil },
+                set: { if !$0 { model.cancelImageRemoval() } }
             ),
             titleVisibility: .visible
         ) {
-            Button("Remove Image", role: .destructive) {
-                guard let image = pendingRemoval else { return }
-                model.selectedImageIDs = [image.id]
-                pendingRemoval = nil
-                model.removeSelectedImage()
+            if let preflight = model.imageRemovalPreflight, preflight.canExecute {
+                Button("Remove Image", role: .destructive) {
+                    model.executeImageRemoval()
+                }
             }
-            Button("Cancel", role: .cancel) { pendingRemoval = nil }
+            Button("Cancel", role: .cancel) { model.cancelImageRemoval() }
         } message: {
-            Text("The managed ISO and extracted boot assets will be removed. Profiles that depend on this image may stop being ready. This cannot be undone.")
+            if let preflight = model.imageRemovalPreflight {
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    Text("The managed ISO and extracted boot assets will be removed. Profiles that depend on this image may stop being ready. This cannot be undone.")
+                    if preflight.canExecute {
+                        Text("Resolved targets:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(preflight.resolvedTargets, id: \.self) { target in
+                            Text("• \(target.target) · \(target.ownership.label) · " + (target.exists ? "present" : "missing"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Removal is blocked:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(preflight.blockers, id: \.self) { blocker in
+                            Text("• \(blocker)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } else {
+                Text("Preparing image removal.")
+            }
         }
         .navigationTitle("Image Library")
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.snapshot.images.isEmpty {
-            StudioCard {
+        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+            if model.snapshot.images.isEmpty {
+                StudioCard {
+                    StudioEmptyState(
+                        symbol: "opticaldisc.fill",
+                        title: "Build your boot library",
+                        detail: "Drop a supported Linux or Windows ISO here. PXE Studio inspects it before advertising anything.",
+                        actionTitle: "Import ISO"
+                    ) { model.isShowingImporter = true }
+                }
+                .padding(StudioSpacing.xLarge)
+            } else if filteredImages.isEmpty {
                 StudioEmptyState(
-                    symbol: "opticaldisc.fill",
-                    title: "Build your boot library",
-                    detail: "Drop a supported Linux or Windows ISO here. PXE Studio inspects it before advertising anything.",
-                    actionTitle: "Import ISO"
-                ) { model.isShowingImporter = true }
-            }
-            .padding(StudioSpacing.xLarge)
-        } else if filteredImages.isEmpty {
-            StudioEmptyState(
-                symbol: "magnifyingglass",
-                title: "No matching images",
-                detail: "Clear the filter or try another name, release, architecture, or operating-system family."
-            )
-        } else {
-            switch layout {
-            case .grid:
-                ScrollView {
-                    imageGrid
+                    symbol: "magnifyingglass",
+                    title: "No matching images",
+                    detail: "Clear the filter or try another name, release, architecture, or operating-system family."
+                )
+            } else {
+                switch layout {
+                case .grid:
+                    ScrollView {
+                        imageGrid
+                            .padding(.horizontal, StudioSpacing.xLarge)
+                            .padding(.bottom, StudioSpacing.xLarge)
+                    }
+                case .table:
+                    imageTable
                         .padding(.horizontal, StudioSpacing.xLarge)
                         .padding(.bottom, StudioSpacing.xLarge)
                 }
-            case .table:
-                imageTable
-                    .padding(.horizontal, StudioSpacing.xLarge)
-                    .padding(.bottom, StudioSpacing.xLarge)
+            }
+
+            if !model.sortedDiscoveredLibraryImages.isEmpty {
+                discoveredImageSection
             }
         }
     }
@@ -252,9 +281,58 @@ struct StudioImageLibraryView: View {
         }
         Divider()
         Button("Remove Image", systemImage: "trash", role: .destructive) {
-            pendingRemoval = image
+            model.prepareImageRemoval(for: image.id)
         }
         .disabled(model.isPerformingCommand || image.readiness == .importing)
+    }
+
+    private var discoveredImageSection: some View {
+        StudioCard {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack {
+                    Text("Discovered source images")
+                        .font(StudioTypography.sectionTitle)
+                    StudioStatusPill(
+                        text: "Unverified",
+                        symbol: "exclamationmark.triangle.fill",
+                        color: StudioPalette.amber
+                    )
+                }
+
+                Text("Discovered files are not managed catalog entries and cannot be served until imported.")
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+
+                Divider()
+
+                ForEach(model.sortedDiscoveredLibraryImages) { image in
+                    HStack(spacing: StudioSpacing.medium) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(image.filename).font(StudioTypography.log)
+                            Text("\(image.sourceName) · \(image.relativePath)")
+                                .font(StudioTypography.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text("Discovered \(image.discoveredAt.formatted(date: .numeric, time: .shortened))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(image.formattedSize).font(.caption2.monospacedDigit())
+                            Text(image.modificationDate.formatted(date: .numeric, time: .shortened))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, StudioSpacing.xSmall)
+                    Divider()
+                }
+            }
+            .padding(StudioSpacing.medium)
+        }
+        .padding(.horizontal, StudioSpacing.xLarge)
+        .padding(.bottom, StudioSpacing.xLarge)
     }
 
     private func updateSelection(for image: StudioBootImage) {
@@ -376,7 +454,6 @@ private struct StudioImageCard: View {
 struct StudioImageInspector: View {
     @Environment(StudioAppModel.self) private var model
     let image: StudioBootImage
-    @State private var confirmsRemoval = false
 
     var body: some View {
         ScrollView {
@@ -418,21 +495,11 @@ struct StudioImageInspector: View {
                 StudioPropertyRow(title: "Provenance", value: "Not reported by current service contract")
 
                 Divider()
-                Button("Remove Image", role: .destructive) { confirmsRemoval = true }
+                Button("Remove Image", role: .destructive) { model.prepareImageRemoval(for: image.id) }
                     .disabled(model.isPerformingCommand || image.readiness == .importing)
                     .help(image.readiness == .importing ? "Wait for import and verification to finish" : "Remove managed media and extracted boot assets")
             }
             .padding(StudioSpacing.xLarge)
-        }
-        .confirmationDialog(
-            "Remove \(image.name)?",
-            isPresented: $confirmsRemoval,
-            titleVisibility: .visible
-        ) {
-            Button("Remove Image", role: .destructive) { model.removeSelectedImage() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The managed ISO and extracted boot assets will be removed. Profiles that depend on this image may stop being ready. This cannot be undone.")
         }
     }
 }

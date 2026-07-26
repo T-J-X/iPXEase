@@ -13,6 +13,13 @@ protocol StudioServiceFacade: AnyObject {
     func refreshSnapshot() async throws -> StudioSnapshot
     func importImage(from url: URL) async throws -> StudioSnapshot
     func removeImage(id: UUID) async throws -> StudioSnapshot
+    func claimManagementOwner(proof: Data) async throws
+    func listLibrarySources() async throws -> StudioLibrarySourceListing
+    func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight
+    func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot
+    func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
+    func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing
+    func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
     func heartbeat() async throws -> StudioSnapshot
     func prepareForApplicationTermination()
@@ -36,6 +43,8 @@ enum StudioServiceError: LocalizedError {
 @MainActor
 final class LocalStudioService: StudioServiceFacade {
     private var snapshot: StudioSnapshot
+    private var librarySources: [StudioLibrarySource] = []
+    private var discoveredLibraryImages: [StudioDiscoveredLibraryImage] = []
 
     let modeDescription = "Local preview · no network changes"
     var initialSnapshot: StudioSnapshot { snapshot }
@@ -162,6 +171,74 @@ final class LocalStudioService: StudioServiceFacade {
         snapshot.libraryBytes = snapshot.images.reduce(0) { $0 + $1.sizeBytes }
         snapshot.revision += 1
         return snapshot
+    }
+
+    func claimManagementOwner(proof: Data) async throws {}
+
+    func listLibrarySources() async throws -> StudioLibrarySourceListing {
+        return StudioLibrarySourceListing(sources: librarySources, discoveredImages: discoveredLibraryImages)
+    }
+
+    func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
+        let exists = snapshot.images.contains { $0.id == imageID }
+        let resolved: [StudioResolvedImageRemovalTarget] = exists
+            ? [
+                .init(core: PXECore.ResolvedImageRemovalTarget(target: .catalogRecord, ownership: .metadata, exists: true)),
+                .init(core: PXECore.ResolvedImageRemovalTarget(target: .managedISOCopy, ownership: .pxeStudioManaged, exists: true)),
+                .init(core: PXECore.ResolvedImageRemovalTarget(target: .extractedAssets, ownership: .pxeStudioManaged, exists: true))
+            ]
+            : []
+        let blockers = exists ? [] : ["The managed image no longer exists."]
+        return StudioImageRemovalPreflight(
+            imageID: imageID,
+            catalogRevision: UInt64(snapshot.revision),
+            resolvedTargets: resolved,
+            blockers: blockers,
+            confirmationToken: blockers.isEmpty ? UUID() : nil,
+            expiresAt: blockers.isEmpty ? Date().addingTimeInterval(60) : nil
+        )
+    }
+
+    func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
+        guard preflight.canExecute else {
+            throw StudioServiceError.invalidImage
+        }
+        snapshot.images.removeAll { $0.id == preflight.imageID }
+        snapshot.libraryBytes = snapshot.images.reduce(0) { $0 + $1.sizeBytes }
+        snapshot.revision += 1
+        return snapshot
+    }
+
+    func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
+        if let index = librarySources.firstIndex(where: { $0.id == source.id }) {
+            librarySources[index] = source
+        } else {
+            librarySources.append(source)
+        }
+        return StudioLibrarySourceListing(sources: librarySources, discoveredImages: discoveredLibraryImages)
+    }
+
+    func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing {
+        librarySources.removeAll { $0.id == sourceID }
+        discoveredLibraryImages.removeAll { $0.sourceID == sourceID }
+        return StudioLibrarySourceListing(sources: librarySources, discoveredImages: discoveredLibraryImages)
+    }
+
+    func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
+        discoveredLibraryImages.removeAll { $0.sourceID == result.sourceID }
+        if result.outcome == .completed {
+            let sourceName = librarySources.first { $0.id == result.sourceID }?.name ?? "Unknown source"
+            discoveredLibraryImages.append(contentsOf: result.images.map { StudioDiscoveredLibraryImage(core: $0, sourceName: sourceName) })
+        }
+        if let index = librarySources.firstIndex(where: { $0.id == result.sourceID }) {
+            librarySources[index].availability = StudioLibrarySourceAvailability(core: result.availability)
+            librarySources[index].errorCode = result.errorCode
+            librarySources[index].errorMessage = result.errorMessage
+            librarySources[index].bookmarkIsStale = result.bookmarkWasStale
+            librarySources[index].lastScanAttemptedAt = result.completedAt
+            if result.outcome == .completed { librarySources[index].lastScanSucceededAt = result.completedAt }
+        }
+        return StudioLibrarySourceListing(sources: librarySources, discoveredImages: discoveredLibraryImages)
     }
 
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
@@ -308,9 +385,69 @@ final class ProductionStudioService: StudioServiceFacade {
 
     func removeImage(id: UUID) async throws -> StudioSnapshot {
         try await connect()
-        let response = try await client.send(kind: .removeImage, payload: id)
+        let preflight = try await preflightImageRemoval(imageID: id)
+        return try await executeImageRemoval(preflight)
+    }
+
+    func claimManagementOwner(proof: Data) async throws {
+        try await connect()
+        let payload = PXECore.ManagementOwnerClaim(authorizationExternalForm: proof)
+        _ = try await client.send(kind: .claimManagementOwner, payload: payload)
+    }
+
+    func listLibrarySources() async throws -> StudioLibrarySourceListing {
+        try await connect()
+        let response = try await client.send(
+            kind: .listLibrarySources,
+            payload: PXECore.LibrarySourceListingRequest()
+        )
+        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
+        return adapt(backend)
+    }
+
+    func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
+        try await connect()
+        let request = PXECore.ImageRemovalPreflightRequest(
+            imageID: imageID,
+            targets: [.catalogRecord, .managedISOCopy, .extractedAssets]
+        )
+        let response = try await client.send(kind: .preflightImageRemoval, payload: request)
+        let preflight = try JSONDecoder().decode(PXECore.ImageRemovalPreflight.self, from: response.payload)
+        return StudioImageRemovalPreflight(core: preflight)
+    }
+
+    func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
+        try await connect()
+        let response = try await client.send(kind: .removeImage, payload: preflight.asCore())
         snapshot = try decodeSnapshot(response)
         return snapshot
+    }
+
+    func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
+        try await connect()
+        let response = try await client.send(kind: .upsertLibrarySource, payload: PXECore.LibrarySourceUpsertRequest(source: source.asCore()))
+        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
+        return adapt(backend)
+    }
+
+    func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing {
+        try await connect()
+        let response = try await client.send(
+            kind: .removeLibrarySource,
+            payload: PXECore.LibrarySourceRemovalRequest(sourceID: sourceID)
+        )
+        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
+        return adapt(backend)
+    }
+
+    func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
+        try await connect()
+        let response = try await client.send(
+            kind: .commitLibrarySourceScan,
+            payload: PXECore.LibrarySourceScanCommitRequest(result: result)
+        )
+        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
+        return adapt(backend)
     }
 
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
@@ -552,6 +689,13 @@ final class ProductionStudioService: StudioServiceFacade {
         case .warning, .unavailable: .warning
         case .failed: .failed
         }
+    }
+
+    private func adapt(_ backend: PXECore.LibrarySourceListing) -> StudioLibrarySourceListing {
+        let sourceNames = Dictionary(uniqueKeysWithValues: backend.sources.map { ($0.id, $0.name) })
+        let sources = backend.sources.map(StudioLibrarySource.init(core:))
+        let images = backend.images.map { StudioDiscoveredLibraryImage(core: $0, sourceName: sourceNames[$0.sourceID] ?? "Unknown source") }
+        return StudioLibrarySourceListing(sources: sources, discoveredImages: images)
     }
 }
 

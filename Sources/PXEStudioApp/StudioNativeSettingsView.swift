@@ -122,6 +122,62 @@ struct StudioSettingsView: View {
                 }
                 LabeledContent("Ownership", value: "Managed by privileged helper")
             }
+
+            Section("Library sources") {
+                if model.librarySources.isEmpty {
+                    Text("No library source directories are configured.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.librarySources) { source in
+                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            HStack {
+                                Text(source.name).font(.headline)
+                                Spacer()
+                                StudioStatusPill(
+                                    text: source.availability.rawValue,
+                                    symbol: source.availability == .available ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
+                                    color: source.availability.toneColor
+                                )
+                            }
+                            Text(source.folderDisplayHint)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let errorMessage = source.errorMessage, !errorMessage.isEmpty {
+                                Text(errorMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+                            if let code = source.errorCode {
+                                Text("Error code: \(code)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("Folder scan is \(source.isEnabled ? "enabled" : "disabled") • recursive scan disabled")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            HStack {
+                                Button("Scan now") { model.scanLibrarySource(source.id) }
+                                    .disabled(model.isScanningLibrarySource || !model.canRunManualScan || !source.isEnabled)
+                                Button(source.bookmarkIsStale ? "Repair bookmark" : "Replace folder") {
+                                    chooseLibrarySourceFolder(replacing: source.id)
+                                }
+                                .disabled(model.isPerformingCommand)
+                                Button("Remove", role: .destructive) { model.removeLibrarySource(source.id) }
+                                    .disabled(model.isPerformingCommand)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Divider()
+                    }
+                }
+                Button("Add library source…") {
+                    chooseLibrarySourceFolder()
+                }
+                .disabled(!model.usesPrivilegedService || model.isPerformingCommand)
+            }
             Section {
                 Text("Changing the managed-library location is not part of the current helper contract. PXE Studio never serves files outside this library.")
                     .font(.caption)
@@ -129,6 +185,7 @@ struct StudioSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { model.refreshLibrarySources() }
     }
 
     private var networkSettings: some View {
@@ -192,6 +249,22 @@ struct StudioSettingsView: View {
                         .disabled(!model.canUnregisterHelper)
                         .help(model.canUnregisterHelper ? "Unregister the stopped helper" : "Stop services and wait for all active work before removal")
                 }
+            }
+            Section("Management owner") {
+                Text("Claim a machine-wide management owner before running privileged catalog mutations.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("Status")
+                    Spacer()
+                    Text(model.hasManagementOwner ? "Established" : "Not established")
+                        .foregroundStyle(model.hasManagementOwner ? .green : .orange)
+                }
+                Button(model.hasManagementOwner ? "Reclaim management owner" : "Claim management owner") {
+                    model.claimManagementOwner()
+                }
+                .disabled(!model.usesPrivilegedService || model.helperStatus != .enabled || model.isClaimingManagementOwner || model.isPerformingCommand)
+                .help(model.helperStatus != .enabled ? "Enable and approve the privileged helper first." : "Establish local machine ownership for destructive operations.")
             }
             Section("Network safety") {
                 Label("ProxyDHCP only", systemImage: "checkmark.shield.fill")
@@ -324,5 +397,20 @@ struct StudioSettingsView: View {
 
     private var interfaceSelection: Binding<String> {
         Binding(get: { model.interfaceName }, set: { model.selectNetworkInterface($0) })
+    }
+
+    private func chooseLibrarySourceFolder(replacing sourceID: UUID? = nil) {
+        guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
+        let panel = NSOpenPanel()
+        panel.title = sourceID == nil ? "Choose library source folder" : "Choose replacement source folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.resolvesAliases = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let folderURL = panel.url else { return }
+            model.upsertLibrarySource(from: folderURL, replacing: sourceID)
+        }
     }
 }
