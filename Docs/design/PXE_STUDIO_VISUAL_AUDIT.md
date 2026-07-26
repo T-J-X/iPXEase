@@ -1,6 +1,6 @@
 # PXE Studio visual and interaction audit
 
-Date: 2026-07-26  
+Date: 2026-07-26
 Scope: the shipping SwiftUI shell in `Sources/PXEStudioApp`, its local/production service facades, onboarding, Settings, menu-bar extra, and the eight supplied baseline screens.
 
 ## Evidence and limits

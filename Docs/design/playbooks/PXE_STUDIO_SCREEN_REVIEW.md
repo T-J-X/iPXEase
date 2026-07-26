@@ -14,4 +14,3 @@ For every screen, record:
 10. Contract honesty: unavailable capability is disabled, explained, and never simulated in production.
 
 Reject a screen when its primary action is ambiguous, a blocker is hidden, selection depends on colour, content clips at minimum size, or a fixture is presented as live production data.
-

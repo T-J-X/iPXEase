@@ -29,4 +29,3 @@
 - Errors identify what failed, why it matters, and the safest available next action.
 
 Record manual VoiceOver/Accessibility Inspector results separately; screenshots and source review alone are not a compliance claim.
-

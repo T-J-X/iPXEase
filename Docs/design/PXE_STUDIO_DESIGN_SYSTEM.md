@@ -98,4 +98,3 @@ Use native buttons, lists, tables, focus rings, context menus, progress views, a
 - Ultrawide/full screen: content remains bounded around 1,200 points; cards and paragraphs do not stretch indefinitely.
 - Boot preview moves below the profile list when horizontal space is constrained.
 - Grids change column count adaptively; filters wrap or move into a menu.
-
