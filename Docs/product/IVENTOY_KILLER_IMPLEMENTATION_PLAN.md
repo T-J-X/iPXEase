@@ -60,16 +60,16 @@ Each item ends with focused tests, `./Scripts/check.sh`, and a clean commit. A l
 
 ## Migration sequence
 
-| SQLite version | Slice | Additions | Rollback rule |
+| Database/version | Slice | Additions | Rollback rule |
 |---:|---|---|---|
-| 1 | Baseline | `catalog_state` | Existing behavior. |
-| 2 | 0A | management owner and privileged-operation audit records | Down-migration permitted only with no owner/audit data; otherwise retain. |
-| 3 | 1 | library sources, access metadata, scan records/events | Feature can be disabled without dropping source identity. |
-| 4 | 2 | canonical images, image locations, identity/hash checkpoints | Never merge/split canonical identities during rollback. |
-| 5 | 3 | categories, tags, rules, join tables, bulk audit | Retain user metadata. |
-| 6 | 4 | recipe packs, active/previous pack selection | Select last verified compatible pack transactionally. |
-| 7 | 5 | providers, download jobs/history/provenance | Retain partial/resume metadata until explicit cleanup. |
-| 8 | 7 | Windows staging/share session ledger | Cleanup only exact ledger ownership. |
+| catalog 1 | Baseline/0B | `catalog_state`; optional backward-compatible integrity/removal evidence in its bounded payload | Existing records without integrity are demoted, never optimistically restored. |
+| management 1 | 0A | singleton management owner and privileged-operation audit records | Retain once an owner/audit exists; replacement is a future separately authorized operation. |
+| catalog 2 | 1 | library sources, access metadata, scan records/events | Feature can be disabled without dropping source identity. |
+| catalog 3 | 2 | canonical images, image locations, identity/hash checkpoints | Never merge/split canonical identities during rollback. |
+| catalog 4 | 3 | categories, tags, rules, join tables, bulk audit | Retain user metadata. |
+| catalog 5 | 4 | recipe packs, active/previous pack selection | Select last verified compatible pack transactionally. |
+| catalog 6 | 5 | providers, download jobs/history/provenance | Retain partial/resume metadata until explicit cleanup. |
+| catalog 7 | 7 | Windows staging/share session ledger | Cleanup only exact ledger ownership. |
 
 Migrations execute one version at a time inside an exclusive transaction, verify expected columns/indexes/foreign keys, and bump `user_version` only at commit. Unknown future versions fail closed. Migration tests create the exact previous schema and verify both success and injected rollback.
 
@@ -88,5 +88,7 @@ Migrations execute one version at a time inside an exclusive transaction, verify
 |---|---|---|
 | Baseline/inventory | Complete | 55 tests and universal build green; inventory above. |
 | Required design documents | Complete | Plan, data/storage, recipe-pack, provider, and Wi-Fi/IPv6 specifications pass consistency review. |
-| 0 | In progress | Implement 0A management-owner authorization first. |
+| 0A owner authorization | Complete | Persistent owner/audit policy, explicit proof contract, UID gates, and deterministic tests. |
+| 0B readiness/removal | Complete | Integrity revalidation, bounded source copying, fail-closed menus, exact removal preflight/staging/rollback tests. |
+| 0C lifecycle/interface | In progress | Add bounded XPC work, monotonic lease enforcement, and daemon Ethernet truth. |
 | 1–8 | Not started | Sequential dependencies above. |

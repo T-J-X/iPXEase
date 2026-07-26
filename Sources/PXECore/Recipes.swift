@@ -258,7 +258,7 @@ public enum RecipeMatcher {
             }
     }
 
-    private static func match(recipe: BootRecipe, inspection: ISOInspection) -> RecipeMatch? {
+    public static func match(recipe: BootRecipe, inspection: ISOInspection) -> RecipeMatch? {
         if inspection.architecture != .unknown &&
             !recipe.architectures.contains(inspection.architecture) {
             return nil

@@ -8,6 +8,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case stop
     case heartbeat
     case importImage
+    case preflightImageRemoval
     case removeImage
     case diagnostics
 }

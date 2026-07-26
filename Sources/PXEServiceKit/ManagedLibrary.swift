@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import PXECore
 
 public actor ManagedLibrary {
     public typealias ProgressHandler = @Sendable (ImportProgress) async -> Void
@@ -14,6 +15,11 @@ public actor ManagedLibrary {
     private let mountLedger: DiskImageMountLedger
     private var cachedCatalog: ImageCatalog?
     private var catalogMutationInProgress = false
+    private struct PendingRemoval {
+        var preflight: PXECore.ImageRemovalPreflight
+        var targets: Set<PXECore.ImageRemovalTarget>
+    }
+    private var pendingRemovals: [UUID: PendingRemoval] = [:]
 
     public init(
         root: URL,
@@ -39,7 +45,30 @@ public actor ManagedLibrary {
 
     public func catalogSnapshot() async throws -> ImageCatalog {
         if let cachedCatalog { return cachedCatalog }
-        let catalog = try await catalogStore.load()
+        var catalog = try await catalogStore.load()
+        var changed = false
+        let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
+        for index in catalog.images.indices where catalog.images[index].state == .ready {
+            let assessment = BootReadinessValidator().assess(
+                image: catalog.images[index],
+                libraryRoot: root,
+                endpoint: endpoint,
+                requireRecordedIntegrity: true
+            )
+            guard !assessment.isReady else { continue }
+            catalog.images[index].state = .actionRequired
+            catalog.images[index].statusMessage = assessment.message
+            if assessment.message?.contains("ISO") == true {
+                catalog.images[index].sourceIntegrityState = .failed
+            } else {
+                catalog.images[index].extractedAssetIntegrityState = .failed
+            }
+            changed = true
+        }
+        if changed {
+            catalog.revision &+= 1
+            try await catalogStore.save(catalog)
+        }
         cachedCatalog = catalog
         return catalog
     }
@@ -184,13 +213,7 @@ public actor ManagedLibrary {
            classification.recommendation == nil {
             classification.recommendation = "No validated bundled recipe and release match was recorded for this image."
         }
-        let state: ManagedImageState = classification.family == .unknown
-            ? .unsupported
-            : (inspectionMessage == nil && classification.recommendation == nil && classification.recipeID != nil
-                && !classification.requiredRelativePaths.isEmpty
-                ? .ready
-                : .actionRequired)
-        let image = ManagedBootImage(
+        var image = ManagedBootImage(
             id: imageID,
             originalFilename: safeFilename,
             storedFilename: destinationURL.lastPathComponent,
@@ -198,9 +221,33 @@ public actor ManagedLibrary {
             sha256: digest,
             importedAt: Date(),
             classification: classification,
-            state: state,
-            statusMessage: inspectionMessage ?? classification.recommendation
+            state: classification.family == .unknown ? .unsupported : .actionRequired,
+            statusMessage: inspectionMessage ?? classification.recommendation,
+            sourceIntegrityState: .verified,
+            sourceIntegrity: SourceIntegrityRecord(byteCount: totalBytes, sha256: digest),
+            extractedAssetIntegrityState: classification.requiredRelativePaths.isEmpty ? .unverified : .failed
         )
+        if inspectionMessage == nil, classification.family != .unknown {
+            let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
+            let readiness = BootReadinessValidator().assess(
+                image: image,
+                libraryRoot: root,
+                endpoint: endpoint,
+                requireRecordedIntegrity: false
+            )
+            if readiness.isReady {
+                image.state = .ready
+                image.statusMessage = nil
+                image.sourceIntegrity = readiness.sourceIntegrity
+                image.sourceIntegrityState = .verified
+                image.extractedAssetIntegrity = readiness.assetIntegrity
+                image.extractedAssetIntegrityState = .verified
+            } else {
+                image.state = .actionRequired
+                image.statusMessage = classification.recommendation ?? readiness.message
+                image.extractedAssetIntegrityState = .failed
+            }
+        }
 
         await progress?(ImportProgress(phase: .cataloging, bytesCopied: totalBytes, totalBytes: totalBytes))
         catalog.revision &+= 1
@@ -212,26 +259,189 @@ public actor ManagedLibrary {
         return image
     }
 
-    public func removeImage(id: UUID) async throws -> Bool {
+    public func removeImage(id _: UUID) async throws -> Bool {
+        throw ServiceError.invalidConfiguration(
+            "Image removal requires an exact-target preflight and confirmation token."
+        )
+    }
+
+    public func preflightRemoval(
+        _ request: PXECore.ImageRemovalPreflightRequest,
+        activeWorkCount: Int,
+        now: Date = Date()
+    ) async throws -> PXECore.ImageRemovalPreflight {
+        purgeExpiredRemovals(at: now)
+        let targets = Set(request.targets)
+        var blockers: [String] = []
+        if targets.isEmpty { blockers.append("Select at least one exact removal target.") }
+        if catalogMutationInProgress { blockers.append("Another library mutation is in progress.") }
+        if activeWorkCount > 0 {
+            blockers.append("Active imports, transfers, sessions, or shares must finish before removal.")
+        }
+
+        let catalog = try await catalogSnapshot()
+        guard let image = catalog.images.first(where: { $0.id == request.imageID }) else {
+            return PXECore.ImageRemovalPreflight(
+                imageID: request.imageID,
+                catalogRevision: catalog.revision,
+                resolvedTargets: [],
+                blockers: blockers + ["The catalog image no longer exists."]
+            )
+        }
+
+        let isoURL = imagesDirectory.appendingPathComponent(image.storedFilename).standardizedFileURL
+        let assetsURL = assetsDirectory.appendingPathComponent(image.id.uuidString, isDirectory: true).standardizedFileURL
+        let isoExists = FileManager.default.fileExists(atPath: isoURL.path)
+        let assetsExist = FileManager.default.fileExists(atPath: assetsURL.path)
+        var resolved: [PXECore.ResolvedImageRemovalTarget] = []
+        for target in targets.sorted(by: removalTargetOrder) {
+            switch target {
+            case .catalogRecord:
+                resolved.append(.init(target: target, ownership: .metadata, exists: true))
+            case .managedISOCopy:
+                resolved.append(.init(
+                    target: target,
+                    ownership: .pxeStudioManaged,
+                    exactPath: isoURL.path,
+                    exists: isoExists
+                ))
+            case .extractedAssets:
+                resolved.append(.init(
+                    target: target,
+                    ownership: .pxeStudioManaged,
+                    exactPath: assetsURL.path,
+                    exists: assetsExist
+                ))
+            case .sourceLocation:
+                blockers.append("Source-location removal requires an ImageLocation record from the V2 source schema.")
+                resolved.append(.init(target: target, ownership: .metadata, exists: false))
+            case .userOwnedReferencedFile:
+                blockers.append("A user-owned referenced source file is never deleted by catalog removal.")
+                resolved.append(.init(target: target, ownership: .userOwned, exists: false))
+            }
+        }
+        if targets.contains(.catalogRecord) {
+            if isoExists, !targets.contains(.managedISOCopy) {
+                blockers.append("Removing the catalog record also requires an explicit decision for its managed ISO copy.")
+            }
+            if assetsExist, !targets.contains(.extractedAssets) {
+                blockers.append("Removing the catalog record also requires an explicit decision for extracted assets.")
+            }
+        }
+
+        var preflight = PXECore.ImageRemovalPreflight(
+            imageID: request.imageID,
+            catalogRevision: catalog.revision,
+            resolvedTargets: resolved,
+            blockers: Array(Set(blockers)).sorted()
+        )
+        if preflight.blockers.isEmpty {
+            let token = UUID()
+            preflight.confirmationToken = token
+            preflight.expiresAt = now.addingTimeInterval(60)
+            if pendingRemovals.count >= 32, let oldest = pendingRemovals.keys.first {
+                pendingRemovals.removeValue(forKey: oldest)
+            }
+            pendingRemovals[token] = PendingRemoval(preflight: preflight, targets: targets)
+        }
+        return preflight
+    }
+
+    public func executeRemoval(
+        confirmationToken: UUID,
+        operationID: UUID,
+        activeWorkCount: Int,
+        now: Date = Date()
+    ) async throws -> PXECore.ImageRemovalAuditResult {
         guard !catalogMutationInProgress else {
             throw ServiceError.importFailed("Another library change is already in progress.")
+        }
+        guard activeWorkCount == 0 else {
+            throw ServiceError.invalidConfiguration("Active work appeared after removal preflight; run preflight again.")
+        }
+        guard let pending = pendingRemovals.removeValue(forKey: confirmationToken),
+              let expiresAt = pending.preflight.expiresAt,
+              expiresAt >= now else {
+            throw ServiceError.invalidConfiguration("The removal confirmation is missing or expired; run preflight again.")
         }
         catalogMutationInProgress = true
         defer { catalogMutationInProgress = false }
         var catalog = try await catalogSnapshot()
-        guard let index = catalog.images.firstIndex(where: { $0.id == id }) else { return false }
-        let image = catalog.images[index]
-        let isoURL = try SafeAssetResolver(root: imagesDirectory).resolve(relativePath: image.storedFilename)
-        let imageAssets = assetsDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
-        try FileManager.default.removeItem(at: isoURL)
-        if FileManager.default.fileExists(atPath: imageAssets.path) {
-            try FileManager.default.removeItem(at: imageAssets)
+        guard catalog.revision == pending.preflight.catalogRevision else {
+            throw ServiceError.invalidConfiguration("The catalog changed after removal preflight; run it again.")
         }
-        catalog.images.remove(at: index)
-        catalog.revision &+= 1
-        try await catalogStore.save(catalog)
-        cachedCatalog = catalog
-        return true
+        guard let index = catalog.images.firstIndex(where: { $0.id == pending.preflight.imageID }) else {
+            throw ServiceError.invalidConfiguration("The catalog image no longer exists.")
+        }
+        let image = catalog.images[index]
+        let stagingRoot = root.appendingPathComponent(".RemovalStaging/\(operationID.uuidString)", isDirectory: true)
+        var staged: [(original: URL, staged: URL)] = []
+        do {
+            if pending.targets.contains(.managedISOCopy) {
+                let isoURL = imagesDirectory.appendingPathComponent(image.storedFilename).standardizedFileURL
+                if FileManager.default.fileExists(atPath: isoURL.path) {
+                    try validateManagedRemovalTarget(isoURL, root: imagesDirectory, expectedType: S_IFREG)
+                    let stagedURL = stagingRoot.appendingPathComponent("managed.iso")
+                    try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+                    try FileManager.default.moveItem(at: isoURL, to: stagedURL)
+                    staged.append((isoURL, stagedURL))
+                }
+            }
+            if pending.targets.contains(.extractedAssets) {
+                let assetsURL = assetsDirectory.appendingPathComponent(image.id.uuidString, isDirectory: true).standardizedFileURL
+                if FileManager.default.fileExists(atPath: assetsURL.path) {
+                    try validateManagedRemovalTarget(assetsURL, root: assetsDirectory, expectedType: S_IFDIR)
+                    let stagedURL = stagingRoot.appendingPathComponent("assets", isDirectory: true)
+                    try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+                    try FileManager.default.moveItem(at: assetsURL, to: stagedURL)
+                    staged.append((assetsURL, stagedURL))
+                }
+            }
+
+            if pending.targets.contains(.catalogRecord) {
+                catalog.images.remove(at: index)
+            } else {
+                if pending.targets.contains(.managedISOCopy) {
+                    catalog.images[index].sourceIntegrityState = .failed
+                    catalog.images[index].state = .actionRequired
+                    catalog.images[index].statusMessage = "The managed ISO copy was explicitly deleted."
+                }
+                if pending.targets.contains(.extractedAssets) {
+                    catalog.images[index].extractedAssetIntegrityState = .failed
+                    catalog.images[index].state = .actionRequired
+                    catalog.images[index].statusMessage = "Extracted boot assets were explicitly deleted."
+                }
+            }
+            catalog.revision &+= 1
+            try await catalogStore.save(catalog)
+            cachedCatalog = catalog
+        } catch {
+            for item in staged.reversed() where FileManager.default.fileExists(atPath: item.staged.path) {
+                try? FileManager.default.createDirectory(
+                    at: item.original.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try? FileManager.default.moveItem(at: item.staged, to: item.original)
+            }
+            try? FileManager.default.removeItem(at: stagingRoot)
+            throw error
+        }
+
+        var cleanupPending = false
+        if FileManager.default.fileExists(atPath: stagingRoot.path) {
+            do { try FileManager.default.removeItem(at: stagingRoot) }
+            catch { cleanupPending = true }
+        }
+        return PXECore.ImageRemovalAuditResult(
+            operationID: operationID,
+            imageID: image.id,
+            removedTargets: pending.preflight.resolvedTargets,
+            catalogRevision: catalog.revision,
+            cleanupPending: cleanupPending,
+            message: cleanupPending
+                ? "Catalog removal committed; managed staging cleanup remains pending."
+                : "The exact confirmed removal targets were committed."
+        )
     }
 
     public func assetResolver() throws -> SafeAssetResolver {
@@ -263,13 +473,25 @@ public actor ManagedLibrary {
         try input.seek(toOffset: 0)
         var hasher = SHA256()
         var copied: Int64 = 0
-        let chunkSize = 4 * 1_024 * 1_024
-        while let data = try input.read(upToCount: chunkSize), !data.isEmpty {
+        let chunkSize: Int64 = 4 * 1_024 * 1_024
+        while copied < totalBytes {
             try Task.checkCancellation()
+            let requested = Int(min(chunkSize, totalBytes - copied))
+            guard let data = try input.read(upToCount: requested), !data.isEmpty else {
+                throw ServiceError.importFailed("The ISO became shorter while it was being imported.")
+            }
             hasher.update(data: data)
             try output.write(contentsOf: data)
             copied += Int64(data.count)
             await progress?(ImportProgress(phase: .copying, bytesCopied: copied, totalBytes: totalBytes))
+        }
+        if let trailing = try input.read(upToCount: 1), !trailing.isEmpty {
+            throw ServiceError.importFailed("The ISO grew while it was being imported.")
+        }
+        var finalStat = stat()
+        guard fstat(input.fileDescriptor, &finalStat) == 0,
+              Int64(finalStat.st_size) == totalBytes else {
+            throw ServiceError.importFailed("The ISO size changed while it was being imported.")
         }
         try output.synchronize()
         guard copied == totalBytes else {
@@ -284,8 +506,20 @@ public actor ManagedLibrary {
         let destinationRoot = assetsDirectory.appendingPathComponent(imageID.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
         do {
+            var totalAssetBytes: Int64 = 0
+            var sources: [(path: String, url: URL)] = []
             for path in paths {
                 let source = try sourceResolver.resolve(relativePath: path)
+                let sourceBytes = try regularNonEmptyFileSize(source, relativePath: path, root: mountRoot)
+                let (newTotal, overflow) = totalAssetBytes.addingReportingOverflow(sourceBytes)
+                guard !overflow else {
+                    throw ServiceError.importFailed("Required ISO asset sizes exceed the supported range.")
+                }
+                totalAssetBytes = newTotal
+                sources.append((path, source))
+            }
+            try ensureCapacity(for: totalAssetBytes, reserve: 0)
+            for (path, source) in sources {
                 let destination = destinationRoot.appendingPathComponent(path)
                 try FileManager.default.createDirectory(
                     at: destination.deletingLastPathComponent(),
@@ -296,6 +530,72 @@ public actor ManagedLibrary {
         } catch {
             try? FileManager.default.removeItem(at: destinationRoot)
             throw error
+        }
+    }
+
+    private func regularNonEmptyFileSize(_ url: URL, relativePath: String, root: URL) throws -> Int64 {
+        _ = try PXECore.ManagedRelativePath(relativePath)
+        var current = root.standardizedFileURL
+        let components = relativePath.split(separator: "/").map(String.init)
+        for (index, component) in components.enumerated() {
+            current.appendPathComponent(component)
+            var info = stat()
+            guard lstat(current.path, &info) == 0,
+                  info.st_mode & S_IFMT != S_IFLNK else {
+                throw ServiceError.importFailed("A required ISO asset is missing or is a symbolic link.")
+            }
+            if index < components.count - 1 {
+                guard info.st_mode & S_IFMT == S_IFDIR else {
+                    throw ServiceError.importFailed("A required ISO asset path is not a directory.")
+                }
+            } else {
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0,
+                      current.standardizedFileURL == url.standardizedFileURL else {
+                    throw ServiceError.importFailed("A required ISO asset is not a regular non-empty file.")
+                }
+                return Int64(info.st_size)
+            }
+        }
+        throw ServiceError.importFailed("A required ISO asset path is invalid.")
+    }
+
+    private func purgeExpiredRemovals(at now: Date) {
+        pendingRemovals = pendingRemovals.filter { _, pending in
+            guard let expiresAt = pending.preflight.expiresAt else { return false }
+            return expiresAt >= now
+        }
+    }
+
+    private func removalTargetOrder(_ lhs: PXECore.ImageRemovalTarget, _ rhs: PXECore.ImageRemovalTarget) -> Bool {
+        removalTargetRank(lhs) < removalTargetRank(rhs)
+    }
+
+    private func removalTargetRank(_ target: PXECore.ImageRemovalTarget) -> Int {
+        switch target {
+        case .catalogRecord: 0
+        case .sourceLocation: 1
+        case .managedISOCopy: 2
+        case .extractedAssets: 3
+        case .userOwnedReferencedFile: 4
+        }
+    }
+
+    private func validateManagedRemovalTarget(_ url: URL, root: URL, expectedType: mode_t) throws {
+        let canonicalRoot = root.standardizedFileURL
+        let candidate = url.standardizedFileURL
+        let prefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        guard candidate.path.hasPrefix(prefix) else {
+            throw ServiceError.unsafePath("A managed removal target escaped its owned root.")
+        }
+        var rootInfo = stat()
+        guard lstat(canonicalRoot.path, &rootInfo) == 0,
+              rootInfo.st_mode & S_IFMT == S_IFDIR else {
+            throw ServiceError.unsafePath("A managed removal root changed type or became a symbolic link.")
+        }
+        var info = stat()
+        guard lstat(candidate.path, &info) == 0,
+              info.st_mode & S_IFMT == expectedType else {
+            throw ServiceError.unsafePath("A managed removal target changed type or became a symbolic link.")
         }
     }
 }

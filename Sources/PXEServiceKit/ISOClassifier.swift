@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PXECore
 
@@ -20,7 +21,9 @@ public struct BundledISOClassifier: ISOClassifying {
                 family: isWindows11 ? .windows11 : .windows10,
                 displayName: isWindows11 ? "Windows 11" : "Windows 10",
                 architecture: .x86_64,
-                supportedFirmware: [.bios, .uefiX64, .secureBootX64],
+                // The bootstrap chain is signed, but imported WIM/boot payload
+                // trust has not been verified. Do not claim Secure Boot here.
+                supportedFirmware: [.bios, .uefiX64],
                 requiredRelativePaths: ["sources/boot.wim", "boot/bcd", "boot/boot.sdi"],
                 recommendation: "Windows Setup also requires a temporary read-only SMB source share."
             )
@@ -158,7 +161,8 @@ public struct BundledISOClassifier: ISOClassifying {
         var firmware = Set<FirmwareKind>()
         if match.recipe.supportedFirmware.contains(.legacyBIOS) { firmware.insert(.bios) }
         if match.recipe.supportedFirmware.contains(.uefiX64) { firmware.insert(.uefiX64) }
-        if match.recipe.secureBootPolicy == .supported { firmware.insert(.secureBootX64) }
+        // Recipe metadata alone cannot verify imported child payload signatures.
+        // Secure Boot remains unadvertised until a later verifier records that evidence.
         result.supportedFirmware = firmware
         return result
     }
@@ -205,11 +209,7 @@ public struct BundledISOClassifier: ISOClassifying {
     }
 
     private func exists(_ relativePath: String, in root: URL) -> Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(
-            atPath: root.appendingPathComponent(relativePath).path,
-            isDirectory: &isDirectory
-        ) && !isDirectory.boolValue
+        regularNonEmptyFile(relativePath, in: root) != nil
     }
 
     private func allExist(_ paths: [String], in root: URL) -> Bool {
@@ -221,11 +221,37 @@ public struct BundledISOClassifier: ISOClassifying {
     }
 
     private func readSmallText(_ relativePath: String, in root: URL) -> String? {
-        let url = root.appendingPathComponent(relativePath)
+        guard let url = regularNonEmptyFile(relativePath, in: root) else { return nil }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 256 * 1_024) else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    private func regularNonEmptyFile(_ relativePath: String, in root: URL) -> URL? {
+        guard (try? PXECore.ManagedRelativePath(
+            rawValue: relativePath,
+            allowHiddenComponents: true
+        )) != nil else { return nil }
+        let canonicalRoot = root.standardizedFileURL
+        var rootInfo = stat()
+        guard lstat(canonicalRoot.path, &rootInfo) == 0,
+              rootInfo.st_mode & S_IFMT == S_IFDIR else { return nil }
+        var current = canonicalRoot
+        let components = relativePath.split(separator: "/").map(String.init)
+        guard !components.isEmpty else { return nil }
+        for (index, component) in components.enumerated() {
+            current.appendPathComponent(component)
+            var info = stat()
+            guard lstat(current.path, &info) == 0,
+                  info.st_mode & S_IFMT != S_IFLNK else { return nil }
+            if index < components.count - 1 {
+                guard info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            } else {
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return nil }
+            }
+        }
+        return current
     }
 
     private func windowsBuild(in text: String) -> Int {

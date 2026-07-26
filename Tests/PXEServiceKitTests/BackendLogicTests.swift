@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import PXECore
 import Testing
@@ -105,8 +106,8 @@ func ISOClassification() async throws {
     try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("Ubuntu 24.04.2 LTS".utf8).write(to: diskInfo)
-    try Data().write(to: kernel)
-    try Data().write(to: initrd)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu.iso", mountedAt: root)
     #expect(classification.family == .ubuntu)
@@ -114,7 +115,7 @@ func ISOClassification() async throws {
     #expect(classification.requiredRelativePaths == ["casper/vmlinuz", "casper/initrd"])
     #expect(classification.recipeID == "org.pxestudio.ubuntu.lts")
     #expect(classification.kernelArguments == ["ip=dhcp", "boot=casper"])
-    #expect(classification.supportedFirmware.contains(.secureBootX64))
+    #expect(!classification.supportedFirmware.contains(.secureBootX64))
 }
 
 @Test("SMB manager invokes sharing directly and removes only owned names")
@@ -155,8 +156,8 @@ func unvalidatedReleaseGate() async throws {
     try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("Ubuntu 25.10".utf8).write(to: diskInfo)
-    try Data().write(to: kernel)
-    try Data().write(to: initrd)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu-25.10.iso", mountedAt: root)
     #expect(classification.recipeID == nil)
@@ -172,8 +173,8 @@ func FedoraTreeGate() async throws {
     let initrd = root.appendingPathComponent("images/pxeboot/initrd.img")
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("[general]\nfamily = Fedora\nversion = 44\n".utf8).write(to: treeInfo)
-    try Data().write(to: kernel)
-    try Data().write(to: initrd)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(
         sourceFilename: "Fedora-Server-dvd-x86_64-44.iso",
@@ -201,19 +202,34 @@ func publishedUbuntuRoutes() async throws {
         originalFilename: "ubuntu-24.04.2.iso",
         storedFilename: "\(imageID.uuidString).iso",
         byteCount: 3,
-        sha256: String(repeating: "0", count: 64),
+        sha256: testSHA256(Data("iso".utf8)),
         importedAt: Date(),
         classification: ISOClassification(
             family: .ubuntu,
             displayName: "Ubuntu",
             version: "24.04.2",
             architecture: .x86_64,
-            supportedFirmware: [.bios, .uefiX64, .secureBootX64],
+            supportedFirmware: [.bios, .uefiX64],
             requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
             recipeID: "org.pxestudio.ubuntu.lts",
             kernelArguments: ["ip=dhcp", "boot=casper"]
         ),
-        state: .ready
+        state: .ready,
+        sourceIntegrityState: .verified,
+        sourceIntegrity: SourceIntegrityRecord(byteCount: 3, sha256: testSHA256(Data("iso".utf8))),
+        extractedAssetIntegrityState: .verified,
+        extractedAssetIntegrity: [
+            ExtractedAssetIntegrityRecord(
+                relativePath: "casper/vmlinuz",
+                byteCount: 6,
+                sha256: testSHA256(Data("kernel".utf8))
+            ),
+            ExtractedAssetIntegrityRecord(
+                relativePath: "casper/initrd",
+                byteCount: 6,
+                sha256: testSHA256(Data("initrd".utf8))
+            ),
+        ]
     )
     try await BootScriptPublisher(libraryRoot: root).publish(
         catalog: ImageCatalog(images: [image]),
@@ -530,4 +546,8 @@ private func makeTemporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("PXEServiceKitTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func testSHA256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }

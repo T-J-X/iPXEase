@@ -140,10 +140,28 @@ public actor DaemonServiceRuntime {
                 let claimedPID = try JSONDecoder().decode(Int32.self, from: request.payload)
                 try await heartbeat(claimedPID: claimedPID, client: client)
                 response = try await encodedSnapshot(commandID: request.commandID)
+            case .preflightImageRemoval:
+                let payload = try JSONDecoder().decode(PXECore.ImageRemovalPreflightRequest.self, from: request.payload)
+                let result = try await preflightImageRemoval(
+                    payload,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(result)
+                )
             case .removeImage:
-                let id = try JSONDecoder().decode(UUID.self, from: request.payload)
-                try await removeImage(id, operationID: request.commandID, client: client)
-                response = try await encodedSnapshot(commandID: request.commandID)
+                let payload = try JSONDecoder().decode(PXECore.ImageRemovalExecutionRequest.self, from: request.payload)
+                let result = try await executeImageRemoval(
+                    payload,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = DaemonXPCResponse(
+                    commandID: request.commandID,
+                    payload: try JSONEncoder().encode(result)
+                )
             case .diagnostics:
                 let payload = try JSONDecoder().decode(DaemonDiagnosticPayload.self, from: request.payload)
                 try await runDiagnostics(payload)
@@ -439,24 +457,60 @@ public actor DaemonServiceRuntime {
         if let owner, owner != client { throw ServiceError.leaseRejected }
     }
 
-    private func removeImage(
-        _ id: UUID,
+    private func preflightImageRemoval(
+        _ request: PXECore.ImageRemovalPreflightRequest,
         operationID: UUID,
         client: DaemonXPCClientIdentity
-    ) async throws {
+    ) async throws -> PXECore.ImageRemovalPreflight {
         try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .removeImage,
-            target: "image:\(id.uuidString)",
+            target: "image-preflight:\(request.imageID.uuidString)",
+            client: client
+        )
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        return try await library.preflightRemoval(
+            request,
+            activeWorkCount: await authoritativeActiveWorkCount()
+        )
+    }
+
+    private func executeImageRemoval(
+        _ request: PXECore.ImageRemovalExecutionRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageRemovalAuditResult {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .removeImage,
+            target: "image-removal-confirmation:\(request.confirmationToken.uuidString)",
             client: client
         )
         await acquireMutation(.removing)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
-        let library = try existingManagedLibrary()
-        _ = try await library?.removeImage(id: id)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        let result = try await library.executeRemoval(
+            confirmationToken: request.confirmationToken,
+            operationID: operationID,
+            activeWorkCount: await authoritativeActiveWorkCount()
+        )
         try await publishCurrentCatalogIfConfigured()
         revision &+= 1
+        return result
+    }
+
+    private func authoritativeActiveWorkCount() async -> Int {
+        let imports = importJobs.values.filter { $0.state == .running || $0.state == .queued }.count
+        guard let backend = await coordinator?.snapshot() else { return imports }
+        // Until HTTP/TFTP per-image telemetry exists, an online data plane is a
+        // conservative active-work blocker for destructive catalog operations.
+        let unknownOnlineTransfers = backend.state == .running ? 1 : 0
+        return imports + backend.activeSMBShares.count + unknownOnlineTransfers
     }
 
     private func runDiagnostics(_ proposed: DaemonDiagnosticPayload) async throws {
@@ -584,9 +638,12 @@ public actor DaemonServiceRuntime {
             }
         }).sorted { $0.rawValue < $1.rawValue }
         let assets = try image.classification.requiredRelativePaths.map { path in
-            PXECore.BootAsset(
+            let integrity = image.extractedAssetIntegrity?.first(where: { $0.relativePath == path })
+            return PXECore.BootAsset(
                 kind: assetKind(path),
-                relativePath: try PXECore.ManagedRelativePath("Assets/\(image.id.uuidString)/\(path)")
+                relativePath: try PXECore.ManagedRelativePath("Assets/\(image.id.uuidString)/\(path)"),
+                byteCount: integrity?.byteCount,
+                sha256: integrity?.sha256
             )
         }
         return PXECore.BootImage(
@@ -604,7 +661,7 @@ public actor DaemonServiceRuntime {
                 edition: image.classification.family == .windows11 ? "Windows 11" : image.classification.family == .windows10 ? "Windows 10" : nil,
                 architecture: architecture
             ),
-            recipeID: image.classification.family == .unknown ? nil : image.classification.family.rawValue,
+            recipeID: image.classification.recipeID,
             status: status,
             statusMessage: image.statusMessage,
             relativeISOPath: try PXECore.ManagedRelativePath("Images/\(image.storedFilename)"),
