@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct StudioDevicesView: View {
@@ -9,6 +10,8 @@ struct StudioDevicesView: View {
         case all = "All"
         case active = "Active"
         case completed = "Completed"
+        case failed = "Failed"
+
         var id: String { rawValue }
     }
 
@@ -18,167 +21,207 @@ struct StudioDevicesView: View {
                 || session.deviceName.localizedCaseInsensitiveContains(searchQuery)
                 || session.macAddress.localizedCaseInsensitiveContains(searchQuery)
                 || session.ipAddress.localizedCaseInsensitiveContains(searchQuery)
+                || session.imageName.localizedCaseInsensitiveContains(searchQuery)
             let matchesFilter: Bool
             switch filter {
             case .all: matchesFilter = true
             case .active: matchesFilter = ![.complete, .failed].contains(session.stage)
-            case .completed: matchesFilter = [.complete, .failed].contains(session.stage)
+            case .completed: matchesFilter = session.stage == .complete
+            case .failed: matchesFilter = session.stage == .failed
             }
             return matchesSearch && matchesFilter
         }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 18) {
+        @Bindable var model = model
+
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioPageHeader(
                     title: "Devices & Sessions",
                     subtitle: "Follow every client from firmware discovery to installer handoff.",
                     symbol: StudioDestination.devices.symbol
                 )
 
-                HStack {
-                    TextField("Search devices, MAC, or IP", text: $searchQuery)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 320)
+                HStack(spacing: StudioSpacing.small) {
                     Picker("Session filter", selection: $filter) {
-                        ForEach(SessionFilter.allCases) { option in
-                            Text(option.rawValue).tag(option)
-                        }
+                        ForEach(SessionFilter.allCases) { option in Text(option.rawValue).tag(option) }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 240)
+                    .frame(width: 300)
                     Spacer()
-                    if model.isOnline {
-                        StudioStatusPill(
-                            text: "Listening",
-                            symbol: "dot.radiowaves.left.and.right",
-                            color: StudioPalette.mint
-                        )
+                    StudioStatusPill(
+                        text: model.isOnline ? "Listening" : "Offline",
+                        symbol: model.isOnline ? "dot.radiowaves.left.and.right" : "circle",
+                        color: model.isOnline ? StudioPalette.mint : .secondary
+                    )
+                }
+
+                if !model.isOnline {
+                    HStack(spacing: StudioSpacing.medium) {
+                        Label("Server offline", systemImage: "power")
+                            .font(StudioTypography.groupTitle)
+                            .foregroundStyle(StudioPalette.indigo)
+                        Text("History remains available; start the server to discover new clients.")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: StudioSpacing.medium)
+                        Button("Start Server") { model.toggleServer() }
                     }
+                    .padding(.vertical, StudioSpacing.small)
+                    .accessibilityElement(children: .contain)
                 }
             }
-            .padding(24)
+            .padding(StudioSpacing.xLarge)
 
-            if sessions.isEmpty {
-                StudioEmptyState(
-                    symbol: "laptopcomputer.slash",
-                    title: "No sessions to show",
-                    detail: model.isOnline ? "A client will appear here as soon as its firmware requests network boot." : "Start the server, then choose Network Boot from a connected laptop’s firmware menu."
-                )
-            } else {
-                sessionList
+            Table(sessions, selection: $model.selectedSessionID) {
+                    TableColumn("Device") { session in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.deviceName).font(StudioTypography.groupTitle)
+                            Text(session.macAddress).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .width(125)
+
+                    TableColumn("Address") { session in
+                        Text(session.ipAddress).font(StudioTypography.log)
+                    }
+                    .width(85)
+
+                    TableColumn("Firmware") { session in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.firmware).font(StudioTypography.caption)
+                            Text(session.architecture).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .width(88)
+
+                    TableColumn("Profile / Image") { session in
+                        Text(session.imageName).font(StudioTypography.caption).lineLimit(1)
+                    }
+                    .width(105)
+
+                    TableColumn("Stage") { session in
+                        Text(session.stage.rawValue)
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(StudioPalette.sessionColor(session.stage))
+                            .lineLimit(1)
+                    }
+                    .width(95)
+
+                    TableColumn("Rate") { session in
+                        Text(session.bytesPerSecond > 0 ? session.formattedRate : "—")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(session.bytesPerSecond > 0 ? StudioPalette.cyan : Color.secondary)
+                    }
+                    .width(58)
+
+                    TableColumn("Elapsed") { session in
+                        Text(formatElapsed(from: session.startedAt, to: session.lastSeen))
+                            .font(.caption.monospacedDigit())
+                    }
+                    .width(52)
+
+                    TableColumn("Result") { session in
+                        Text(resultText(session.stage))
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(StudioPalette.sessionColor(session.stage))
+                    }
+                    .width(62)
+
+                    TableColumn("Last seen") { session in
+                        Text(session.lastSeen.formatted(date: .omitted, time: .shortened))
+                            .font(.caption.monospacedDigit())
+                    }
+                    .width(65)
             }
+            .overlay {
+                if sessions.isEmpty {
+                    VStack(spacing: StudioSpacing.medium) {
+                        Image(systemName: filter == .all ? "laptopcomputer.slash" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(StudioPalette.cyan)
+                            .accessibilityHidden(true)
+                        Text(filter == .all ? "No sessions to show" : "No matching sessions")
+                            .font(StudioTypography.sectionTitle)
+                        Text(emptyStateDetail)
+                            .font(StudioTypography.body)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(StudioSpacing.page)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .contextMenu {
+                if let session = model.selectedSession {
+                    Button("Copy Session Summary", systemImage: "doc.on.doc") { copySummary(session) }
+                    Button("Show in Inspector", systemImage: "sidebar.trailing") { model.isInspectorPresented = true }
+                }
+            }
+            .padding(.horizontal, StudioSpacing.xLarge)
+            .padding(.bottom, StudioSpacing.xLarge)
         }
+        .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search device, MAC, IP, or image")
         .navigationTitle("Devices & Sessions")
     }
 
-    private var sessionList: some View {
-        ScrollView {
-            StudioCard(padding: 0) {
-                LazyVStack(spacing: 0) {
-                    tableHeader
-                    Divider()
-                    ForEach(sessions) { session in
-                        Button {
-                            model.selectedSessionID = session.id
-                        } label: {
-                            sessionRow(session)
-                                .background(model.selectedSessionID == session.id ? StudioPalette.indigo.opacity(0.1) : Color.clear)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        Divider().padding(.leading, 58)
-                    }
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+    private var emptyStateDetail: String {
+        if !searchQuery.isEmpty || filter != .all {
+            return "Clear the search or choose another session state."
+        }
+        return model.isOnline
+            ? "A client appears here as soon as its firmware requests network boot."
+            : "Start the server, then choose Network Boot from a device on the same wired network."
+    }
+
+    private func resultText(_ stage: StudioSessionStage) -> String {
+        switch stage {
+        case .complete: "Succeeded"
+        case .failed: "Failed"
+        default: "In progress"
         }
     }
 
-    private var tableHeader: some View {
-        HStack {
-            Text("DEVICE").frame(maxWidth: .infinity, alignment: .leading)
-            Text("BOOT IMAGE").frame(width: 150, alignment: .leading)
-            Text("STAGE").frame(width: 150, alignment: .leading)
-            Text("RATE").frame(width: 90, alignment: .trailing)
-        }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(.tertiary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+    private func formatElapsed(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start)))
+        return seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
     }
 
-    private func sessionRow(_ session: StudioClientSession) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(StudioPalette.sessionColor(session.stage).opacity(0.11))
-                Image(systemName: "laptopcomputer")
-                    .foregroundStyle(StudioPalette.sessionColor(session.stage))
-            }
-            .frame(width: 34, height: 34)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.deviceName).font(.callout.weight(.medium))
-                Text("\(session.ipAddress) · \(session.macAddress)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text(session.imageName)
-                .font(.caption)
-                .lineLimit(2)
-                .frame(width: 150, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Label(session.stage.rawValue, systemImage: session.stage.symbol)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                if session.stage == .transferring {
-                    if session.bytesPerSecond > 0 {
-                        ProgressView(value: session.progress)
-                            .tint(StudioPalette.cyan)
-                            .frame(width: 126)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 126, alignment: .leading)
-                    }
-                }
-            }
-            .frame(width: 150, alignment: .leading)
-
-            Text(session.bytesPerSecond > 0 ? session.formattedRate : "—")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(session.bytesPerSecond > 0 ? StudioPalette.cyan : Color.secondary)
-                .frame(width: 90, alignment: .trailing)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.deviceName), \(session.stage.rawValue), \(session.imageName)")
+    private func copySummary(_ session: StudioClientSession) {
+        let summary = [
+            "Device: \(session.deviceName)",
+            "Address: \(session.ipAddress)",
+            "MAC: \(session.macAddress)",
+            "Firmware: \(session.firmware) · \(session.architecture)",
+            "Image: \(session.imageName)",
+            "Stage: \(session.stage.rawValue)",
+            "Last seen: \(session.lastSeen.formatted(date: .numeric, time: .standard))"
+        ].joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(summary, forType: .string)
     }
 }
 
 struct StudioSessionInspector: View {
+    @Environment(StudioAppModel.self) private var model
     let session: StudioClientSession
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 13) {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                HStack(spacing: StudioSpacing.medium) {
                     Image(systemName: "laptopcomputer")
-                        .font(.system(size: 23, weight: .medium))
+                        .font(.system(size: 19, weight: .medium))
                         .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                        .frame(width: 52, height: 52)
-                        .background(StudioPalette.sessionColor(session.stage).opacity(0.11), in: RoundedRectangle(cornerRadius: 15))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(session.deviceName).font(.title3.weight(.semibold))
-                        Text(session.manufacturer).font(.caption).foregroundStyle(.secondary)
+                        .frame(width: 40, height: 40)
+                        .background(StudioPalette.sessionColor(session.stage).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.deviceName).font(StudioTypography.sectionTitle)
+                        Text(session.manufacturer).font(StudioTypography.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -188,10 +231,20 @@ struct StudioSessionInspector: View {
                     color: StudioPalette.sessionColor(session.stage)
                 )
 
+                if session.stage == .failed {
+                    StudioNotice(
+                        title: "Boot failed",
+                        detail: session.events.last?.message ?? "The service did not report failure evidence for this session.",
+                        symbol: "xmark.octagon.fill",
+                        tint: StudioPalette.rose,
+                        actionTitle: "Diagnostics"
+                    ) { model.destination = .diagnostics }
+                }
+
                 if session.stage == .transferring {
-                    VStack(alignment: .leading, spacing: 7) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
                         HStack {
-                            Text("Transfer progress").font(.caption).foregroundStyle(.secondary)
+                            Text("Transfer progress").font(StudioTypography.caption).foregroundStyle(.secondary)
                             Spacer()
                             if session.bytesTransferred > 0 {
                                 Text(ByteCountFormatter.string(fromByteCount: session.bytesTransferred, countStyle: .file))
@@ -210,53 +263,57 @@ struct StudioSessionInspector: View {
                 }
 
                 Divider()
-
-                property("IP address", session.ipAddress)
-                property("MAC address", session.macAddress, monospaced: true)
-                property("Firmware", session.firmware)
-                property("Architecture", session.architecture)
-                property("Boot image", session.imageName)
-                property("Started", session.startedAt.formatted(date: .omitted, time: .standard))
+                StudioPropertyRow(title: "IP address", value: session.ipAddress, monospaced: true)
+                StudioPropertyRow(title: "MAC address", value: session.macAddress, monospaced: true)
+                StudioPropertyRow(title: "Firmware", value: session.firmware)
+                StudioPropertyRow(title: "Architecture", value: session.architecture)
+                StudioPropertyRow(title: "Boot image", value: session.imageName)
+                StudioPropertyRow(title: "Started", value: session.startedAt.formatted(date: .omitted, time: .standard), monospaced: true)
+                StudioPropertyRow(title: "Last seen", value: session.lastSeen.formatted(date: .omitted, time: .standard), monospaced: true)
 
                 Divider()
-
-                Text("Session timeline").font(.headline)
+                Text("Session timeline").font(StudioTypography.sectionTitle)
                 if session.events.isEmpty {
                     Text("No detailed events have been reported for this session.")
-                        .font(.caption)
+                        .font(StudioTypography.caption)
                         .foregroundStyle(.secondary)
                 }
                 ForEach(Array(session.events.enumerated()), id: \.element.id) { index, event in
-                    HStack(alignment: .top, spacing: 11) {
+                    HStack(alignment: .top, spacing: StudioSpacing.small) {
                         VStack(spacing: 0) {
-                            Image(systemName: event.stage.symbol)
-                                .foregroundStyle(StudioPalette.sessionColor(event.stage))
+                            Image(systemName: event.stage.symbol).foregroundStyle(StudioPalette.sessionColor(event.stage))
                             if index < session.events.count - 1 {
-                                Rectangle()
-                                    .fill(StudioPalette.sessionColor(event.stage).opacity(0.25))
-                                    .frame(width: 1, height: 23)
+                                Rectangle().fill(StudioPalette.sessionColor(event.stage).opacity(0.25)).frame(width: 1, height: 24)
                             }
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(event.message).font(.caption.weight(.medium))
+                            Text(event.message).font(StudioTypography.caption)
                             Text(event.date.formatted(date: .omitted, time: .standard))
-                                .font(.caption2)
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                     }
                     .accessibilityElement(children: .combine)
                 }
+
+                Button("Copy Session Summary", systemImage: "doc.on.doc") { copySummary() }
             }
-            .padding(22)
+            .padding(StudioSpacing.xLarge)
         }
     }
 
-    private func property(_ title: String, _ value: String, monospaced: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(monospaced ? .caption.monospaced() : .callout).textSelection(.enabled)
-        }
-        .accessibilityElement(children: .combine)
+    private func copySummary() {
+        let events = session.events.map { "[\($0.date.formatted(date: .omitted, time: .standard))] \($0.stage.rawValue): \($0.message)" }
+        let summary = ([
+            "Device: \(session.deviceName)",
+            "IP: \(session.ipAddress)",
+            "MAC: \(session.macAddress)",
+            "Firmware: \(session.firmware) · \(session.architecture)",
+            "Image: \(session.imageName)",
+            "Stage: \(session.stage.rawValue)"
+        ] + events).joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(summary, forType: .string)
     }
 }

@@ -56,13 +56,21 @@ final class StudioAppModel {
     @ObservationIgnored private var isReconcilingSnapshot = false
 
     var snapshot: StudioSnapshot
-    var destination: StudioDestination = .overview
+    var destination: StudioDestination = .overview {
+        didSet {
+            if destination == .devices, snapshot.sessions.isEmpty {
+                isInspectorPresented = false
+            }
+        }
+    }
     var selectedImageIDs: Set<UUID> = []
     var selectedSessionID: UUID?
     var selectedProfileID: UUID?
     var isInspectorPresented: Bool {
         didSet {
-            UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
+            if ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] != "1" {
+                UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
+            }
         }
     }
     var isPerformingCommand = false
@@ -90,14 +98,29 @@ final class StudioAppModel {
     init(service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault()) {
         let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
         let selectedInterface = interfaces.first
-        availableInterfaces = interfaces
-        interfaceName = selectedInterface?.name ?? ""
-        serverAddress = selectedInterface?.address ?? ""
-        self.service = service
         let initialSnapshot = service.initialSnapshot
+        var initialInterfaceName = selectedInterface?.name ?? ""
+        var initialServerAddress = selectedInterface?.address ?? ""
+        if !service.requiresEnabledHelper, initialInterfaceName.isEmpty {
+            initialInterfaceName = initialSnapshot.selectedInterface == "—" ? "preview0" : initialSnapshot.selectedInterface
+            initialServerAddress = initialSnapshot.serverAddress == "Not configured" ? "192.168.1.24" : initialSnapshot.serverAddress
+        }
+        availableInterfaces = interfaces
+        interfaceName = initialInterfaceName
+        serverAddress = initialServerAddress
+        self.service = service
         snapshot = initialSnapshot
         let inspectorPreference = UserDefaults.standard.object(forKey: "PXEStudio.isInspectorPresented") as? Bool
-        isInspectorPresented = inspectorPreference ?? true
+        isInspectorPresented = ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] == "1"
+            ? true
+            : inspectorPreference ?? true
+        if ProcessInfo.processInfo.environment["PXE_STUDIO_INSPECTOR"] == "hidden" {
+            isInspectorPresented = false
+        }
+        if let fixtureWidth = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init),
+           fixtureWidth < 1_100 {
+            isInspectorPresented = false
+        }
         selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
         selectedSessionID = initialSnapshot.sessions.first?.id
         selectedProfileID = initialSnapshot.profiles.first?.id
@@ -106,10 +129,11 @@ final class StudioAppModel {
         if let requestedDestination = ProcessInfo.processInfo.environment["PXE_STUDIO_DESTINATION"],
            let fixtureDestination = StudioDestination(rawValue: requestedDestination) {
             destination = fixtureDestination
+            if fixtureDestination == .devices, initialSnapshot.sessions.isEmpty {
+                isInspectorPresented = false
+            }
         }
-        if ProcessInfo.processInfo.environment["PXE_STUDIO_IMAGE_SELECTION"] == "multiple" {
-            selectedImageIDs = Set(snapshot.images.prefix(2).map(\.id))
-        }
+
     }
 
     var serviceModeDescription: String { service.modeDescription }
@@ -143,6 +167,7 @@ final class StudioAppModel {
     var selectedImage: StudioBootImage? { selectedImages.count == 1 ? selectedImages.first : nil }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
     var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
+    var canPresentInspector: Bool { destination != .devices || !snapshot.sessions.isEmpty }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
     var activeWorkCount: Int {
         max(snapshot.authoritativeActiveWorkCount, snapshot.activeSessions.count) + (isImporting ? 1 : 0)
@@ -388,6 +413,7 @@ final class StudioAppModel {
         let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
         availableInterfaces = interfaces
         if isOnline { return }
+        if !usesPrivilegedService && interfaces.isEmpty { return }
         guard let selected = interfaces.first(where: { $0.name == interfaceName }) ?? interfaces.first else {
             interfaceName = ""
             serverAddress = ""

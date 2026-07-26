@@ -72,17 +72,6 @@ struct StudioImageLibraryView: View {
                 .padding(.top, StudioSpacing.xLarge)
                 .padding(.bottom, StudioSpacing.large)
 
-            if model.selectedImageIDs.count > 1 {
-                StudioNotice(
-                    title: "\(model.selectedImageIDs.count) images selected",
-                    detail: "Bulk inspection is available. The current helper contract removes one image at a time, so bulk mutation remains unavailable.",
-                    symbol: "checkmark.circle.fill",
-                    tint: StudioPalette.indigo
-                )
-                .padding(.horizontal, StudioSpacing.xLarge)
-                .padding(.bottom, StudioSpacing.medium)
-            }
-
             content
         }
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search images")

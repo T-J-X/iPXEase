@@ -209,6 +209,24 @@ enum StudioDiagnosticStatus: String, Sendable {
     case warning = "Review"
     case failed = "Failed"
     case running = "Checking"
+
+    var symbol: String {
+        switch self {
+        case .passed: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .failed: "xmark.octagon.fill"
+        case .running: "clock.fill"
+        }
+    }
+
+    var priority: Int {
+        switch self {
+        case .failed: 0
+        case .warning: 1
+        case .running: 2
+        case .passed: 3
+        }
+    }
 }
 
 struct StudioDiagnosticCheck: Identifiable, Hashable, Sendable {

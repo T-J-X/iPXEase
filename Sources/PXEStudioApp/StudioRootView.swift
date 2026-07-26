@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("PXEStudio.sidebarVisible") private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var didOpenFixtureSettings = false
 
     private var fixtureAppearance: ColorScheme? {
         switch ProcessInfo.processInfo.environment["PXE_STUDIO_APPEARANCE"]?.lowercased() {
@@ -65,6 +67,7 @@ struct StudioRootView: View {
                         systemImage: "sidebar.trailing"
                     )
                 }
+                .disabled(!model.canPresentInspector)
                 .help(model.isInspectorPresented ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
             }
         }
@@ -93,12 +96,36 @@ struct StudioRootView: View {
             .environment(model)
         }
         .onAppear {
-            columnVisibility = sidebarVisible ? .all : .detailOnly
+            columnVisibility = ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] == "1"
+                ? .all
+                : sidebarVisible ? .all : .detailOnly
+            if let width = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init),
+               let height = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_HEIGHT"].flatMap(Double.init) {
+                if width < 1_100 {
+                    model.isInspectorPresented = false
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
+                    window.setContentSize(NSSize(width: width, height: height))
+                    window.center()
+                }
+            }
             model.refreshHelperStatus()
             model.refreshNetworkInterfaces()
             model.startHeartbeatLoop()
             model.reconcileServiceState()
-            if !hasCompletedOnboarding && ProcessInfo.processInfo.environment["PXE_STUDIO_SKIP_ONBOARDING"] != "1" {
+            if ProcessInfo.processInfo.environment["PXE_STUDIO_IMAGE_SELECTION"] == "multiple" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    model.selectedImageIDs = Set(model.snapshot.images.prefix(2).map(\.id))
+                }
+            }
+            if ProcessInfo.processInfo.environment["PXE_STUDIO_OPEN_SETTINGS"] == "1", !didOpenFixtureSettings {
+                didOpenFixtureSettings = true
+                DispatchQueue.main.async { openSettings() }
+            }
+            if ProcessInfo.processInfo.environment["PXE_STUDIO_SHOW_ONBOARDING"] == "1" {
+                model.isShowingOnboarding = true
+            } else if !hasCompletedOnboarding && ProcessInfo.processInfo.environment["PXE_STUDIO_SKIP_ONBOARDING"] != "1" {
                 model.isShowingOnboarding = true
             }
         }
@@ -225,7 +252,7 @@ struct StudioInspectorView: View {
                     if let session = model.selectedSession {
                         StudioSessionInspector(session: session)
                     } else {
-                        inspectorEmpty("Select a session", detail: "Choose a device to see its timeline and technical evidence.", symbol: "laptopcomputer")
+                        StudioServerInspector()
                     }
                 default:
                     StudioServerInspector()
@@ -235,8 +262,12 @@ struct StudioInspectorView: View {
     }
 
     private func inspectorEmpty(_ title: String, detail: String, symbol: String) -> some View {
-        StudioEmptyState(symbol: symbol, title: title, detail: detail)
-            .padding(StudioSpacing.large)
+        ContentUnavailableView(
+            title,
+            systemImage: symbol,
+            description: Text(detail)
+        )
+        .padding(StudioSpacing.large)
     }
 }
 

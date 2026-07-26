@@ -27,6 +27,7 @@ struct PXEStudioApp: App {
                 .onAppear { appDelegate.model = model }
         }
         .defaultSize(width: fixtureWidth, height: fixtureHeight)
+        .defaultPosition(.center)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -61,6 +62,7 @@ struct PXEStudioApp: App {
                 Button(model.isInspectorPresented ? "Hide Inspector" : "Show Inspector") {
                     model.isInspectorPresented.toggle()
                 }
+                .disabled(!model.canPresentInspector)
                 .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
