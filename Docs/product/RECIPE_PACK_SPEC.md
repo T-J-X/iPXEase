@@ -62,4 +62,3 @@ Parent-family matching is evidence for detection only and never sufficient for R
 ## Tests
 
 Tests cover malformed envelopes, duplicate IDs, unsafe paths, unsupported API ranges, bad digest/signature, transactional install failure, rollback, missing/empty/symlink assets, stale digests, architecture/layout mismatch, script injection, and named-distribution fixtures. Fixtures are synthetic redistributable directory trees plus small metadata excerpts; tests do not download or redistribute ISOs.
-

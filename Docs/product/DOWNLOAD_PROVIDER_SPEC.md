@@ -55,4 +55,3 @@ The daemon never treats an arbitrary destination path string as authority. Manag
 ## Deterministic tests
 
 A fake provider and fake byte transport cover metadata selection, mirror fallback, bounded concurrency, pause/cancel/retry, valid and invalid range resume, ETag/Last-Modified change, checksum mismatch, signature failure, truncated/oversized responses, restart recovery, redacted logs, storage rejection, duplicate completion, and post-verification discovery. Network tests, if any, bind only an ephemeral loopback port and are separately documented; no test contacts a live publisher.
-

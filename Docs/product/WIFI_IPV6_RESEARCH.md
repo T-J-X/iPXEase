@@ -42,4 +42,3 @@ UEFI HTTP Boot may use DHCP extensions to discover a Boot URI or a firmware-prov
 - **Unsupported on this client:** use when firmware or adapter lacks the required preboot protocol/driver.
 
 Until those gates pass, UI and documentation must show wired IPv4 as primary and label Wi-Fi/HTTP Boot/IPv6 as experimental or unsupported.
-

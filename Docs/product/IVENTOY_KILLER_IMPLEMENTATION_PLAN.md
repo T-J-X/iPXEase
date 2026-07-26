@@ -1,7 +1,7 @@
 # PXE Studio V2 backend implementation plan
 
-Status date: 2026-07-26  
-Branch: `codex/iventoy-v2-20260726`  
+Status date: 2026-07-26
+Branch: `codex/iventoy-v2-20260726`
 Baseline: `3070c70283e575a536afbadbd01bba6700c3a8ff`
 
 ## Evidence and boundaries
