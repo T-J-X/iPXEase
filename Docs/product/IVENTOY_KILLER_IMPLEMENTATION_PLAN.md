@@ -1,0 +1,92 @@
+# PXE Studio V2 backend implementation plan
+
+Status date: 2026-07-26  
+Branch: `codex/iventoy-v2-20260726`  
+Baseline: `3070c70283e575a536afbadbd01bba6700c3a8ff`
+
+## Evidence and boundaries
+
+The baseline `./Scripts/check.sh` completed successfully: property-list and runtime-manifest validation passed, SwiftPM built, all 55 tests passed, and the unsigned universal arm64/x86_64 Xcode application built. No helper was installed, no PXE/HTTP/SMB listener was started, and no external image was mounted.
+
+This branch owns backend/domain/service work. It does not edit `Sources/PXEStudioApp/**`, visual assets, design documents, the audit worktree, or the UI worktree. The daemon remains the authoritative writer for machine-wide state. ISO bytes remain files.
+
+## Architecture inventory at baseline
+
+| Concern | Baseline implementation | Consequence for V2 |
+|---|---|---|
+| Domain models | `PXECore/DomainModels.swift` and a second service-specific model set in `PXEServiceKit/ServiceModels.swift` | Preserve wire compatibility while converging new V2 contracts in `PXECore`; adapters remain explicit. |
+| SQLite | `CatalogStore` schema 1 contains one `catalog_state` row with a bounded Codable payload; legacy `catalog.json` migrates once | New relational state requires ordered SQLite migrations. Never silently replace an unknown version. |
+| Recipes | `BootRecipeManifest.builtIn` is compiled Swift; no pack/resource installer | Introduce a signed, declarative pack boundary before downloadable updates. |
+| Import | A read-only descriptor is copied and hashed, optionally mounted read-only, classified, and selected assets copied | Preserve this single-file managed import path; add stronger readiness and source-growth checks. |
+| Storage | `Library/Images/<UUID>.iso`, `Library/Assets/<UUID>/…`, `Library/Boot/…`, `State/…` | Add source/location metadata without copying discovered files automatically. |
+| Jobs | Import jobs are daemon-memory-only and capped after completion | Persist scan/download recovery checkpoints in later slices; retain bounded presentation history. |
+| XPC | Snapshot/start/stop/heartbeat/import/remove/diagnostics; 2 MiB envelope; signed-peer validation | Add user authorization, stable busy errors, work admission, task ownership, source/scan contracts, and explicit removal requests. |
+| HTTP | `/boot/menu.ipxe`, `/boot/image/<id>.ipxe`, `/assets/<id>/<path>`, `/healthz`; GET/HEAD only | Stable IDs already fit the V2 menu plan; only Ready images may be published. |
+| Removal | `removeImage` deletes managed ISO and assets before saving the catalog | Replace with exact-target preflight, active-work rejection, staged rollback, and auditable results. |
+| Lease | Wall-clock expiry in `ServiceLeaseManager` | Use monotonic elapsed time for enforcement; wall dates are presentation/audit fields only. |
+| Interface | Name/address match is checked with `getifaddrs` | Also require active/running, non-loopback, daemon-discovered Ethernet. |
+| Tests | 27 core and 28 service tests | Add deterministic fixtures; never bind PXE ports or use live download sites. |
+
+## Finding-to-code map
+
+| Finding/invariant | Primary code | Required correction |
+|---|---|---|
+| Unauthorized start/import/remove | `DaemonServiceRuntime`, `DaemonXPC` | Explicit one-owner policy, caller UID audit, authorization proof abstraction, idempotent owner claim. |
+| Filename/empty-asset readiness | `ISOClassifier`, `ManagedLibrary`, `BootScriptPublisher` | Regular non-empty contained assets, digests, layout/recipe checks, static script validation. |
+| Secure Boot overclaim | `ISOClassifier`, snapshot mapping | Do not advertise Secure Boot until child-payload trust is verified. |
+| Destructive removal | `ManagedLibrary`, remove XPC path | Separate catalog/source/managed ISO/cache/user-file semantics and stage recoverably. |
+| Unbounded inflight work | `DaemonXPC`, `DaemonServiceRuntime` | Admission before `Task`, global/per-connection/category limits, reserved control lane, invalidation cancellation. |
+| Detached import/Quit | runtime/coordinator snapshots and shutdown | Track connection work and treat running imports as authoritative active work. |
+| Wall-clock lease | `ServiceLeaseManager` | Enforce with monotonic deadlines. |
+| Interface binding | `IPv4InterfaceResolver` | Require active Ethernet and exact address in the daemon. |
+| Source growth/capacity | `ManagedLibrary.copyAndHash` | Bound reads to admitted size, detect trailing growth, account for extracted bytes. |
+| Metadata symlink | `ISOClassifier` | Reject symlinks and non-regular metadata/boot files before reading or copying. |
+
+## Ordered delivery slices
+
+Each item ends with focused tests, `./Scripts/check.sh`, and a clean commit. A later item must not start with a broken schema or partially committed invariant.
+
+1. **0A — management-owner authorization.** Add persistent owner/audit records, an authorization-verifier abstraction, owner-claim XPC contract, mutation gates, and policy tests. Rollback: disable the new request kinds and migrate the policy database down only while empty; never guess a replacement owner.
+2. **0B — readiness and safe removal.** Record integrity, validate extracted assets and generated scripts, suppress Secure Boot claims, introduce exact removal preflight/result contracts, and stage managed deletion for rollback. Rollback: old catalog records decode as unverified/Action Required; never restore optimistic Ready state.
+3. **0C — bounded lifecycle/interface.** Add XPC admission/task ownership, busy/retry errors, monotonic lease enforcement, active-work accounting, and Ethernet validation. Rollback: limits may be relaxed by constants; monotonic enforcement and interface truth must not be downgraded.
+4. **1 — LibrarySource/manual discovery.** SQLite migration, bookmark/access contracts, CRUD XPC/domain contracts, bounded non-recursive manual `.iso` scan, discovered metadata, cancellation, and availability state. Rollback: retain the migration tables but disable the feature flag; no discovered file is deleted.
+5. **2 — reconciliation/identity.** `BootImage` plus multiple `ImageLocation` records, safe hash cache, recursive scan, event hints, authoritative reconciliation, disappearance/reappearance, rename/move/change detection, checkpoints, and sleep/wake recovery. Rollback: stop reconcilers and retain location history.
+6. **3 — categories/tags/bulk.** Hierarchies, relations, automatic rules with manual overrides, richer states, query contracts, selection tokens, and destructive bulk preflight. Rollback: retain relations and ignore rules; never collapse user assignments.
+7. **4 — trusted recipe packs.** Core pack resource, pack verification/install/rollback, compatibility range, fixture suites, and explicit derivative outcomes. Fedora/Arch families remain Action Required until complete payload strategies pass fixtures and physical gates. Rollback: atomically select the previous verified pack.
+8. **5 — download providers.** Provider metadata, fake provider engine, persistent jobs, resumable range state, checksum/signature verification, provenance, and post-verification discovery. Rollback: pause jobs and retain partial files plus validators; never import unverified bytes.
+9. **6 — catalog menus.** Ready-only category/profile menus, stable IDs, escaping, preview contract, and deterministic tests. Rollback: atomically republish the previous menu generation.
+10. **7 — Windows staging.** Detection metadata, deterministic WinPE startup staging, opaque share state/ledger, read-only configuration generation, and fake `/usr/sbin/sharing` tests. `supportsWindowsSMB` remains false. Rollback: remove only ledger-owned staging/share records.
+11. **8 — Wi-Fi/IPv6 research.** Capability modelling and evidence gates only. No listeners or product support claims.
+
+## Migration sequence
+
+| SQLite version | Slice | Additions | Rollback rule |
+|---:|---|---|---|
+| 1 | Baseline | `catalog_state` | Existing behavior. |
+| 2 | 0A | management owner and privileged-operation audit records | Down-migration permitted only with no owner/audit data; otherwise retain. |
+| 3 | 1 | library sources, access metadata, scan records/events | Feature can be disabled without dropping source identity. |
+| 4 | 2 | canonical images, image locations, identity/hash checkpoints | Never merge/split canonical identities during rollback. |
+| 5 | 3 | categories, tags, rules, join tables, bulk audit | Retain user metadata. |
+| 6 | 4 | recipe packs, active/previous pack selection | Select last verified compatible pack transactionally. |
+| 7 | 5 | providers, download jobs/history/provenance | Retain partial/resume metadata until explicit cleanup. |
+| 8 | 7 | Windows staging/share session ledger | Cleanup only exact ledger ownership. |
+
+Migrations execute one version at a time inside an exclusive transaction, verify expected columns/indexes/foreign keys, and bump `user_version` only at commit. Unknown future versions fail closed. Migration tests create the exact previous schema and verify both success and injected rollback.
+
+## Test and commit gates
+
+- Focused model/codec tests precede storage tests.
+- Every destructive path uses temporary directories and fake active-transfer inventories.
+- Authorization tests use a fake verifier and synthetic UIDs; no root helper or real Authorization Services prompt.
+- Scanner tests use deterministic folders, symlinks, empty files, cancellation, and unavailable volumes.
+- Recipe/provider/download tests use local bytes and fake transports only.
+- Full `./Scripts/check.sh` runs after each major slice and before handoff.
+
+## Progress ledger
+
+| Slice | State | Evidence / next condition |
+|---|---|---|
+| Baseline/inventory | Complete | 55 tests and universal build green; inventory above. |
+| Required design documents | Complete | Plan, data/storage, recipe-pack, provider, and Wi-Fi/IPv6 specifications pass consistency review. |
+| 0 | In progress | Implement 0A management-owner authorization first. |
+| 1–8 | Not started | Sequential dependencies above. |
