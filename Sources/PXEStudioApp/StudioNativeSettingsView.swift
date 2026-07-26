@@ -8,7 +8,7 @@ struct StudioSettingsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @State private var selection: SettingsSection? = .general
+    @State private var selection: SettingsSection = .general
     @State private var automaticallyCheckForUpdates = false
     @State private var sendAnonymousDiagnostics = false
     @State private var updateChannel = "Stable"
@@ -68,20 +68,28 @@ struct StudioSettingsView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
         } detail: {
             Group {
-                switch selection ?? .general {
-                case .general: generalSettings
-                case .storage: storageSettings
-                case .network: networkSettings
-                case .downloads: downloadsSettings
-                case .recipes: recipeSettings
-                case .security: securitySettings
-                case .updates: updateSettings
-                case .appearance: appearanceSettings
-                case .advanced: advancedSettings
-                case .about: aboutSettings
+                VStack(spacing: 0) {
+                    if model.isLocalPreview {
+                        StudioLocalPreviewIndicator()
+                            .padding(.horizontal, StudioSpacing.xLarge)
+                            .padding(.top, StudioSpacing.large)
+                            .padding(.bottom, StudioSpacing.medium)
+                    }
+                    switch selection {
+                    case .general: generalSettings
+                    case .storage: storageSettings
+                    case .network: networkSettings
+                    case .downloads: downloadsSettings
+                    case .recipes: recipeSettings
+                    case .security: securitySettings
+                    case .updates: updateSettings
+                    case .appearance: appearanceSettings
+                    case .advanced: advancedSettings
+                    case .about: aboutSettings
+                    }
                 }
             }
-            .navigationTitle((selection ?? .general).rawValue)
+            .navigationTitle(selection.rawValue)
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -359,7 +367,7 @@ struct StudioSettingsView: View {
     }
 
     private func settingsRow(_ section: SettingsSection) -> some View {
-        Label(section.rawValue, systemImage: section.symbol).tag(section as SettingsSection?)
+        Label(section.rawValue, systemImage: section.symbol).tag(section)
     }
 
     private func futureContractSettings(title: String, detail: String, symbol: String) -> some View {

@@ -73,7 +73,6 @@ struct StudioImageLibraryView: View {
 
             content
         }
-        .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search images")
         .background(dropBackground)
         .overlay { dropOverlay }
         .dropDestination(for: URL.self) { urls, _ in
@@ -81,46 +80,129 @@ struct StudioImageLibraryView: View {
             model.importImage(at: iso)
             return true
         } isTargeted: { isDropTargeted = $0 }
-        .confirmationDialog(
-            "Remove \(model.pendingRemovalImage?.name ?? "image")?",
-            isPresented: Binding(
-                get: { model.imageRemovalPreflight != nil },
-                set: { if !$0 { model.cancelImageRemoval() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let preflight = model.imageRemovalPreflight, preflight.canExecute {
-                Button("Remove Image", role: .destructive) {
-                    model.executeImageRemoval()
+        .sheet(isPresented: Binding(
+            get: { model.imageRemovalPreflight != nil },
+            set: { isPresented in
+                if !isPresented,
+                   !model.isPerformingCommand,
+                   model.imageRemovalPreflight != nil {
+                    model.cancelImageRemoval()
                 }
             }
-            Button("Cancel", role: .cancel) { model.cancelImageRemoval() }
-        } message: {
+        )) {
             if let preflight = model.imageRemovalPreflight {
-                VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    Text("The managed ISO and extracted boot assets will be removed. Profiles that depend on this image may stop being ready. This cannot be undone.")
-                    if preflight.canExecute {
-                        Text("Resolved targets:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(preflight.resolvedTargets, id: \.self) { target in
-                            Text("• \(target.target) · \(target.ownership.label) · " + (target.exists ? "present" : "missing"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                StudioCard {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Remove \(selectedRemovalImageName)?")
+                                    .font(StudioTypography.sectionTitle)
+                                Text("Selected image: \(selectedRemovalImageName)")
+                                    .font(.body.weight(.semibold))
+                                    .lineLimit(nil)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("Decision: \(removalDecision(for: preflight))")
+                                    .font(.caption)
+                                    .foregroundStyle(preflight.canExecute && preflight.blockers.isEmpty ? .green : .orange)
+                            }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Removal scope")
+                                    .font(StudioTypography.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(removalScopeText(for: preflight.resolvedTargets))
+                                    .font(StudioTypography.body)
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(nil)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                                Text("Targets")
+                                    .font(StudioTypography.caption)
+                                    .foregroundStyle(.secondary)
+
+                                if preflight.resolvedTargets.isEmpty {
+                                    Text("No targets resolved")
+                                        .font(StudioTypography.body)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(nil)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    ForEach(Array(preflight.resolvedTargets.enumerated()), id: \.offset) { index, target in
+                                        StudioCard(padding: StudioSpacing.medium) {
+                                            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                                                Text("Target #\(index + 1)")
+                                                    .font(StudioTypography.caption)
+                                                    .foregroundStyle(.secondary)
+
+                                                StudioPropertyRow(title: "Target", value: "\(index + 1). \(targetDisplayName(for: target.target))")
+                                                StudioPropertyRow(title: "Target type", value: targetTypeLabel(target.target))
+                                                StudioPropertyRow(title: "Ownership", value: target.ownership.label)
+                                                StudioPropertyRow(title: "State", value: targetStateLabel(target.exists))
+                                            }
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
+                                }
+                            }
+
+                            StudioPropertyRow(title: "Referenced original", value: referencedOriginalText)
+                            StudioPropertyRow(title: "Reclaimed storage", value: reclaimedStorageText)
+
+                            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                                Text("Blockers")
+                                    .font(StudioTypography.caption)
+                                    .foregroundStyle(.secondary)
+                                if preflight.blockers.isEmpty {
+                                    Text("None")
+                                        .font(StudioTypography.body)
+                                        .lineLimit(nil)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        ForEach(preflight.blockers, id: \.self) { blocker in
+                                            Text("• \(blocker)")
+                                                .font(StudioTypography.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(nil)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if model.isPerformingCommand {
+                                HStack(spacing: StudioSpacing.small) {
+                                    ProgressView()
+                                    Text("Removing…")
+                                        .font(StudioTypography.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            HStack(spacing: StudioSpacing.small) {
+                                Button("Cancel", role: .cancel) {
+                                    if !model.isPerformingCommand {
+                                        model.cancelImageRemoval()
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(model.isPerformingCommand)
+
+                                Button("Remove Image", role: .destructive) {
+                                    model.executeImageRemoval()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.isPerformingCommand || !preflight.canExecute || !preflight.blockers.isEmpty)
+                            }
                         }
-                    } else {
-                        Text("Removal is blocked:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(preflight.blockers, id: \.self) { blocker in
-                            Text("• \(blocker)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        .padding(StudioSpacing.large)
                     }
                 }
-            } else {
-                Text("Preparing image removal.")
+                .interactiveDismissDisabled(model.isPerformingCommand)
+                .frame(maxWidth: 740)
             }
         }
         .navigationTitle("Image Library")
@@ -174,38 +256,128 @@ struct StudioImageLibraryView: View {
                 symbol: StudioDestination.images.symbol
             )
 
-            HStack(spacing: StudioSpacing.small) {
-                Picker("Filter", selection: $filter) {
-                    ForEach(ImageFilter.allCases) { option in Text(option.rawValue).tag(option) }
-                }
-                .frame(width: 160)
+            libraryControls
+        }
+    }
 
-                Picker("Sort", selection: $sort) {
-                    ForEach(ImageSort.allCases) { option in Text(option.rawValue).tag(option) }
-                }
-                .frame(width: 150)
-
+    private var libraryControls: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: StudioSpacing.small) {
+                searchField
+                filterPicker
+                sortPicker
                 Spacer(minLength: StudioSpacing.small)
-
-                Picker("Layout", selection: $layout) {
-                    ForEach(LibraryLayout.allCases) { option in
-                        Label(option.title, systemImage: option.symbol).tag(option)
-                    }
+                layoutPicker
+                importButton
+            }
+            HStack(alignment: .center, spacing: StudioSpacing.small) {
+                searchField
+                filterPicker
+                sortPicker
+                layoutPicker
+                importButton
+            }
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                searchField
+                HStack(spacing: StudioSpacing.small) {
+                    filterPicker
+                    sortPicker
+                    layoutPicker
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 86)
-
-                Button {
-                    model.isShowingImporter = true
-                } label: {
-                    Label(model.isImporting ? "Importing…" : "Import ISO", systemImage: "plus")
+                HStack(spacing: StudioSpacing.small) {
+                    importButton
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(StudioPalette.indigo)
-                .disabled(model.isImporting)
             }
         }
+    }
+
+    private var searchField: some View {
+        TextField("Search images", text: $searchQuery)
+            .textFieldStyle(.roundedBorder)
+            .accessibilityLabel("Search images")
+            .frame(minWidth: 170)
+    }
+
+    private var filterPicker: some View {
+        Picker("Filter", selection: $filter) {
+            ForEach(ImageFilter.allCases) { option in Text(option.rawValue).tag(option) }
+        }
+        .frame(width: 160)
+    }
+
+    private var sortPicker: some View {
+        Picker("Sort", selection: $sort) {
+            ForEach(ImageSort.allCases) { option in Text(option.rawValue).tag(option) }
+        }
+        .frame(width: 160)
+    }
+
+    private var layoutPicker: some View {
+        Picker("Layout", selection: $layout) {
+            ForEach(LibraryLayout.allCases) { option in
+                Label(option.title, systemImage: option.symbol).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 118)
+    }
+
+    private var importButton: some View {
+        Button {
+            model.isShowingImporter = true
+        } label: {
+            Label(model.isImporting ? "Importing…" : "Import ISO", systemImage: "plus")
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(StudioPalette.indigo)
+        .disabled(model.isImporting)
+    }
+
+    private var referencedOriginalText: String {
+        "Not reported"
+    }
+
+    private var reclaimedStorageText: String {
+        "Not reported"
+    }
+
+    private var selectedRemovalImageName: String {
+        model.pendingRemovalImage?.name ?? "Not reported"
+    }
+
+    private func removalScopeText(for targets: [StudioResolvedImageRemovalTarget]) -> String {
+        guard !targets.isEmpty else { return "Not reported" }
+        return targets
+            .map { "\(targetTypeLabel($0.target)) (\($0.ownership.label) · \(targetStateLabel($0.exists)))" }
+            .joined(separator: "\n")
+    }
+
+    private func targetDisplayName(for target: String) -> String {
+        targetTypeLabel(target)
+    }
+
+    private func targetTypeLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "catalogrecord", "catalog_record": return "Catalog record"
+        case "managedisocopy", "managed_iso_copy": return "Managed ISO copy"
+        case "extractedassets", "extracted_assets": return "Extracted assets"
+        default:
+            let withSpaces = raw
+                .replacingOccurrences(of: "_", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if withSpaces.isEmpty { return "Unknown target" }
+            return String(withSpaces.prefix(1)).capitalized + withSpaces.dropFirst()
+        }
+    }
+
+    private func removalDecision(for preflight: StudioImageRemovalPreflight) -> String {
+        preflight.canExecute && preflight.blockers.isEmpty ? "Allowed" : "Blocked"
+    }
+
+    private func targetStateLabel(_ exists: Bool) -> String {
+        exists ? "Present" : "Missing"
     }
 
     private var imageGrid: some View {

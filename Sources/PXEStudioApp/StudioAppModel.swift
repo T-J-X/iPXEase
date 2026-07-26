@@ -146,6 +146,7 @@ final class StudioAppModel {
     }
 
     var serviceModeDescription: String { service.modeDescription }
+    var isLocalPreview: Bool { service.isLocalPreview }
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
     var canEditProfiles: Bool { service.supportsProfileEditing }
     var isOnline: Bool { snapshot.phase == .online }

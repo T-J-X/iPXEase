@@ -8,6 +8,7 @@ protocol StudioServiceFacade: AnyObject {
     var initialSnapshot: StudioSnapshot { get }
     var requiresEnabledHelper: Bool { get }
     var supportsProfileEditing: Bool { get }
+    var isLocalPreview: Bool { get }
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
     func stop() async throws -> StudioSnapshot
     func refreshSnapshot() async throws -> StudioSnapshot
@@ -50,6 +51,7 @@ final class LocalStudioService: StudioServiceFacade {
     var initialSnapshot: StudioSnapshot { snapshot }
     let requiresEnabledHelper = false
     let supportsProfileEditing = true
+    let isLocalPreview = true
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         snapshot = StudioSnapshot.visualFixture(named: environment["PXE_STUDIO_FIXTURE_STATE"])
@@ -188,13 +190,18 @@ final class LocalStudioService: StudioServiceFacade {
                 .init(core: PXECore.ResolvedImageRemovalTarget(target: .extractedAssets, ownership: .pxeStudioManaged, exists: true))
             ]
             : []
-        let blockers = exists ? [] : ["The managed image no longer exists."]
+        var blockers = exists ? [] : ["The managed image no longer exists."]
+        if exists &&
+            ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_REMOVAL"] == "blocked" {
+            blockers.append("Removal is blocked in this Local Preview fixture.")
+        }
+        let confirmationToken = blockers.isEmpty ? UUID() : nil
         return StudioImageRemovalPreflight(
             imageID: imageID,
             catalogRevision: UInt64(snapshot.revision),
             resolvedTargets: resolved,
             blockers: blockers,
-            confirmationToken: blockers.isEmpty ? UUID() : nil,
+            confirmationToken: confirmationToken,
             expiresAt: blockers.isEmpty ? Date().addingTimeInterval(60) : nil
         )
     }
@@ -332,6 +339,7 @@ final class ProductionStudioService: StudioServiceFacade {
     var initialSnapshot: StudioSnapshot { snapshot }
     let requiresEnabledHelper = true
     let supportsProfileEditing = false
+    let isLocalPreview = false
 
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
         try await connect()

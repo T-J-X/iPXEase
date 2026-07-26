@@ -271,6 +271,35 @@ struct StudioStatusPill: View {
     }
 }
 
+struct StudioLocalPreviewIndicator: View {
+    var body: some View {
+        HStack(spacing: StudioSpacing.medium) {
+            Image(systemName: "hammer.fill")
+                .foregroundStyle(StudioPalette.indigo)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Text("Local Preview")
+                    .font(StudioTypography.groupTitle)
+                Text("Fixture data · no network changes")
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, StudioSpacing.medium)
+        .padding(.vertical, StudioSpacing.small)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .strokeBorder(StudioPalette.indigo.opacity(0.28), lineWidth: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Local preview mode active")
+        .accessibilityValue("Displayed records are fixture data and no network changes apply.")
+    }
+}
+
 struct StudioNotice: View {
     let title: String
     let detail: String

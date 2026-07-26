@@ -10,14 +10,6 @@ struct StudioRootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var didOpenFixtureSettings = false
 
-    private var fixtureAppearance: ColorScheme? {
-        switch ProcessInfo.processInfo.environment["PXE_STUDIO_APPEARANCE"]?.lowercased() {
-        case "light": .light
-        case "dark": .dark
-        default: nil
-        }
-    }
-
     var body: some View {
         @Bindable var model = model
 
@@ -37,7 +29,6 @@ struct StudioRootView: View {
                     .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
             }
         }
-        .preferredColorScheme(fixtureAppearance)
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 StudioStatusPill(
@@ -137,14 +128,23 @@ struct StudioRootView: View {
 
     @ViewBuilder
     private var destinationView: some View {
-        switch model.destination {
-        case .overview: StudioOverviewView()
-        case .images: StudioImageLibraryView()
-        case .profiles: StudioBootProfilesView()
-        case .devices: StudioDevicesView()
-        case .network: StudioNetworkServicesView()
-        case .activity: StudioActivityView()
-        case .diagnostics: StudioDiagnosticsView()
+        VStack(spacing: 0) {
+            if model.isLocalPreview {
+                StudioLocalPreviewIndicator()
+                    .padding(.horizontal, StudioSpacing.xLarge)
+                    .padding(.top, StudioSpacing.large)
+                    .padding(.bottom, StudioSpacing.medium)
+            }
+
+            switch model.destination {
+            case .overview: StudioOverviewView()
+            case .images: StudioImageLibraryView()
+            case .profiles: StudioBootProfilesView()
+            case .devices: StudioDevicesView()
+            case .network: StudioNetworkServicesView()
+            case .activity: StudioActivityView()
+            case .diagnostics: StudioDiagnosticsView()
+            }
         }
     }
 }

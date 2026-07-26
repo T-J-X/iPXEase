@@ -11,6 +11,25 @@ struct PXEStudioApp: App {
         _model = State(initialValue: StudioAppModel())
     }
 
+    private var resolvedColorScheme: ColorScheme? {
+        guard isDemoOrFixtureMode else { return nil }
+        switch ProcessInfo.processInfo.environment["PXE_STUDIO_APPEARANCE"]?.lowercased() {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    private var isDemoOrFixtureMode: Bool {
+        if ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] == "1" { return true }
+        if ProcessInfo.processInfo.environment["PXE_STUDIO_SERVICE_MODE"] == "local" { return true }
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["PXE_STUDIO_SERVICE_MODE"] != "production"
+        #else
+        return false
+        #endif
+    }
+
     private var fixtureWidth: CGFloat {
         ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init).map { CGFloat($0) } ?? 1_420
     }
@@ -24,6 +43,7 @@ struct PXEStudioApp: App {
             StudioRootView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 620)
+                .preferredColorScheme(resolvedColorScheme)
                 .onAppear { appDelegate.model = model }
         }
         .defaultSize(width: fixtureWidth, height: fixtureHeight)
@@ -77,6 +97,7 @@ struct PXEStudioApp: App {
         ) {
             StudioMenuBarView()
                 .environment(model)
+                .preferredColorScheme(resolvedColorScheme)
         }
         .menuBarExtraStyle(.window)
 
@@ -84,6 +105,7 @@ struct PXEStudioApp: App {
             StudioSettingsView()
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 520)
+                .preferredColorScheme(resolvedColorScheme)
         }
     }
 }
