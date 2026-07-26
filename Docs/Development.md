@@ -1,0 +1,78 @@
+# Development guide
+
+## Repository layout
+
+- `Sources/PXECore`: domain types, DTOs, recipes, renderers, safe paths, and lifecycle state.
+- `Sources/PXEServiceKit`: catalog, import helpers, diagnostics, XPC, service coordination, process supervision, SMB management, and HTTP implementation.
+- `Sources/PXEStudioApp`: native SwiftUI product and its safe/production service adapters.
+- `Sources/PXEStudioDaemon`: authenticated launch-daemon and explicit engineering entry points.
+- `Sources/PXEHTTPServer`: standalone HTTP child entry point.
+- `Resources/App/ThirdParty`: pinned runtime payload, manifest, notices, and exact license texts.
+- `Tests`: Swift Testing suites.
+- `project.yml`: XcodeGen source of truth for the application/archive project.
+
+## Fast development loop
+
+Use Swift Package Manager for the fastest compile/test cycle:
+
+```sh
+swift package resolve
+swift build
+swift test
+PXE_STUDIO_DEMO_MODE=1 swift run PXEStudio
+```
+
+The demo adapter is deliberately incapable of network mutation. Debug builds use it by default. `PXE_STUDIO_SERVICE_MODE=production` selects the real helper adapter and stateful daemon XPC runtime for signed integration work.
+
+Run the complete repository gate before handing off a change:
+
+```sh
+make check
+```
+
+This validates property lists, parses the runtime JSON manifest, verifies all pinned runtime and license hashes, confirms the dnsmasq slices, runs the SwiftPM build/tests, generates the Xcode project, and builds a universal unsigned application. The Xcode product is also checked for its app icon, Sparkle framework, helpers, launch-daemon metadata, and runtime assets.
+
+## Xcode project and archives
+
+Generate or open the project with:
+
+```sh
+xcodegen generate --spec project.yml
+open PXEStudio.xcodeproj
+```
+
+`Scripts/build-app.sh` is the canonical archive path. It defaults to an unsigned `arm64 x86_64` local build; set `SIGN_IDENTITY` and optionally `TEAM_ID` for Developer ID signing. It retains timestamped archives and preserves the previous app as a backup.
+
+`Scripts/notarize.sh` accepts only a valid Developer ID Application build. It retains the submitted zip so the exact notarization input can be audited.
+
+## Reproducing boot components
+
+`Scripts/build-dnsmasq.sh` downloads the pinned 2.93 source archive, verifies it, builds both host architectures with the reduced feature set, verifies the output hash, and installs it only after all checks pass. The expected binary pin was produced using Xcode 27 / Apple clang for a macOS 26 deployment target; a toolchain change requires deliberate manifest review.
+
+`Scripts/fetch-boot-assets.sh` downloads the official iPXE 2.0.0 signed bundle and wimboot 2.9.0 release, verifies the release bytes, then verifies each boot-critical artifact before copying it into the runtime directory.
+
+Do not casually update versions or hashes. Inspect upstream release notes, licensing, Secure Boot signatures, and the generated configuration first; then repeat the complete VM and hardware matrix.
+
+## Controlled data-plane testing
+
+Before any real PXE test:
+
+1. Use an isolated wired layer-2 test network.
+2. Confirm a separate router is the only device issuing DHCP address leases.
+3. Record the selected interface, numeric IPv4 address, subnet, and current link state.
+4. Run the application's diagnostics and dnsmasq configuration validation.
+5. Capture UDP 67/68/69/4011 and TCP 8080 traffic with tcpdump or Wireshark.
+6. Prove SeaBIOS and OVMF paths in a VM before attempting physical hardware.
+7. Confirm every listener and temporary share disappears on stop and process termination.
+
+The explicit daemon preflight accepts a JSON launch configuration:
+
+```text
+PXEStudioDaemon --preflight CONFIG.json
+```
+
+Real system/network work begins through the authenticated XPC start request and is for isolated engineering tests until the hardware matrix passes. Never use full-DHCP behavior on a normal LAN; v1 does not support it.
+
+## Release acceptance still required
+
+Source-level tests are not evidence that firmware will boot. A release needs SeaBIOS, OVMF UEFI, OVMF Secure Boot, real x86-64 hardware, supported USB Ethernet adapters, macOS firewall, sleep/wake, address changes, concurrent clients, a 24-hour soak, and clean Windows 10/11 installs through the temporary SMB source. Signing, helper approval, update, notarization, clean installation, upgrade, and uninstall must be tested on clean macOS 26 and 27 systems, including Intel macOS 26.

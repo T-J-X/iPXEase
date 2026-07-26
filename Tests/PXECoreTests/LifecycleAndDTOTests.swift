@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import PXECore
+
+@Suite("Service lifecycle")
+struct ServiceLifecycleTests {
+    @Test("A valid lease starts, heartbeats, and expires deterministically")
+    func leaseExpiry() throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let lease = ServiceLease(
+            id: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!,
+            ownerProcessIdentifier: 42,
+            createdAt: start,
+            timeout: 30
+        )
+        var machine = ServiceLifecycleMachine(at: start)
+
+        let startEffects = try machine.apply(
+            .requestStart(lease: lease, configurationRevision: 7),
+            at: start
+        )
+        #expect(machine.state == .starting)
+        #expect(startEffects.first == .launchServices(configurationRevision: 7))
+
+        _ = try machine.apply(.servicesStarted, at: start.addingTimeInterval(1))
+        #expect(machine.state == .running)
+        _ = try machine.apply(.heartbeat(leaseID: lease.id), at: start.addingTimeInterval(10))
+
+        let early = try machine.apply(.timerFired, at: start.addingTimeInterval(39))
+        #expect(early.isEmpty)
+        #expect(machine.state == .running)
+
+        let expired = try machine.apply(.timerFired, at: start.addingTimeInterval(40))
+        #expect(machine.state == .stopping)
+        #expect(machine.stopReason == .leaseExpired)
+        #expect(expired.contains(.stopServices(reason: .leaseExpired, gracePeriod: 0)))
+
+        let stopped = try machine.apply(.servicesStopped, at: start.addingTimeInterval(41))
+        #expect(machine.state == .stopped)
+        #expect(machine.activeLease == nil)
+        #expect(stopped.contains(.removeTemporaryShares))
+    }
+
+    @Test("Quit preserves a graceful transfer window and stop is idempotent")
+    func gracefulQuit() throws {
+        let now = Date(timeIntervalSince1970: 2_000)
+        let lease = ServiceLease(ownerProcessIdentifier: 7, createdAt: now)
+        var machine = ServiceLifecycleMachine(at: now)
+        _ = try machine.apply(.requestStart(lease: lease, configurationRevision: 1), at: now)
+        _ = try machine.apply(.servicesStarted, at: now)
+
+        let effects = try machine.apply(
+            .requestStop(reason: .applicationQuit, gracePeriod: 10),
+            at: now
+        )
+        #expect(effects.contains(.stopServices(reason: .applicationQuit, gracePeriod: 10)))
+        #expect(try machine.apply(.requestStop(reason: .applicationQuit, gracePeriod: 10), at: now).isEmpty)
+    }
+
+    @Test("Stale lease heartbeats are rejected")
+    func staleHeartbeat() throws {
+        let now = Date(timeIntervalSince1970: 3_000)
+        let lease = ServiceLease(ownerProcessIdentifier: 7, createdAt: now)
+        var machine = ServiceLifecycleMachine(at: now)
+        _ = try machine.apply(.requestStart(lease: lease, configurationRevision: 1), at: now)
+
+        let staleID = UUID()
+        do {
+            _ = try machine.apply(.heartbeat(leaseID: staleID), at: now)
+            Issue.record("Stale heartbeat should fail")
+        } catch let error as ServiceLifecycleError {
+            #expect(error == .staleLease(expected: lease.id, received: staleID))
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+}
+
+@Suite("Versioned service DTOs")
+struct ServiceDTOTests {
+    @Test("Snapshots and commands round-trip through a bounded Codable wire shape")
+    func codableRoundTrip() throws {
+        let configuration = try ServerConfiguration(
+            interfaceName: "en8",
+            subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+            serverAddress: IPv4Address("192.168.50.10"),
+            libraryRootPath: "/Library/Application Support/PXE Studio/Library",
+            tftpRootPath: "/Library/Application Support/PXE Studio/tftp"
+        )
+        let snapshot = ServiceSnapshot(
+            revision: 9,
+            state: .running,
+            configuration: configuration,
+            throughput: ThroughputSnapshot(bytesPerSecond: 1_000_000, totalBytesServed: 4_000_000),
+            activeTransferCount: 2,
+            updatedAt: Date(timeIntervalSince1970: 10)
+        )
+        let request = StartServerRequest(
+            commandID: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
+            expectedRevision: 8,
+            configuration: configuration,
+            ownerProcessIdentifier: 123
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(ServiceSnapshot.self, from: encoder.encode(snapshot)) == snapshot)
+        #expect(try decoder.decode(StartServerRequest.self, from: encoder.encode(request)) == request)
+    }
+
+    @Test("Protocol compatibility is major-version based")
+    func protocolCompatibility() {
+        #expect(PXEProtocolVersion(major: 1, minor: 0).isWireCompatible(with: .init(major: 1, minor: 9)))
+        #expect(!PXEProtocolVersion(major: 1, minor: 0).isWireCompatible(with: .init(major: 2, minor: 0)))
+        #expect(PXEProtocolVersion(major: 1, minor: 9) < PXEProtocolVersion(major: 2, minor: 0))
+    }
+
+    @Test("Configuration validates again when decoded")
+    func decodedConfigurationValidation() throws {
+        let invalid = Data(#"""
+        {
+          "interfaceName":"en0\ninterface=en1",
+          "subnet":{"networkAddress":"10.0.0.0","prefixLength":24},
+          "serverAddress":"10.0.0.10",
+          "httpPort":8080,
+          "libraryRootPath":"/library",
+          "tftpRootPath":"/tftp",
+          "secureBootEnabled":true,
+          "heartbeatIntervalSeconds":10,
+          "leaseTimeoutSeconds":30
+        }
+        """#.utf8)
+        do {
+            _ = try JSONDecoder().decode(ServerConfiguration.self, from: invalid)
+            Issue.record("Unsafe decoded configuration should fail")
+        } catch {
+            #expect(error is ServerConfigurationError)
+        }
+    }
+
+    @Test("Progress and counters are safe for presentation")
+    func clampedValues() {
+        let job = ImportJob(sourceFilename: "ubuntu.iso", progress: 3, bytesCopied: -1)
+        let throughput = ThroughputSnapshot(bytesPerSecond: -1, activeHTTPConnections: -2)
+        #expect(job.progress == 1)
+        #expect(job.bytesCopied == 0)
+        #expect(throughput.bytesPerSecond == 0)
+        #expect(throughput.activeHTTPConnections == 0)
+    }
+}

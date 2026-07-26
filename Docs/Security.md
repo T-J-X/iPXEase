@@ -1,0 +1,47 @@
+# Security model
+
+PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal application authentication before boot. PXE Studio therefore reduces reach, privilege, exposed paths, and service lifetime instead of implying that PXE traffic is private.
+
+## Implemented controls
+
+- The configuration model supports proxyDHCP only; it does not define an address pool or router mutation.
+- dnsmasq is pinned by source and binary SHA-256, has optional DNS-facing features compiled out, and is rendered with DNS disabled, an explicit interface, proxy mode, and a read-only TFTP root.
+- iPXE and wimboot release bytes and boot-critical files are pinned by SHA-256. They are non-Mach-O boot payloads and are protected by those pins plus the signed outer app bundle seal.
+- HTTP accepts only `GET` and `HEAD`, implements bounded ranges and connection limits, and resolves content beneath one managed root. Absolute paths, traversal, NULs, and escaping symlinks are rejected.
+- Imported media is treated as untrusted input. External tools receive argument arrays and fixed executable paths rather than interpolated shell commands.
+- Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, and are recorded in a ledger so only PXE Studio's shares are reconciled.
+- Service leases are owner/PID-bound and expire without heartbeats; stop tears down child processes and shares.
+- XPC envelopes are versioned, command-ID-bearing, and capped at 2 MiB. Imports pass a file handle instead of an arbitrary daemon-side source path.
+- The daemon derives the app requirement from its own signing team and installs it with `NSXPCListener.setConnectionCodeSigningRequirement`; the GUI applies the reciprocal helper requirement before activating its connection. A PID-to-`SecCode` check remains defense in depth after the native listener gate.
+- The sandboxed GUI is allowed to look up only the exact `dev.pxestudio.daemon` global Mach service; the daemon independently validates the caller's Developer ID team and bundle identifier.
+- Registering the root helper requires macOS administrator approval, and starting PXE listeners remains a separate explicit user action. Neither app launch nor reboot starts the data plane.
+- The GUI sandbox has only read-only user-selected file access plus the exact Mach-service exception; it has no direct client/server networking or Downloads write entitlement.
+- dnsmasq output is captured in a bounded in-memory buffer for diagnostics. The launch daemon does not write client identifiers to a permanent `/var/log` file.
+- Signed archive packaging signs copied Mach-O helpers and dnsmasq before sealing the app, then runs strict deep verification. Notarization refuses non-Developer-ID signatures.
+- Runtime notices and exact upstream license texts are embedded beside the third-party payload.
+
+## Important limitations
+
+Native XPC signing requirements are the primary peer-authentication boundary. The secondary PID-to-`SecCode` validation is deliberately not treated as sufficient on its own because PIDs can be reused. The signed release still needs adversarial connection and process-lifetime testing.
+
+Code-signing validation authenticates the PXE Studio executable, not the intent or administrative authority of the person running it. A release must add and validate an Authorization Services management right (or an equivalent per-user administrative authorization boundary) before root service or library mutations are accepted.
+
+Debug UI builds normally use an inert local facade. The production XPC transport is wired to a stateful daemon runtime and coordinator, but it still needs adversarial and signed end-to-end validation before the app is a release-safe PXE controller.
+
+Imports use a security-scoped read-only ISO handle. The privileged helper validates that descriptor as a regular read-only file and never resolves a GUI-supplied source path.
+
+PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected LAN. Do not use the product on an untrusted network, and do not treat opaque share names as authentication.
+
+## Release security gates
+
+- Complete bounded event subscriptions, revision-conflict handling, and idempotency persistence across daemon restarts; the current request/reply transport and in-memory command cache are not the final release design.
+- Require a fresh, daemon-validated administrative authorization right for root mutations; do not rely on the signed client requirement as user authorization.
+- Add authoritative HTTP/TFTP connection and byte telemetry to the daemon snapshot. Import jobs and SMB shares are counted now, and Stop/Quit confirmation is conservative when client telemetry is unavailable.
+- Verify the helper's designated requirement and client rejection after install, update, downgrade attempt, app replacement, and certificate/team mismatch.
+- Prove dnsmasq binds only the chosen wired interface and never allocates a lease under packet capture.
+- Fuzz DHCP inputs, XPC envelopes, recipe metadata, HTTP methods/ranges, traversal encodings, symlink races, ISO filesystems, and SMB ledger recovery.
+- Confirm listener and share cleanup on stop, quit, crash, force-quit, lease expiry, update, uninstall, reboot, sleep/wake, and IPv4 changes.
+- Review the app sandbox, temporary Mach-service exception, helper entitlements, Hardened Runtime, library validation, update feed, and Sparkle EdDSA key with release signing enabled.
+- Keep Sparkle automatic checks disabled until a production HTTPS appcast and public EdDSA key are configured.
+- Publish complete corresponding source/build materials for GPL payloads with every binary distribution.
+- Pass the VM/physical Secure Boot and complete Windows-install acceptance matrix before advertising those modes as supported.

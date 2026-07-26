@@ -1,0 +1,536 @@
+import AppKit
+import Foundation
+import Observation
+import PXEServiceKit
+import ServiceManagement
+import UniformTypeIdentifiers
+
+enum StudioDestination: String, CaseIterable, Identifiable {
+    case overview
+    case images
+    case profiles
+    case devices
+    case network
+    case activity
+    case diagnostics
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: "Overview"
+        case .images: "Image Library"
+        case .profiles: "Boot Profiles"
+        case .devices: "Devices & Sessions"
+        case .network: "Network & Services"
+        case .activity: "Activity"
+        case .diagnostics: "Diagnostics"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overview: "circle.grid.cross.fill"
+        case .images: "square.stack.3d.up.fill"
+        case .profiles: "list.bullet.rectangle.portrait.fill"
+        case .devices: "laptopcomputer.and.arrow.down"
+        case .network: "point.3.connected.trianglepath.dotted"
+        case .activity: "waveform.path.ecg.rectangle.fill"
+        case .diagnostics: "stethoscope"
+        }
+    }
+}
+
+extension UTType {
+    static var pxeISOImage: UTType { UTType(filenameExtension: "iso") ?? .diskImage }
+}
+
+@MainActor
+@Observable
+final class StudioAppModel {
+    private let service: any StudioServiceFacade
+    private let helperRegistration = HelperServiceRegistration()
+    @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
+    @ObservationIgnored private var heartbeatFailureCount = 0
+    @ObservationIgnored private var isReconcilingSnapshot = false
+
+    var snapshot: StudioSnapshot
+    var destination: StudioDestination = .overview
+    var selectedImageID: UUID?
+    var selectedSessionID: UUID?
+    var isPerformingCommand = false
+    var isImporting = false
+    var isShowingImporter = false
+    var isShowingOnboarding = false
+    var presentedError: String?
+    var lastCommandLabel: String?
+    var helperStatus: HelperRegistrationStatus = .notFound
+
+    var availableInterfaces: [StudioNetworkInterface]
+    var interfaceName: String {
+        didSet { if interfaceName != oldValue { invalidateConfigurationDiagnostics() } }
+    }
+    var serverAddress: String {
+        didSet { if serverAddress != oldValue { invalidateConfigurationDiagnostics() } }
+    }
+    var httpPort = 8080 {
+        didSet { if httpPort != oldValue { invalidateConfigurationDiagnostics() } }
+    }
+    var proxyModeOnly = true
+    var showMenuBarItem = true
+    var libraryLocation = "/Library/Application Support/PXE Studio/Library"
+
+    init(service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault()) {
+        let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
+        let selectedInterface = interfaces.first
+        availableInterfaces = interfaces
+        interfaceName = selectedInterface?.name ?? ""
+        serverAddress = selectedInterface?.address ?? ""
+        self.service = service
+        snapshot = service.initialSnapshot
+        selectedImageID = snapshot.images.first?.id
+        selectedSessionID = snapshot.sessions.first?.id
+        helperStatus = helperRegistration.status
+    }
+
+    var serviceModeDescription: String { service.modeDescription }
+    var usesPrivilegedService: Bool { service.requiresEnabledHelper }
+    var canEditProfiles: Bool { service.supportsProfileEditing }
+    var isOnline: Bool { snapshot.phase == .online }
+    var shouldOfferServerStop: Bool { snapshot.phase != .offline }
+    var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
+    var canToggleServer: Bool {
+        guard !isPerformingCommand, !isImporting else { return false }
+        if shouldOfferServerStop { return true }
+        return !interfaceName.isEmpty
+            && !serverAddress.isEmpty
+            && (!service.requiresEnabledHelper || helperStatus == .enabled)
+    }
+    var selectedImage: StudioBootImage? { snapshot.images.first { $0.id == selectedImageID } }
+    var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
+    var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
+    var activeWorkCount: Int {
+        max(snapshot.authoritativeActiveWorkCount, snapshot.activeSessions.count) + (isImporting ? 1 : 0)
+    }
+    var canCompleteNetworkOnboarding: Bool {
+        guard !interfaceName.isEmpty, !serverAddress.isEmpty else { return false }
+        guard usesPrivilegedService else { return true }
+        guard helperStatus == .enabled,
+              diagnosticsConfigurationFingerprint == currentConfiguration.fingerprint,
+              !snapshot.diagnostics.contains(where: { $0.status == .failed }) else { return false }
+        return snapshot.diagnostics.contains {
+            $0.title.localizedCaseInsensitiveContains("router dhcp") && $0.status == .passed
+        }
+    }
+
+    var helperStatusTitle: String {
+        switch helperStatus {
+        case .enabled: "Enabled"
+        case .requiresApproval: "Approval required"
+        case .notRegistered: "Not registered"
+        case .notFound: "Unavailable in this build"
+        }
+    }
+
+    var canRegisterHelper: Bool { helperStatus == .notRegistered }
+    var canUnregisterHelper: Bool {
+        helperStatus == .enabled
+            && snapshot.phase == .offline
+            && activeWorkCount == 0
+            && !isImporting
+            && !isPerformingCommand
+    }
+
+    func toggleServer() {
+        let shouldStop = shouldOfferServerStop
+        if !shouldStop { refreshNetworkInterfaces() }
+        guard canToggleServer else { return }
+        if shouldStop {
+            let alert = NSAlert()
+            alert.messageText = activeWorkCount > 0 ? "Stop active PXE work?" : "Stop the PXE server?"
+            alert.informativeText = activeWorkCount > 0
+                ? "Active client sessions will be interrupted and temporary Windows shares will be removed."
+                : "Connected clients may be booting even when transfer telemetry is unavailable. PXE services and temporary shares will be stopped."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Stop Server")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        isPerformingCommand = true
+        lastCommandLabel = shouldStop ? "Stopping services…" : "Starting services…"
+
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                if shouldStop {
+                    snapshot.phase = .stopping
+                    snapshot = try await service.stop()
+                } else {
+                    heartbeatFailureCount = 0
+                    snapshot.phase = .starting
+                    snapshot = try await service.start(
+                        configuration: currentConfiguration
+                    )
+                }
+            } catch {
+                snapshot.phase = .degraded
+                presentedError = error.localizedDescription
+            }
+        }
+    }
+
+    func handleImportResult(_ result: Result<[URL], any Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            importImage(at: url)
+        case .failure(let error):
+            presentedError = error.localizedDescription
+        }
+    }
+
+    func importImage(at url: URL) {
+        guard !isImporting else { return }
+        isImporting = true
+        destination = .images
+        let hasScopedAccess = url.startAccessingSecurityScopedResource()
+
+        Task {
+            defer {
+                if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
+                isImporting = false
+            }
+            do {
+                snapshot = try await service.importImage(from: url)
+                selectedImageID = snapshot.images.first?.id
+            } catch {
+                presentedError = error.localizedDescription
+            }
+        }
+    }
+
+    func removeSelectedImage() {
+        guard let selectedImageID else { return }
+        isPerformingCommand = true
+        Task {
+            defer { isPerformingCommand = false }
+            do {
+                snapshot = try await service.removeImage(id: selectedImageID)
+                self.selectedImageID = snapshot.images.first?.id
+            } catch {
+                presentedError = error.localizedDescription
+            }
+        }
+    }
+
+    func runDiagnostics() {
+        if !isOnline { refreshNetworkInterfaces() }
+        guard !isPerformingCommand else { return }
+        let configuration = currentConfiguration
+        isPerformingCommand = true
+        Task {
+            defer { isPerformingCommand = false }
+            do {
+                snapshot.diagnostics = snapshot.diagnostics.map { check in
+                    var running = check
+                    running.status = .running
+                    return running
+                }
+                let result = try await service.runDiagnostics(configuration: configuration)
+                guard configuration == currentConfiguration else {
+                    invalidateConfigurationDiagnostics()
+                    return
+                }
+                snapshot = result
+                diagnosticsConfigurationFingerprint = configuration.fingerprint
+            } catch {
+                presentedError = error.localizedDescription
+            }
+        }
+    }
+
+    func setProfileEnabled(_ id: UUID, enabled: Bool) {
+        guard canEditProfiles else { return }
+        guard let index = snapshot.profiles.firstIndex(where: { $0.id == id }) else { return }
+        snapshot.profiles[index].isEnabled = enabled
+        snapshot.revision += 1
+    }
+
+    func makeDefaultProfile(_ id: UUID) {
+        guard canEditProfiles else { return }
+        snapshot.profiles = snapshot.profiles.map { profile in
+            var updated = profile
+            updated.isDefault = profile.id == id
+            if updated.isDefault { updated.isEnabled = true }
+            return updated
+        }
+        snapshot.revision += 1
+    }
+
+    func moveProfile(_ id: UUID, direction: Int) {
+        guard canEditProfiles else { return }
+        guard let source = snapshot.profiles.firstIndex(where: { $0.id == id }) else { return }
+        let destination = source + direction
+        guard snapshot.profiles.indices.contains(destination) else { return }
+        snapshot.profiles.swapAt(source, destination)
+        snapshot.revision += 1
+    }
+
+    func refreshHelperStatus() {
+        helperStatus = helperRegistration.status
+        let detail: String
+        let status: StudioDiagnosticStatus
+        switch helperStatus {
+        case .enabled:
+            detail = "The signed privileged helper is enabled and ready for an authenticated XPC connection."
+            status = .passed
+        case .requiresApproval:
+            detail = "macOS requires approval in Login Items before the helper can run."
+            status = .warning
+        case .notRegistered:
+            detail = "The helper is bundled but has not been registered."
+            status = .warning
+        case .notFound:
+            detail = "Helper metadata is unavailable in this developer run. Local preview remains safe to use."
+            status = .warning
+        }
+
+        if let index = snapshot.diagnostics.firstIndex(where: { $0.title == "Privileged helper" }) {
+            snapshot.diagnostics[index].detail = detail
+            snapshot.diagnostics[index].status = status
+        } else {
+            snapshot.diagnostics.append(
+                StudioDiagnosticCheck(
+                    id: "helper",
+                    title: "Privileged helper",
+                    detail: detail,
+                    remediation: helperStatus == .requiresApproval ? "Approve PXE Studio in System Settings → General → Login Items." : nil,
+                    symbol: "lock.shield",
+                    status: status
+                )
+            )
+        }
+    }
+
+    func reconcileServiceState() {
+        guard usesPrivilegedService,
+              helperStatus == .enabled,
+              !isReconcilingSnapshot else { return }
+        isReconcilingSnapshot = true
+        Task {
+            defer { isReconcilingSnapshot = false }
+            do {
+                let refreshed = try await service.refreshSnapshot()
+                if refreshed.phase == .online {
+                    if refreshed.selectedInterface != "—" { interfaceName = refreshed.selectedInterface }
+                    if refreshed.serverAddress != "Not configured" { serverAddress = refreshed.serverAddress }
+                }
+                snapshot = refreshed
+                heartbeatFailureCount = 0
+            } catch {
+                // Registration can be enabled while launchd is still activating the
+                // helper. Keep the UI offline; an explicit command will retry XPC.
+            }
+        }
+    }
+
+    func refreshNetworkInterfaces() {
+        let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
+        availableInterfaces = interfaces
+        if isOnline { return }
+        guard let selected = interfaces.first(where: { $0.name == interfaceName }) ?? interfaces.first else {
+            interfaceName = ""
+            serverAddress = ""
+            return
+        }
+        interfaceName = selected.name
+        serverAddress = selected.address
+    }
+
+    func selectNetworkInterface(_ name: String) {
+        interfaceName = name
+        if let selected = availableInterfaces.first(where: { $0.name == name }) {
+            serverAddress = selected.address
+        }
+    }
+
+    func requestHelperRegistration() {
+        do {
+            try helperRegistration.register()
+            refreshHelperStatus()
+            if helperStatus == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            }
+        } catch {
+            refreshHelperStatus()
+            presentedError = error.localizedDescription
+        }
+    }
+
+    func openHelperApprovalSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    func unregisterHelper() {
+        guard canUnregisterHelper else {
+            presentedError = "Confirm the helper reports Offline and wait for all active work to finish before removing it."
+            return
+        }
+        Task {
+            do {
+                let authoritative = try await service.refreshSnapshot()
+                snapshot = authoritative
+                guard authoritative.phase == .offline,
+                      authoritative.authoritativeActiveWorkCount == 0 else {
+                    presentedError = "The privileged helper still owns active PXE services or work. Stop them before removing it."
+                    return
+                }
+                try await helperRegistration.unregister()
+                refreshHelperStatus()
+            } catch {
+                presentedError = error.localizedDescription
+            }
+        }
+    }
+
+    func startHeartbeatLoop() {
+        guard heartbeatTask == nil else { return }
+        heartbeatTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, let self else { return }
+                if self.isOnline || (self.snapshot.phase == .degraded && self.heartbeatFailureCount > 0) {
+                    let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
+                    self.availableInterfaces = interfaces
+                    if self.isOnline {
+                        guard let selected = interfaces.first(where: { $0.name == self.interfaceName }),
+                              selected.address == self.serverAddress else {
+                            do {
+                                self.snapshot = try await self.service.stop()
+                                self.presentedError = "The selected Ethernet link or IPv4 address changed. PXE services were stopped so they cannot advertise a stale boot server address."
+                            } catch {
+                                self.snapshot.phase = .degraded
+                                self.presentedError = "The Ethernet link or IPv4 address changed, but the helper did not confirm shutdown: \(error.localizedDescription). Its lease is no longer being renewed and it must fail closed within 30 seconds."
+                            }
+                            continue
+                        }
+                    }
+                    do {
+                        self.snapshot = try await self.service.heartbeat()
+                        self.heartbeatFailureCount = 0
+                    } catch {
+                        self.heartbeatFailureCount += 1
+                        if let latest = try? await self.service.refreshSnapshot(), latest.phase == .offline {
+                            self.snapshot = latest
+                            self.heartbeatFailureCount = 0
+                        } else {
+                            self.snapshot.phase = .degraded
+                            if self.heartbeatFailureCount == 1 {
+                                self.presentedError = "The helper heartbeat was interrupted. PXE Studio is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func prepareForApplicationTermination() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        service.prepareForApplicationTermination()
+        snapshot.phase = .offline
+    }
+
+    private var currentConfiguration: StudioServerConfiguration {
+        StudioServerConfiguration(
+            interfaceName: interfaceName,
+            address: serverAddress,
+            httpPort: httpPort,
+            proxyModeOnly: proxyModeOnly
+        )
+    }
+
+    private func invalidateConfigurationDiagnostics() {
+        diagnosticsConfigurationFingerprint = nil
+        snapshot.diagnostics.removeAll {
+            !$0.title.localizedCaseInsensitiveContains("privileged helper")
+        }
+    }
+
+    @discardableResult
+    func stopForApplicationTermination() async -> Bool {
+        if snapshot.phase != .offline {
+            do {
+                snapshot = try await service.stop()
+            } catch {
+                snapshot.phase = .degraded
+                presentedError = "PXE Studio could not confirm that its privileged services stopped: \(error.localizedDescription). Keep the app open and retry; the service lease will otherwise fail closed."
+                return false
+            }
+        }
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        service.prepareForApplicationTermination()
+        snapshot.phase = .offline
+        return true
+    }
+}
+
+@MainActor
+final class StudioAppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: StudioAppModel?
+    private var terminationInProgress = false
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model?.refreshHelperStatus()
+        model?.refreshNetworkInterfaces()
+        model?.reconcileServiceState()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        if terminationInProgress { return .terminateLater }
+
+        if model.isImporting {
+            let alert = NSAlert()
+            alert.messageText = "ISO import is still running"
+            alert.informativeText = "Wait for the managed copy and validation to finish before quitting PXE Studio."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Keep PXE Studio Open")
+            alert.runModal()
+            return .terminateCancel
+        }
+
+        if model.snapshot.phase != .offline {
+            let alert = NSAlert()
+            alert.messageText = model.activeWorkCount > 0 ? "Stop active PXE work and quit?" : "Stop the PXE server and quit?"
+            alert.informativeText = model.activeWorkCount > 0
+                ? "Quitting will interrupt active client sessions, stop network services, and close temporary shares."
+                : "A client may still be booting when transfer telemetry is unavailable. Quitting stops network services and closes temporary shares."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Stop & Quit")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() != .alertFirstButtonReturn {
+                return .terminateCancel
+            }
+        }
+
+        guard model.snapshot.phase != .offline else {
+            model.prepareForApplicationTermination()
+            return .terminateNow
+        }
+
+        terminationInProgress = true
+        Task { @MainActor in
+            let stoppedCleanly = await model.stopForApplicationTermination()
+            terminationInProgress = false
+            sender.reply(toApplicationShouldTerminate: stoppedCleanly)
+        }
+        return .terminateLater
+    }
+}

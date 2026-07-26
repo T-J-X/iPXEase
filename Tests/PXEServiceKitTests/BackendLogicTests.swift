@@ -1,0 +1,533 @@
+import Foundation
+import PXECore
+import Testing
+@testable import PXEServiceKit
+
+@Test("safe asset resolver accepts managed files and rejects traversal")
+func safeAssetResolution() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("Assets/image/kernel")
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("kernel".utf8).write(to: file)
+    let resolver = try SafeAssetResolver(root: root)
+
+    #expect(try resolver.resolve(relativePath: "Assets/image/kernel") == file)
+    #expect(throws: ServiceError.self) { try resolver.resolve(relativePath: "../outside") }
+    #expect(throws: ServiceError.self) { try resolver.resolve(relativePath: "Assets/.metadata") }
+}
+
+@Test("safe asset resolver rejects a symlink escape")
+func symlinkEscape() throws {
+    let root = try makeTemporaryDirectory()
+    let outside = try makeTemporaryDirectory()
+    defer {
+        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(at: outside)
+    }
+    let secret = outside.appendingPathComponent("secret")
+    try Data("secret".utf8).write(to: secret)
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: outside)
+    let resolver = try SafeAssetResolver(root: root)
+    #expect(throws: ServiceError.self) { try resolver.resolve(relativePath: "link/secret") }
+}
+
+@Test("HTTP range parser handles standard and suffix ranges")
+func rangeParsing() {
+    let parser = HTTPRangeParser()
+    #expect(parser.parse(nil, resourceSize: 1_000) == .none)
+    #expect(parser.parse("bytes=100-199", resourceSize: 1_000) == .satisfiable(.init(start: 100, end: 199)))
+    #expect(parser.parse("bytes=900-", resourceSize: 1_000) == .satisfiable(.init(start: 900, end: 999)))
+    #expect(parser.parse("bytes=-50", resourceSize: 1_000) == .satisfiable(.init(start: 950, end: 999)))
+    #expect(parser.parse("bytes=1000-1001", resourceSize: 1_000) == .unsatisfiable)
+    #expect(parser.parse("bytes=0-1,4-5", resourceSize: 1_000) == .unsatisfiable)
+}
+
+@Test("HTTP router exposes only declared endpoints")
+func HTTPRouteAllowlist() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let menu = root.appendingPathComponent("Boot/menu.ipxe")
+    try FileManager.default.createDirectory(at: menu.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!ipxe".utf8).write(to: menu)
+    let router = try HTTPAssetRouter(contentRoot: root)
+
+    #expect(try router.route(uri: "/healthz") == .health)
+    #expect(try router.route(uri: "/boot/menu.ipxe") == .file(menu))
+    #expect(throws: ServiceError.self) { try router.route(uri: "/catalog.json") }
+    #expect(throws: ServiceError.self) { try router.route(uri: "/assets/%2e%2e/catalog.json") }
+}
+
+@Test("dnsmasq rendering stays proxy-only and prevents iPXE loops")
+func DNSMasqRendering() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let configuration = ProxyDHCPConfiguration(
+        interfaceName: "en7",
+        subnetNetwork: "192.168.50.0",
+        subnetMask: "255.255.255.0",
+        serverAddress: "192.168.50.2",
+        tftpRoot: root
+    )
+    let rendered = try DNSMasqConfigurationRenderer().render(configuration)
+    #expect(rendered.contains("port=0"))
+    #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
+    #expect(rendered.contains("dhcp-match=set:ipxe,175"))
+    #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.2:8080/boot/menu.ipxe"))
+    #expect(rendered.contains("pxe-service=tag:!ipxe"))
+    #expect(rendered.contains("user=nobody"))
+    #expect(rendered.contains("group=nobody"))
+    #expect(rendered.contains("tftp-secure"))
+    #expect(rendered.contains("tftp-no-blocksize"))
+    #expect(!rendered.contains("dhcp-authoritative"))
+}
+
+@Test("lease heartbeat extends only a matching live lease")
+func leaseHeartbeat() throws {
+    let start = Date(timeIntervalSince1970: 1_000)
+    var machine = ServiceLeaseStateMachine(timeToLive: 30)
+    let lease = machine.acquire(ownerPID: 42, now: start)
+    let extended = try machine.heartbeat(leaseID: lease.id, ownerPID: 42, now: start.addingTimeInterval(10))
+    #expect(extended.expiresAt == start.addingTimeInterval(40))
+    #expect(machine.isExpired(at: start.addingTimeInterval(41)))
+    #expect(throws: ServiceError.self) {
+        try machine.heartbeat(leaseID: UUID(), ownerPID: 42, now: start)
+    }
+}
+
+@Test("mounted ISO classifier requires known kernel assets")
+func ISOClassification() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let diskInfo = root.appendingPathComponent(".disk/info")
+    let kernel = root.appendingPathComponent("casper/vmlinuz")
+    let initrd = root.appendingPathComponent("casper/initrd")
+    try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("Ubuntu 24.04.2 LTS".utf8).write(to: diskInfo)
+    try Data().write(to: kernel)
+    try Data().write(to: initrd)
+
+    let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu.iso", mountedAt: root)
+    #expect(classification.family == .ubuntu)
+    #expect(classification.version == "24.04.2")
+    #expect(classification.requiredRelativePaths == ["casper/vmlinuz", "casper/initrd"])
+    #expect(classification.recipeID == "org.pxestudio.ubuntu.lts")
+    #expect(classification.kernelArguments == ["ip=dhcp", "boot=casper"])
+    #expect(classification.supportedFirmware.contains(.secureBootX64))
+}
+
+@Test("SMB manager invokes sharing directly and removes only owned names")
+func SMBCommandSafety() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("Windows", isDirectory: true)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    let runner = RecordingCommandRunner()
+    let manager = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: root.appendingPathComponent("state/shares.json"),
+        runner: runner
+    )
+    let share = try await manager.createShare(directory: source)
+    #expect(share.name.hasPrefix("PXEStudio-"))
+    let commands = await runner.commands
+    #expect(commands.count == 2)
+    #expect(commands[0].arguments.contains("-n"))
+    #expect(commands[0].arguments.contains(share.name))
+    #expect(commands[0].arguments.contains("-R"))
+    #expect(commands[0].arguments.contains("1"))
+    let ledger = root.appendingPathComponent("state/shares.json")
+    let permissions = try FileManager.default.attributesOfItem(atPath: ledger.path)[.posixPermissions] as? NSNumber
+    #expect(permissions?.intValue == 0o600)
+    await #expect(throws: ServiceError.self) { try await manager.removeShare(named: "PersonalShare") }
+    try await manager.removeShare(named: share.name)
+    #expect(await manager.activeShares().isEmpty)
+}
+
+@Test("unvalidated Linux releases never become publishable recipes")
+func unvalidatedReleaseGate() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let diskInfo = root.appendingPathComponent(".disk/info")
+    let kernel = root.appendingPathComponent("casper/vmlinuz")
+    let initrd = root.appendingPathComponent("casper/initrd")
+    try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("Ubuntu 25.10".utf8).write(to: diskInfo)
+    try Data().write(to: kernel)
+    try Data().write(to: initrd)
+
+    let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu-25.10.iso", mountedAt: root)
+    #expect(classification.recipeID == nil)
+    #expect(classification.recommendation?.contains("outside the validated range") == true)
+}
+
+@Test("Fedora remains action-required until an extracted Anaconda tree exists")
+func FedoraTreeGate() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let treeInfo = root.appendingPathComponent(".treeinfo")
+    let kernel = root.appendingPathComponent("images/pxeboot/vmlinuz")
+    let initrd = root.appendingPathComponent("images/pxeboot/initrd.img")
+    try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("[general]\nfamily = Fedora\nversion = 44\n".utf8).write(to: treeInfo)
+    try Data().write(to: kernel)
+    try Data().write(to: initrd)
+
+    let classification = try await BundledISOClassifier().classify(
+        sourceFilename: "Fedora-Server-dvd-x86_64-44.iso",
+        mountedAt: root
+    )
+    #expect(classification.recipeID == "org.pxestudio.fedora")
+    #expect(classification.recommendation?.contains("extracted install tree") == true)
+}
+
+@Test("published Ubuntu scripts reference only routable managed assets")
+func publishedUbuntuRoutes() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageID = UUID()
+    let iso = root.appendingPathComponent("Images/\(imageID.uuidString).iso")
+    let kernel = root.appendingPathComponent("Assets/\(imageID.uuidString)/casper/vmlinuz")
+    let initrd = root.appendingPathComponent("Assets/\(imageID.uuidString)/casper/initrd")
+    try FileManager.default.createDirectory(at: iso.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("iso".utf8).write(to: iso)
+    try Data("kernel".utf8).write(to: kernel)
+    try Data("initrd".utf8).write(to: initrd)
+    let image = ManagedBootImage(
+        id: imageID,
+        originalFilename: "ubuntu-24.04.2.iso",
+        storedFilename: "\(imageID.uuidString).iso",
+        byteCount: 3,
+        sha256: String(repeating: "0", count: 64),
+        importedAt: Date(),
+        classification: ISOClassification(
+            family: .ubuntu,
+            displayName: "Ubuntu",
+            version: "24.04.2",
+            architecture: .x86_64,
+            supportedFirmware: [.bios, .uefiX64, .secureBootX64],
+            requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+            recipeID: "org.pxestudio.ubuntu.lts",
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        ),
+        state: .ready
+    )
+    try await BootScriptPublisher(libraryRoot: root).publish(
+        catalog: ImageCatalog(images: [image]),
+        serverAddress: "192.168.50.2",
+        httpPort: 8080
+    )
+
+    let scriptURL = root.appendingPathComponent("Boot/Images/\(imageID.uuidString).ipxe")
+    let script = try String(contentsOf: scriptURL, encoding: .utf8)
+    #expect(script.contains("boot=casper"))
+    #expect(script.contains("url=http://192.168.50.2:8080/assets/\(imageID.uuidString)/source.iso"))
+    let router = try HTTPAssetRouter(contentRoot: root)
+    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/source.iso") == .file(iso))
+    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/vmlinuz") == .file(kernel))
+    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/initrd") == .file(initrd))
+    #expect(try router.route(uri: "/boot/image/\(imageID.uuidString).ipxe") == .file(scriptURL))
+}
+
+@Test("bundled Secure Boot shim stages only its signed sibling as ipxe.efi")
+func secureBootStagingNames() async throws {
+    let repositoryRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let thirdParty = repositoryRoot.appendingPathComponent("Resources/App/ThirdParty", isDirectory: true)
+    let locator = try BundledComponentLocator(thirdPartyRoot: thirdParty)
+    let components = try await locator.locateAndValidate()
+    let tftp = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: tftp) }
+    try await locator.stageBootstraps(in: tftp)
+
+    #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe.efi")) == Data(contentsOf: components.secureBootSNP))
+    #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe-unsigned.efi")) == Data(contentsOf: components.uefiFull))
+    #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe.efi")) != Data(contentsOf: components.uefiFull))
+}
+
+@Test("router DHCP diagnostic requires cached server_identifier evidence")
+func routerDHCPDiagnostic() async {
+    let responding = StaticCommandRunner(result: CommandResult(
+        status: 0,
+        standardOutput: Data("server_identifier (ip): 192.168.50.1\n".utf8),
+        standardError: Data()
+    ))
+    let engine = DiagnosticEngine(runner: responding, ipconfigURL: URL(fileURLWithPath: "/usr/bin/true"))
+    let report = await engine.routerDHCPReport(selectedInterface: "en7")
+    #expect(report.severity == .information)
+
+    let silent = StaticCommandRunner(result: CommandResult(status: 0, standardOutput: Data(), standardError: Data()))
+    let silentEngine = DiagnosticEngine(runner: silent, ipconfigURL: URL(fileURLWithPath: "/usr/bin/true"))
+    let warning = await silentEngine.routerDHCPReport(selectedInterface: "en7")
+    #expect(warning.severity == .warning)
+}
+
+@Test("daemon snapshot and rejected start are read-only and idempotent")
+func daemonReadOnlyDispatch() async throws {
+    let parent = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let base = parent.appendingPathComponent("not-created", isDirectory: true)
+    let runtime = DaemonServiceRuntime(baseRoot: base)
+    let client = DaemonXPCClientIdentity(processIdentifier: 4242, effectiveUserIdentifier: 501)
+    let snapshotRequest = DaemonXPCRequest(kind: .snapshot)
+    let first = await runtime.handle(snapshotRequest, client: client)
+    let second = await runtime.handle(snapshotRequest, client: client)
+    #expect(first == second)
+    #expect(first.errorMessage == nil)
+    let snapshot = try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: first.payload)
+    #expect(snapshot.state == .stopped)
+    #expect(!FileManager.default.fileExists(atPath: base.path))
+
+    let invalidStart = DaemonXPCRequest(
+        kind: .start,
+        payload: try JSONEncoder().encode(DaemonStartPayload(
+            interfaceName: "en7",
+            address: "192.168.50.2",
+            proxyModeOnly: false
+        ))
+    )
+    let rejected = await runtime.handle(invalidStart, client: client)
+    #expect(rejected.errorMessage?.contains("proxy mode is mandatory") == true)
+    #expect(!FileManager.default.fileExists(atPath: base.path))
+}
+
+@Test("idle daemon snapshots reconcile an existing catalog without listeners")
+func daemonIdleCatalogReconciliation() async throws {
+    let base = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: base) }
+    let libraryRoot = base.appendingPathComponent("Library", isDirectory: true)
+    let imageID = UUID()
+    let image = ManagedBootImage(
+        id: imageID,
+        originalFilename: "unsupported.iso",
+        storedFilename: "\(imageID.uuidString).iso",
+        byteCount: 1,
+        sha256: String(repeating: "1", count: 64),
+        importedAt: Date(),
+        classification: .unknown,
+        state: .unsupported,
+        statusMessage: "No recipe"
+    )
+    try await CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        .save(ImageCatalog(revision: 7, images: [image]))
+
+    let runtime = DaemonServiceRuntime(baseRoot: base)
+    let request = DaemonXPCRequest(kind: .snapshot)
+    let client = DaemonXPCClientIdentity(processIdentifier: 77, effectiveUserIdentifier: 501)
+    let response = await runtime.handle(request, client: client)
+    let snapshot = try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: response.payload)
+    #expect(snapshot.state == .stopped)
+    #expect(snapshot.images.map(\.id) == [imageID])
+}
+
+@Test("command IDs are scoped, fingerprinted, and return the cached result")
+func commandFingerprinting() async {
+    let runtime = DaemonServiceRuntime(baseRoot: URL(fileURLWithPath: "/nonexistent/pxe-test"))
+    let client = DaemonXPCClientIdentity(processIdentifier: 88, effectiveUserIdentifier: 501)
+    let commandID = UUID()
+    let snapshot = DaemonXPCRequest(commandID: commandID, kind: .snapshot)
+    let first = await runtime.handle(snapshot, client: client)
+    let duplicate = await runtime.handle(snapshot, client: client)
+    #expect(first == duplicate)
+
+    let reused = DaemonXPCRequest(commandID: commandID, kind: .heartbeat, payload: Data("different".utf8))
+    let rejected = await runtime.handle(reused, client: client)
+    #expect(rejected.errorMessage?.contains("already used") == true)
+}
+
+@Test("orphaned ISO cleanup detaches only the exact ledgered image association")
+func diskImageMountCrashCleanup() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let images = root.appendingPathComponent("Library/Images", isDirectory: true)
+    try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+    let image = images.appendingPathComponent("\(UUID().uuidString).iso")
+    try Data("iso".utf8).write(to: image)
+    let ledgerURL = root.appendingPathComponent("State/iso-mount.json")
+    let ledger = try DiskImageMountLedger(ledgerURL: ledgerURL, allowedImagesRoot: images)
+    try ledger.recordProvisional(imageURL: image)
+    try ledger.recordAttached(
+        imageURL: image,
+        mounted: MountedDiskImage(deviceIdentifier: "/dev/disk99s1", mountPoint: URL(fileURLWithPath: "/Volumes/PXE-Test"))
+    )
+    let permissions = try FileManager.default.attributesOfItem(atPath: ledgerURL.path)[.posixPermissions] as? NSNumber
+    #expect(permissions?.intValue == 0o600)
+    let runner = DiskImageStateRunner(imagePath: image.path, device: "/dev/disk99s1")
+    try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    #expect(!FileManager.default.fileExists(atPath: ledgerURL.path))
+    #expect(await runner.detachTargets == ["/dev/disk99s1"])
+}
+
+@Test("ISO mounting disables automatic handling and stays in a private root")
+func privateReadOnlyISOMount() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let staging = root.appendingPathComponent("private-mounts", isDirectory: true)
+    let mountPoint = staging.appendingPathComponent("dmg.123/Volume", isDirectory: true)
+    try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+    let runner = MountCommandRunner(mountPoint: mountPoint.path)
+    let mounter = HDIUtilDiskImageMounter(
+        runner: runner,
+        executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+        stagingRoot: staging
+    )
+    let mounted = try await mounter.mountReadOnly(imageURL: root.appendingPathComponent("image.iso"))
+    #expect(mounted.mountPoint == mountPoint)
+    let attach = await runner.commands.first(where: { $0.first == "attach" && !$0.contains("-help") })
+    #expect(attach?.contains("-readonly") == true)
+    #expect(attach?.contains("-noautofsck") == true)
+    #expect(attach?.contains("-noautoopen") == true)
+    #expect(attach?.contains("-mountrandom") == true)
+    let permissions = try FileManager.default.attributesOfItem(atPath: staging.path)[.posixPermissions] as? NSNumber
+    #expect(permissions?.intValue == 0o700)
+}
+
+@Test("capability negotiation does not advertise unfinished Windows SMB")
+func conservativeCapabilities() {
+    let capabilities = BackendCapabilities(negotiatedVersion: BackendCapabilities.protocolVersion)
+    #expect(capabilities.supportsProxyDHCP)
+    #expect(!capabilities.supportsWindowsSMB)
+}
+
+@Test("command timeout reaps a stubborn child")
+func commandTimeoutCleanup() async {
+    let runner = FoundationCommandRunner()
+    await #expect(throws: ServiceError.self) {
+        try await runner.run(
+            executable: URL(fileURLWithPath: "/bin/sleep"),
+            arguments: ["30"],
+            timeout: .milliseconds(100)
+        )
+    }
+}
+
+private actor StaticCommandRunner: CommandRunning {
+    let result: CommandResult
+
+    init(result: CommandResult) { self.result = result }
+
+    func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
+        result
+    }
+}
+
+private actor DiskImageStateRunner: CommandRunning {
+    let imagePath: String
+    let device: String
+    private var isAttached = true
+    private(set) var detachTargets: [String] = []
+
+    init(imagePath: String, device: String) {
+        self.imagePath = imagePath
+        self.device = device
+    }
+
+    func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
+        if arguments == ["info", "-plist"] {
+            let images: [[String: Any]] = isAttached ? [[
+                "image-path": imagePath,
+                "system-entities": [["dev-entry": device, "mount-point": "/Volumes/PXE-Test"]],
+            ]] : []
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: ["images": images],
+                format: .xml,
+                options: 0
+            )
+            return CommandResult(status: 0, standardOutput: data, standardError: Data())
+        }
+        if arguments.first == "detach", let target = arguments.last {
+            detachTargets.append(target)
+            isAttached = false
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected".utf8))
+    }
+}
+
+private actor MountCommandRunner: CommandRunning {
+    let mountPoint: String
+    private(set) var commands: [[String]] = []
+
+    init(mountPoint: String) { self.mountPoint = mountPoint }
+
+    func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
+        commands.append(arguments)
+        if arguments == ["attach", "-help"] {
+            return CommandResult(
+                status: 0,
+                standardOutput: Data("-readonly -noautofsck -noautoopen -mountrandom".utf8),
+                standardError: Data()
+            )
+        }
+        if arguments.first == "attach" {
+            let plist: [String: Any] = [
+                "system-entities": [["dev-entry": "/dev/disk98s1", "mount-point": mountPoint]],
+            ]
+            return CommandResult(
+                status: 0,
+                standardOutput: try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+                standardError: Data()
+            )
+        }
+        if arguments.first == "detach" {
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected".utf8))
+    }
+}
+
+private actor RecordingCommandRunner: CommandRunning {
+    struct Invocation: Sendable {
+        var executable: URL
+        var arguments: [String]
+    }
+    private(set) var commands: [Invocation] = []
+    private var records: [String: (path: String, smbName: String)] = [:]
+
+    func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
+        commands.append(Invocation(executable: executable, arguments: arguments))
+        if arguments.first == "-a",
+           let path = value(after: "-a", in: arguments),
+           let name = value(after: "-n", in: arguments) {
+            records[name] = (path, name)
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        if arguments.first == "-r", let name = arguments.dropFirst().first {
+            records.removeValue(forKey: name)
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        if arguments == ["-l", "-f", "json"] {
+            var object: [String: Any] = [:]
+            for (name, record) in records {
+                object[name] = [
+                    "path": record.path,
+                    "smb_name": record.smbName,
+                    "smb_read_only": 1,
+                    "smb_shared": 1,
+                ]
+            }
+            return CommandResult(
+                status: 0,
+                standardOutput: try JSONSerialization.data(withJSONObject: object),
+                standardError: Data()
+            )
+        }
+        return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected command".utf8))
+    }
+
+    private func value(after flag: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
+    }
+}
+
+private func makeTemporaryDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("PXEServiceKitTests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}

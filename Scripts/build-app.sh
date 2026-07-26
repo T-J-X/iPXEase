@@ -1,0 +1,273 @@
+#!/bin/zsh
+set -euo pipefail
+
+# PXE Studio is an Xcode application, not a hand-assembled SwiftPM bundle.
+# Xcode is responsible for compiling the asset catalog, embedding Sparkle,
+# copying resources, and producing an archive with the expected macOS layout.
+
+project_root="${0:A:h:h}"
+output_root="${OUTPUT_ROOT:-$project_root/dist}"
+configuration="${CONFIGURATION:-Release}"
+architectures="${ARCHS:-arm64 x86_64}"
+marketing_version="${MARKETING_VERSION:-0.1.0}"
+build_number="${BUILD_NUMBER:-1}"
+sign_identity="${SIGN_IDENTITY:-}"
+team_id="${TEAM_ID:-}"
+timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
+
+require_command() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Required command not found: $1" >&2
+    exit 69
+  fi
+}
+
+require_file() {
+  if [[ ! -f "$1" ]]; then
+    echo "Required build input is missing: $1" >&2
+    exit 66
+  fi
+}
+
+verify_architectures() {
+  local binary="$1"
+  local architecture
+  for architecture in ${(z)architectures}; do
+    if ! /usr/bin/lipo -verify_arch "$architecture" "$binary" >/dev/null 2>&1; then
+      echo "Missing $architecture slice in $binary" >&2
+      /usr/bin/file "$binary" >&2 || true
+      exit 65
+    fi
+  done
+}
+
+verify_helper_linkage() {
+  local helper="$1"
+  local load_commands
+  local launch_output
+
+  load_commands="$(/usr/bin/otool -l "$helper")"
+  if [[ "$load_commands" != *'path @executable_path/../../Frameworks'* ]]; then
+    echo "Helper is missing the app-relative framework rpath: $helper" >&2
+    exit 65
+  fi
+  if ! launch_output="$("$helper" --help 2>&1)"; then
+    echo "$helper could not launch safely from its assembled app location." >&2
+    echo "$launch_output" >&2
+    exit 65
+  fi
+}
+
+verify_embedded_file_hash() {
+  local runtime_root="$1"
+  local relative_path="$2"
+  local expected="$3"
+  local actual
+  case "$relative_path" in
+    /*|*..*)
+      echo "Unsafe embedded runtime path: $relative_path" >&2
+      exit 65
+      ;;
+  esac
+  require_file "$runtime_root/$relative_path"
+  actual="$(/usr/bin/shasum -a 256 "$runtime_root/$relative_path" | /usr/bin/awk '{print $1}')"
+  if [[ "$expected" != "$actual" ]]; then
+    echo "Embedded runtime payload does not match its manifest: $relative_path" >&2
+    echo "  expected: $expected" >&2
+    echo "  received: $actual" >&2
+    exit 65
+  fi
+}
+
+verify_embedded_runtime_hashes() {
+  local app="$1"
+  local runtime_root="$app/Contents/Resources/ThirdParty"
+  local manifest="$runtime_root/manifest.json"
+  local artifact
+  verify_embedded_file_hash "$runtime_root" \
+    "$(/usr/bin/plutil -extract components.dnsmasq.binaryPath raw -o - "$manifest")" \
+    "$(/usr/bin/plutil -extract components.dnsmasq.binarySHA256 raw -o - "$manifest")"
+  verify_embedded_file_hash "$runtime_root" \
+    "$(/usr/bin/plutil -extract components.wimboot.binaryPath raw -o - "$manifest")" \
+    "$(/usr/bin/plutil -extract components.wimboot.releaseSHA256 raw -o - "$manifest")"
+  for artifact in bios uefiSNP uefiFull secureBootShim secureBootSNP secureBootFull; do
+    verify_embedded_file_hash "$runtime_root" \
+      "$(/usr/bin/plutil -extract "components.ipxe.artifacts.${artifact}.path" raw -o - "$manifest")" \
+      "$(/usr/bin/plutil -extract "components.ipxe.artifacts.${artifact}.sha256" raw -o - "$manifest")"
+  done
+}
+
+require_command xcodegen
+require_command xcodebuild
+require_command codesign
+require_file "$project_root/project.yml"
+require_file "$project_root/Resources/App/Info.plist"
+require_file "$project_root/Resources/App/PXEStudio.entitlements"
+require_file "$project_root/Resources/Helper/PXEStudioDaemon.entitlements"
+require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
+require_file "$project_root/Resources/App/ThirdParty/manifest.json"
+require_file "$project_root/THIRD_PARTY_NOTICES.md"
+
+/bin/mkdir -p "$output_root" "$output_root/archives" "$output_root/backups"
+staging_root="$(/usr/bin/mktemp -d "$output_root/.pxestudio-build.XXXXXX")"
+
+cleanup() {
+  # Only the mktemp directory created immediately above is ever removed.
+  case "$staging_root" in
+    "$output_root"/.pxestudio-build.*)
+      /bin/rm -rf -- "$staging_root"
+      ;;
+    *)
+      echo "Refusing to remove unexpected staging path: $staging_root" >&2
+      ;;
+  esac
+}
+trap cleanup EXIT HUP INT TERM
+
+temporary_archive="$staging_root/PXEStudio.xcarchive"
+derived_data="$staging_root/DerivedData"
+published_archive="$output_root/archives/PXEStudio-${marketing_version}-${build_number}-${timestamp}-$$.xcarchive"
+published_app="$output_root/PXE Studio.app"
+staged_app="$staging_root/PXE Studio.app"
+
+cd "$project_root"
+xcodegen generate --spec "$project_root/project.yml"
+xcodebuild \
+  -project "$project_root/PXEStudio.xcodeproj" \
+  -scheme "PXE Studio" \
+  -resolvePackageDependencies
+
+build_settings=(
+  "ARCHS=$architectures"
+  "ONLY_ACTIVE_ARCH=NO"
+  "MACOSX_DEPLOYMENT_TARGET=26.0"
+  "MARKETING_VERSION=$marketing_version"
+  "CURRENT_PROJECT_VERSION=$build_number"
+)
+
+if [[ -n "$sign_identity" ]]; then
+  build_settings+=(
+    "CODE_SIGNING_ALLOWED=YES"
+    "CODE_SIGNING_REQUIRED=YES"
+    "CODE_SIGN_STYLE=Manual"
+    "CODE_SIGN_IDENTITY=$sign_identity"
+    "PROVISIONING_PROFILE_SPECIFIER="
+  )
+  if [[ -n "$team_id" ]]; then
+    build_settings+=("DEVELOPMENT_TEAM=$team_id")
+  fi
+else
+  build_settings+=(
+    "CODE_SIGNING_ALLOWED=NO"
+    "CODE_SIGNING_REQUIRED=NO"
+    "AD_HOC_CODE_SIGNING_ALLOWED=NO"
+  )
+fi
+
+xcodebuild archive \
+  -project "$project_root/PXEStudio.xcodeproj" \
+  -scheme "PXE Studio" \
+  -configuration "$configuration" \
+  -archivePath "$temporary_archive" \
+  -derivedDataPath "$derived_data" \
+  SKIP_INSTALL=NO \
+  "${build_settings[@]}"
+
+archived_app="$temporary_archive/Products/Applications/PXE Studio.app"
+require_file "$archived_app/Contents/MacOS/PXE Studio"
+require_file "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+require_file "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+require_file "$archived_app/Contents/Resources/Assets.car"
+require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+require_file "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+require_file "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+require_file "$archived_app/Contents/Frameworks/PXECore.framework/Versions/A/PXECore"
+require_file "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions/A/PXEServiceKit"
+
+# Keep notices beside the payload they describe. This happens before the final
+# app signature so the notice is covered by the outer bundle seal.
+/usr/bin/ditto "$project_root/THIRD_PARTY_NOTICES.md" \
+  "$archived_app/Contents/Resources/ThirdParty/THIRD_PARTY_NOTICES.md"
+
+verify_architectures "$archived_app/Contents/MacOS/PXE Studio"
+verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+verify_architectures "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+
+if [[ -n "$sign_identity" ]]; then
+  required_licenses=(
+    "$archived_app/Contents/Resources/ThirdParty/licenses/dnsmasq-COPYING"
+    "$archived_app/Contents/Resources/ThirdParty/licenses/dnsmasq-COPYING-v3"
+    "$archived_app/Contents/Resources/ThirdParty/licenses/ipxe-COPYING.GPLv2"
+    "$archived_app/Contents/Resources/ThirdParty/licenses/wimboot-LICENSE.txt"
+    "$archived_app/Contents/Resources/ThirdParty/licenses/swift-nio-LICENSE.txt"
+    "$archived_app/Contents/Resources/ThirdParty/licenses/sparkle-LICENSE"
+  )
+  for license_file in "${required_licenses[@]}"; do
+    require_file "$license_file"
+  done
+
+  # The post-build phase embeds the helper after its target has been built.
+  # Re-sign the copied helper with its final identifier and entitlements, then
+  # sign the other nested Mach-O payloads before sealing the outer app.
+  /usr/bin/codesign --force --timestamp --options runtime \
+    --identifier dev.pxestudio.daemon \
+    --entitlements "$project_root/Resources/Helper/PXEStudioDaemon.entitlements" \
+    --sign "$sign_identity" \
+    "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+  /usr/bin/codesign --force --timestamp --options runtime \
+    --identifier dev.pxestudio.http \
+    --sign "$sign_identity" \
+    "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+  /usr/bin/codesign --force --timestamp --options runtime \
+    --identifier dev.pxestudio.dnsmasq \
+    --sign "$sign_identity" \
+    "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+
+  # The repository manifest pins the reproducible, unsigned build input. A
+  # Developer ID signature (especially its secure timestamp) changes Mach-O
+  # bytes, so the sealed app must record the digest of the exact signed payload
+  # that BundledComponentLocator will verify at runtime.
+  signed_dnsmasq_sha="$(/usr/bin/shasum -a 256 \
+    "$archived_app/Contents/Resources/ThirdParty/dnsmasq" | /usr/bin/awk '{print $1}')"
+  /usr/bin/plutil -replace components.dnsmasq.binarySHA256 \
+    -string "$signed_dnsmasq_sha" \
+    "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+  verify_embedded_runtime_hashes "$archived_app"
+  /usr/bin/codesign --verify --strict --verbose=2 \
+    "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+  "$archived_app/Contents/Resources/ThirdParty/dnsmasq" --version >/dev/null
+
+  /usr/bin/codesign --force --timestamp --options runtime \
+    --entitlements "$project_root/Resources/App/PXEStudio.entitlements" \
+    --sign "$sign_identity" \
+    "$archived_app"
+  /usr/bin/codesign --verify --deep --strict --verbose=2 "$archived_app"
+  verify_embedded_runtime_hashes "$archived_app"
+
+  require_file "$project_root/Scripts/fetch-source-offer.sh"
+  echo "Preparing the GPL corresponding-source artifact for the sealed runtime"
+  MARKETING_VERSION="$marketing_version" \
+    OUTPUT_ROOT="$output_root/source-offer" \
+    RUNTIME_MANIFEST_PATH="$archived_app/Contents/Resources/ThirdParty/manifest.json" \
+    "$project_root/Scripts/fetch-source-offer.sh"
+else
+  verify_embedded_runtime_hashes "$archived_app"
+  echo "Built an unsigned local archive. Helper registration and notarization require SIGN_IDENTITY." >&2
+fi
+
+/usr/bin/ditto "$archived_app" "$staged_app"
+/bin/mv "$temporary_archive" "$published_archive"
+
+if [[ -e "$published_app" ]]; then
+  backup_app="$output_root/backups/PXE Studio-${timestamp}-$$.app"
+  /bin/mv "$published_app" "$backup_app"
+  echo "Previous app preserved at: $backup_app"
+fi
+/bin/mv "$staged_app" "$published_app"
+
+echo "App: $published_app"
+echo "Archive: $published_archive"

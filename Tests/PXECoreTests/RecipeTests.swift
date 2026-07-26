@@ -1,0 +1,136 @@
+import Foundation
+import Testing
+@testable import PXECore
+
+@Suite("Recipe manifests and matching")
+struct RecipeTests {
+    @Test("Bundled recipes validate and round-trip as a manifest")
+    func builtInsRoundTrip() throws {
+        try RecipeManifestParser.validate(.builtIn)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(BootRecipeManifest.builtIn)
+        let decoded = try RecipeManifestParser.decode(data)
+
+        #expect(decoded == .builtIn)
+        #expect(decoded.recipes.map(\.family).contains(.ubuntu))
+        #expect(decoded.recipes.map(\.family).contains(.windows))
+    }
+
+    @Test("Ubuntu media resolves required boot assets")
+    func matchesUbuntu() throws {
+        let inspection = try ISOInspection(
+            volumeLabel: "Ubuntu 26.04 LTS amd64",
+            architecture: .x86_64,
+            release: "26.04",
+            rawRelativePaths: [
+                ".disk/info",
+                "casper/vmlinuz",
+                "casper/initrd",
+                "boot/grub/efi.img",
+            ]
+        )
+
+        let match = RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection)
+        #expect(match?.recipe.id == "org.pxestudio.ubuntu.lts")
+        #expect(match?.resolvedAssets["kernel"]?.rawValue == "casper/vmlinuz")
+        #expect(match?.resolvedAssets["initrd"]?.rawValue == "casper/initrd")
+    }
+
+    @Test("Windows metadata disambiguates Windows 10 and Windows 11")
+    func matchesWindowsVersion() throws {
+        let paths = ["sources/boot.wim", "boot/bcd", "boot/boot.sdi", "bootmgr"]
+        let windows10 = try ISOInspection(
+            architecture: .x86_64,
+            rawRelativePaths: paths,
+            metadata: ["ProductName": "Windows 10 Enterprise"]
+        )
+        let windows11 = try ISOInspection(
+            architecture: .x86_64,
+            rawRelativePaths: paths,
+            metadata: ["productName": "Windows 11 Pro"]
+        )
+
+        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows10)?.recipe.id == "org.pxestudio.windows.10.22h2")
+        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows11)?.recipe.id == "org.pxestudio.windows.11")
+    }
+
+    @Test("Debian netinst and live layouts are both supported")
+    func matchesDebianVariants() throws {
+        let fixtures = [
+            ["install.amd/vmlinuz", "install.amd/initrd.gz", "isolinux/menu.cfg"],
+            ["live/vmlinuz-6.12-amd64", "live/initrd.img-6.12-amd64", "boot/grub/grub.cfg"],
+        ]
+        for paths in fixtures {
+            let inspection = try ISOInspection(
+                volumeLabel: "Debian 13.0.0 amd64",
+                architecture: .x86_64,
+                rawRelativePaths: paths
+            )
+            let match = RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection)
+            #expect(match?.recipe.id == "org.pxestudio.debian.stable")
+            #expect(match?.resolvedAssets["kernel"] != nil)
+            #expect(match?.resolvedAssets["initrd"] != nil)
+        }
+    }
+
+    @Test("Fedora Workstation and Server share the validated PXE layout")
+    func matchesFedoraVariants() throws {
+        for label in ["Fedora-WS-Live-44-1-2", "Fedora-Server-dvd-x86_64-44"] {
+            let inspection = try ISOInspection(
+                volumeLabel: label,
+                architecture: .x86_64,
+                rawRelativePaths: ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
+            )
+            #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection)?.recipe.id == "org.pxestudio.fedora")
+        }
+    }
+
+    @Test("Arch monthly media matches its x86-64 kernel and initramfs")
+    func matchesArchMonthly() throws {
+        let inspection = try ISOInspection(
+            volumeLabel: "ARCH_202607",
+            architecture: .x86_64,
+            release: "2026.07.01",
+            rawRelativePaths: [
+                "arch/boot/x86_64/vmlinuz-linux",
+                "arch/boot/x86_64/initramfs-linux.img",
+            ]
+        )
+        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection)?.recipe.id == "org.pxestudio.archlinux")
+    }
+
+    @Test("A recipe cannot advertise missing required assets")
+    func rejectsIncompleteMedia() throws {
+        let inspection = try ISOInspection(
+            volumeLabel: "Fedora-Workstation-44",
+            architecture: .x86_64,
+            rawRelativePaths: ["images/pxeboot/vmlinuz"]
+        )
+        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection) == nil)
+    }
+
+    @Test("Manifest validation rejects duplicate IDs and unsafe path rules")
+    func validatesManifest() throws {
+        let recipe = try #require(BootRecipeManifest.builtIn.recipes.first)
+        do {
+            try RecipeManifestParser.validate(BootRecipeManifest(recipes: [recipe, recipe]))
+            Issue.record("Duplicate recipes should fail validation")
+        } catch let error as RecipeManifestError {
+            #expect(error == .duplicateRecipeID(recipe.id))
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        var unsafe = recipe
+        unsafe.assets[0].candidatePaths = ["../../etc/passwd"]
+        do {
+            try RecipeManifestParser.validate(BootRecipeManifest(recipes: [unsafe]))
+            Issue.record("Unsafe recipe paths should fail validation")
+        } catch let error as RecipeManifestError {
+            #expect(error == .invalidPathPattern(recipeID: unsafe.id, pattern: "../../etc/passwd"))
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+}

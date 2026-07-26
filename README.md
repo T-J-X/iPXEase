@@ -1,0 +1,94 @@
+# PXE Studio
+
+PXE Studio is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXE Studio advertises only network-boot information.
+
+## Implementation status
+
+This repository now contains an executable product foundation rather than only a design document:
+
+- Domain models, curated recipe matching, safe-path validation, iPXE scripts, and deterministic dnsmasq configuration rendering.
+- A managed image library, SQLite catalog, diagnostics, service lease, child-process supervision, disk-image mounting, temporary SMB-share management, and a streaming SwiftNIO HTTP server.
+- A versioned XPC transport that bounds messages and rejects clients that do not match the app's signed team and bundle identifier.
+- A native SwiftUI dashboard, library, profiles, sessions, network, activity, diagnostics, settings, first-run flow, and menu-bar experience.
+- Universal pinned dnsmasq, official iPXE Secure Boot artifacts, wimboot, verified hashes, license texts, Xcode archive packaging, and notarization tooling.
+
+It is not yet a release-qualified PXE appliance. The default debug UI intentionally uses an inert preview service; the production path now connects the authenticated XPC listener to a stateful daemon runtime that owns imports, diagnostics, service start/heartbeat/stop, and cleanup. Linux recipes still require the VM and physical-hardware acceptance matrix. Windows media is deliberately left **Action Required**: the safe SMB manager and wimboot payload are present, but the end-to-end WinPE injection/session workflow is not enabled. No complete Windows installation or Secure Boot hardware run is claimed by this repository.
+
+Before a public release, the project still needs per-user administrative authorization for root mutations, persistent event/session history, HTTP/TFTP transfer telemetry, the Windows orchestration gate, signed/notarized clean-machine validation, and the physical/VM/24-hour soak matrix. The UI treats missing telemetry conservatively and asks before every online Stop or Quit.
+
+## Requirements
+
+- macOS 26 or newer
+- Xcode 27 and Swift 6.4
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46 or newer
+- A wired Ethernet interface for real PXE testing
+- Developer ID Application credentials and an Apple Developer team for distribution
+
+## Safe local development
+
+Build and test both the package and the generated universal Xcode application:
+
+```sh
+make check
+```
+
+For a quick UI run that cannot bind network ports or create system shares:
+
+```sh
+PXE_STUDIO_DEMO_MODE=1 swift run PXEStudio
+```
+
+`swift run` is a development preview. The distributable bundle must be produced by Xcode so the asset catalog, Sparkle, helper executables, launch-daemon property list, runtime components, and notices are embedded correctly.
+
+## Application archives
+
+Create an unsigned universal local archive:
+
+```sh
+make app
+```
+
+Create a Developer ID archive:
+
+```sh
+SIGN_IDENTITY='Developer ID Application: Example (TEAMID)' \
+TEAM_ID='TEAMID' \
+MARKETING_VERSION='0.1.0' \
+BUILD_NUMBER='1' \
+./Scripts/build-app.sh
+```
+
+The current app is published at `dist/PXE Studio.app`; every `.xcarchive` is retained under `dist/archives/`. An existing app is moved to `dist/backups/` instead of being deleted.
+
+After creating a keychain profile with `xcrun notarytool store-credentials`, notarize a Developer ID build with:
+
+```sh
+NOTARY_PROFILE='pxe-studio-notary' make notarize
+```
+
+The notarization script rejects unsigned, ad-hoc, and Apple Development builds, then submits, staples, validates, and asks Gatekeeper to assess the app.
+
+## Runtime component integrity
+
+`Resources/App/ThirdParty/manifest.json` pins the source/release hashes and boot-critical artifact hashes. To reproduce or refresh the checked-in payload:
+
+```sh
+make dnsmasq
+make boot-assets
+```
+
+Both scripts download from pinned upstream locations and stop on any unexpected bytes. Exact license texts are embedded beside the payload. A public binary release must also make the complete corresponding GPL source and build materials available; the notices alone are not a substitute.
+
+Create that independently publishable artifact with:
+
+```sh
+MARKETING_VERSION='0.1.0' make source-offer
+```
+
+Developer ID builds run this gate automatically, and notarization refuses to proceed without a matching, structurally valid source-offer zip.
+
+## Network safety
+
+Development commands never start proxyDHCP, bind privileged ports, or create SMB shares. Before any real PXE run, use an isolated test network, validate the generated dnsmasq configuration, and capture DHCP/PXE traffic. PXE Studio must never be switched to full-DHCP mode on a normal LAN.
+
+See [Architecture](Docs/Architecture.md), [Security](Docs/Security.md), and [Development](Docs/Development.md).

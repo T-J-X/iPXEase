@@ -1,0 +1,254 @@
+import Foundation
+import PXECore
+
+public protocol ISOClassifying: Sendable {
+    func classify(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification
+}
+
+/// Conservative built-in detection. A result is supported only when its boot-critical files exist.
+public struct BundledISOClassifier: ISOClassifying {
+    public init() {}
+
+    public func classify(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
+        let lowerName = sourceFilename.lowercased()
+        guard let root else { return classificationFromFilename(lowerName) }
+
+        if exists("sources/boot.wim", in: root), exists("boot/bcd", in: root) {
+            let productText = readSmallText("sources/product.ini", in: root) ?? ""
+            let isWindows11 = lowerName.contains("windows 11") || lowerName.contains("win11") || windowsBuild(in: productText) >= 22_000
+            return ISOClassification(
+                family: isWindows11 ? .windows11 : .windows10,
+                displayName: isWindows11 ? "Windows 11" : "Windows 10",
+                architecture: .x86_64,
+                supportedFirmware: [.bios, .uefiX64, .secureBootX64],
+                requiredRelativePaths: ["sources/boot.wim", "boot/bcd", "boot/boot.sdi"],
+                recommendation: "Windows Setup also requires a temporary read-only SMB source share."
+            )
+        }
+
+        let diskInfo = (readSmallText(".disk/info", in: root) ?? "").lowercased()
+        if diskInfo.contains("ubuntu") || lowerName.contains("ubuntu") {
+            let paths = firstCompletePathSet(
+                [["casper/vmlinuz", "casper/initrd"], ["install/vmlinuz", "install/initrd.gz"]],
+                in: root
+            )
+            guard let paths else { return unsupported(named: "Ubuntu", reason: "Kernel and initrd were not found in a known layout.") }
+            return validateLinuxRecipe(
+                linux(.ubuntu, name: "Ubuntu", filename: lowerName, info: diskInfo, paths: paths),
+                mountedAt: root,
+                volumeLabel: diskInfo.isEmpty ? filenameLabel(lowerName) : diskInfo
+            )
+        }
+
+        if diskInfo.contains("debian") || lowerName.contains("debian") {
+            let paths = firstCompletePathSet(
+                [["install.amd/vmlinuz", "install.amd/initrd.gz"], ["live/vmlinuz", "live/initrd.img"]],
+                in: root
+            )
+            guard let paths else { return unsupported(named: "Debian", reason: "Kernel and initrd were not found in a known layout.") }
+            var result = linux(.debian, name: "Debian", filename: lowerName, info: diskInfo, paths: paths)
+            if paths.first?.hasPrefix("live/") == true {
+                result.recommendation = "Debian Live requires its squashfs payload to be staged with a release-specific fetch argument."
+            }
+            return validateLinuxRecipe(
+                result,
+                mountedAt: root,
+                volumeLabel: diskInfo.isEmpty ? filenameLabel(lowerName) : diskInfo
+            )
+        }
+
+        let treeInfo = (readSmallText(".treeinfo", in: root) ?? "").lowercased()
+        if treeInfo.contains("family = fedora") || lowerName.contains("fedora") {
+            let paths = ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
+            guard allExist(paths, in: root) else { return unsupported(named: "Fedora", reason: "PXE kernel assets are missing.") }
+            var result = validateLinuxRecipe(
+                linux(.fedora, name: "Fedora", filename: lowerName, info: treeInfo, paths: paths),
+                mountedAt: root,
+                volumeLabel: filenameLabel(lowerName)
+            )
+            result.recommendation = result.recommendation
+                ?? "Fedora Anaconda requires an extracted install tree with .treeinfo; serving the ISO file as inst.stage2 is not supported."
+            return result
+        }
+
+        if exists("arch/boot/x86_64/vmlinuz-linux", in: root) || lowerName.contains("archlinux") {
+            let paths = ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"]
+            guard allExist(paths, in: root) else { return unsupported(named: "Arch Linux", reason: "Arch boot assets are missing.") }
+            var result = linux(.archLinux, name: "Arch Linux", filename: lowerName, info: "", paths: paths)
+            result.recommendation = "Arch requires its complete archiso payload tree; this importer currently extracts only bootstrap assets."
+            return validateLinuxRecipe(
+                result,
+                mountedAt: root,
+                volumeLabel: mountedVolumeLabel(root) ?? filenameLabel(lowerName)
+            )
+        }
+        return .unknown
+    }
+
+    private func classificationFromFilename(_ name: String) -> ISOClassification {
+        let family: (OperatingSystemFamily, String)?
+        if name.contains("ubuntu") { family = (.ubuntu, "Ubuntu") }
+        else if name.contains("debian") { family = (.debian, "Debian") }
+        else if name.contains("fedora") { family = (.fedora, "Fedora") }
+        else if name.contains("archlinux") { family = (.archLinux, "Arch Linux") }
+        else if name.contains("win11") || name.contains("windows11") { family = (.windows11, "Windows 11") }
+        else if name.contains("win10") || name.contains("windows10") { family = (.windows10, "Windows 10") }
+        else { family = nil }
+        guard let family else { return .unknown }
+        return ISOClassification(
+            family: family.0,
+            displayName: family.1,
+            architecture: .x86_64,
+            recommendation: "Mount inspection was unavailable, so this image must not be advertised until its required assets are verified."
+        )
+    }
+
+    private func linux(
+        _ family: OperatingSystemFamily,
+        name: String,
+        filename: String,
+        info: String,
+        paths: [String]
+    ) -> ISOClassification {
+        ISOClassification(
+            family: family,
+            displayName: name,
+            version: firstVersion(in: info.isEmpty ? filename : info),
+            architecture: .x86_64,
+            supportedFirmware: [.bios, .uefiX64],
+            requiredRelativePaths: paths
+        )
+    }
+
+    private func validateLinuxRecipe(
+        _ detected: ISOClassification,
+        mountedAt root: URL,
+        volumeLabel: String?
+    ) -> ISOClassification {
+        var result = detected
+        let paths = knownRecipePaths.filter { exists($0, in: root) }
+        guard let inspection = try? PXECore.ISOInspection(
+            volumeLabel: volumeLabel,
+            architecture: .x86_64,
+            release: result.version,
+            rawRelativePaths: paths
+        ) else {
+            result.recommendation = result.recommendation
+                ?? "The ISO layout could not be represented safely for recipe matching."
+            return result
+        }
+        let expectedFamily = coreFamily(result.family)
+        guard let match = PXECore.RecipeMatcher.rankedMatches(
+            in: PXECore.BootRecipeManifest.builtIn,
+            inspection: inspection
+        ).first(where: { $0.recipe.family == expectedFamily }) else {
+            result.recommendation = result.recommendation
+                ?? "No bundled recipe matches this ISO's family, architecture, and boot layout."
+            return result
+        }
+        guard let release = result.version,
+              match.recipe.validatedReleasePatterns.contains(where: { releaseMatches($0, release: release) }) else {
+            let releaseText = result.version ?? "unknown"
+            result.recommendation = result.recommendation
+                ?? "Release \(releaseText) is outside the validated range for \(match.recipe.displayName)."
+            return result
+        }
+        result.recipeID = match.recipe.id
+        result.kernelArguments = match.recipe.kernelArguments
+        var firmware = Set<FirmwareKind>()
+        if match.recipe.supportedFirmware.contains(.legacyBIOS) { firmware.insert(.bios) }
+        if match.recipe.supportedFirmware.contains(.uefiX64) { firmware.insert(.uefiX64) }
+        if match.recipe.secureBootPolicy == .supported { firmware.insert(.secureBootX64) }
+        result.supportedFirmware = firmware
+        return result
+    }
+
+    private func coreFamily(_ family: OperatingSystemFamily) -> PXECore.OperatingSystemFamily {
+        switch family {
+        case .ubuntu: .ubuntu
+        case .debian: .debian
+        case .fedora: .fedora
+        case .archLinux: .archLinux
+        case .windows10, .windows11: .windows
+        case .unknown: .unknown
+        }
+    }
+
+    private func releaseMatches(_ pattern: String, release: String) -> Bool {
+        let pattern = pattern.lowercased()
+        let release = release.lowercased()
+        if pattern.hasSuffix("*") { return release.hasPrefix(pattern.dropLast()) }
+        return release == pattern
+    }
+
+    private var knownRecipePaths: [String] {
+        [
+            "casper/vmlinuz", "casper/initrd", "casper/initrd.lz", "casper/initrd.gz",
+            "install.amd/vmlinuz", "install.amd/initrd.gz", "live/vmlinuz", "live/initrd.img",
+            "images/pxeboot/vmlinuz", "images/pxeboot/initrd.img",
+            "arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img",
+            "sources/boot.wim", "boot/bcd", "boot/boot.sdi", "bootmgr", "efi/microsoft/boot/bootmgfw.efi",
+            "boot/grub/efi.img", ".disk/info", "isolinux/menu.cfg", "boot/grub/grub.cfg"
+        ]
+    }
+
+    private func filenameLabel(_ filename: String) -> String {
+        filename.hasSuffix(".iso") ? String(filename.dropLast(4)) : filename
+    }
+
+    private func mountedVolumeLabel(_ root: URL) -> String? {
+        try? root.resourceValues(forKeys: [.volumeNameKey]).volumeName
+    }
+
+    private func unsupported(named name: String, reason: String) -> ISOClassification {
+        ISOClassification(family: .unknown, displayName: name, recommendation: reason)
+    }
+
+    private func exists(_ relativePath: String, in root: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(relativePath).path,
+            isDirectory: &isDirectory
+        ) && !isDirectory.boolValue
+    }
+
+    private func allExist(_ paths: [String], in root: URL) -> Bool {
+        paths.allSatisfy { exists($0, in: root) }
+    }
+
+    private func firstCompletePathSet(_ candidates: [[String]], in root: URL) -> [String]? {
+        candidates.first { allExist($0, in: root) }
+    }
+
+    private func readSmallText(_ relativePath: String, in root: URL) -> String? {
+        let url = root.appendingPathComponent(relativePath)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 256 * 1_024) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func windowsBuild(in text: String) -> Int {
+        let expression = try? NSRegularExpression(pattern: #"(?i)(?:build|buildnumber)\s*=\s*(\d{4,6})"#)
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = expression?.firstMatch(in: text, range: range),
+              let swiftRange = Range(match.range(at: 1), in: text) else { return 0 }
+        return Int(text[swiftRange]) ?? 0
+    }
+
+    private func firstVersion(in text: String) -> String? {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        let patterns = [
+            #"(?im)^\s*(?:version|version_id)\s*=\s*\"?([0-9]{1,4}(?:\.[0-9]{1,2}){0,2})"#,
+            #"\b((?:\d{4}|\d{2})(?:\.\d{1,2}){1,2})\b"#,
+        ]
+        for pattern in patterns {
+            let expression = try? NSRegularExpression(pattern: pattern)
+            if let match = expression?.firstMatch(in: text, range: range),
+               let swiftRange = Range(match.range(at: 1), in: text) {
+                return String(text[swiftRange])
+            }
+        }
+        return nil
+    }
+}

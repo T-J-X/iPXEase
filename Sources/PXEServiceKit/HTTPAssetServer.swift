@@ -1,0 +1,531 @@
+import Foundation
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+
+public struct HTTPServerConfiguration: Codable, Sendable, Equatable {
+    public var host: String
+    public var port: Int
+    public var contentRoot: URL
+    public var maximumConnections: Int
+
+    public init(
+        host: String = "0.0.0.0",
+        port: Int = 8080,
+        contentRoot: URL,
+        maximumConnections: Int = 64
+    ) {
+        self.host = host
+        self.port = port
+        self.contentRoot = contentRoot
+        self.maximumConnections = maximumConnections
+    }
+
+    public func validated() throws -> Self {
+        guard (1...65_535).contains(port) else {
+            throw ServiceError.invalidConfiguration("The HTTP port is outside the valid range.")
+        }
+        guard maximumConnections >= 1 && maximumConnections <= 1_024 else {
+            throw ServiceError.invalidConfiguration("The HTTP connection limit must be between 1 and 1024.")
+        }
+        guard host.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdefABCDEF:.").contains($0) }) else {
+            throw ServiceError.invalidConfiguration("The HTTP bind host must be a numeric IP address.")
+        }
+        _ = try SafeAssetResolver(root: contentRoot)
+        return self
+    }
+}
+
+public struct HTTPByteRange: Sendable, Equatable {
+    public let start: Int64
+    public let end: Int64
+
+    public init(start: Int64, end: Int64) {
+        self.start = start
+        self.end = end
+    }
+
+    public var length: Int64 { end - start + 1 }
+}
+
+public enum HTTPRangeParseResult: Sendable, Equatable {
+    case none
+    case satisfiable(HTTPByteRange)
+    case unsatisfiable
+}
+
+public struct HTTPRangeParser: Sendable {
+    public init() {}
+
+    public func parse(_ header: String?, resourceSize: Int64) -> HTTPRangeParseResult {
+        guard let header else { return .none }
+        guard resourceSize >= 0, header.hasPrefix("bytes=") else { return .unsatisfiable }
+        let specification = header.dropFirst("bytes=".count)
+        guard !specification.contains(","), let dash = specification.firstIndex(of: "-") else {
+            return .unsatisfiable
+        }
+        let startText = specification[..<dash].trimmingCharacters(in: .whitespaces)
+        let endText = specification[specification.index(after: dash)...].trimmingCharacters(in: .whitespaces)
+        if startText.isEmpty {
+            guard let suffixLength = Int64(endText), suffixLength > 0, resourceSize > 0 else {
+                return .unsatisfiable
+            }
+            let length = min(suffixLength, resourceSize)
+            return .satisfiable(HTTPByteRange(start: resourceSize - length, end: resourceSize - 1))
+        }
+        guard let start = Int64(startText), start >= 0, start < resourceSize else {
+            return .unsatisfiable
+        }
+        if endText.isEmpty {
+            return .satisfiable(HTTPByteRange(start: start, end: resourceSize - 1))
+        }
+        guard let requestedEnd = Int64(endText), requestedEnd >= start else { return .unsatisfiable }
+        return .satisfiable(HTTPByteRange(start: start, end: min(requestedEnd, resourceSize - 1)))
+    }
+}
+
+public struct HTTPAssetRouter: Sendable {
+    public enum Route: Sendable, Equatable {
+        case health
+        case file(URL)
+    }
+
+    private let resolver: SafeAssetResolver
+
+    public init(contentRoot: URL) throws {
+        resolver = try SafeAssetResolver(root: contentRoot)
+    }
+
+    public func route(uri: String) throws -> Route {
+        guard uri.utf8.count <= 4_096 else { throw ServiceError.unsafePath("Request URI is too long.") }
+        let rawPath = String(uri.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
+        guard rawPath.hasPrefix("/"),
+              !rawPath.localizedCaseInsensitiveContains("%2f"),
+              !rawPath.localizedCaseInsensitiveContains("%5c"),
+              let decoded = rawPath.removingPercentEncoding else {
+            throw ServiceError.unsafePath("Malformed request path.")
+        }
+        if decoded == "/healthz" { return .health }
+
+        if decoded == "/boot/menu.ipxe" {
+            return .file(try resolver.resolve(relativePath: "Boot/menu.ipxe"))
+        }
+        if decoded.hasPrefix("/boot/image/"), decoded.hasSuffix(".ipxe") {
+            let filename = String(decoded.dropFirst("/boot/image/".count))
+            let identifier = String(filename.dropLast(".ipxe".count))
+            guard UUID(uuidString: identifier) != nil else { throw ServiceError.unsafePath("Invalid image identifier.") }
+            return .file(try resolver.resolve(relativePath: "Boot/Images/\(identifier).ipxe"))
+        }
+        if decoded.hasPrefix("/assets/") {
+            let remainder = String(decoded.dropFirst("/assets/".count))
+            let parts = remainder.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2, UUID(uuidString: parts[0]) != nil else {
+                throw ServiceError.unsafePath("Invalid asset identifier.")
+            }
+            if parts[1] == "source.iso" {
+                return .file(try resolver.resolve(relativePath: "Images/\(parts[0]).iso"))
+            }
+            return .file(try resolver.resolve(relativePath: "Assets/\(parts[0])/\(parts[1])"))
+        }
+        throw ServiceError.unsafePath("Unknown endpoint.")
+    }
+}
+
+public final class PXEHTTPServer: @unchecked Sendable {
+    private let configuration: HTTPServerConfiguration
+    private let group: MultiThreadedEventLoopGroup
+    private let quota: HTTPConnectionQuota
+    private var channel: Channel?
+    private let lock = NSLock()
+
+    public init(configuration: HTTPServerConfiguration) throws {
+        self.configuration = try configuration.validated()
+        self.group = MultiThreadedEventLoopGroup(numberOfThreads: max(1, min(4, System.coreCount)))
+        self.quota = HTTPConnectionQuota(limit: configuration.maximumConnections)
+    }
+
+    public func start() async throws {
+        let router = try HTTPAssetRouter(contentRoot: configuration.contentRoot)
+        let bootstrap = ServerBootstrap(group: group)
+            .serverChannelOption(ChannelOptions.backlog, value: 128)
+            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .childChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
+            .childChannelInitializer { [quota] channel in
+                guard let quotaToken = quota.acquire() else { return channel.close() }
+                return channel.pipeline.configureHTTPServerPipeline(
+                    withPipeliningAssistance: true,
+                    withErrorHandling: true
+                ).flatMap {
+                    channel.pipeline.addHandler(HTTPConnectionQuotaHandler(token: quotaToken))
+                }.flatMap {
+                    channel.pipeline.addHandler(HTTPConnectionIdleHandler(timeout: .seconds(30)))
+                }.flatMap {
+                    channel.pipeline.addHandler(HTTPWriteStallHandler(timeout: .seconds(15)))
+                }.flatMap {
+                    channel.pipeline.addHandler(HTTPAssetRequestHandler(router: router))
+                }.flatMapError { error in
+                    quotaToken.release()
+                    return channel.eventLoop.makeFailedFuture(error)
+                }
+            }
+        let bound = try await bootstrap.bind(host: configuration.host, port: configuration.port).get()
+        lock.withLock { channel = bound }
+    }
+
+    public func waitUntilClosed() async throws {
+        let current = lock.withLock { channel }
+        try await current?.closeFuture.get()
+    }
+
+    public func stop() async throws {
+        let current = lock.withLock { () -> Channel? in
+            defer { channel = nil }
+            return channel
+        }
+        if let current { try await current.close().get() }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            group.shutdownGracefully { error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+    }
+}
+
+private final class HTTPConnectionQuota: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var current = 0
+
+    init(limit: Int) { self.limit = limit }
+
+    func acquire() -> HTTPConnectionQuotaToken? {
+        lock.withLock {
+            guard current < limit else { return nil }
+            current += 1
+            return HTTPConnectionQuotaToken(quota: self)
+        }
+    }
+
+    fileprivate func release() {
+        lock.withLock { current = max(0, current - 1) }
+    }
+}
+
+private final class HTTPConnectionQuotaToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private let quota: HTTPConnectionQuota
+    private var released = false
+
+    init(quota: HTTPConnectionQuota) { self.quota = quota }
+
+    func release() {
+        let shouldRelease = lock.withLock { () -> Bool in
+            guard !released else { return false }
+            released = true
+            return true
+        }
+        if shouldRelease { quota.release() }
+    }
+}
+
+private final class HTTPConnectionQuotaHandler: ChannelInboundHandler, RemovableChannelHandler, @unchecked Sendable {
+    typealias InboundIn = ByteBuffer
+    private let token: HTTPConnectionQuotaToken
+
+    init(token: HTTPConnectionQuotaToken) { self.token = token }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        context.fireChannelRead(data)
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) { token.release() }
+    func channelInactive(context: ChannelHandlerContext) {
+        token.release()
+        context.fireChannelInactive()
+    }
+}
+
+private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
+    typealias InboundIn = HTTPServerRequestPart
+    typealias InboundOut = HTTPServerRequestPart
+    typealias OutboundIn = HTTPServerResponsePart
+    typealias OutboundOut = HTTPServerResponsePart
+
+    private let timeout: TimeAmount
+    private var scheduledClose: Scheduled<Void>?
+    private var isActive = false
+
+    init(timeout: TimeAmount) { self.timeout = timeout }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        isActive = true
+        scheduleClose(context: context)
+    }
+    func handlerRemoved(context: ChannelHandlerContext) {
+        isActive = false
+        scheduledClose?.cancel()
+    }
+    func channelInactive(context: ChannelHandlerContext) {
+        isActive = false
+        scheduledClose?.cancel()
+        context.fireChannelInactive()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        // Each request fragment earns a fresh bounded read window, preventing slow clients from
+        // occupying the connection quota forever without interrupting an active file response.
+        scheduleClose(context: context)
+        context.fireChannelRead(data)
+    }
+
+    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+        let part = unwrapOutboundIn(data)
+        guard case .end = part else {
+            context.write(data, promise: promise)
+            return
+        }
+        scheduledClose?.cancel()
+        let completionPromise = promise ?? context.eventLoop.makePromise(of: Void.self)
+        let channel = context.channel
+        let timeout = self.timeout
+        completionPromise.futureResult.whenComplete { [weak self] _ in
+            guard let self, self.isActive else { return }
+            self.scheduledClose = channel.eventLoop.scheduleTask(in: timeout) { channel.close(promise: nil) }
+        }
+        context.write(data, promise: completionPromise)
+    }
+
+    private func scheduleClose(context: ChannelHandlerContext) {
+        scheduledClose?.cancel()
+        let channel = context.channel
+        scheduledClose = context.eventLoop.scheduleTask(in: timeout) {
+            channel.close(promise: nil)
+        }
+    }
+}
+
+/// Closes peers that stop reading a streamed file after NIO's outbound buffer
+/// becomes non-writable. This bounds retained FileRegions and connection quota.
+private final class HTTPWriteStallHandler: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
+    typealias InboundIn = HTTPServerRequestPart
+    typealias InboundOut = HTTPServerRequestPart
+    typealias OutboundIn = HTTPServerResponsePart
+    typealias OutboundOut = HTTPServerResponsePart
+
+    private let timeout: TimeAmount
+    private var scheduledClose: Scheduled<Void>?
+
+    init(timeout: TimeAmount) { self.timeout = timeout }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        if !context.channel.isWritable { scheduleClose(context: context) }
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        context.fireChannelRead(data)
+    }
+
+    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+        context.write(data, promise: promise)
+    }
+
+    func channelWritabilityChanged(context: ChannelHandlerContext) {
+        scheduledClose?.cancel()
+        scheduledClose = nil
+        if !context.channel.isWritable {
+            scheduleClose(context: context)
+        }
+        context.fireChannelWritabilityChanged()
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        scheduledClose?.cancel()
+        scheduledClose = nil
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        scheduledClose?.cancel()
+        scheduledClose = nil
+        context.fireChannelInactive()
+    }
+
+    private func scheduleClose(context: ChannelHandlerContext) {
+        let channel = context.channel
+        scheduledClose = context.eventLoop.scheduleTask(in: timeout) {
+            channel.close(promise: nil)
+        }
+    }
+}
+
+private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = HTTPServerRequestPart
+    typealias OutboundOut = HTTPServerResponsePart
+
+    private let router: HTTPAssetRouter
+    private let rangeParser = HTTPRangeParser()
+    private let maximumRequestsPerConnection = 32
+    private var requestIsOpen = false
+    private var responseIsInFlight = false
+    private var requestCount = 0
+
+    init(router: HTTPAssetRouter) { self.router = router }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        switch unwrapInboundIn(data) {
+        case .head(let request):
+            guard !requestIsOpen, !responseIsInFlight else {
+                context.close(promise: nil)
+                return
+            }
+            requestIsOpen = true
+            responseIsInFlight = true
+            guard requestCount < maximumRequestsPerConnection else {
+                sendText(status: .tooManyRequests, text: "Request limit reached\n", keepAlive: false, context: context)
+                return
+            }
+            requestCount += 1
+            guard request.headers.first(name: "content-length") == nil,
+                  request.headers.first(name: "transfer-encoding") == nil else {
+                sendText(status: .badRequest, text: "Request bodies are not accepted\n", keepAlive: false, context: context)
+                return
+            }
+            handle(request, allowKeepAlive: requestCount < maximumRequestsPerConnection, context: context)
+        case .body:
+            // GET/HEAD bodies are never useful to this read-only server. Closing
+            // also prevents a trickled body from refreshing the idle timer.
+            context.close(promise: nil)
+        case .end:
+            requestIsOpen = false
+        }
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        context.close(promise: nil)
+    }
+
+    private func handle(_ request: HTTPRequestHead, allowKeepAlive: Bool, context: ChannelHandlerContext) {
+        let keepAlive = request.isKeepAlive && allowKeepAlive
+        guard request.method == .GET || request.method == .HEAD else {
+            sendText(status: .methodNotAllowed, text: "Method not allowed\n", keepAlive: keepAlive, extraHeaders: [("allow", "GET, HEAD")], context: context)
+            return
+        }
+        do {
+            switch try router.route(uri: request.uri) {
+            case .health:
+                sendText(
+                    status: .ok,
+                    text: "{\"status\":\"ok\"}\n",
+                    contentType: "application/json; charset=utf-8",
+                    includeBody: request.method == .GET,
+                    keepAlive: keepAlive,
+                    context: context
+                )
+            case .file(let url):
+                try sendFile(url: url, request: request, keepAlive: keepAlive, context: context)
+            }
+        } catch {
+            sendText(status: .notFound, text: "Not found\n", includeBody: request.method == .GET, keepAlive: keepAlive, context: context)
+        }
+    }
+
+    private func sendFile(
+        url: URL,
+        request: HTTPRequestHead,
+        keepAlive: Bool,
+        context: ChannelHandlerContext
+    ) throws {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, let sizeNumber = values.fileSize else {
+            throw ServiceError.unsafePath("Asset is not a regular file.")
+        }
+        let size = Int64(sizeNumber)
+        let parsedRange = rangeParser.parse(request.headers.first(name: "range"), resourceSize: size)
+        if parsedRange == .unsatisfiable {
+            sendText(
+                status: .rangeNotSatisfiable,
+                text: "Range not satisfiable\n",
+                includeBody: request.method == .GET,
+                keepAlive: keepAlive,
+                extraHeaders: [("content-range", "bytes */\(size)")],
+                context: context
+            )
+            return
+        }
+        let byteRange: HTTPByteRange?
+        if case .satisfiable(let range) = parsedRange { byteRange = range } else { byteRange = nil }
+        let responseSize = byteRange?.length ?? size
+        var headers = HTTPHeaders()
+        headers.add(name: "content-length", value: "\(responseSize)")
+        headers.add(name: "content-type", value: contentType(for: url.pathExtension))
+        headers.add(name: "accept-ranges", value: "bytes")
+        headers.add(name: "x-content-type-options", value: "nosniff")
+        headers.add(name: "cache-control", value: url.pathExtension == "ipxe" ? "no-store" : "public, max-age=3600")
+        if let byteRange { headers.add(name: "content-range", value: "bytes \(byteRange.start)-\(byteRange.end)/\(size)") }
+        if keepAlive { headers.add(name: "connection", value: "keep-alive") }
+        else { headers.add(name: "connection", value: "close") }
+
+        let status: HTTPResponseStatus = byteRange == nil ? .ok : .partialContent
+        let fileHandle: NIOFileHandle?
+        if request.method == .GET, responseSize > 0 {
+            // `_deprecatedPath` is the non-deprecated compatibility initializer in NIO 2.x.
+            fileHandle = try NIOFileHandle(_deprecatedPath: url.path)
+        } else {
+            fileHandle = nil
+        }
+        context.write(wrapOutboundOut(.head(HTTPResponseHead(version: request.version, status: status, headers: headers))), promise: nil)
+        guard let fileHandle else {
+            finish(keepAlive: keepAlive, fileHandle: nil, context: context)
+            return
+        }
+        // The handle is event-loop confined and closed only after the final flushed write completes.
+        let start = Int(byteRange?.start ?? 0)
+        let end = Int((byteRange?.end ?? (size - 1)) + 1)
+        let region = FileRegion(fileHandle: fileHandle, readerIndex: start, endIndex: end)
+        context.write(wrapOutboundOut(.body(.fileRegion(region))), promise: nil)
+        finish(keepAlive: keepAlive, fileHandle: fileHandle, context: context)
+    }
+
+    private func finish(keepAlive: Bool, fileHandle: NIOFileHandle?, context: ChannelHandlerContext) {
+        let channel = context.channel
+        context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { [weak self] _ in
+            self?.responseIsInFlight = false
+            try? fileHandle?.close()
+            if !keepAlive { channel.close(promise: nil) }
+        }
+    }
+
+    private func sendText(
+        status: HTTPResponseStatus,
+        text: String,
+        contentType: String = "text/plain; charset=utf-8",
+        includeBody: Bool = true,
+        keepAlive: Bool,
+        extraHeaders: [(String, String)] = [],
+        context: ChannelHandlerContext
+    ) {
+        var body = context.channel.allocator.buffer(capacity: text.utf8.count)
+        body.writeString(text)
+        var headers = HTTPHeaders()
+        headers.add(name: "content-length", value: "\(body.readableBytes)")
+        headers.add(name: "content-type", value: contentType)
+        headers.add(name: "cache-control", value: "no-store")
+        headers.add(name: "x-content-type-options", value: "nosniff")
+        headers.add(name: "connection", value: keepAlive ? "keep-alive" : "close")
+        for (name, value) in extraHeaders { headers.add(name: name, value: value) }
+        context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers))), promise: nil)
+        if includeBody { context.write(wrapOutboundOut(.body(.byteBuffer(body))), promise: nil) }
+        finish(keepAlive: keepAlive, fileHandle: nil, context: context)
+    }
+
+    private func contentType(for pathExtension: String) -> String {
+        switch pathExtension.lowercased() {
+        case "ipxe": "text/plain; charset=utf-8"
+        case "efi": "application/vnd.microsoft.portable-executable"
+        case "wim", "sdi", "iso": "application/octet-stream"
+        case "gz": "application/gzip"
+        default: "application/octet-stream"
+        }
+    }
+}

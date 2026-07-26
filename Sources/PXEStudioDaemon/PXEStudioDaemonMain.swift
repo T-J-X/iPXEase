@@ -1,0 +1,100 @@
+import Darwin
+import Foundation
+import PXEServiceKit
+
+private struct DaemonLaunchConfiguration: Codable {
+    var dnsmasqExecutable: URL
+    var dnsmasqConfiguration: URL
+    var proxyDHCP: ProxyDHCPConfiguration
+    var httpExecutable: URL
+    var contentRoot: URL
+    var smbAllowedRoot: URL
+    var smbLedger: URL
+    var maximumHTTPConnections: Int
+}
+
+@main
+struct PXEStudioDaemonMain {
+    static func main() async {
+        do {
+            let arguments = Array(CommandLine.arguments.dropFirst())
+            if arguments.isEmpty {
+                let runtime = DaemonServiceRuntime()
+                try await runtime.cleanUpOrphanedShares()
+                let requirement = (try? XPCClientCodeSigningValidator.siblingApplicationRequirement())
+                    ?? "identifier \"dev.pxestudio.app\" and anchor apple generic and certificate leaf[subject.OU] = \"UNCONFIGURED\""
+                let listener = PXEDaemonXPCListener(
+                    clientRequirement: requirement,
+                    handler: { request, client in
+                        await runtime.handle(request, client: client)
+                    },
+                    importHandler: { request, handle, client in
+                        await runtime.importImage(request, readOnlyFileHandle: handle, client: client)
+                    }
+                )
+                listener.resume()
+                await waitForTerminationSignal()
+                try await runtime.shutdown()
+                listener.invalidate()
+                return
+            }
+            guard arguments.count == 2, arguments[0] == "--preflight" else {
+                print(usage)
+                return
+            }
+            let launchURL = URL(fileURLWithPath: arguments[1])
+            let launch = try JSONDecoder().decode(DaemonLaunchConfiguration.self, from: Data(contentsOf: launchURL))
+            let dnsmasq = DNSMasqSupervisor(
+                executableURL: launch.dnsmasqExecutable,
+                configurationURL: launch.dnsmasqConfiguration
+            )
+            let result = try await dnsmasq.preflight(launch.proxyDHCP)
+            print("dnsmasq preflight passed: \(result.versionOutput.split(separator: "\n").first ?? "version available")")
+        } catch {
+            FileHandle.standardError.write(Data("PXEStudioDaemon: \(error.localizedDescription)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    private static var usage: String {
+        """
+        Usage: PXEStudioDaemon --preflight CONFIG.json
+
+        With no explicit mode the helper hosts its authenticated XPC control service but starts no network listeners.
+        """
+    }
+
+    private static func waitForTerminationSignal() async {
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+        await withCheckedContinuation { continuation in
+            let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+            let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+            let state = SignalContinuationState()
+            let handler = {
+                state.resumeOnce {
+                    source.cancel()
+                    interrupt.cancel()
+                    continuation.resume()
+                }
+            }
+            source.setEventHandler(handler: handler)
+            interrupt.setEventHandler(handler: handler)
+            source.resume()
+            interrupt.resume()
+        }
+    }
+}
+
+private final class SignalContinuationState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var resumed = false
+
+    func resumeOnce(_ body: () -> Void) {
+        lock.withLock {
+            guard !resumed else { return }
+            resumed = true
+            body()
+        }
+    }
+}

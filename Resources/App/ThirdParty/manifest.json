@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "components": {
+    "dnsmasq": {
+      "version": "2.93",
+      "sourceURL": "https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.gz",
+      "sourceSHA256": "cc967771abdafeb43d10db18932d6b59fd4bed2c69c22acf8cb96aff6920d55f",
+      "binaryPath": "dnsmasq",
+      "binarySHA256": "180e3937cf148e549bf60cebe2edbe9806c7701eeae8c6d3e2c128e491cb9f3c",
+      "architectures": ["arm64", "x86_64"],
+      "features": ["DHCP", "DHCPv6", "TFTP"],
+      "disabledFeatures": ["DNSSEC", "DBus", "IDN", "inotify", "Lua", "UBus"]
+    },
+    "ipxe": {
+      "version": "2.0.0",
+      "releaseURL": "https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz",
+      "releaseSHA256": "01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1",
+      "artifacts": {
+        "bios": {
+          "path": "ipxeboot/x86_64/undionly.kpxe",
+          "sha256": "4186562d21ff54e970d905751c9f36d628e73a51a94afe4a6a42f925b0df448c"
+        },
+        "uefiSNP": {
+          "path": "ipxeboot/x86_64/snponly.efi",
+          "sha256": "f61c2ce34e05d7d857633df2e512d547df75b6aa18b2da152a7c9af222cfe28f"
+        },
+        "uefiFull": {
+          "path": "ipxeboot/x86_64/ipxe.efi",
+          "sha256": "868aa34057ff416ebf2fdfb5781de035e2c540477c04039198a9f8a9c6130034"
+        },
+        "secureBootShim": {
+          "path": "ipxeboot/x86_64-sb/shimx64.efi",
+          "sha256": "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885"
+        },
+        "secureBootSNP": {
+          "path": "ipxeboot/x86_64-sb/snponly.efi",
+          "sha256": "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a"
+        },
+        "secureBootFull": {
+          "path": "ipxeboot/x86_64-sb/ipxe.efi",
+          "sha256": "6558e37887516b246d6a97122e8d18bedfe4197b7ba7f67bf1bf102a16678d33"
+        }
+      }
+    },
+    "wimboot": {
+      "version": "2.9.0",
+      "releaseURL": "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot",
+      "releaseSHA256": "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
+      "binaryPath": "wimboot"
+    }
+  }
+}

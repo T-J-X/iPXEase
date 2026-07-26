@@ -1,0 +1,177 @@
+name: PXEStudio
+
+options:
+  bundleIdPrefix: dev.pxestudio
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "27.0"
+  createIntermediateGroups: true
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CLANG_ENABLE_MODULES: YES
+    ENABLE_HARDENED_RUNTIME: YES
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.0
+    CODE_SIGN_STYLE: Automatic
+    OTHER_SWIFT_FLAGS: "$(inherited) -package-name PXEStudio"
+
+packages:
+  SwiftNIO:
+    url: https://github.com/apple/swift-nio.git
+    exactVersion: 2.101.3
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle.git
+    exactVersion: 2.9.4
+
+targets:
+  PXECore:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Sources/PXECore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.core
+        DEFINES_MODULE: YES
+        GENERATE_INFOPLIST_FILE: YES
+
+  PXEServiceKit:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Sources/PXEServiceKit
+    dependencies:
+      - target: PXECore
+      - package: SwiftNIO
+        product: NIOCore
+      - package: SwiftNIO
+        product: NIOPosix
+      - package: SwiftNIO
+        product: NIOHTTP1
+      - package: SwiftNIO
+        product: NIOFoundationCompat
+      - sdk: libsqlite3.tbd
+      - sdk: Security.framework
+      - sdk: ServiceManagement.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.servicekit
+        DEFINES_MODULE: YES
+        GENERATE_INFOPLIST_FILE: YES
+
+  PXEStudioDaemon:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/PXEStudioDaemon
+    dependencies:
+      - target: PXECore
+      - target: PXEServiceKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.daemon
+        PRODUCT_NAME: PXEStudioDaemon
+        CODE_SIGN_ENTITLEMENTS: Resources/Helper/PXEStudioDaemon.entitlements
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
+
+  PXEHTTPServer:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/PXEHTTPServer
+    dependencies:
+      - target: PXECore
+      - target: PXEServiceKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.http
+        PRODUCT_NAME: PXEHTTPServer
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
+
+  PXEStudioApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/PXEStudioApp
+      - path: Resources/App/Assets.xcassets
+        buildPhase: resources
+      - path: Resources/App/ThirdParty
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: PXECore
+      - target: PXEServiceKit
+      - target: PXEStudioDaemon
+        embed: false
+      - target: PXEHTTPServer
+        embed: false
+      - package: Sparkle
+        product: Sparkle
+    postBuildScripts:
+      - name: Embed service executables and launch daemon metadata
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchServices"
+          daemon_plist_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons"
+          mkdir -p "$helper_dir" "$daemon_plist_dir"
+          ditto "$BUILT_PRODUCTS_DIR/PXEStudioDaemon" "$helper_dir/PXEStudioDaemon"
+          ditto "$BUILT_PRODUCTS_DIR/PXEHTTPServer" "$helper_dir/PXEHTTPServer"
+          ditto "$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist" "$daemon_plist_dir/dev.pxestudio.daemon.plist"
+          if [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+            /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEStudioDaemon"
+            /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEHTTPServer"
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.app
+        PRODUCT_NAME: PXE Studio
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Resources/App/PXEStudio.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Resources/App/Info.plist
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+
+  PXECoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PXECoreTests
+    dependencies:
+      - target: PXECore
+
+  PXEServiceKitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PXEServiceKitTests
+    dependencies:
+      - target: PXECore
+      - target: PXEServiceKit
+
+schemes:
+  PXE Studio:
+    build:
+      targets:
+        PXEStudioApp: all
+        PXEStudioDaemon: all
+        PXEHTTPServer: all
+        PXECoreTests: [test]
+        PXEServiceKitTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PXECoreTests
+        - PXEServiceKitTests
+    archive:
+      config: Release

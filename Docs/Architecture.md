@@ -1,0 +1,56 @@
+# Architecture
+
+## Process and trust boundaries
+
+PXE Studio separates the signed user interface from privileged and network-facing work:
+
+1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
+2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
+3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope.
+4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
+5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
+6. A temporary read-only SMB manager can create only application-ledgered shares beneath the managed root. The end-to-end Windows session workflow remains disabled until its hardware feasibility gate passes.
+
+The managed library is the only filesystem tree exposed to clients. The daemon is intended to be the single writer for service configuration and catalog state.
+
+## Current composition status
+
+The service engine, safe development facade, production XPC client, helper registration, and authenticated daemon listener are implemented as separate pieces. Debug builds select the inert local facade unless `PXE_STUDIO_SERVICE_MODE=production` is set; release builds select the production facade.
+
+The daemon's no-argument launch mode constructs a stateful `DaemonServiceRuntime`, reconciles orphaned mounts, child processes, and shares, and routes authenticated XPC snapshot, start, stop, heartbeat, import, removal, and diagnostic requests into the managed library and `PXEServiceCoordinator`. Construction remains inert: listeners start only after an authenticated explicit start request. Import jobs are visible in snapshots, while event subscriptions, client-session persistence, and HTTP/TFTP telemetry remain release work. The daemon's explicit `--preflight` mode validates an engineering configuration without starting listeners.
+
+## Boot flow
+
+The target production flow is:
+
+1. A client broadcasts DHCP discovery with its PXE architecture.
+2. The existing router supplies the address lease.
+3. PXE Studio proxyDHCP supplies only the bootstrap server and filename.
+4. Firmware downloads an architecture-appropriate bootstrap over TFTP.
+5. The first iPXE request is detected and chained to `http://<numeric-mac-ip>:8080/boot/menu.ipxe`; option 175 prevents a chainload loop.
+6. A selected image script requests its kernel/initrd or Windows WIM assets over HTTP.
+7. After the Windows feasibility gate, Windows PE will map a session-scoped, read-only SMB source before launching interactive Setup. Current Windows imports are not advertised as Ready.
+
+## Supported bootstrap modes
+
+- x86 legacy BIOS through `undionly.kpxe`
+- x86-64 UEFI through `snponly.efi` with `ipxe.efi` as a hardware fallback
+- x86-64 UEFI Secure Boot through the official iPXE signed shim bundle
+
+ARM64 clients, firmware Wi-Fi PXE, routed/VLAN PXE, and full-DHCP mode are intentionally outside v1.
+
+## Import and storage model
+
+An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
+
+Each image is designed to hold an immutable identifier, retained source ISO, metadata, extracted boot assets, and generated iPXE script. Unsupported media must remain visible but never be advertised as bootable. The current classifier and recipes are an implementation foundation; release support for each named distribution version is gated on actually reaching its installer/live environment.
+
+## Lifecycle
+
+The coordinator issues one owner/PID-bound lease and expects a heartbeat every 10 seconds. An expired lease moves the service through graceful shutdown, terminating dnsmasq and HTTP children and reconciling temporary SMB shares. Start and stop transitions are serialized and commands carry stable IDs in the XPC envelope.
+
+The app's dashboard can close while the menu-bar extra remains alive. Application termination must send a stop request and allow a bounded grace period. Crash, forced-quit, update, reboot, sleep/wake, and IP-change behavior remain part of the physical acceptance gate.
+
+## Distribution layout
+
+`Scripts/build-app.sh` generates the Xcode project and archives a universal `arm64`/`x86_64` app. Xcode compiles the app icon, embeds Sparkle and resources, and runs the helper-copy phase. For Developer ID builds the script then re-signs the copied daemon with its entitlements, signs the HTTP child and dnsmasq, seals the outer app, and verifies the result. iPXE and wimboot are non-Mach-O boot payloads; their authenticity is enforced by pinned SHA-256 values and the signed outer bundle seal.

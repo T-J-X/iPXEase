@@ -1,0 +1,226 @@
+import Foundation
+
+public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
+    case invalidConfiguration(String)
+    case unsafePath(String)
+    case commandFailed(executable: String, status: Int32, message: String)
+    case commandTimedOut(executable: String)
+    case serviceAlreadyRunning
+    case serviceNotRunning
+    case leaseRejected
+    case importFailed(String)
+    case catalogCorrupt(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidConfiguration(let message): message
+        case .unsafePath(let message): message
+        case .commandFailed(let executable, let status, let message):
+            "\(executable) exited with status \(status): \(message)"
+        case .commandTimedOut(let executable): "\(executable) timed out"
+        case .serviceAlreadyRunning: "The PXE service is already running."
+        case .serviceNotRunning: "The PXE service is not running."
+        case .leaseRejected: "The service lease is missing, expired, or does not match."
+        case .importFailed(let message): message
+        case .catalogCorrupt(let message): "The image catalog is corrupt: \(message)"
+        }
+    }
+}
+
+public enum OperatingSystemFamily: String, Codable, Sendable, CaseIterable {
+    case ubuntu
+    case debian
+    case fedora
+    case archLinux
+    case windows10
+    case windows11
+    case unknown
+}
+
+public enum ImageArchitecture: String, Codable, Sendable, CaseIterable {
+    case x86_64
+    case arm64
+    case unknown
+}
+
+public enum FirmwareKind: String, Codable, Sendable, CaseIterable {
+    case bios
+    case uefiX64
+    case secureBootX64
+}
+
+public enum ManagedImageState: String, Codable, Sendable {
+    case importing
+    case ready
+    case actionRequired
+    case unsupported
+    case failed
+}
+
+public struct ISOClassification: Codable, Sendable, Equatable {
+    public var family: OperatingSystemFamily
+    public var displayName: String
+    public var version: String?
+    public var architecture: ImageArchitecture
+    public var supportedFirmware: Set<FirmwareKind>
+    public var requiredRelativePaths: [String]
+    public var recommendation: String?
+    /// Present only after a bundled PXECore recipe, release range, and asset
+    /// layout all match. Older catalog records decode this as nil.
+    public var recipeID: String?
+    public var kernelArguments: [String]?
+
+    public init(
+        family: OperatingSystemFamily,
+        displayName: String,
+        version: String? = nil,
+        architecture: ImageArchitecture = .unknown,
+        supportedFirmware: Set<FirmwareKind> = [],
+        requiredRelativePaths: [String] = [],
+        recommendation: String? = nil,
+        recipeID: String? = nil,
+        kernelArguments: [String]? = nil
+    ) {
+        self.family = family
+        self.displayName = displayName
+        self.version = version
+        self.architecture = architecture
+        self.supportedFirmware = supportedFirmware
+        self.requiredRelativePaths = requiredRelativePaths
+        self.recommendation = recommendation
+        self.recipeID = recipeID
+        self.kernelArguments = kernelArguments
+    }
+
+    public static let unknown = ISOClassification(
+        family: .unknown,
+        displayName: "Unrecognised ISO",
+        recommendation: "No bundled boot recipe matched this image. Add an expert profile before advertising it."
+    )
+}
+
+public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public var originalFilename: String
+    public var storedFilename: String
+    public var byteCount: Int64
+    public var sha256: String
+    public var importedAt: Date
+    public var classification: ISOClassification
+    public var state: ManagedImageState
+    public var statusMessage: String?
+
+    public init(
+        id: UUID,
+        originalFilename: String,
+        storedFilename: String,
+        byteCount: Int64,
+        sha256: String,
+        importedAt: Date,
+        classification: ISOClassification,
+        state: ManagedImageState,
+        statusMessage: String? = nil
+    ) {
+        self.id = id
+        self.originalFilename = originalFilename
+        self.storedFilename = storedFilename
+        self.byteCount = byteCount
+        self.sha256 = sha256
+        self.importedAt = importedAt
+        self.classification = classification
+        self.state = state
+        self.statusMessage = statusMessage
+    }
+}
+
+public struct ImageCatalog: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var revision: UInt64
+    public var images: [ManagedBootImage]
+
+    public init(schemaVersion: Int = Self.currentSchemaVersion, revision: UInt64 = 0, images: [ManagedBootImage] = []) {
+        self.schemaVersion = schemaVersion
+        self.revision = revision
+        self.images = images
+    }
+}
+
+public struct ImportProgress: Sendable, Equatable {
+    public enum Phase: String, Sendable {
+        case validating
+        case copying
+        case inspecting
+        case cataloging
+        case complete
+    }
+
+    public var phase: Phase
+    public var bytesCopied: Int64
+    public var totalBytes: Int64
+
+    public init(phase: Phase, bytesCopied: Int64 = 0, totalBytes: Int64 = 0) {
+        self.phase = phase
+        self.bytesCopied = bytesCopied
+        self.totalBytes = totalBytes
+    }
+}
+
+public struct ImportOptions: Sendable, Equatable {
+    public var preferredDisplayName: String?
+    public var inspectMountedContents: Bool
+    public var minimumFreeSpaceReserve: Int64
+
+    public init(
+        preferredDisplayName: String? = nil,
+        inspectMountedContents: Bool = true,
+        minimumFreeSpaceReserve: Int64 = 512 * 1_024 * 1_024
+    ) {
+        self.preferredDisplayName = preferredDisplayName
+        self.inspectMountedContents = inspectMountedContents
+        self.minimumFreeSpaceReserve = minimumFreeSpaceReserve
+    }
+}
+
+public enum ServiceRunState: String, Codable, Sendable, Equatable {
+    case idle
+    case starting
+    case running
+    case stopping
+    case failed
+}
+
+public struct ServiceLease: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let ownerPID: Int32
+    public var expiresAt: Date
+
+    public init(id: UUID = UUID(), ownerPID: Int32, expiresAt: Date) {
+        self.id = id
+        self.ownerPID = ownerPID
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct BackendServiceSnapshot: Codable, Sendable, Equatable {
+    public var state: ServiceRunState
+    public var lease: ServiceLease?
+    public var startedAt: Date?
+    public var lastError: String?
+    public var activeSMBShares: [String]
+
+    public init(
+        state: ServiceRunState = .idle,
+        lease: ServiceLease? = nil,
+        startedAt: Date? = nil,
+        lastError: String? = nil,
+        activeSMBShares: [String] = []
+    ) {
+        self.state = state
+        self.lease = lease
+        self.startedAt = startedAt
+        self.lastError = lastError
+        self.activeSMBShares = activeSMBShares
+    }
+}
