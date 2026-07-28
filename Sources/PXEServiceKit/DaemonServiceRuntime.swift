@@ -127,7 +127,7 @@ public actor DaemonServiceRuntime {
             try Task.checkCancellation()
             switch request.kind {
             case .snapshot:
-                response = try await encodedSnapshot(commandID: request.commandID)
+                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
             case .listLibrarySources:
                 try await ensureManagementPolicy().authorize(
                     operationID: request.commandID,
@@ -140,6 +140,7 @@ public actor DaemonServiceRuntime {
                     : try JSONDecoder().decode(PXECore.LibrarySourceListingRequest.self, from: request.payload)
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
+                    kind: request.kind,
                     payload: try JSONEncoder().encode(try await librarySourceListing(listingRequest))
                 )
             case .claimManagementOwner:
@@ -149,18 +150,18 @@ public actor DaemonServiceRuntime {
                     proof: claim.authorizationExternalForm,
                     client: client
                 )
-                response = try await encodedSnapshot(commandID: request.commandID)
+                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
             case .start:
                 let payload = try JSONDecoder().decode(DaemonStartPayload.self, from: request.payload)
                 try await start(payload, operationID: request.commandID, client: client)
-                response = try await encodedSnapshot(commandID: request.commandID)
+                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
             case .stop:
                 try await stop(client: client)
-                response = try await encodedSnapshot(commandID: request.commandID)
+                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
             case .heartbeat:
                 let claimedPID = try JSONDecoder().decode(Int32.self, from: request.payload)
                 try await heartbeat(claimedPID: claimedPID, client: client)
-                response = try await encodedSnapshot(commandID: request.commandID)
+                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
             case .preflightImageRemoval:
                 let payload = try JSONDecoder().decode(PXECore.ImageRemovalPreflightRequest.self, from: request.payload)
                 let result = try await preflightImageRemoval(
@@ -170,7 +171,11 @@ public actor DaemonServiceRuntime {
                 )
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
-                    payload: try JSONEncoder().encode(result)
+                    kind: request.kind,
+                    payload: try JSONEncoder().encode(PXECore.ImageRemovalPreflightResponse(
+                        commandID: request.commandID,
+                        preflight: result
+                    ))
                 )
             case .removeImage:
                 let payload = try JSONDecoder().decode(PXECore.ImageRemovalExecutionRequest.self, from: request.payload)
@@ -181,13 +186,19 @@ public actor DaemonServiceRuntime {
                 )
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
-                    payload: try JSONEncoder().encode(result)
+                    kind: request.kind,
+                    payload: try JSONEncoder().encode(PXECore.ImageRemovalResponse(
+                        commandID: request.commandID,
+                        auditResult: result,
+                        snapshot: try? await snapshot()
+                    ))
                 )
             case .upsertLibrarySource:
                 let payload = try JSONDecoder().decode(PXECore.LibrarySourceUpsertRequest.self, from: request.payload)
                 try await upsertLibrarySource(payload.source, operationID: request.commandID, client: client)
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
+                    kind: request.kind,
                     payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
                 )
             case .removeLibrarySource:
@@ -195,6 +206,7 @@ public actor DaemonServiceRuntime {
                 try await removeLibrarySource(payload.sourceID, operationID: request.commandID, client: client)
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
+                    kind: request.kind,
                     payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
                 )
             case .commitLibrarySourceScan:
@@ -202,6 +214,7 @@ public actor DaemonServiceRuntime {
                 try await commitLibrarySourceScan(payload.result, operationID: request.commandID, client: client)
                 response = DaemonXPCResponse(
                     commandID: request.commandID,
+                    kind: request.kind,
                     payload: try JSONEncoder().encode(try await librarySourceListing(
                         .init(sourceID: payload.result.sourceID)
                     ))
@@ -209,12 +222,16 @@ public actor DaemonServiceRuntime {
             case .diagnostics:
                 let payload = try JSONDecoder().decode(DaemonDiagnosticPayload.self, from: request.payload)
                 try await runDiagnostics(payload)
-                response = try await encodedSnapshot(commandID: request.commandID)
+                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
             case .importImage:
                 throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle XPC method.")
             }
         } catch {
-            response = DaemonXPCResponse(commandID: request.commandID, errorMessage: error.localizedDescription)
+            response = DaemonXPCResponse(
+                commandID: request.commandID,
+                kind: request.kind,
+                errorMessage: error.localizedDescription
+            )
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
         return response
@@ -280,7 +297,7 @@ public actor DaemonServiceRuntime {
                 importJobs[jobID] = job
             }
             revision &+= 1
-            response = try await encodedSnapshot(commandID: request.commandID)
+            response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
         } catch {
             if let trackedJobID, var job = importJobs[trackedJobID] {
                 job.state = error is CancellationError ? .cancelled : .failed
@@ -289,7 +306,11 @@ public actor DaemonServiceRuntime {
                 importJobs[trackedJobID] = job
                 revision &+= 1
             }
-            response = DaemonXPCResponse(commandID: request.commandID, errorMessage: error.localizedDescription)
+            response = DaemonXPCResponse(
+                commandID: request.commandID,
+                kind: request.kind,
+                errorMessage: error.localizedDescription
+            )
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
         return response
@@ -695,8 +716,15 @@ public actor DaemonServiceRuntime {
         try enforceReadOnlyHTTPContent(at: library.root)
     }
 
-    private func encodedSnapshot(commandID: UUID) async throws -> DaemonXPCResponse {
-        DaemonXPCResponse(commandID: commandID, payload: try JSONEncoder().encode(try await snapshot()))
+    private func encodedSnapshot(
+        commandID: UUID,
+        kind: DaemonXPCRequestKind
+    ) async throws -> DaemonXPCResponse {
+        DaemonXPCResponse(
+            commandID: commandID,
+            kind: kind,
+            payload: try JSONEncoder().encode(try await snapshot())
+        )
     }
 
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
@@ -908,6 +936,7 @@ public actor DaemonServiceRuntime {
             guard cached.fingerprint == fingerprint else {
                 return .respond(DaemonXPCResponse(
                     commandID: request.commandID,
+                    kind: request.kind,
                     errorMessage: "The command ID was already used for a different request."
                 ))
             }
@@ -917,11 +946,12 @@ public actor DaemonServiceRuntime {
             guard pending.fingerprint == fingerprint else {
                 return .respond(DaemonXPCResponse(
                     commandID: request.commandID,
+                    kind: request.kind,
                     errorMessage: "The command ID is already in flight for a different request."
                 ))
             }
             guard pending.waiters.count < Self.maximumDuplicateWaiters else {
-                return .respond(busyResponse(commandID: request.commandID))
+                return .respond(busyResponse(commandID: request.commandID, kind: request.kind))
             }
             let response = await withCheckedContinuation { continuation in
                 pending.waiters.append(continuation)
@@ -942,7 +972,7 @@ public actor DaemonServiceRuntime {
             ? Self.maximumPendingPerClient
             : Self.maximumPendingGeneralPerClient
         guard pendingCommands.count < globalLimit, clientPending < clientLimit else {
-            return .respond(busyResponse(commandID: request.commandID))
+            return .respond(busyResponse(commandID: request.commandID, kind: request.kind))
         }
         pendingCommands[key] = PendingCommand(fingerprint: fingerprint, waiters: [])
         return .execute(key, fingerprint)
@@ -997,9 +1027,10 @@ public actor DaemonServiceRuntime {
         mutationPhase = phase
     }
 
-    private func busyResponse(commandID: UUID) -> DaemonXPCResponse {
+    private func busyResponse(commandID: UUID, kind: DaemonXPCRequestKind) -> DaemonXPCResponse {
         DaemonXPCResponse(
             commandID: commandID,
+            kind: kind,
             errorMessage: ServiceError.busy(retryAfterMilliseconds: 250).localizedDescription
         )
     }

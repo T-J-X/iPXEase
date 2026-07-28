@@ -54,6 +54,7 @@ final class ProductionStudioService: StudioServiceFacade {
     private var client = ServiceXPCClient()
     private var isConnected = false
     private var snapshot = StudioSnapshot.empty
+    private var imageRemovalCommandIDs: [UUID: UUID] = [:]
 
     var modeDescription: String {
         switch registration.status {
@@ -142,19 +143,79 @@ final class ProductionStudioService: StudioServiceFacade {
 
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
         try await connect()
-        let request = PXECore.ImageRemovalPreflightRequest(
+        let payload = PXECore.ImageRemovalPreflightRequest(
             imageID: imageID,
             targets: [.catalogRecord, .managedISOCopy, .extractedAssets]
         )
-        let response = try await client.send(kind: .preflightImageRemoval, payload: request)
-        let preflight = try JSONDecoder().decode(PXECore.ImageRemovalPreflight.self, from: response.payload)
-        return StudioImageRemovalPreflight(core: preflight)
+        let request = DaemonXPCRequest(
+            kind: .preflightImageRemoval,
+            payload: try JSONEncoder().encode(payload)
+        )
+        let response = try await sendWithReconnectRetry(request)
+        let typed = try response.decodePayload(
+            PXECore.ImageRemovalPreflightResponse.self,
+            for: request
+        )
+        return StudioImageRemovalPreflight(core: typed.preflight)
     }
 
     func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
+        guard let confirmationToken = preflight.confirmationToken else {
+            throw StudioServiceError.invalidImage
+        }
         try await connect()
-        let response = try await client.send(kind: .removeImage, payload: preflight.asCore())
-        snapshot = try decodeSnapshot(response)
+        let commandID = imageRemovalCommandIDs[confirmationToken] ?? UUID()
+        imageRemovalCommandIDs[confirmationToken] = commandID
+        let request = DaemonXPCRequest(
+            commandID: commandID,
+            kind: .removeImage,
+            payload: try JSONEncoder().encode(PXECore.ImageRemovalExecutionRequest(
+                confirmationToken: confirmationToken
+            ))
+        )
+        let response = try await sendWithReconnectRetry(request)
+        let typed = try response.decodePayload(PXECore.ImageRemovalResponse.self, for: request)
+        imageRemovalCommandIDs.removeValue(forKey: confirmationToken)
+        return try await applyImageRemovalResponse(typed) {
+            let refreshRequest = DaemonXPCRequest(kind: .snapshot)
+            let refreshResponse = try await sendWithReconnectRetry(refreshRequest)
+            guard !refreshResponse.payload.isEmpty else {
+                throw StudioServiceError.helperUnavailable
+            }
+            return try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: refreshResponse.payload)
+        }
+    }
+
+    /// Applies the authoritative removal result to app state. Kept internal so
+    /// the adapter's optional-snapshot refresh and cleanup-pending behavior can
+    /// be verified without constructing a privileged XPC connection in tests.
+    func applyImageRemovalResponse(
+        _ response: PXECore.ImageRemovalResponse,
+        fetchSnapshot: @MainActor () async throws -> PXECore.ServiceSnapshot
+    ) async throws -> StudioSnapshot {
+        // The catalog commit and its audit remain authoritative even when
+        // generating the convenience snapshot failed. Fetch it separately
+        // instead of replaying the already committed deletion.
+        let authoritativeSnapshot: PXECore.ServiceSnapshot
+        if let freshSnapshot = response.snapshot {
+            authoritativeSnapshot = freshSnapshot
+        } else {
+            authoritativeSnapshot = try await fetchSnapshot()
+        }
+        snapshot = adapt(authoritativeSnapshot)
+        if response.cleanupPending {
+            snapshot.activity.insert(
+                StudioActivityEvent(
+                    id: response.operationID,
+                    date: .now,
+                    level: .warning,
+                    title: "Image removed; cleanup pending",
+                    detail: response.auditResult.message,
+                    symbol: "exclamationmark.triangle.fill"
+                ),
+                at: 0
+            )
+        }
         return snapshot
     }
 
@@ -239,6 +300,18 @@ final class ProductionStudioService: StudioServiceFacade {
         client.invalidate()
         client = ServiceXPCClient()
         isConnected = false
+    }
+
+    private func sendWithReconnectRetry(_ request: DaemonXPCRequest) async throws -> DaemonXPCResponse {
+        do {
+            return try await client.send(request)
+        } catch let error as ServiceError {
+            throw error
+        } catch {
+            resetConnection()
+            try await connect()
+            return try await client.send(request)
+        }
     }
 
     private func decodeSnapshot(_ response: DaemonXPCResponse) throws -> StudioSnapshot {

@@ -1,5 +1,9 @@
 import Foundation
 
+public protocol CorrelatedServiceResponsePayload: Codable, Sendable {
+    var commandID: UUID { get }
+}
+
 public enum ImageRemovalTarget: Codable, Hashable, Sendable {
     case catalogRecord
     case sourceLocation(UUID)
@@ -70,6 +74,16 @@ public struct ImageRemovalPreflight: Codable, Hashable, Sendable {
     public var canExecute: Bool { blockers.isEmpty && confirmationToken != nil }
 }
 
+public struct ImageRemovalPreflightResponse: CorrelatedServiceResponsePayload, Hashable {
+    public var commandID: UUID
+    public var preflight: ImageRemovalPreflight
+
+    public init(commandID: UUID, preflight: ImageRemovalPreflight) {
+        self.commandID = commandID
+        self.preflight = preflight
+    }
+}
+
 public struct ImageRemovalExecutionRequest: Codable, Hashable, Sendable {
     public var confirmationToken: UUID
 
@@ -100,5 +114,65 @@ public struct ImageRemovalAuditResult: Codable, Hashable, Sendable {
         self.catalogRevision = catalogRevision
         self.cleanupPending = cleanupPending
         self.message = message
+    }
+}
+
+public struct ImageRemovalResponse: CorrelatedServiceResponsePayload, Hashable {
+    public var commandID: UUID
+    public var operationID: UUID
+    public var catalogRevision: UInt64
+    public var cleanupPending: Bool
+    public var auditResult: ImageRemovalAuditResult
+    public var snapshot: ServiceSnapshot?
+
+    public init(
+        commandID: UUID,
+        auditResult: ImageRemovalAuditResult,
+        snapshot: ServiceSnapshot? = nil
+    ) {
+        self.commandID = commandID
+        self.operationID = auditResult.operationID
+        self.catalogRevision = auditResult.catalogRevision
+        self.cleanupPending = auditResult.cleanupPending
+        self.auditResult = auditResult
+        self.snapshot = snapshot
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case commandID
+        case operationID
+        case catalogRevision
+        case cleanupPending
+        case auditResult
+        case snapshot
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        commandID = try container.decode(UUID.self, forKey: .commandID)
+        operationID = try container.decode(UUID.self, forKey: .operationID)
+        catalogRevision = try container.decode(UInt64.self, forKey: .catalogRevision)
+        cleanupPending = try container.decode(Bool.self, forKey: .cleanupPending)
+        auditResult = try container.decode(ImageRemovalAuditResult.self, forKey: .auditResult)
+        snapshot = try container.decodeIfPresent(ServiceSnapshot.self, forKey: .snapshot)
+        guard operationID == auditResult.operationID,
+              catalogRevision == auditResult.catalogRevision,
+              cleanupPending == auditResult.cleanupPending else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .auditResult,
+                in: container,
+                debugDescription: "The image-removal response metadata does not match its audit result."
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(commandID, forKey: .commandID)
+        try container.encode(operationID, forKey: .operationID)
+        try container.encode(catalogRevision, forKey: .catalogRevision)
+        try container.encode(cleanupPending, forKey: .cleanupPending)
+        try container.encode(auditResult, forKey: .auditResult)
+        try container.encodeIfPresent(snapshot, forKey: .snapshot)
     }
 }

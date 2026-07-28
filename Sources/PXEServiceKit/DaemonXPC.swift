@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 import Security
 
 public enum DaemonXPCRequestKind: String, Codable, Sendable {
@@ -39,19 +40,51 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
 public struct DaemonXPCResponse: Codable, Sendable, Equatable {
     public var protocolVersion: Int
     public var commandID: UUID
+    public var kind: DaemonXPCRequestKind
     public var payload: Data
     public var errorMessage: String?
 
     public init(
         protocolVersion: Int = BackendCapabilities.protocolVersion,
         commandID: UUID,
+        kind: DaemonXPCRequestKind,
         payload: Data = Data(),
         errorMessage: String? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.commandID = commandID
+        self.kind = kind
         self.payload = payload
         self.errorMessage = errorMessage
+    }
+
+    public func validate(for request: DaemonXPCRequest) throws {
+        guard protocolVersion == BackendCapabilities.protocolVersion,
+              protocolVersion == request.protocolVersion else {
+            throw ServiceError.invalidConfiguration("The helper response protocol version does not match the request.")
+        }
+        guard commandID == request.commandID else {
+            throw ServiceError.invalidConfiguration("The helper response correlation ID does not match the command ID.")
+        }
+        guard kind == request.kind else {
+            throw ServiceError.invalidConfiguration("The helper response kind does not match the request kind.")
+        }
+    }
+
+    public func decodePayload<Response: CorrelatedServiceResponsePayload>(
+        _ type: Response.Type,
+        for request: DaemonXPCRequest
+    ) throws -> Response {
+        try validate(for: request)
+        if let errorMessage {
+            throw ServiceError.invalidConfiguration(errorMessage)
+        }
+        let response = try JSONDecoder().decode(type, from: payload)
+        guard response.commandID == request.commandID,
+              response.commandID == commandID else {
+            throw ServiceError.invalidConfiguration("The typed helper response command ID is not correlated with the request.")
+        }
+        return response
     }
 }
 
@@ -447,6 +480,7 @@ public final class ServiceXPCClient: @unchecked Sendable {
             }
         }
         let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
+        try response.validate(for: request)
         if let message = response.errorMessage {
             throw ServiceError.invalidConfiguration(message)
         }
@@ -491,6 +525,7 @@ public final class ServiceXPCClient: @unchecked Sendable {
             }
         }
         let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
+        try response.validate(for: request)
         if let message = response.errorMessage { throw ServiceError.invalidConfiguration(message) }
         return response
     }

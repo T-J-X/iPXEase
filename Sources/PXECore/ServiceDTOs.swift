@@ -238,40 +238,6 @@ public struct ImportImageResult: Codable, Hashable, Sendable {
     }
 }
 
-public struct RemoveImageRequest: Codable, Hashable, Sendable {
-    public var commandID: UUID
-    public var expectedRevision: UInt64
-    public var imageID: UUID
-
-    public init(commandID: UUID = UUID(), expectedRevision: UInt64, imageID: UUID) {
-        self.commandID = commandID
-        self.expectedRevision = expectedRevision
-        self.imageID = imageID
-    }
-}
-
-public struct RemoveImageResult: Codable, Hashable, Sendable {
-    public var commandID: UUID
-    public var disposition: CommandDisposition
-    public var removedImageID: UUID?
-    public var snapshot: ServiceSnapshot
-    public var error: ServiceErrorDTO?
-
-    public init(
-        commandID: UUID,
-        disposition: CommandDisposition,
-        removedImageID: UUID? = nil,
-        snapshot: ServiceSnapshot,
-        error: ServiceErrorDTO? = nil
-    ) {
-        self.commandID = commandID
-        self.disposition = disposition
-        self.removedImageID = removedImageID
-        self.snapshot = snapshot
-        self.error = error
-    }
-}
-
 public struct DiagnosticRequest: Codable, Hashable, Sendable {
     public var commandID: UUID
     public var kind: DiagnosticKind
