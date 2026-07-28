@@ -1828,7 +1828,7 @@ Update this table in the same commit that closes a gate.
 | Full Xcode arm64 build | Pass | unsigned Debug build via direct Xcode 27 beta xcodebuild |
 | Universal Xcode build | Environment blocked | beta toolchain has arm64-only compatibility archives; x86_64 link fails |
 | Phase 0 truthful baseline | Complete | `5738369`, `0325f52`, `4909e0c` plus the preceding isolated P0 commits; 139/139 package tests and arm64 Debug build-for-testing pass |
-| Phase 1 XPC v2 | Not started | |
+| Phase 1 XPC v2 | Complete | `c84e54d`; typed envelopes, `_pxestudio` identity, stop/shutdown lane, lease reclaim, server-derived account identity, identity-aware publication; 151/151 package tests (33 core + 118 service) pass |
 | Phase 2 catalog v3 | Not started | |
 | Phase 3 events/telemetry | Not started | |
 | Phase 4 transactional publication | Not started | |
