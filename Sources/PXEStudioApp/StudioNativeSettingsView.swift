@@ -124,8 +124,27 @@ struct StudioSettingsView: View {
             }
 
             Section("Library sources") {
+                if model.librarySourcesAreStale, let failure = model.librarySourceFailure {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                        Label("Showing the last known source listing", systemImage: "clock.badge.exclamationmark")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text(failure.message)
+                            .font(.caption)
+                        Text(failure.recoverySuggestion)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if failure.isRetryable {
+                            Button("Retry source refresh") { model.refreshLibrarySources() }
+                                .disabled(model.isRefreshingLibrarySources)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 if model.librarySources.isEmpty {
-                    Text("No library source directories are configured.")
+                    Text(model.librarySourcesAreStale
+                         ? "No cached library sources are available. The current helper state is unknown."
+                         : "No library source directories are configured.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {

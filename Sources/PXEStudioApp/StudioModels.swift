@@ -460,6 +460,21 @@ struct StudioLibrarySourceListing: Sendable {
     var discoveredImages: [StudioDiscoveredLibraryImage]
 }
 
+enum StudioLibrarySourceFailurePhase: String, Sendable {
+    case listing
+    case saving
+    case removing
+    case scanning
+}
+
+struct StudioLibrarySourceFailure: Equatable, Sendable {
+    let sourceID: UUID?
+    let phase: StudioLibrarySourceFailurePhase
+    let message: String
+    let isRetryable: Bool
+    let recoverySuggestion: String
+}
+
 struct StudioResolvedImageRemovalTarget: Hashable, Sendable {
     enum Ownership: String, Sendable {
         case metadata

@@ -83,6 +83,8 @@ final class StudioAppModel {
     var helperStatus: HelperRegistrationStatus = .notFound
     var librarySources: [StudioLibrarySource] = []
     var discoveredLibraryImages: [StudioDiscoveredLibraryImage] = []
+    var librarySourceFailure: StudioLibrarySourceFailure?
+    var librarySourcesAreStale = false
     var imageRemovalPreflight: StudioImageRemovalPreflight?
     var isRefreshingLibrarySources = false
     var isClaimingManagementOwner = false
@@ -330,13 +332,9 @@ final class StudioAppModel {
         defer { isRefreshingLibrarySources = false }
         do {
             let listing = try await service.listLibrarySources()
-            librarySources = listing.sources
-            discoveredLibraryImages = listing.discoveredImages
+            applyLibrarySourceListing(listing)
         } catch {
-            guard usesPrivilegedService && helperStatus != .enabled else {
-                return
-            }
-            presentedError = mapServiceError(error, action: "load library sources")
+            recordLibrarySourceFailure(error, phase: .listing)
         }
     }
 
@@ -386,7 +384,7 @@ final class StudioAppModel {
                 let listing = try await service.upsertLibrarySource(source)
                 applyLibrarySourceListing(listing)
             } catch {
-                presentedError = mapServiceError(error, action: "save source")
+                recordLibrarySourceFailure(error, phase: .saving, sourceID: source.id)
             }
         }
     }
@@ -400,7 +398,7 @@ final class StudioAppModel {
                 let listing = try await service.removeLibrarySource(sourceID)
                 applyLibrarySourceListing(listing)
             } catch {
-                presentedError = mapServiceError(error, action: "remove source")
+                recordLibrarySourceFailure(error, phase: .removing, sourceID: sourceID)
             }
         }
     }
@@ -424,10 +422,10 @@ final class StudioAppModel {
                 let listing = try await service.commitLibrarySourceScan(result)
                 applyLibrarySourceListing(listing)
                 if result.outcome != .completed {
-                    presentedError = result.errorMessage
+                    recordLibrarySourceScanFailure(result)
                 }
             } catch {
-                presentedError = mapServiceError(error, action: "scan source")
+                recordLibrarySourceFailure(error, phase: .scanning, sourceID: sourceID)
             }
         }
     }
@@ -484,6 +482,91 @@ final class StudioAppModel {
     private func applyLibrarySourceListing(_ listing: StudioLibrarySourceListing) {
         librarySources = listing.sources
         discoveredLibraryImages = listing.discoveredImages
+        librarySourceFailure = nil
+        librarySourcesAreStale = false
+    }
+
+    private func recordLibrarySourceFailure(
+        _ error: any Error,
+        phase: StudioLibrarySourceFailurePhase,
+        sourceID: UUID? = nil
+    ) {
+        let action = librarySourceAction(for: phase)
+        let message = "Could not \(action): \(mapServiceError(error, action: action))"
+        let recovery: String
+        if usesPrivilegedService && helperStatus != .enabled {
+            recovery = "Register and approve the privileged helper, then retry."
+        } else if let accessError = error as? LibrarySourceAccessError {
+            recovery = librarySourceRecovery(for: accessError)
+        } else {
+            recovery = "Keep the current listing and retry when the helper connection is available."
+        }
+        librarySourceFailure = StudioLibrarySourceFailure(
+            sourceID: sourceID,
+            phase: phase,
+            message: message,
+            isRetryable: true,
+            recoverySuggestion: recovery
+        )
+        librarySourcesAreStale = true
+        presentedError = "\(message) \(recovery)"
+    }
+
+    func recordLibrarySourceScanFailure(_ result: PXECore.LibrarySourceScanResult) {
+        let message = result.errorMessage ?? "The library source scan did not complete."
+        let recovery: String
+        let retryable: Bool
+        switch result.availability {
+        case .staleBookmark:
+            recovery = "Repair the saved folder bookmark, then scan again."
+            retryable = false
+        case .permissionDenied:
+            recovery = "Restore read access or replace the folder grant, then scan again."
+            retryable = false
+        case .unavailable:
+            recovery = "Reconnect the source volume, then scan again."
+            retryable = true
+        case .volumeMissing:
+            recovery = "Reconnect the source volume, then scan again."
+            retryable = true
+        case .failed:
+            recovery = "Review the source error and retry the scan."
+            retryable = true
+        case .unknown, .available:
+            recovery = "Review the source and retry the scan."
+            retryable = true
+        }
+        librarySourceFailure = StudioLibrarySourceFailure(
+            sourceID: result.sourceID,
+            phase: .scanning,
+            message: message,
+            isRetryable: retryable,
+            recoverySuggestion: recovery
+        )
+        librarySourcesAreStale = true
+        presentedError = "\(message) \(recovery)"
+    }
+
+    private func librarySourceAction(for phase: StudioLibrarySourceFailurePhase) -> String {
+        switch phase {
+        case .listing: "load library sources"
+        case .saving: "save source"
+        case .removing: "remove source"
+        case .scanning: "scan source"
+        }
+    }
+
+    private func librarySourceRecovery(for error: LibrarySourceAccessError) -> String {
+        switch error {
+        case .staleBookmark:
+            "Repair the saved folder bookmark, then retry."
+        case .permissionDenied:
+            "Restore read access or replace the folder grant, then retry."
+        case .volumeMissing:
+            "Reconnect the source volume, then retry."
+        case .unavailable:
+            "Keep the current listing and retry when the source is available."
+        }
     }
 
     private func makeManagementOwnerProof() throws -> Data {
