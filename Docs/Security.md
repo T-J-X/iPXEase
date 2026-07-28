@@ -16,7 +16,7 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 - The sandboxed GUI is allowed to look up only the exact `dev.pxestudio.daemon` global Mach service; the daemon independently validates the caller's Developer ID team and bundle identifier.
 - Registering the root helper requires macOS administrator approval, and starting PXE listeners remains a separate explicit user action. Neither app launch nor reboot starts the data plane.
 - The GUI sandbox has only read-only user-selected file access plus the exact Mach-service exception; it has no direct client/server networking or Downloads write entitlement.
-- dnsmasq output is captured in a bounded in-memory buffer for diagnostics. The launch daemon does not write client identifiers to a permanent `/var/log` file.
+- dnsmasq output is line-framed, redacted, and captured in bounded memory for diagnostics; a bounded owner-only `Logs/dnsmasq.log` sink retains the same redacted stream and never uses the public system log.
 - Signed archive packaging signs copied Mach-O helpers and dnsmasq before sealing the app, then runs strict deep verification. Notarization refuses non-Developer-ID signatures.
 - Runtime notices and exact upstream license texts are embedded beside the third-party payload.
 

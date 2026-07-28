@@ -171,6 +171,15 @@ public actor PXEServiceCoordinator {
         return try await leases.heartbeat(leaseID: leaseID, ownerPID: ownerPID)
     }
 
+    /// Rebinds a running backend's lease to a replacement app process. The
+    /// runtime must authorize the replacement account before calling this.
+    @discardableResult
+    public func reclaimLease(leaseID: UUID, ownerPID: Int32) async throws -> ServiceLease {
+        await reconcileChildHealth()
+        guard state == .running else { throw ServiceError.serviceNotRunning }
+        return try await leases.reclaim(leaseID: leaseID, ownerPID: ownerPID)
+    }
+
     public func stop(leaseID: UUID? = nil, force: Bool = false) async throws {
         if !force {
             guard let leaseID, let currentLease = await leases.current(), currentLease.id == leaseID else {

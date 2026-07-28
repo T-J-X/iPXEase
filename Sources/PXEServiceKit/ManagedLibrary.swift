@@ -1393,6 +1393,7 @@ public actor ManagedLibrary {
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
             throw ServiceError.importFailed("Could not create the managed ISO copy.")
         }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         let output = try FileHandle(forWritingTo: destination)
         defer {
             try? output.close()
@@ -1469,9 +1470,11 @@ public actor ManagedLibrary {
                     withIntermediateDirectories: true
                 )
                 try FileManager.default.copyItem(at: source, to: destination)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
                 try synchronizeRegularFile(at: destination)
                 try synchronizeDirectory(at: destination.deletingLastPathComponent())
             }
+            try Self.makeTreePrivate(destinationRoot)
             try synchronizeDirectory(at: destinationRoot)
             return totalAssetBytes
         } catch {
@@ -1573,7 +1576,7 @@ public actor ManagedLibrary {
                 )
             }
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
         var metadata = stat()
         guard lstat(url.path, &metadata) == 0,
@@ -1583,6 +1586,34 @@ public actor ManagedLibrary {
             throw ServiceError.invalidConfiguration(
                 "The managed library requires owner-controlled, non-symlink directories that are not group/world writable."
             )
+        }
+    }
+
+    private static func makeTreePrivate(_ root: URL) throws {
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
+        var directories = [root]
+        try rejectExtendedAccessControlList(at: root)
+        while let url = enumerator?.nextObject() as? URL {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0, metadata.st_uid == geteuid() else {
+                throw ServiceError.invalidConfiguration("An imported managed asset has unsafe ownership.")
+            }
+            try rejectExtendedAccessControlList(at: url)
+            switch metadata.st_mode & S_IFMT {
+            case S_IFDIR:
+                directories.append(url)
+            case S_IFREG:
+                guard metadata.st_nlink == 1, chmod(url.path, 0o600) == 0 else {
+                    throw ServiceError.invalidConfiguration("An imported managed asset could not be made private.")
+                }
+            default:
+                throw ServiceError.invalidConfiguration("An imported managed asset has an unsupported filesystem type.")
+            }
+        }
+        for directory in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
+            guard chmod(directory.path, 0o700) == 0 else {
+                throw ServiceError.invalidConfiguration("An imported managed asset directory could not be made private.")
+            }
         }
     }
 

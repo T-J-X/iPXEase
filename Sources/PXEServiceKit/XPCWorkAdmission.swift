@@ -1,6 +1,10 @@
 import Foundation
 
 public enum XPCWorkClass: String, Sendable, Equatable {
+    /// A separately bounded lane for stop/shutdown work. This lane deliberately
+    /// remains available when ordinary and control work have saturated their
+    /// global or per-connection quotas.
+    case shutdown
     case control
     case regular
     case diagnostics
@@ -16,6 +20,7 @@ public struct XPCWorkLimits: Sendable, Equatable {
     public var diagnostics: Int
     public var importDescriptors: Int
     public var mutations: Int
+    public var shutdowns: Int
 
     public init(
         globalTotal: Int = 32,
@@ -24,7 +29,8 @@ public struct XPCWorkLimits: Sendable, Equatable {
         perConnectionGeneral: Int = 6,
         diagnostics: Int = 4,
         importDescriptors: Int = 2,
-        mutations: Int = 4
+        mutations: Int = 4,
+        shutdowns: Int = 1
     ) {
         self.globalTotal = max(globalTotal, 1)
         self.globalGeneral = max(1, min(globalGeneral, self.globalTotal))
@@ -33,6 +39,7 @@ public struct XPCWorkLimits: Sendable, Equatable {
         self.diagnostics = max(diagnostics, 1)
         self.importDescriptors = max(importDescriptors, 1)
         self.mutations = max(mutations, 1)
+        self.shutdowns = max(shutdowns, 1)
     }
 }
 
@@ -55,10 +62,12 @@ public final class XPCWorkAdmissionController: @unchecked Sendable {
     public func acquire(connectionID: UUID, workClass: XPCWorkClass) -> XPCWorkPermit? {
         lock.withLock {
             let connectionTotal = totalByConnection[connectionID, default: 0]
-            guard total < limits.globalTotal,
-                  connectionTotal < limits.perConnectionTotal else { return nil }
+            if workClass != .shutdown {
+                guard total < limits.globalTotal,
+                      connectionTotal < limits.perConnectionTotal else { return nil }
+            }
 
-            if workClass != .control {
+            if workClass != .control, workClass != .shutdown {
                 guard general < limits.globalGeneral,
                       generalByConnection[connectionID, default: 0] < limits.perConnectionGeneral else { return nil }
             }
@@ -66,6 +75,7 @@ public final class XPCWorkAdmissionController: @unchecked Sendable {
             case .diagnostics: limits.diagnostics
             case .importDescriptor: limits.importDescriptors
             case .mutation: limits.mutations
+            case .shutdown: limits.shutdowns
             case .control, .regular: nil
             }
             if let classLimit, byClass[workClass, default: 0] >= classLimit { return nil }
@@ -73,7 +83,7 @@ public final class XPCWorkAdmissionController: @unchecked Sendable {
             total += 1
             totalByConnection[connectionID, default: 0] += 1
             byClass[workClass, default: 0] += 1
-            if workClass != .control {
+            if workClass != .control, workClass != .shutdown {
                 general += 1
                 generalByConnection[connectionID, default: 0] += 1
             }
@@ -90,7 +100,7 @@ public final class XPCWorkAdmissionController: @unchecked Sendable {
             total = max(0, total - 1)
             decrement(&totalByConnection, key: connectionID)
             decrement(&byClass, key: workClass)
-            if workClass != .control {
+            if workClass != .control, workClass != .shutdown {
                 general = max(0, general - 1)
                 decrement(&generalByConnection, key: connectionID)
             }

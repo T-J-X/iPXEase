@@ -18,73 +18,266 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case diagnostics
 }
 
+public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
+    case unsupportedVersion(Int)
+    case invalidDeadline
+    case deadlineExceeded
+    case correlationMismatch
+    case commandMismatch
+    case kindMismatch
+    case embeddedCommandMismatch
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedVersion(let version): "Unsupported XPC protocol version \(version)."
+        case .invalidDeadline: "The XPC request deadline is invalid or exceeds the bounded horizon."
+        case .deadlineExceeded: "The XPC request deadline has expired."
+        case .correlationMismatch: "The XPC response correlation ID does not match the request."
+        case .commandMismatch: "The XPC response command ID does not match the request."
+        case .kindMismatch: "The XPC response payload kind does not match the request."
+        case .embeddedCommandMismatch: "The typed XPC response command ID does not match its envelope."
+        }
+    }
+}
+
+public struct DaemonStopPayload: Codable, Sendable, Equatable {
+    public var reason: String
+    public var gracePeriod: TimeInterval
+
+    public init(reason: String, gracePeriod: TimeInterval = 10) {
+        self.reason = reason
+        self.gracePeriod = max(gracePeriod, 0)
+    }
+}
+
+public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
+    public var processIdentifier: Int32
+    public init(processIdentifier: Int32) { self.processIdentifier = processIdentifier }
+}
+
+public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
+    case snapshot(PXECore.SnapshotRequest)
+    case listLibrarySources(PXECore.LibrarySourceListingRequest)
+    case claimManagementOwner(PXECore.ManagementOwnerClaim)
+    case start(DaemonStartPayload)
+    case stop(DaemonStopPayload)
+    case heartbeat(DaemonHeartbeatPayload)
+    case importImage(DaemonImportPayload)
+    case preflightImageRemoval(PXECore.ImageRemovalPreflightRequest)
+    case removeImage(PXECore.ImageRemovalExecutionRequest)
+    case upsertLibrarySource(PXECore.LibrarySourceUpsertRequest)
+    case removeLibrarySource(PXECore.LibrarySourceRemovalRequest)
+    case commitLibrarySourceScan(PXECore.LibrarySourceScanCommitRequest)
+    case diagnostics(DaemonDiagnosticPayload)
+
+    public var kind: DaemonXPCRequestKind {
+        switch self {
+        case .snapshot: .snapshot
+        case .listLibrarySources: .listLibrarySources
+        case .claimManagementOwner: .claimManagementOwner
+        case .start: .start
+        case .stop: .stop
+        case .heartbeat: .heartbeat
+        case .importImage: .importImage
+        case .preflightImageRemoval: .preflightImageRemoval
+        case .removeImage: .removeImage
+        case .upsertLibrarySource: .upsertLibrarySource
+        case .removeLibrarySource: .removeLibrarySource
+        case .commitLibrarySourceScan: .commitLibrarySourceScan
+        case .diagnostics: .diagnostics
+        }
+    }
+
+    fileprivate var defaultTimeout: TimeInterval {
+        switch self {
+        case .importImage: 7_200
+        case .diagnostics: 120
+        default: 30
+        }
+    }
+}
+
+public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
+    case snapshot(PXECore.ServiceSnapshot)
+    case librarySourcesListed(PXECore.LibrarySourceListing)
+    case managementOwnerClaimed(PXECore.ServiceSnapshot)
+    case serverStarted(PXECore.ServiceSnapshot)
+    case serverStopped(PXECore.ServiceSnapshot)
+    case heartbeatAccepted(PXECore.ServiceSnapshot)
+    case imageImported(PXECore.ServiceSnapshot)
+    case imageRemovalPrepared(PXECore.ImageRemovalPreflightResponse)
+    case imageRemoved(PXECore.ImageRemovalResponse)
+    case librarySourceUpserted(PXECore.LibrarySourceListing)
+    case librarySourceRemoved(PXECore.LibrarySourceListing)
+    case librarySourceScanCommitted(PXECore.LibrarySourceListing)
+    case diagnosticsCompleted(PXECore.ServiceSnapshot)
+
+    public var kind: DaemonXPCRequestKind {
+        switch self {
+        case .snapshot: .snapshot
+        case .librarySourcesListed: .listLibrarySources
+        case .managementOwnerClaimed: .claimManagementOwner
+        case .serverStarted: .start
+        case .serverStopped: .stop
+        case .heartbeatAccepted: .heartbeat
+        case .imageImported: .importImage
+        case .imageRemovalPrepared: .preflightImageRemoval
+        case .imageRemoved: .removeImage
+        case .librarySourceUpserted: .upsertLibrarySource
+        case .librarySourceRemoved: .removeLibrarySource
+        case .librarySourceScanCommitted: .commitLibrarySourceScan
+        case .diagnosticsCompleted: .diagnostics
+        }
+    }
+
+    fileprivate var embeddedCommandID: UUID? {
+        switch self {
+        case .imageRemovalPrepared(let response): response.commandID
+        case .imageRemoved(let response): response.commandID
+        default: nil
+        }
+    }
+}
+
+public enum DaemonXPCResponseResult: Codable, Sendable, Equatable {
+    case success(DaemonXPCResponsePayload)
+    case failure(PXECore.ServiceErrorDTO)
+}
+
 public struct DaemonXPCRequest: Codable, Sendable, Equatable {
+    public static let maximumDeadlineHorizon: TimeInterval = 4 * 60 * 60
+
     public var protocolVersion: Int
     public var commandID: UUID
-    public var kind: DaemonXPCRequestKind
-    public var payload: Data
+    public var correlationID: UUID
+    public var issuedAt: Date
+    public var deadline: Date
+    public var payload: DaemonXPCRequestPayload
 
     public init(
         protocolVersion: Int = BackendCapabilities.protocolVersion,
         commandID: UUID = UUID(),
-        kind: DaemonXPCRequestKind,
-        payload: Data = Data()
+        correlationID: UUID = UUID(),
+        issuedAt: Date = Date(),
+        deadline: Date? = nil,
+        payload: DaemonXPCRequestPayload
     ) {
         self.protocolVersion = protocolVersion
         self.commandID = commandID
-        self.kind = kind
+        self.correlationID = correlationID
+        self.issuedAt = issuedAt
+        self.deadline = deadline ?? issuedAt.addingTimeInterval(payload.defaultTimeout)
         self.payload = payload
+    }
+
+    public var kind: DaemonXPCRequestKind { payload.kind }
+
+    public func validate(at now: Date = Date()) throws {
+        guard protocolVersion == BackendCapabilities.protocolVersion else {
+            throw DaemonXPCContractError.unsupportedVersion(protocolVersion)
+        }
+        let horizon = deadline.timeIntervalSince(issuedAt)
+        let remaining = deadline.timeIntervalSince(now)
+        guard issuedAt.timeIntervalSince1970.isFinite,
+              deadline.timeIntervalSince1970.isFinite,
+              horizon > 0,
+              horizon <= Self.maximumDeadlineHorizon,
+              remaining <= Self.maximumDeadlineHorizon else {
+            throw DaemonXPCContractError.invalidDeadline
+        }
+        guard now <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
     }
 }
 
 public struct DaemonXPCResponse: Codable, Sendable, Equatable {
     public var protocolVersion: Int
     public var commandID: UUID
+    public var correlationID: UUID
     public var kind: DaemonXPCRequestKind
-    public var payload: Data
-    public var errorMessage: String?
+    public var completedAt: Date
+    public var result: DaemonXPCResponseResult
 
     public init(
         protocolVersion: Int = BackendCapabilities.protocolVersion,
         commandID: UUID,
+        correlationID: UUID,
         kind: DaemonXPCRequestKind,
-        payload: Data = Data(),
-        errorMessage: String? = nil
+        completedAt: Date = Date(),
+        result: DaemonXPCResponseResult
     ) {
         self.protocolVersion = protocolVersion
         self.commandID = commandID
+        self.correlationID = correlationID
         self.kind = kind
-        self.payload = payload
-        self.errorMessage = errorMessage
+        self.completedAt = completedAt
+        self.result = result
+    }
+
+    public static func success(
+        for request: DaemonXPCRequest,
+        payload: DaemonXPCResponsePayload,
+        completedAt: Date = Date()
+    ) -> Self {
+        Self(
+            protocolVersion: request.protocolVersion,
+            commandID: request.commandID,
+            correlationID: request.correlationID,
+            kind: request.kind,
+            completedAt: completedAt,
+            result: .success(payload)
+        )
+    }
+
+    public static func failure(
+        for request: DaemonXPCRequest,
+        error: PXECore.ServiceErrorDTO,
+        completedAt: Date = Date()
+    ) -> Self {
+        Self(
+            protocolVersion: request.protocolVersion,
+            commandID: request.commandID,
+            correlationID: request.correlationID,
+            kind: request.kind,
+            completedAt: completedAt,
+            result: .failure(error)
+        )
+    }
+
+    public var failure: PXECore.ServiceErrorDTO? {
+        guard case .failure(let error) = result else { return nil }
+        return error
+    }
+
+    @available(*, deprecated, message: "Inspect the structured failure value instead.")
+    public var errorMessage: String? { failure?.message }
+
+    public func successPayload(for request: DaemonXPCRequest) throws -> DaemonXPCResponsePayload {
+        try validate(for: request)
+        switch result {
+        case .success(let payload): return payload
+        case .failure(let error): throw error
+        }
     }
 
     public func validate(for request: DaemonXPCRequest) throws {
         guard protocolVersion == BackendCapabilities.protocolVersion,
               protocolVersion == request.protocolVersion else {
-            throw ServiceError.invalidConfiguration("The helper response protocol version does not match the request.")
+            throw DaemonXPCContractError.unsupportedVersion(protocolVersion)
+        }
+        guard correlationID == request.correlationID else {
+            throw DaemonXPCContractError.correlationMismatch
         }
         guard commandID == request.commandID else {
-            throw ServiceError.invalidConfiguration("The helper response correlation ID does not match the command ID.")
+            throw DaemonXPCContractError.commandMismatch
         }
-        guard kind == request.kind else {
-            throw ServiceError.invalidConfiguration("The helper response kind does not match the request kind.")
+        guard kind == request.kind else { throw DaemonXPCContractError.kindMismatch }
+        guard completedAt <= request.deadline else { throw DaemonXPCContractError.deadlineExceeded }
+        if case .success(let payload) = result {
+            guard payload.kind == request.kind else { throw DaemonXPCContractError.kindMismatch }
+            if let embedded = payload.embeddedCommandID, embedded != commandID {
+                throw DaemonXPCContractError.embeddedCommandMismatch
+            }
         }
-    }
-
-    public func decodePayload<Response: CorrelatedServiceResponsePayload>(
-        _ type: Response.Type,
-        for request: DaemonXPCRequest
-    ) throws -> Response {
-        try validate(for: request)
-        if let errorMessage {
-            throw ServiceError.invalidConfiguration(errorMessage)
-        }
-        let response = try JSONDecoder().decode(type, from: payload)
-        guard response.commandID == request.commandID,
-              response.commandID == commandID else {
-            throw ServiceError.invalidConfiguration("The typed helper response command ID is not correlated with the request.")
-        }
-        return response
     }
 }
 
@@ -97,6 +290,7 @@ public protocol PXEDaemonXPCProtocol {
         readOnlyFileHandle: FileHandle,
         withReply reply: @escaping (Data?, NSError?) -> Void
     )
+    func cancelRequest(_ correlationID: NSUUID)
 }
 
 public struct XPCClientCodeSigningValidator: Sendable {
@@ -159,12 +353,20 @@ public typealias DaemonXPCRequestHandler = @Sendable (DaemonXPCRequest, DaemonXP
 public typealias DaemonXPCImportHandler = @Sendable (DaemonXPCRequest, FileHandle, DaemonXPCClientIdentity) async -> DaemonXPCResponse
 
 public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    private struct ActiveConnection {
+        let connection: NSXPCConnection
+        let service: DaemonXPCExportedService
+    }
+
     public static let defaultMachServiceName = "dev.pxestudio.daemon"
     private let listener: NSXPCListener
     private let validator: XPCClientCodeSigningValidator
     private let handler: DaemonXPCRequestHandler
     private let importHandler: DaemonXPCImportHandler
     private let admissionController: XPCWorkAdmissionController
+    private let lifecycleLock = NSLock()
+    private var activeConnections: [UUID: ActiveConnection] = [:]
+    private var isInvalidated = false
 
     public init(
         machServiceName: String = defaultMachServiceName,
@@ -184,27 +386,97 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
     }
 
     public func resume() { listener.resume() }
-    public func invalidate() { listener.invalidate() }
+
+    /// Invalidates admission before cancelling connection-owned work. Callers
+    /// that can await should prefer `invalidateAndDrain(timeout:)`.
+    public func invalidate() {
+        let active = beginInvalidation()
+        for entry in active {
+            entry.service.invalidate()
+            entry.connection.invalidate()
+        }
+    }
+
+    /// Stops accepting work, invalidates every accepted connection, and waits
+    /// only to a shared deadline for cooperative cancellation. Non-cooperative
+    /// tasks are detached from the registries at the deadline.
+    @discardableResult
+    public func invalidateAndDrain(timeout: TimeInterval = 5) async -> Bool {
+        let active = beginInvalidation()
+        for entry in active { entry.service.prepareForListenerShutdown() }
+        for entry in active { entry.connection.invalidate() }
+
+        let started = ServiceLeaseManager.systemMonotonicNanoseconds()
+        let boundedTimeout = max(0, min(timeout, 30))
+        let timeoutNanoseconds = UInt64(boundedTimeout * 1_000_000_000)
+        let (sum, overflow) = started.addingReportingOverflow(timeoutNanoseconds)
+        let deadline = overflow ? UInt64.max : sum
+        var fullyDrained = true
+        for entry in active {
+            let now = ServiceLeaseManager.systemMonotonicNanoseconds()
+            let remaining = now < deadline
+                ? TimeInterval(deadline - now) / 1_000_000_000
+                : 0
+            if !(await entry.service.drainInvalidatedTasks(timeout: remaining)) {
+                fullyDrained = false
+            }
+        }
+        return fullyDrained
+    }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        guard lifecycleLock.withLock({ !isInvalidated }) else { return false }
         guard validator.validate(connection) else { return false }
         connection.exportedInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
         let identity = DaemonXPCClientIdentity(
             processIdentifier: connection.processIdentifier,
             effectiveUserIdentifier: connection.effectiveUserIdentifier
         )
+        let connectionID = UUID()
         let exportedService = DaemonXPCExportedService(
             identity: identity,
-            connectionID: UUID(),
+            connectionID: connectionID,
             admissionController: admissionController,
             handler: handler,
             importHandler: importHandler
         )
         connection.exportedObject = exportedService
         connection.interruptionHandler = { [weak exportedService] in exportedService?.invalidate() }
-        connection.invalidationHandler = { [weak exportedService] in exportedService?.invalidate() }
+        connection.invalidationHandler = { [weak self, weak exportedService] in
+            exportedService?.invalidate()
+            self?.removeConnection(connectionID)
+        }
+        let registered = lifecycleLock.withLock { () -> Bool in
+            guard !isInvalidated else { return false }
+            activeConnections[connectionID] = ActiveConnection(
+                connection: connection,
+                service: exportedService
+            )
+            return true
+        }
+        guard registered else {
+            exportedService.invalidate()
+            connection.invalidate()
+            return false
+        }
         connection.resume()
         return true
+    }
+
+    private func beginInvalidation() -> [ActiveConnection] {
+        // This must happen before taking or cancelling connection work so no
+        // newly admitted request can race teardown.
+        listener.invalidate()
+        return lifecycleLock.withLock {
+            isInvalidated = true
+            let active = Array(activeConnections.values)
+            activeConnections.removeAll(keepingCapacity: false)
+            return active
+        }
+    }
+
+    private func removeConnection(_ id: UUID) {
+        _ = lifecycleLock.withLock { activeConnections.removeValue(forKey: id) }
     }
 }
 
@@ -216,6 +488,8 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
     private let connectionID: UUID
     private let admissionController: XPCWorkAdmissionController
     private let taskRegistry = XPCConnectionTaskRegistry()
+    private let invalidationLock = NSLock()
+    private var invalidationDrainScheduled = false
 
     init(
         identity: DaemonXPCClientIdentity,
@@ -232,11 +506,14 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
     }
 
     func negotiateVersion(_ clientVersion: Int, withReply reply: @escaping (Int, NSError?) -> Void) {
-        guard clientVersion >= 1 else {
-            reply(0, Self.error("No compatible protocol version is available."))
+        guard clientVersion >= BackendCapabilities.protocolVersion else {
+            reply(0, Self.transportError(
+                code: "unsupportedVersion",
+                message: "XPC protocol v2 is required."
+            ))
             return
         }
-        reply(min(clientVersion, BackendCapabilities.protocolVersion), nil)
+        reply(BackendCapabilities.protocolVersion, nil)
     }
 
     func sendRequest(_ requestData: Data, withReply reply: @escaping (Data?, NSError?) -> Void) {
@@ -247,15 +524,21 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
                 connectionID: connectionID,
                 workClass: request.kind.workClass
             ) else {
-                Self.replyBusy(admissionController, replyBox: replyBox)
+                Self.encode(
+                    .failure(for: request, error: Self.busyError(admissionController)),
+                    replyTo: replyBox
+                )
                 return
             }
-            launch(permit: permit, replyBox: replyBox) { [self] in
+            launch(request: request, permit: permit, replyBox: replyBox) { [self] in
                 let response = await self.handler(request, self.identity)
                 return response
             }
         } catch {
-            replyBox.call(nil, Self.error("The XPC request could not be decoded."))
+            replyBox.call(nil, Self.transportError(
+                code: "invalidEnvelope",
+                message: "The XPC request could not be decoded or validated."
+            ))
         }
     }
 
@@ -268,35 +551,71 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         do {
             let request = try Self.decodeRequest(requestData)
             guard request.kind == .importImage else {
-                replyBox.call(nil, Self.error("The file-handle request is not an import operation."))
+                Self.encode(
+                    .failure(for: request, error: PXECore.ServiceErrorDTO(
+                        code: "invalidRequestKind",
+                        message: "The file-handle request is not an import operation.",
+                        details: ["receivedKind": request.kind.rawValue]
+                    )),
+                    replyTo: replyBox
+                )
                 return
             }
             guard let permit = admissionController.acquire(
                 connectionID: connectionID,
                 workClass: .importDescriptor
             ) else {
-                Self.replyBusy(admissionController, replyBox: replyBox)
+                Self.encode(
+                    .failure(for: request, error: Self.busyError(admissionController)),
+                    replyTo: replyBox
+                )
                 return
             }
-            launch(permit: permit, replyBox: replyBox) { [self] in
+            launch(request: request, permit: permit, replyBox: replyBox) { [self] in
                 let response = await self.importHandler(request, readOnlyFileHandle, self.identity)
                 return response
             }
         } catch {
-            replyBox.call(nil, Self.error("The XPC import request could not be decoded."))
+            replyBox.call(nil, Self.transportError(
+                code: "invalidEnvelope",
+                message: "The XPC import request could not be decoded or validated."
+            ))
         }
+    }
+
+    func cancelRequest(_ correlationID: NSUUID) {
+        taskRegistry.cancel(correlationID as UUID)
     }
 
     func invalidate() {
         taskRegistry.cancelAll()
+        let shouldSchedule = invalidationLock.withLock { () -> Bool in
+            guard !invalidationDrainScheduled else { return false }
+            invalidationDrainScheduled = true
+            return true
+        }
+        if shouldSchedule {
+            let registry = taskRegistry
+            Task { _ = await registry.invalidateAndDrain(timeout: 2) }
+        }
+    }
+
+    func prepareForListenerShutdown() {
+        invalidationLock.withLock { invalidationDrainScheduled = true }
+        taskRegistry.cancelAll()
+    }
+
+    func drainInvalidatedTasks(timeout: TimeInterval) async -> Bool {
+        await taskRegistry.invalidateAndDrain(timeout: timeout)
     }
 
     private func launch(
+        request: DaemonXPCRequest,
         permit: XPCWorkPermit,
         replyBox: XPCReplyBox,
         operation: @escaping @Sendable () async -> DaemonXPCResponse
     ) {
-        let taskID = UUID()
+        let taskID = request.correlationID
         let registry = taskRegistry
         let task = Task {
             await Task.yield()
@@ -305,12 +624,12 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
                 registry.complete(taskID)
             }
             guard !Task.isCancelled else {
-                replyBox.call(nil, Self.error("The XPC request was cancelled because its connection ended."))
+                Self.encode(.failure(for: request, error: Self.cancellationError()), replyTo: replyBox)
                 return
             }
             let response = await operation()
             guard !Task.isCancelled else {
-                replyBox.call(nil, Self.error("The XPC request was cancelled because its connection ended."))
+                Self.encode(.failure(for: request, error: Self.cancellationError()), replyTo: replyBox)
                 return
             }
             Self.encode(response, replyTo: replyBox)
@@ -318,20 +637,22 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         taskRegistry.register(task, id: taskID)
     }
 
-    private static func replyBusy(
-        _ controller: XPCWorkAdmissionController,
-        replyBox: XPCReplyBox
-    ) {
+    private static func busyError(_ controller: XPCWorkAdmissionController) -> PXECore.ServiceErrorDTO {
         let retry = controller.retryAfterMilliseconds
-        replyBox.call(nil, NSError(
-            domain: "dev.pxestudio.xpc",
-            code: 2,
-            userInfo: [
-                NSLocalizedDescriptionKey: "PXE Studio is busy; retry after \(retry) ms.",
-                NSLocalizedRecoverySuggestionErrorKey: "Retry this operation after \(retry) milliseconds.",
-                "retryAfterMilliseconds": retry,
-            ]
-        ))
+        return PXECore.ServiceErrorDTO(
+            code: "busy",
+            message: "PXE Studio is busy; retry after \(retry) ms.",
+            recoverySuggestion: "Retry this operation after \(retry) milliseconds.",
+            retryAfterMilliseconds: retry
+        )
+    }
+
+    private static func cancellationError() -> PXECore.ServiceErrorDTO {
+        PXECore.ServiceErrorDTO(
+            code: "cancelled",
+            message: "The XPC request was cancelled.",
+            details: ["source": "clientOrConnection"]
+        )
     }
 
     private static func decodeRequest(_ data: Data) throws -> DaemonXPCRequest {
@@ -339,10 +660,7 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
             throw ServiceError.invalidConfiguration("The XPC request exceeds the size limit.")
         }
         let request = try JSONDecoder().decode(DaemonXPCRequest.self, from: data)
-        guard request.protocolVersion == BackendCapabilities.protocolVersion,
-              request.payload.count <= maximumEnvelopeBytes else {
-            throw ServiceError.invalidConfiguration("The XPC request version or payload is invalid.")
-        }
+        try request.validate()
         return request
     }
 
@@ -350,24 +668,35 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         do {
             let encoded = try JSONEncoder().encode(response)
             guard encoded.count <= maximumEnvelopeBytes else {
-                replyBox.call(nil, error("The XPC response exceeds the size limit."))
+                replyBox.call(nil, transportError(
+                    code: "responseTooLarge",
+                    message: "The XPC response exceeds the size limit."
+                ))
                 return
             }
             replyBox.call(encoded, nil)
         } catch {
-            replyBox.call(nil, self.error(error.localizedDescription))
+            replyBox.call(nil, transportError(code: "encodingFailed", message: error.localizedDescription))
         }
     }
 
-    private static func error(_ message: String) -> NSError {
-        NSError(domain: "dev.pxestudio.xpc", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    private static func transportError(code: String, message: String) -> NSError {
+        NSError(
+            domain: "dev.pxestudio.xpc",
+            code: 1,
+            userInfo: [
+                NSLocalizedDescriptionKey: message,
+                "pxeErrorCode": code,
+            ]
+        )
     }
 }
 
 private extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
-        case .snapshot, .listLibrarySources, .stop, .heartbeat: .control
+        case .stop: .shutdown
+        case .snapshot, .listLibrarySources, .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
@@ -376,25 +705,43 @@ private extension DaemonXPCRequestKind {
     }
 }
 
-private final class XPCConnectionTaskRegistry: @unchecked Sendable {
+final class XPCConnectionTaskRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var completedBeforeRegistration: Set<UUID> = []
+    private var cancelledBeforeRegistration: Set<UUID> = []
     private var invalidated = false
 
     func register(_ task: Task<Void, Never>, id: UUID) {
         let shouldCancel = lock.withLock { () -> Bool in
             if completedBeforeRegistration.remove(id) != nil { return false }
-            if invalidated { return true }
+            if cancelledBeforeRegistration.remove(id) != nil { return true }
+            if invalidated {
+                tasks[id] = task
+                return true
+            }
             tasks[id] = task
             return false
         }
         if shouldCancel { task.cancel() }
     }
 
+    func cancel(_ id: UUID) {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            if let task = tasks[id] { return task }
+            guard !invalidated else { return nil }
+            cancelledBeforeRegistration.insert(id)
+            if cancelledBeforeRegistration.count > 64 {
+                cancelledBeforeRegistration.removeAll(keepingCapacity: true)
+            }
+            return nil
+        }
+        task?.cancel()
+    }
+
     func complete(_ id: UUID) {
         lock.withLock {
-            if tasks.removeValue(forKey: id) == nil, !invalidated {
+            if tasks.removeValue(forKey: id) == nil {
                 completedBeforeRegistration.insert(id)
                 if completedBeforeRegistration.count > 64 {
                     completedBeforeRegistration.removeAll(keepingCapacity: true)
@@ -406,24 +753,68 @@ private final class XPCConnectionTaskRegistry: @unchecked Sendable {
     func cancelAll() {
         let running = lock.withLock { () -> [Task<Void, Never>] in
             invalidated = true
-            completedBeforeRegistration.removeAll(keepingCapacity: false)
+            cancelledBeforeRegistration.removeAll(keepingCapacity: false)
+            let running = Array(tasks.values)
+            return running
+        }
+        for task in running { task.cancel() }
+    }
+
+    @discardableResult
+    func invalidateAndDrain(timeout: TimeInterval) async -> Bool {
+        cancelAll()
+        let started = ServiceLeaseManager.systemMonotonicNanoseconds()
+        let boundedTimeout = max(0, min(timeout, 30))
+        let timeoutNanoseconds = UInt64(boundedTimeout * 1_000_000_000)
+        let (sum, overflow) = started.addingReportingOverflow(timeoutNanoseconds)
+        let deadline = overflow ? UInt64.max : sum
+
+        while activeTaskCount > 0,
+              ServiceLeaseManager.systemMonotonicNanoseconds() < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        guard activeTaskCount == 0 else {
+            abandonRemainingTasks()
+            return false
+        }
+        lock.withLock { completedBeforeRegistration.removeAll(keepingCapacity: false) }
+        return true
+    }
+
+    var activeTaskCount: Int {
+        lock.withLock { tasks.count }
+    }
+
+    private func abandonRemainingTasks() {
+        let running = lock.withLock { () -> [Task<Void, Never>] in
             let running = Array(tasks.values)
             tasks.removeAll(keepingCapacity: false)
+            completedBeforeRegistration.removeAll(keepingCapacity: false)
             return running
         }
         for task in running { task.cancel() }
     }
 }
 
-private final class XPCReplyBox: @unchecked Sendable {
+final class XPCReplyBox: @unchecked Sendable {
+    private let lock = NSLock()
     private let reply: (Data?, NSError?) -> Void
+    private var didReply = false
 
     init(_ reply: @escaping (Data?, NSError?) -> Void) {
         self.reply = reply
     }
 
-    func call(_ data: Data?, _ error: NSError?) {
+    @discardableResult
+    func call(_ data: Data?, _ error: NSError?) -> Bool {
+        let shouldReply = lock.withLock { () -> Bool in
+            guard !didReply else { return false }
+            didReply = true
+            return true
+        }
+        guard shouldReply else { return false }
         reply(data, error)
+        return true
     }
 }
 
@@ -448,7 +839,7 @@ public final class ServiceXPCClient: @unchecked Sendable {
     public func invalidate() { connection.invalidate() }
 
     public func negotiateVersion(_ version: Int = BackendCapabilities.protocolVersion) async throws -> Int {
-        return try await withCheckedThrowingContinuation { continuation in
+        let negotiated: Int = try await withCheckedThrowingContinuation { continuation in
             let gate = XPCContinuationGate(continuation)
             guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
                 gate.resume(throwing: error)
@@ -461,96 +852,150 @@ public final class ServiceXPCClient: @unchecked Sendable {
                 else { gate.resume(returning: negotiated) }
             }
         }
+        guard negotiated == BackendCapabilities.protocolVersion else {
+            throw DaemonXPCContractError.unsupportedVersion(negotiated)
+        }
+        return negotiated
     }
 
     public func send(_ request: DaemonXPCRequest) async throws -> DaemonXPCResponse {
+        try request.validate()
         let encoded = try JSONEncoder().encode(request)
-        let responseData: Data = try await withCheckedThrowingContinuation { continuation in
-            let gate = XPCContinuationGate(continuation)
-            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
-                gate.resume(throwing: error)
-            }) as? PXEDaemonXPCProtocol else {
-                gate.resume(throwing: ServiceError.invalidConfiguration("The privileged helper is unavailable."))
-                return
-            }
-            proxy.sendRequest(encoded) { data, error in
-                if let error { gate.resume(throwing: error) }
-                else if let data { gate.resume(returning: data) }
-                else { gate.resume(throwing: ServiceError.invalidConfiguration("The helper returned no response.")) }
-            }
+        let responseData = try await performWithCancellation(request: request) { proxy, reply in
+            proxy.sendRequest(encoded, withReply: reply)
         }
         let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
-        try response.validate(for: request)
-        if let message = response.errorMessage {
-            throw ServiceError.invalidConfiguration(message)
-        }
+        _ = try response.successPayload(for: request)
         return response
     }
 
-    public func send<Payload: Encodable & Sendable>(
-        kind: DaemonXPCRequestKind,
-        payload: Payload,
-        commandID: UUID = UUID()
-    ) async throws -> DaemonXPCResponse {
-        try await send(DaemonXPCRequest(
-            commandID: commandID,
-            kind: kind,
-            payload: try JSONEncoder().encode(payload)
-        ))
-    }
-
-    public func importImage<Payload: Encodable & Sendable>(
-        readOnlyFileHandle: FileHandle,
-        payload: Payload,
-        commandID: UUID = UUID()
-    ) async throws -> DaemonXPCResponse {
+    public func send(
+        payload: DaemonXPCRequestPayload,
+        commandID: UUID = UUID(),
+        correlationID: UUID = UUID(),
+        issuedAt: Date = Date(),
+        deadline: Date? = nil
+    ) async throws -> DaemonXPCResponsePayload {
         let request = DaemonXPCRequest(
             commandID: commandID,
-            kind: .importImage,
-            payload: try JSONEncoder().encode(payload)
+            correlationID: correlationID,
+            issuedAt: issuedAt,
+            deadline: deadline,
+            payload: payload
         )
-        let encoded = try JSONEncoder().encode(request)
-        let responseData: Data = try await withCheckedThrowingContinuation { continuation in
-            let gate = XPCContinuationGate(continuation)
-            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
-                gate.resume(throwing: error)
-            }) as? PXEDaemonXPCProtocol else {
-                gate.resume(throwing: ServiceError.invalidConfiguration("The privileged helper is unavailable."))
-                return
-            }
-            proxy.importImage(encoded, readOnlyFileHandle: readOnlyFileHandle) { data, error in
-                if let error { gate.resume(throwing: error) }
-                else if let data { gate.resume(returning: data) }
-                else { gate.resume(throwing: ServiceError.invalidConfiguration("The helper returned no response.")) }
-            }
-        }
-        let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
-        try response.validate(for: request)
-        if let message = response.errorMessage { throw ServiceError.invalidConfiguration(message) }
-        return response
+        return try await send(request).successPayload(for: request)
     }
 
+    public func importImage(
+        readOnlyFileHandle: FileHandle,
+        payload: DaemonImportPayload,
+        commandID: UUID = UUID(),
+        correlationID: UUID = UUID(),
+        issuedAt: Date = Date(),
+        deadline: Date? = nil
+    ) async throws -> DaemonXPCResponsePayload {
+        let request = DaemonXPCRequest(
+            commandID: commandID,
+            correlationID: correlationID,
+            issuedAt: issuedAt,
+            deadline: deadline,
+            payload: .importImage(payload)
+        )
+        try request.validate()
+        let encoded = try JSONEncoder().encode(request)
+        let responseData = try await performWithCancellation(request: request) { proxy, reply in
+            proxy.importImage(encoded, readOnlyFileHandle: readOnlyFileHandle, withReply: reply)
+        }
+        let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
+        return try response.successPayload(for: request)
+    }
+
+    private func performWithCancellation(
+        request: DaemonXPCRequest,
+        invoke: @escaping @Sendable (
+            PXEDaemonXPCProtocol,
+            @escaping (Data?, NSError?) -> Void
+        ) -> Void
+    ) async throws -> Data {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                let gate = XPCContinuationGate(continuation)
+                guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
+                    gate.resume(throwing: error)
+                }) as? PXEDaemonXPCProtocol else {
+                    gate.resume(throwing: ServiceError.invalidConfiguration("The privileged helper is unavailable."))
+                    return
+                }
+                let remaining = max(request.deadline.timeIntervalSinceNow, 0)
+                let timeoutNanoseconds = UInt64(remaining * 1_000_000_000)
+                let timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(nanoseconds: timeoutNanoseconds)
+                    } catch {
+                        return
+                    }
+                    if gate.resume(throwing: DaemonXPCContractError.deadlineExceeded) {
+                        self?.cancel(correlationID: request.correlationID)
+                    }
+                }
+                gate.installTimer(timeoutTask)
+                invoke(proxy) { data, error in
+                    if let error { gate.resume(throwing: error) }
+                    else if let data { gate.resume(returning: data) }
+                    else { gate.resume(throwing: ServiceError.invalidConfiguration("The helper returned no response.")) }
+                }
+            }
+        } onCancel: { [weak self] in
+            self?.cancel(correlationID: request.correlationID)
+        }
+    }
+
+    private func cancel(correlationID: UUID) {
+        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in }) as? PXEDaemonXPCProtocol else {
+            return
+        }
+        proxy.cancelRequest(correlationID as NSUUID)
+    }
 }
 
 private final class XPCContinuationGate<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value, Error>?
+    private var timer: Task<Void, Never>?
 
     init(_ continuation: CheckedContinuation<Value, Error>) {
         self.continuation = continuation
     }
 
-    func resume(returning value: Value) {
-        take()?.resume(returning: value)
+    func installTimer(_ timer: Task<Void, Never>) {
+        let shouldCancel = lock.withLock { () -> Bool in
+            guard continuation != nil else { return true }
+            self.timer = timer
+            return false
+        }
+        if shouldCancel { timer.cancel() }
     }
 
-    func resume(throwing error: Error) {
-        take()?.resume(throwing: error)
+    @discardableResult
+    func resume(returning value: Value) -> Bool {
+        guard let continuation = take() else { return false }
+        continuation.resume(returning: value)
+        return true
+    }
+
+    @discardableResult
+    func resume(throwing error: Error) -> Bool {
+        guard let continuation = take() else { return false }
+        continuation.resume(throwing: error)
+        return true
     }
 
     private func take() -> CheckedContinuation<Value, Error>? {
         lock.withLock {
             defer { continuation = nil }
+            timer?.cancel()
+            timer = nil
             return continuation
         }
     }

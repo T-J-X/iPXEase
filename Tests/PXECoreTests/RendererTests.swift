@@ -127,6 +127,9 @@ struct DNSMasqRendererTests {
         #expect(rendered.contains("option:client-arch,7"))
         #expect(rendered.contains("option:client-arch,9"))
         #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.10:8080/boot/menu.ipxe"))
+        #expect(rendered.contains("user=_pxestudio"))
+        #expect(rendered.contains("group=_pxestudio"))
+        #expect(!rendered.contains("tftp-secure"))
         #expect(!rendered.contains("dhcp-authoritative"))
     }
 
@@ -146,6 +149,20 @@ struct DNSMasqRendererTests {
             Issue.record("Injected interface should be rejected")
         } catch {
             #expect(error is DNSMasqConfigurationError)
+        }
+
+        #expect(throws: DNSMasqConfigurationError.self) {
+            _ = try DNSMasqProxyConfiguration(
+                interfaceName: "en0",
+                subnet: subnet,
+                serverAddress: IPv4Address("10.0.0.10"),
+                tftpRootPath: "/tmp/tftp",
+                biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+                uefiBootstrap: ManagedRelativePath("snponly.efi"),
+                menuScript: ManagedRelativePath("boot/menu.ipxe"),
+                serviceUserName: "root",
+                serviceGroupName: "wheel"
+            )
         }
 
         do {

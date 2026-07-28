@@ -1,7 +1,7 @@
 import Foundation
 
 public struct BackendCapabilities: Codable, Sendable, Equatable {
-    public static let protocolVersion = 1
+    public static let protocolVersion = 2
     public var negotiatedVersion: Int
     public var supportsProxyDHCP: Bool
     public var supportsWindowsSMB: Bool
@@ -30,10 +30,10 @@ public actor ServiceControlFacade {
     }
 
     public func negotiateVersion(clientVersion: Int) throws -> BackendCapabilities {
-        guard clientVersion >= 1 else {
-            throw ServiceError.invalidConfiguration("No compatible service protocol version is available.")
+        guard clientVersion >= BackendCapabilities.protocolVersion else {
+            throw ServiceError.invalidConfiguration("Service protocol v2 is required.")
         }
-        return BackendCapabilities(negotiatedVersion: min(clientVersion, BackendCapabilities.protocolVersion))
+        return BackendCapabilities(negotiatedVersion: BackendCapabilities.protocolVersion)
     }
 
     public func getSnapshot() async throws -> (service: BackendServiceSnapshot, catalog: ImageCatalog) {

@@ -2,7 +2,11 @@ import Foundation
 
 public enum PrivilegedOperationKind: String, Codable, CaseIterable, Hashable, Sendable {
     case establishManagementOwner
+    case transferManagementOwner
+    case resetManagementOwner
     case startServer
+    case stopServer
+    case emergencyStop
     case importImage
     case removeImage
     case changeLibraryConfiguration
@@ -14,17 +18,22 @@ public enum PrivilegedOperationKind: String, Codable, CaseIterable, Hashable, Se
 
 public struct ManagementOwner: Codable, Hashable, Sendable {
     public var userIdentifier: UInt32
+    /// Stable directory identity for the local account. The numeric UID is
+    /// retained for display/audit only and is never sufficient authorization.
+    public var accountIdentifier: UUID?
     public var establishedAt: Date
     public var establishedByProcessIdentifier: Int32
     public var authorizationKind: String
 
     public init(
         userIdentifier: UInt32,
+        accountIdentifier: UUID? = nil,
         establishedAt: Date = Date(),
         establishedByProcessIdentifier: Int32,
         authorizationKind: String
     ) {
         self.userIdentifier = userIdentifier
+        self.accountIdentifier = accountIdentifier
         self.establishedAt = establishedAt
         self.establishedByProcessIdentifier = establishedByProcessIdentifier
         self.authorizationKind = authorizationKind

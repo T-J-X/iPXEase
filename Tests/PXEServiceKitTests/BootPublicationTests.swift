@@ -22,6 +22,8 @@ struct BootPublicationTests {
         )
         #expect(first.catalogRevision == 1)
         #expect(first.previousGenerationID == nil)
+        #expect(try publicationMode(fixture.root.appendingPathComponent("Boot")) == 0o710)
+        #expect(try publicationMode(fixture.root.appendingPathComponent("Boot/Generations")) == 0o710)
         try assertSealedGeneration(first)
 
         let firstMenu = try String(
@@ -42,6 +44,7 @@ struct BootPublicationTests {
         #expect(try activeGenerationID(in: fixture.root) == second.generationID)
         #expect(try previousGenerationID(in: fixture.root) == first.generationID)
         #expect(try publicationDigest(first.generationURL.appendingPathComponent("menu.ipxe")) == firstMenuDigest)
+        #expect(try publicationMode(first.generationURL) == 0o500)
         try assertSealedGeneration(second)
 
         let secondMenu = try String(
@@ -167,6 +170,12 @@ struct BootPublicationTests {
                         ) == 0 else {
                             throw POSIXError(.init(rawValue: errno) ?? .EIO)
                         }
+                    case .accessControlList where point == .beforeValidation:
+                        try addExtendedReadACL(
+                            to: generation.appendingPathComponent(
+                                "Images/\(candidateImage.id.uuidString).ipxe"
+                            )
+                        )
                     case .asset where point == .afterStaging:
                         try Data("changed-kernel".utf8).write(
                             to: fixture.assetURL(for: candidateImage.id, name: "casper/vmlinuz")
@@ -470,6 +479,61 @@ struct BootPublicationTests {
         }
     }
 
+    @Test("cold start repairs legacy world-readable generation modes and narrows Previous")
+    func legacyGenerationAccessMigration() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let firstImage = try fixture.makeReadyImage(name: "Legacy first")
+        let secondImage = try fixture.makeReadyImage(name: "Legacy second")
+        let first = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [firstImage]),
+            serverAddress: "192.0.2.48",
+            httpPort: 8080
+        )
+        let second = try await publisher.publish(
+            catalog: ImageCatalog(revision: 2, images: [secondImage]),
+            serverAddress: "192.0.2.48",
+            httpPort: 8080
+        )
+        try makeGenerationLegacyWorldReadable(first.generationURL)
+        try makeGenerationLegacyWorldReadable(second.generationURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: fixture.root.appendingPathComponent("Boot").path
+        )
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: fixture.root.appendingPathComponent("Boot/Generations").path
+        )
+
+        let recovered = try #require(try await publisher.validatedActivePublication())
+        #expect(recovered.generationID == second.generationID)
+        #expect(try publicationMode(second.generationURL) == 0o550)
+        #expect(try publicationMode(first.generationURL) == 0o500)
+        #expect(try publicationMode(first.generationURL.appendingPathComponent("manifest.json")) == 0o440)
+        #expect(try publicationMode(fixture.root.appendingPathComponent("Boot")) == 0o710)
+        #expect(try publicationMode(fixture.root.appendingPathComponent("Boot/Generations")) == 0o710)
+    }
+
+    @Test("publication lock rejects an inherited extended ACL")
+    func publicationLockACL() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let image = try fixture.makeReadyImage(name: "Lock ACL")
+        _ = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            serverAddress: "192.0.2.49",
+            httpPort: 8080
+        )
+        let lock = fixture.root.appendingPathComponent("Boot/.publication.lock")
+        try addExtendedReadACL(to: lock)
+        await #expect(throws: ServiceError.self) {
+            _ = try await publisher.validatedSelfContainedRetainedGenerationIDs()
+        }
+    }
+
     @Test("HTTP route opens cache one pinned manifest validation per Active generation")
     func routeManifestCacheIsGenerationBounded() async throws {
         let fixture = try PublicationFixture()
@@ -508,7 +572,7 @@ struct BootPublicationTests {
         #expect(throws: ServiceError.self) {
             _ = try router.openRoute(uri: "/assets/\(image.id.uuidString)/source.iso")
         }
-        guard chmod(second.generationURL.path, 0o555) == 0 else {
+        guard chmod(second.generationURL.path, 0o550) == 0 else {
             throw POSIXError(.init(rawValue: errno) ?? .EIO)
         }
         #expect(throws: ServiceError.self) {
@@ -573,7 +637,45 @@ private struct InjectedPublicationFailure: Error {}
 private enum PublicationCorruption: CaseIterable, Sendable {
     case script
     case permissions
+    case accessControlList
     case asset
+}
+
+private func addExtendedReadACL(to url: URL) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    process.arguments = ["+a", "everyone allow read", url.path]
+    try process.run()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+        throw POSIXError(.EACCES)
+    }
+}
+
+private func makeGenerationLegacyWorldReadable(_ root: URL) throws {
+    let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
+    var directories = [root]
+    while let url = enumerator?.nextObject() as? URL {
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+        switch metadata.st_mode & S_IFMT {
+        case S_IFDIR:
+            directories.append(url)
+        case S_IFREG:
+            guard chmod(url.path, 0o444) == 0 else {
+                throw POSIXError(.init(rawValue: errno) ?? .EIO)
+            }
+        default:
+            throw POSIXError(.EINVAL)
+        }
+    }
+    for directory in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
+        guard chmod(directory.path, 0o555) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+    }
 }
 
 private final class PublicationFixture: @unchecked Sendable {
@@ -654,16 +756,16 @@ private final class PublicationFixture: @unchecked Sendable {
 }
 
 private func assertSealedGeneration(_ publication: BootPublication) throws {
-    #expect(try publicationMode(publication.generationURL) == 0o555)
-    #expect(try publicationMode(publication.generationURL.appendingPathComponent("Images")) == 0o555)
+    #expect(try publicationMode(publication.generationURL) == 0o550)
+    #expect(try publicationMode(publication.generationURL.appendingPathComponent("Images")) == 0o550)
     let manifestURL = publication.generationURL.appendingPathComponent("manifest.json")
-    #expect(try publicationMode(manifestURL) == 0o444)
+    #expect(try publicationMode(manifestURL) == 0o440)
     let manifest = try JSONDecoder().decode(BootGenerationManifest.self, from: Data(contentsOf: manifestURL))
     #expect(manifest.generationID == publication.generationID)
     #expect(manifest.catalogRevision == publication.catalogRevision)
     for script in manifest.scripts {
         let scriptURL = publication.generationURL.appendingPathComponent(script.relativePath)
-        #expect(try publicationMode(scriptURL) == 0o444)
+        #expect(try publicationMode(scriptURL) == 0o440)
         #expect(try publicationDigest(scriptURL) == script.sha256)
         #expect((try Data(contentsOf: scriptURL)).count == script.byteCount)
     }
@@ -672,7 +774,7 @@ private func assertSealedGeneration(_ publication: BootPublication) throws {
         #expect(asset.sha256.count == 64)
         #expect(asset.byteCount > 0)
         let assetURL = publication.generationURL.appendingPathComponent(asset.relativePath)
-        #expect(try publicationMode(assetURL) == 0o444)
+        #expect(try publicationMode(assetURL) == 0o440)
         #expect(try publicationDigest(assetURL) == asset.sha256)
         #expect(Int64((try Data(contentsOf: assetURL)).count) == asset.byteCount)
     }
@@ -744,8 +846,8 @@ private func rewriteAsLegacyGeneration(_ generationURL: URL) throws {
     object.removeValue(forKey: "catalogSHA256")
     try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: manifestURL)
     try FileManager.default.removeItem(at: digestURL)
-    guard chmod(manifestURL.path, 0o444) == 0,
-          chmod(generationURL.path, 0o555) == 0 else {
+    guard chmod(manifestURL.path, 0o440) == 0,
+          chmod(generationURL.path, 0o550) == 0 else {
         throw POSIXError(.init(rawValue: errno) ?? .EIO)
     }
 }

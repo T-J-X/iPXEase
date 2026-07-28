@@ -74,15 +74,15 @@ func DNSMasqRendering() throws {
         serverAddress: "192.168.50.2",
         tftpRoot: root
     )
-    let rendered = try DNSMasqConfigurationRenderer().render(configuration)
+    let rendered = try configuration.renderedDNSMasqConfiguration()
     #expect(rendered.contains("port=0"))
     #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
     #expect(rendered.contains("dhcp-match=set:ipxe,175"))
     #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.2:8080/boot/menu.ipxe"))
     #expect(rendered.contains("pxe-service=tag:!ipxe"))
-    #expect(rendered.contains("user=nobody"))
-    #expect(rendered.contains("group=nobody"))
-    #expect(rendered.contains("tftp-secure"))
+    #expect(rendered.contains("user=_pxestudio"))
+    #expect(rendered.contains("group=_pxestudio"))
+    #expect(!rendered.contains("tftp-secure"))
     #expect(rendered.contains("tftp-no-blocksize"))
     #expect(!rendered.contains("dhcp-authoritative"))
 }
@@ -117,6 +117,27 @@ func monotonicLeaseEnforcement() async throws {
     #expect(!(await manager.isExpired()))
     clock.advance(seconds: 1)
     #expect(await manager.isExpired())
+}
+
+@Test("live lease can be reclaimed by a replacement process")
+func leaseReclaim() async throws {
+    let clock = TestMonotonicClock()
+    let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: { clock.read() })
+    let start = Date(timeIntervalSince1970: 10_000)
+    let lease = await manager.acquire(ownerPID: 42, now: start)
+
+    clock.advance(seconds: 10)
+    let reclaimed = try await manager.reclaim(
+        leaseID: lease.id,
+        ownerPID: 84,
+        now: start.addingTimeInterval(10)
+    )
+    #expect(reclaimed.id == lease.id)
+    #expect(reclaimed.ownerPID == 84)
+    await #expect(throws: ServiceError.self) {
+        _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 42)
+    }
+    _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 84)
 }
 
 @Test("daemon interface resolution requires active wired Ethernet")
@@ -190,6 +211,32 @@ func xpcWorkAdmissionLimits() throws {
     control.release()
     #expect(controller.snapshot().total == 0)
     #expect(controller.snapshot().general == 0)
+}
+
+@Test("XPC shutdown lane remains available under saturation and is bounded")
+func xpcShutdownAdmissionLane() throws {
+    let controller = XPCWorkAdmissionController(limits: XPCWorkLimits(
+        globalTotal: 1,
+        globalGeneral: 1,
+        perConnectionTotal: 1,
+        perConnectionGeneral: 1,
+        diagnostics: 1,
+        importDescriptors: 1,
+        mutations: 1,
+        shutdowns: 1
+    ))
+    let saturatedConnection = UUID()
+    let replacementConnection = UUID()
+    let ordinary = try #require(controller.acquire(connectionID: saturatedConnection, workClass: .regular))
+
+    let shutdown = try #require(controller.acquire(connectionID: replacementConnection, workClass: .shutdown))
+    #expect(controller.acquire(connectionID: UUID(), workClass: .shutdown) == nil)
+    #expect(controller.snapshot().total == 2)
+    #expect(controller.snapshot().general == 1)
+
+    shutdown.release()
+    ordinary.release()
+    #expect(controller.snapshot().total == 0)
 }
 
 @Test("XPC admission isolates noisy connections")
@@ -421,25 +468,27 @@ func daemonReadOnlyDispatch() async throws {
     let base = parent.appendingPathComponent("not-created", isDirectory: true)
     let runtime = DaemonServiceRuntime(baseRoot: base)
     let client = DaemonXPCClientIdentity(processIdentifier: 4242, effectiveUserIdentifier: 501)
-    let snapshotRequest = DaemonXPCRequest(kind: .snapshot)
+    let snapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
     let first = await runtime.handle(snapshotRequest, client: client)
     let second = await runtime.handle(snapshotRequest, client: client)
     #expect(first == second)
-    #expect(first.errorMessage == nil)
-    let snapshot = try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: first.payload)
+    #expect(first.failure == nil)
+    guard case .snapshot(let snapshot) = try first.successPayload(for: snapshotRequest) else {
+        Issue.record("Expected a typed snapshot response")
+        return
+    }
     #expect(snapshot.state == .stopped)
     #expect(!FileManager.default.fileExists(atPath: base.path))
 
     let invalidStart = DaemonXPCRequest(
-        kind: .start,
-        payload: try JSONEncoder().encode(DaemonStartPayload(
+        payload: .start(DaemonStartPayload(
             interfaceName: "en7",
             address: "192.168.50.2",
             proxyModeOnly: false
         ))
     )
     let rejected = await runtime.handle(invalidStart, client: client)
-    #expect(rejected.errorMessage?.contains("proxy mode is mandatory") == true)
+    #expect(rejected.failure?.message.contains("proxy mode is mandatory") == true)
     #expect(!FileManager.default.fileExists(atPath: base.path))
 }
 
@@ -464,10 +513,13 @@ func daemonIdleCatalogReconciliation() async throws {
         .save(ImageCatalog(revision: 7, images: [image]))
 
     let runtime = DaemonServiceRuntime(baseRoot: base)
-    let request = DaemonXPCRequest(kind: .snapshot)
+    let request = DaemonXPCRequest(payload: .snapshot(.init()))
     let client = DaemonXPCClientIdentity(processIdentifier: 77, effectiveUserIdentifier: 501)
     let response = await runtime.handle(request, client: client)
-    let snapshot = try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: response.payload)
+    guard case .snapshot(let snapshot) = try response.successPayload(for: request) else {
+        Issue.record("Expected a typed snapshot response")
+        return
+    }
     #expect(snapshot.state == .stopped)
     #expect(snapshot.images.map(\.id) == [imageID])
 }
@@ -477,14 +529,17 @@ func commandFingerprinting() async {
     let runtime = DaemonServiceRuntime(baseRoot: URL(fileURLWithPath: "/nonexistent/pxe-test"))
     let client = DaemonXPCClientIdentity(processIdentifier: 88, effectiveUserIdentifier: 501)
     let commandID = UUID()
-    let snapshot = DaemonXPCRequest(commandID: commandID, kind: .snapshot)
+    let snapshot = DaemonXPCRequest(commandID: commandID, payload: .snapshot(.init()))
     let first = await runtime.handle(snapshot, client: client)
     let duplicate = await runtime.handle(snapshot, client: client)
     #expect(first == duplicate)
 
-    let reused = DaemonXPCRequest(commandID: commandID, kind: .heartbeat, payload: Data("different".utf8))
+    let reused = DaemonXPCRequest(
+        commandID: commandID,
+        payload: .heartbeat(.init(processIdentifier: 999))
+    )
     let rejected = await runtime.handle(reused, client: client)
-    #expect(rejected.errorMessage?.contains("already used") == true)
+    #expect(rejected.failure?.message.contains("already used") == true)
 }
 
 @Test("orphaned ISO cleanup detaches only the exact ledgered image association")

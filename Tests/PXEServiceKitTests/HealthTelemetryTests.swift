@@ -17,6 +17,13 @@ func singleChildFailureEvidence() async throws {
     try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
     try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("undionly.kpxe"))
     try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("snponly-unsigned.efi"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o510], ofItemAtPath: tftpRoot.path)
+    for name in ["undionly.kpxe", "snponly-unsigned.efi"] {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o440],
+            ofItemAtPath: tftpRoot.appendingPathComponent(name).path
+        )
+    }
 
     let dnsmasq = DNSMasqSupervisor(
         executableURL: executable,
@@ -77,11 +84,15 @@ func daemonHealthTelemetryContract() async throws {
     let root = try healthTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let runtime = DaemonServiceRuntime(baseRoot: root.appendingPathComponent("not-created"))
+    let request = DaemonXPCRequest(payload: .snapshot(.init()))
     let response = await runtime.handle(
-        DaemonXPCRequest(kind: .snapshot),
+        request,
         client: DaemonXPCClientIdentity(processIdentifier: 71, effectiveUserIdentifier: 501)
     )
-    let snapshot = try JSONDecoder().decode(ServiceSnapshot.self, from: response.payload)
+    guard case .snapshot(let snapshot) = try response.successPayload(for: request) else {
+        Issue.record("Expected a typed snapshot response")
+        return
+    }
 
     #expect(snapshot.services.map(\.kind) == ServiceComponentKind.allCases)
     #expect(snapshot.services.allSatisfy { $0.lifecycle == .stopped })

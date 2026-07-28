@@ -4,6 +4,36 @@ import PXECore
 import SQLite3
 import Security
 
+@_silgen_name("mbr_uid_to_uuid")
+private func pxe_mbr_uid_to_uuid(_ uid: uid_t, _ uuid: UnsafeMutablePointer<UInt8>) -> Int32
+
+public protocol LocalAccountIdentityResolving: Sendable {
+    /// Resolves a kernel-authenticated UID to a stable directory identity.
+    /// A missing account must fail rather than manufacturing an identity from
+    /// the reusable numeric UID.
+    func accountIdentifier(for userIdentifier: UInt32) throws -> UUID
+}
+
+public struct SystemLocalAccountIdentityResolver: LocalAccountIdentityResolving {
+    public init() {}
+
+    public func accountIdentifier(for userIdentifier: UInt32) throws -> UUID {
+        let uid = uid_t(userIdentifier)
+        guard userIdentifier > 0, getpwuid(uid) != nil else {
+            throw ServiceError.managementOwnerMismatch
+        }
+        var bytes: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        let status = withUnsafeMutableBytes(of: &bytes) { storage in
+            pxe_mbr_uid_to_uuid(
+                uid,
+                storage.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            )
+        }
+        guard status == 0 else { throw ServiceError.managementOwnerMismatch }
+        return UUID(uuid: bytes)
+    }
+}
+
 public protocol ManagementAuthorizationVerifying: Sendable {
     /// Verifies an online Authorization Services proof. The caller UID is derived
     /// from the authenticated XPC connection and becomes the approved owner.
@@ -55,7 +85,7 @@ public struct AuthorizationServicesManagementVerifier: ManagementAuthorizationVe
 public actor ManagementPolicyStore {
     public let databaseURL: URL
 
-    private static let schemaVersion: Int32 = 1
+    private static let schemaVersion: Int32 = 2
     private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     public init(databaseURL: URL) {
@@ -66,20 +96,24 @@ public actor ManagementPolicyStore {
         guard FileManager.default.fileExists(atPath: databaseURL.path) else { return nil }
         return try withDatabase(allowCreate: false) { database in
             try configureAndMigrate(database)
-            let sql = "SELECT user_id, established_at, established_by_pid, authorization_kind FROM management_owner WHERE singleton = 1"
+            let sql = "SELECT user_id, account_uuid, established_at, established_by_pid, authorization_kind FROM management_owner WHERE singleton = 1"
             var statement: OpaquePointer?
             try prepare(sql, database: database, statement: &statement)
             defer { sqlite3_finalize(statement) }
             let status = sqlite3_step(statement)
             if status == SQLITE_DONE { return nil }
             guard status == SQLITE_ROW,
-                  let authorizationBytes = sqlite3_column_text(statement, 3) else {
+                  let authorizationBytes = sqlite3_column_text(statement, 4) else {
                 throw databaseError(database, context: "read the management owner")
+            }
+            let accountIdentifier = sqlite3_column_text(statement, 1).flatMap {
+                UUID(uuidString: String(cString: $0))
             }
             let owner = ManagementOwner(
                 userIdentifier: UInt32(sqlite3_column_int64(statement, 0)),
-                establishedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 1)),
-                establishedByProcessIdentifier: Int32(sqlite3_column_int(statement, 2)),
+                accountIdentifier: accountIdentifier,
+                establishedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)),
+                establishedByProcessIdentifier: Int32(sqlite3_column_int(statement, 3)),
                 authorizationKind: String(cString: authorizationBytes)
             )
             guard sqlite3_step(statement) == SQLITE_DONE else {
@@ -94,19 +128,57 @@ public actor ManagementPolicyStore {
             try configureAndMigrate(database)
             let sql = """
                 INSERT INTO management_owner(
-                    singleton, user_id, established_at, established_by_pid, authorization_kind
-                ) VALUES(1, ?, ?, ?, ?)
+                    singleton, user_id, account_uuid, established_at, established_by_pid, authorization_kind
+                ) VALUES(1, ?, ?, ?, ?, ?)
                 """
             var statement: OpaquePointer?
             try prepare(sql, database: database, statement: &statement)
             defer { sqlite3_finalize(statement) }
             guard sqlite3_bind_int64(statement, 1, Int64(owner.userIdentifier)) == SQLITE_OK,
-                  sqlite3_bind_double(statement, 2, owner.establishedAt.timeIntervalSince1970) == SQLITE_OK,
-                  sqlite3_bind_int(statement, 3, owner.establishedByProcessIdentifier) == SQLITE_OK,
-                  sqlite3_bind_text(statement, 4, owner.authorizationKind, -1, sqliteTransient) == SQLITE_OK,
+                  bind(owner.accountIdentifier?.uuidString, at: 2, statement: statement) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 3, owner.establishedAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 4, owner.establishedByProcessIdentifier) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 5, owner.authorizationKind, -1, sqliteTransient) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw databaseError(database, context: "establish the management owner")
             }
+        }
+    }
+
+    /// Replaces the singleton owner after an administrator-authorized transfer.
+    public func replaceOwner(_ owner: ManagementOwner) throws {
+        try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database)
+            let sql = """
+                INSERT INTO management_owner(
+                    singleton, user_id, account_uuid, established_at, established_by_pid, authorization_kind
+                ) VALUES(1, ?, ?, ?, ?, ?)
+                ON CONFLICT(singleton) DO UPDATE SET
+                    user_id = excluded.user_id,
+                    account_uuid = excluded.account_uuid,
+                    established_at = excluded.established_at,
+                    established_by_pid = excluded.established_by_pid,
+                    authorization_kind = excluded.authorization_kind
+                """
+            var statement: OpaquePointer?
+            try prepare(sql, database: database, statement: &statement)
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_bind_int64(statement, 1, Int64(owner.userIdentifier)) == SQLITE_OK,
+                  bind(owner.accountIdentifier?.uuidString, at: 2, statement: statement) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 3, owner.establishedAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 4, owner.establishedByProcessIdentifier) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 5, owner.authorizationKind, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw databaseError(database, context: "transfer the management owner")
+            }
+        }
+    }
+
+    public func removeOwner() throws {
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return }
+        try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database)
+            try execute("DELETE FROM management_owner WHERE singleton = 1", database: database)
         }
     }
 
@@ -227,6 +299,7 @@ public actor ManagementPolicyStore {
                 CREATE TABLE management_owner (
                     singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
                     user_id INTEGER NOT NULL CHECK (user_id > 0),
+                    account_uuid TEXT CHECK (account_uuid IS NULL OR length(account_uuid) = 36),
                     established_at REAL NOT NULL,
                     established_by_pid INTEGER NOT NULL CHECK (established_by_pid > 0),
                     authorization_kind TEXT NOT NULL CHECK (length(authorization_kind) BETWEEN 1 AND 256)
@@ -250,6 +323,16 @@ public actor ManagementPolicyStore {
                 """,
                 database: database
             )
+            try execute("PRAGMA user_version = \(Self.schemaVersion)", database: database)
+            try execute("COMMIT", database: database)
+            committed = true
+        } else if version == 1 {
+            var committed = false
+            try execute("BEGIN EXCLUSIVE", database: database)
+            defer { if !committed { try? execute("ROLLBACK", database: database) } }
+            // Legacy rows deliberately remain NULL and therefore fail closed
+            // until an administrator explicitly rebinds or resets ownership.
+            try execute("ALTER TABLE management_owner ADD COLUMN account_uuid TEXT", database: database)
             try execute("PRAGMA user_version = \(Self.schemaVersion)", database: database)
             try execute("COMMIT", database: database)
             committed = true
@@ -296,6 +379,11 @@ public actor ManagementPolicyStore {
         }
     }
 
+    private func bind(_ value: String?, at index: Int32, statement: OpaquePointer?) -> Int32 {
+        if let value { return sqlite3_bind_text(statement, index, value, -1, sqliteTransient) }
+        return sqlite3_bind_null(statement, index)
+    }
+
     private func rejectSymbolicLinkIfPresent() throws {
         var info = stat()
         if lstat(databaseURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK {
@@ -311,13 +399,16 @@ public actor ManagementPolicyStore {
 public actor ManagementOwnerPolicy {
     private let store: ManagementPolicyStore
     private let verifier: any ManagementAuthorizationVerifying
+    private let accountResolver: any LocalAccountIdentityResolving
 
     public init(
         store: ManagementPolicyStore,
-        verifier: any ManagementAuthorizationVerifying = AuthorizationServicesManagementVerifier()
+        verifier: any ManagementAuthorizationVerifying = AuthorizationServicesManagementVerifier(),
+        accountResolver: any LocalAccountIdentityResolving = SystemLocalAccountIdentityResolver()
     ) {
         self.store = store
         self.verifier = verifier
+        self.accountResolver = accountResolver
     }
 
     public func owner() async throws -> ManagementOwner? {
@@ -330,27 +421,38 @@ public actor ManagementOwnerPolicy {
         proof: Data,
         client: DaemonXPCClientIdentity
     ) async throws -> ManagementOwner {
-        if let existing = try await store.loadOwner() {
-            if existing.userIdentifier == client.effectiveUserIdentifier {
-                try await audit(
-                    operationID: operationID,
-                    operation: .establishManagementOwner,
-                    client: client,
-                    target: "management-owner",
-                    decision: .allowed,
-                    detail: "The caller is already the approved management owner."
-                )
-                return existing
-            }
+        let existing = try await store.loadOwner()
+        let operation: PrivilegedOperationKind = existing == nil
+            ? .establishManagementOwner
+            : .transferManagementOwner
+        let callerAccountIdentifier: UUID
+        do {
+            callerAccountIdentifier = try accountResolver.accountIdentifier(
+                for: client.effectiveUserIdentifier
+            )
+        } catch {
+            try await audit(
+                operationID: operationID,
+                operation: operation,
+                client: client,
+                target: "management-owner",
+                decision: .denied,
+                detail: "The authenticated UID does not resolve to a live local account."
+            )
+            throw ServiceError.managementOwnerMismatch
+        }
+
+        if let existing,
+           existing.accountIdentifier == callerAccountIdentifier {
             try await audit(
                 operationID: operationID,
                 operation: .establishManagementOwner,
                 client: client,
                 target: "management-owner",
-                decision: .denied,
-                detail: "A different management owner is already approved."
+                decision: .allowed,
+                detail: "The caller has the stable identity of the approved management owner."
             )
-            throw ServiceError.managementOwnerMismatch
+            return existing
         }
 
         let authorizationKind: String
@@ -362,7 +464,7 @@ public actor ManagementOwnerPolicy {
         } catch {
             try await audit(
                 operationID: operationID,
-                operation: .establishManagementOwner,
+                operation: operation,
                 client: client,
                 target: "management-owner",
                 decision: .denied,
@@ -373,19 +475,61 @@ public actor ManagementOwnerPolicy {
 
         let owner = ManagementOwner(
             userIdentifier: client.effectiveUserIdentifier,
+            accountIdentifier: callerAccountIdentifier,
             establishedByProcessIdentifier: client.processIdentifier,
             authorizationKind: authorizationKind
         )
-        try await store.insertInitialOwner(owner)
+        if existing == nil {
+            try await store.insertInitialOwner(owner)
+        } else {
+            try await store.replaceOwner(owner)
+        }
         try await audit(
             operationID: operationID,
-            operation: .establishManagementOwner,
+            operation: operation,
             client: client,
             target: "management-owner",
             decision: .allowed,
-            detail: "The initial management owner was established through explicit authorization."
+            detail: existing == nil
+                ? "The initial management owner was established through explicit authorization."
+                : "Management ownership was transferred through explicit administrator authorization."
         )
         return owner
+    }
+
+    /// Clears the owner binding after a fresh administrator authorization. The
+    /// next mutating caller must establish a new owner before proceeding.
+    public func resetOwner(
+        operationID: UUID,
+        proof: Data,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        do {
+            _ = try accountResolver.accountIdentifier(for: client.effectiveUserIdentifier)
+            _ = try verifier.verifyInitialOwnerProof(
+                proof,
+                callerUserIdentifier: client.effectiveUserIdentifier
+            )
+        } catch {
+            try await audit(
+                operationID: operationID,
+                operation: .resetManagementOwner,
+                client: client,
+                target: "management-owner",
+                decision: .denied,
+                detail: "The owner reset authorization was rejected."
+            )
+            throw error
+        }
+        try await store.removeOwner()
+        try await audit(
+            operationID: operationID,
+            operation: .resetManagementOwner,
+            client: client,
+            target: "management-owner",
+            decision: .allowed,
+            detail: "The management owner was reset through explicit administrator authorization."
+        )
     }
 
     public func authorize(
@@ -405,14 +549,31 @@ public actor ManagementOwnerPolicy {
             )
             throw ServiceError.managementAuthorizationRequired
         }
-        guard owner.userIdentifier == client.effectiveUserIdentifier else {
+        let callerAccountIdentifier: UUID
+        do {
+            callerAccountIdentifier = try accountResolver.accountIdentifier(
+                for: client.effectiveUserIdentifier
+            )
+        } catch {
             try await audit(
                 operationID: operationID,
                 operation: operation,
                 client: client,
                 target: target,
                 decision: .denied,
-                detail: "The caller UID does not match the approved management owner."
+                detail: "The authenticated UID no longer resolves to a live local account."
+            )
+            throw ServiceError.managementOwnerMismatch
+        }
+        guard let approvedAccountIdentifier = owner.accountIdentifier,
+              approvedAccountIdentifier == callerAccountIdentifier else {
+            try await audit(
+                operationID: operationID,
+                operation: operation,
+                client: client,
+                target: target,
+                decision: .denied,
+                detail: "The caller's stable account identity does not match the approved management owner."
             )
             throw ServiceError.managementOwnerMismatch
         }
@@ -422,7 +583,7 @@ public actor ManagementOwnerPolicy {
             client: client,
             target: target,
             decision: .allowed,
-            detail: "The caller UID matches the approved management owner."
+            detail: "The caller's stable account identity matches the approved management owner."
         )
     }
 

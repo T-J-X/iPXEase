@@ -94,8 +94,13 @@ struct BootPublicationStore: Sendable {
     let bootRoot: URL
     let generationsRoot: URL
     let trustedOwnerUserID: uid_t
+    let trustedReaderGroupID: gid_t
 
-    init(libraryRoot: URL, trustedOwnerUserID: uid_t? = nil) throws {
+    init(
+        libraryRoot: URL,
+        trustedOwnerUserID: uid_t? = nil,
+        trustedReaderGroupID: gid_t? = nil
+    ) throws {
         guard libraryRoot.isFileURL, libraryRoot.path.hasPrefix("/") else {
             throw ServiceError.invalidConfiguration("Boot publication requires an absolute local library root.")
         }
@@ -131,12 +136,24 @@ struct BootPublicationStore: Sendable {
                 self.trustedOwnerUserID = geteuid()
             }
         }
+        if let trustedReaderGroupID {
+            if rootExists, metadata.st_gid != trustedReaderGroupID {
+                throw ServiceError.invalidConfiguration(
+                    "The configured boot reader GID does not match the managed library."
+                )
+            }
+            self.trustedReaderGroupID = trustedReaderGroupID
+        } else {
+            self.trustedReaderGroupID = rootExists ? metadata.st_gid : getegid()
+        }
     }
 
     func prepareRoots() throws {
         try FileManager.default.createDirectory(at: libraryRoot, withIntermediateDirectories: true)
-        try createOrValidateManagedDirectory(bootRoot, permissions: 0o755)
-        try createOrValidateManagedDirectory(generationsRoot, permissions: 0o755)
+        // The data-plane account needs search access for the known Active path,
+        // but it must not be able to enumerate publication metadata or UUIDs.
+        try createOrValidateManagedDirectory(bootRoot, permissions: 0o710)
+        try createOrValidateManagedDirectory(generationsRoot, permissions: 0o710)
     }
 
     func acquireExclusivePublicationLock() throws -> BootPublicationLock {
@@ -161,6 +178,12 @@ struct BootPublicationStore: Sendable {
               metadata.st_mode & mode_t(0o7777) == 0o600 else {
             close(descriptor)
             throw ServiceError.invalidConfiguration("The boot publication lock is unsafe.")
+        }
+        do {
+            try rejectExtendedAccessControlList(descriptor: descriptor, url: lockURL)
+        } catch {
+            close(descriptor)
+            throw error
         }
         guard flock(descriptor, LOCK_EX) == 0 else {
             let code = errno
@@ -192,6 +215,57 @@ struct BootPublicationStore: Sendable {
         }
         try synchronizeDirectory(at: generationsRoot)
         return destination
+    }
+
+    /// Makes the selected generation the sole path-search capability granted
+    /// to the data-plane group. Retained and unreferenced generations keep
+    /// their immutable contents but lose group traversal at the generation root.
+    func restrictDataPlaneAccess(
+        to activeGenerationID: UUID?,
+        retaining retainedGenerationIDs: Set<UUID> = []
+    ) throws {
+        let contents = try FileManager.default.contentsOfDirectory(
+            at: generationsRoot,
+            includingPropertiesForKeys: nil,
+            options: []
+        )
+        for url in contents {
+            guard let generationID = UUID(uuidString: url.lastPathComponent) else { continue }
+            let requiredMode: mode_t = generationID == activeGenerationID ? 0o550 : 0o500
+            if generationID == activeGenerationID || retainedGenerationIDs.contains(generationID) {
+                try normalizeGenerationTree(at: url, rootMode: requiredMode)
+            } else {
+                try restrictUnreferencedGenerationRoot(at: url)
+            }
+        }
+        try synchronizeDirectory(at: generationsRoot)
+    }
+
+    /// Opens the candidate root immediately before the Active pointer swap.
+    /// The subsequent restriction pass closes every other generation root.
+    func grantDataPlaneAccess(to generationID: UUID) throws {
+        let url = generationURL(for: generationID)
+        guard try isManagedGenerationDirectory(url) else {
+            throw ServiceError.invalidConfiguration("The candidate boot generation is not managed safely.")
+        }
+        guard chmod(url.path, 0o550) == 0 else {
+            throw posixFailure("grant Active boot-generation read access", code: errno)
+        }
+        try synchronizeDirectory(at: generationsRoot)
+    }
+
+    func requireDataPlaneAccess(to generationID: UUID) throws {
+        var metadata = stat()
+        let url = generationURL(for: generationID)
+        guard lstat(url.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == trustedOwnerUserID,
+              metadata.st_gid == trustedReaderGroupID,
+              metadata.st_mode & mode_t(0o7777) == 0o550 else {
+            throw ServiceError.invalidConfiguration(
+                "The Active boot generation is not the data-plane read capability."
+            )
+        }
     }
 
     func pointerState() throws -> BootPublicationPointerState {
@@ -279,15 +353,20 @@ struct BootPublicationStore: Sendable {
     }
 
     func resolveActiveRoute(_ route: String) throws -> URL {
-        let snapshot = try activeSnapshot()
+        guard let generationID = try pointerGenerationID(named: Self.activePointerName) else {
+            throw ServiceError.invalidConfiguration("No active boot generation has been published.")
+        }
+        try requireDataPlaneAccess(to: generationID)
+        let snapshot = try snapshot(for: generationID)
         if let script = snapshot.manifest.scripts.first(where: { $0.route == route }) {
             let scriptURL = try SafeAssetResolver(root: snapshot.generationURL)
                 .resolve(relativePath: script.relativePath)
             try validateRegularFile(
                 scriptURL,
-                expectedPermissions: 0o444,
+                expectedPermissions: 0o440,
                 expectedByteCount: Int64(script.byteCount),
-                expectedOwner: trustedOwnerUserID
+                expectedOwner: trustedOwnerUserID,
+                expectedGroup: trustedReaderGroupID
             )
             guard try bootPublicationSHA256(of: scriptURL) == script.sha256 else {
                 throw ServiceError.invalidConfiguration("A published boot script failed immutable digest validation.")
@@ -299,9 +378,10 @@ struct BootPublicationStore: Sendable {
                 .resolve(relativePath: asset.relativePath)
             try validateRegularFile(
                 resolved,
-                expectedPermissions: 0o444,
+                expectedPermissions: 0o440,
                 expectedByteCount: asset.byteCount,
-                expectedOwner: trustedOwnerUserID
+                expectedOwner: trustedOwnerUserID,
+                expectedGroup: trustedReaderGroupID
             )
             guard try bootPublicationSHA256(of: resolved) == asset.sha256 else {
                 throw ServiceError.invalidConfiguration("A published boot payload failed immutable digest validation.")
@@ -321,6 +401,7 @@ struct BootPublicationStore: Sendable {
         guard let generationID = try pointerGenerationID(named: Self.activePointerName) else {
             throw ServiceError.invalidConfiguration("No active boot generation has been published.")
         }
+        try requireDataPlaneAccess(to: generationID)
         let manifestStamp = try manifestFileStamp(for: generationID)
         let snapshot = try verificationCache.snapshot(
             generationID: generationID,
@@ -346,7 +427,8 @@ struct BootPublicationStore: Sendable {
         let descriptor = try openRegularFile(
             relativePath: relativePath,
             beneath: snapshot.generationURL,
-            expectedByteCount: expectedByteCount
+            expectedByteCount: expectedByteCount,
+            requiresDataPlaneAccess: true
         )
         do {
             let stamp = try BootPublicationFileStamp(descriptor: descriptor)
@@ -381,6 +463,7 @@ struct BootPublicationStore: Sendable {
 
     func prewarmActiveSnapshot(verificationCache: BootPublicationVerificationCache) throws {
         guard let generationID = try pointerGenerationID(named: Self.activePointerName) else { return }
+        try requireDataPlaneAccess(to: generationID)
         let manifestStamp = try manifestFileStamp(for: generationID)
         _ = try verificationCache.snapshot(
             generationID: generationID,
@@ -556,11 +639,25 @@ struct BootPublicationStore: Sendable {
         }
         guard metadata.st_mode & S_IFMT == S_IFDIR,
               metadata.st_uid == trustedOwnerUserID,
+              metadata.st_mode & mode_t(0o022) == 0 else {
+            throw ServiceError.invalidConfiguration("A boot publication directory is not owner-controlled.")
+        }
+        if metadata.st_gid != trustedReaderGroupID || metadata.st_mode & mode_t(0o7777) != permissions {
+            guard chown(url.path, trustedOwnerUserID, trustedReaderGroupID) == 0,
+                  chmod(url.path, permissions) == 0,
+                  lstat(url.path, &metadata) == 0 else {
+                throw posixFailure("apply the private boot publication access policy", code: errno)
+            }
+        }
+        guard metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == trustedOwnerUserID,
+              metadata.st_gid == trustedReaderGroupID,
               metadata.st_mode & mode_t(0o7777) == permissions else {
             throw ServiceError.invalidConfiguration(
                 "Boot publication directories must be owner-controlled directories with \(String(permissions, radix: 8)) permissions."
             )
         }
+        try rejectExtendedAccessControlList(at: url)
     }
 
     private func isManagedGenerationDirectory(_ url: URL) throws -> Bool {
@@ -569,9 +666,91 @@ struct BootPublicationStore: Sendable {
             if errno == ENOENT { return false }
             throw posixFailure("inspect a boot generation", code: errno)
         }
+        let permissions = metadata.st_mode & mode_t(0o7777)
         return metadata.st_mode & S_IFMT == S_IFDIR
             && metadata.st_uid == trustedOwnerUserID
-            && metadata.st_mode & mode_t(0o7777) == 0o555
+            && [mode_t(0o500), mode_t(0o550), mode_t(0o555)].contains(permissions)
+    }
+
+    private func normalizeGenerationTree(at root: URL, rootMode: mode_t) throws {
+        var rootMetadata = stat()
+        guard lstat(root.path, &rootMetadata) == 0,
+              rootMetadata.st_mode & S_IFMT == S_IFDIR,
+              rootMetadata.st_uid == trustedOwnerUserID,
+              [mode_t(0o500), mode_t(0o550), mode_t(0o555)]
+                .contains(rootMetadata.st_mode & mode_t(0o7777)) else {
+            throw ServiceError.invalidConfiguration(
+                "A retained boot-generation root is not a trusted sealed directory."
+            )
+        }
+        try rejectExtendedAccessControlList(at: root)
+
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
+        var directories = [URL]()
+        var files = [URL]()
+        while let url = enumerator?.nextObject() as? URL {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  metadata.st_uid == trustedOwnerUserID else {
+                throw ServiceError.invalidConfiguration("A retained boot generation has unsafe ownership.")
+            }
+            try rejectExtendedAccessControlList(at: url)
+            switch metadata.st_mode & S_IFMT {
+            case S_IFDIR:
+                guard [mode_t(0o550), mode_t(0o555)]
+                    .contains(metadata.st_mode & mode_t(0o7777)) else {
+                    throw ServiceError.invalidConfiguration(
+                        "A retained boot-generation directory has unsafe permissions."
+                    )
+                }
+                directories.append(url)
+            case S_IFREG:
+                guard metadata.st_nlink == 1,
+                      [mode_t(0o440), mode_t(0o444)]
+                        .contains(metadata.st_mode & mode_t(0o7777)) else {
+                    throw ServiceError.invalidConfiguration(
+                        "A retained boot-generation file has unsafe permissions or links."
+                    )
+                }
+                files.append(url)
+            default:
+                throw ServiceError.invalidConfiguration(
+                    "A retained boot generation contains an unsupported filesystem entry."
+                )
+            }
+        }
+        for file in files {
+            guard chown(file.path, trustedOwnerUserID, trustedReaderGroupID) == 0,
+                  chmod(file.path, 0o440) == 0 else {
+                throw posixFailure("repair retained boot-generation file access", code: errno)
+            }
+        }
+        for directory in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
+            guard chown(directory.path, trustedOwnerUserID, trustedReaderGroupID) == 0,
+                  chmod(directory.path, 0o550) == 0 else {
+                throw posixFailure("repair retained boot-generation directory access", code: errno)
+            }
+        }
+        guard chown(root.path, trustedOwnerUserID, trustedReaderGroupID) == 0,
+              chmod(root.path, rootMode) == 0 else {
+            throw posixFailure("repair retained boot-generation root access", code: errno)
+        }
+    }
+
+    private func restrictUnreferencedGenerationRoot(at root: URL) throws {
+        var metadata = stat()
+        guard lstat(root.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == trustedOwnerUserID,
+              [mode_t(0o500), mode_t(0o550), mode_t(0o555)]
+                .contains(metadata.st_mode & mode_t(0o7777)) else {
+            throw ServiceError.invalidConfiguration("An unreferenced boot generation has an unsafe root.")
+        }
+        try rejectExtendedAccessControlList(at: root)
+        guard chown(root.path, trustedOwnerUserID, trustedReaderGroupID) == 0,
+              chmod(root.path, 0o500) == 0 else {
+            throw posixFailure("restrict unreferenced boot-generation access", code: errno)
+        }
     }
 
     private func stagingGenerationID(from name: String) -> UUID? {
@@ -647,7 +826,8 @@ struct BootPublicationStore: Sendable {
     private func openRegularFile(
         relativePath: String,
         beneath root: URL,
-        expectedByteCount: Int64?
+        expectedByteCount: Int64?,
+        requiresDataPlaneAccess: Bool = false
     ) throws -> Int32 {
         let managedPath = try PXECore.ManagedRelativePath(relativePath)
         guard let filename = managedPath.components.last else {
@@ -662,13 +842,18 @@ struct BootPublicationStore: Sendable {
         guard fstat(directoryDescriptor, &rootMetadata) == 0 else {
             throw posixFailure("inspect the active boot generation", code: errno)
         }
+        let rootPermissions = rootMetadata.st_mode & mode_t(0o7777)
         guard rootMetadata.st_mode & S_IFMT == S_IFDIR,
               rootMetadata.st_uid == trustedOwnerUserID,
-              rootMetadata.st_mode & mode_t(0o7777) == 0o555 else {
+              rootMetadata.st_gid == trustedReaderGroupID,
+              (requiresDataPlaneAccess
+                  ? rootPermissions == 0o550
+                  : [mode_t(0o500), mode_t(0o550)].contains(rootPermissions)) else {
             throw ServiceError.invalidConfiguration(
                 "The active boot-generation root failed immutable ownership validation."
             )
         }
+        try rejectExtendedAccessControlList(descriptor: directoryDescriptor, url: root)
 
         for component in managedPath.components.dropLast() {
             let next = openat(
@@ -687,11 +872,18 @@ struct BootPublicationStore: Sendable {
             }
             guard metadata.st_mode & S_IFMT == S_IFDIR,
                   metadata.st_uid == trustedOwnerUserID,
-                  metadata.st_mode & mode_t(0o7777) == 0o555 else {
+                  metadata.st_gid == trustedReaderGroupID,
+                  metadata.st_mode & mode_t(0o7777) == 0o550 else {
                 close(next)
                 throw ServiceError.invalidConfiguration(
                     "A boot-generation directory failed immutable validation."
                 )
+            }
+            do {
+                try rejectExtendedAccessControlList(descriptor: next, url: root.appendingPathComponent(component))
+            } catch {
+                close(next)
+                throw error
             }
             close(directoryDescriptor)
             directoryDescriptor = next
@@ -709,10 +901,20 @@ struct BootPublicationStore: Sendable {
         }
         guard metadata.st_mode & S_IFMT == S_IFREG,
               metadata.st_uid == trustedOwnerUserID,
+              metadata.st_gid == trustedReaderGroupID,
               metadata.st_nlink == 1,
-              metadata.st_mode & mode_t(0o7777) == 0o444 else {
+              metadata.st_mode & mode_t(0o7777) == 0o440 else {
             close(descriptor)
             throw ServiceError.invalidConfiguration("An opened boot file failed immutable metadata validation.")
+        }
+        do {
+            try rejectExtendedAccessControlList(
+                descriptor: descriptor,
+                url: root.appendingPathComponent(relativePath)
+            )
+        } catch {
+            close(descriptor)
+            throw error
         }
         if let expectedByteCount, metadata.st_size != expectedByteCount {
             close(descriptor)
@@ -895,7 +1097,8 @@ func validateRegularFile(
     _ url: URL,
     expectedPermissions: mode_t?,
     expectedByteCount: Int64?,
-    expectedOwner: uid_t
+    expectedOwner: uid_t,
+    expectedGroup: gid_t? = nil
 ) throws {
     var metadata = stat()
     guard lstat(url.path, &metadata) == 0 else {
@@ -903,6 +1106,7 @@ func validateRegularFile(
     }
     guard metadata.st_mode & S_IFMT == S_IFREG,
           metadata.st_uid == expectedOwner,
+          expectedGroup == nil || metadata.st_gid == expectedGroup,
           metadata.st_nlink == 1,
           metadata.st_mode & mode_t(0o022) == 0 else {
         throw ServiceError.invalidConfiguration(
@@ -917,6 +1121,33 @@ func validateRegularFile(
     }
     if let expectedByteCount, metadata.st_size != expectedByteCount {
         throw ServiceError.invalidConfiguration("A published boot file has changed size.")
+    }
+    try rejectExtendedAccessControlList(at: url)
+}
+
+func rejectExtendedAccessControlList(at url: URL) throws {
+    errno = 0
+    if let accessControlList = acl_get_file(url.path, ACL_TYPE_EXTENDED) {
+        acl_free(UnsafeMutableRawPointer(accessControlList))
+        throw ServiceError.invalidConfiguration(
+            "Managed service content must not contain an extended access-control list: \(url.path)"
+        )
+    }
+    guard errno == ENOENT || errno == ENOTSUP else {
+        throw posixFailure("inspect managed content access control", code: errno)
+    }
+}
+
+func rejectExtendedAccessControlList(descriptor: Int32, url: URL) throws {
+    errno = 0
+    if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+        acl_free(UnsafeMutableRawPointer(accessControlList))
+        throw ServiceError.invalidConfiguration(
+            "Managed service content must not contain an extended access-control list: \(url.path)"
+        )
+    }
+    guard errno == ENOENT || errno == ENOTSUP else {
+        throw posixFailure("inspect managed content access control", code: errno)
     }
 }
 

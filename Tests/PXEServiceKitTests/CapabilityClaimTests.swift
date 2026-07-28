@@ -16,7 +16,7 @@ struct CapabilityClaimTests {
 
         #expect(!configuration.secureBootEnabled)
         #expect(configuration.uefiBootstrap == "snponly-unsigned.efi")
-        let rendered = try DNSMasqConfigurationRenderer().render(configuration)
+        let rendered = try configuration.renderedDNSMasqConfiguration()
         #expect(rendered.contains("snponly-unsigned.efi"))
         #expect(!rendered.contains("shimx64.efi"))
     }
@@ -34,7 +34,7 @@ struct CapabilityClaimTests {
         )
 
         #expect(throws: ServiceError.self) {
-            try DNSMasqConfigurationRenderer().render(configuration)
+            try configuration.renderedDNSMasqConfiguration()
         }
     }
 }

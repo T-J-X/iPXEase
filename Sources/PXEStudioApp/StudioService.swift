@@ -71,22 +71,29 @@ final class ProductionStudioService: StudioServiceFacade {
 
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
         try await connect()
-        let response = try await client.send(kind: .start, payload: configuration)
+        let response = try await client.send(payload: .start(DaemonStartPayload(
+            interfaceName: configuration.interfaceName,
+            address: configuration.address,
+            httpPort: configuration.httpPort,
+            proxyModeOnly: configuration.proxyModeOnly
+        )))
         snapshot = try decodeSnapshot(response)
         return snapshot
     }
 
     func stop() async throws -> StudioSnapshot {
         try await connect()
-        let payload = ProductionStopPayload(reason: "applicationQuit", gracePeriod: 10)
-        let response = try await client.send(kind: .stop, payload: payload)
+        let response = try await client.send(payload: .stop(DaemonStopPayload(
+            reason: "applicationQuit",
+            gracePeriod: 10
+        )))
         snapshot = try decodeSnapshot(response)
         return snapshot
     }
 
     func refreshSnapshot() async throws -> StudioSnapshot {
         try await connect()
-        let response = try await client.send(kind: .snapshot, payload: ProductionEmptyPayload())
+        let response = try await client.send(payload: .snapshot(PXECore.SnapshotRequest()))
         snapshot = try decodeSnapshot(response)
         return snapshot
     }
@@ -127,18 +134,17 @@ final class ProductionStudioService: StudioServiceFacade {
 
     func claimManagementOwner(proof: Data) async throws {
         try await connect()
-        let payload = PXECore.ManagementOwnerClaim(authorizationExternalForm: proof)
-        _ = try await client.send(kind: .claimManagementOwner, payload: payload)
+        _ = try await client.send(payload: .claimManagementOwner(
+            PXECore.ManagementOwnerClaim(authorizationExternalForm: proof)
+        ))
     }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {
         try await connect()
-        let response = try await client.send(
-            kind: .listLibrarySources,
-            payload: PXECore.LibrarySourceListingRequest()
-        )
-        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
-        return adapt(backend)
+        let response = try await client.send(payload: .listLibrarySources(
+            PXECore.LibrarySourceListingRequest()
+        ))
+        return adapt(try decodeLibrarySourceListing(response))
     }
 
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
@@ -148,14 +154,12 @@ final class ProductionStudioService: StudioServiceFacade {
             targets: [.catalogRecord, .managedISOCopy, .extractedAssets]
         )
         let request = DaemonXPCRequest(
-            kind: .preflightImageRemoval,
-            payload: try JSONEncoder().encode(payload)
+            payload: .preflightImageRemoval(payload)
         )
         let response = try await sendWithReconnectRetry(request)
-        let typed = try response.decodePayload(
-            PXECore.ImageRemovalPreflightResponse.self,
-            for: request
-        )
+        guard case .imageRemovalPrepared(let typed) = try response.successPayload(for: request) else {
+            throw DaemonXPCContractError.kindMismatch
+        }
         return StudioImageRemovalPreflight(core: typed.preflight)
     }
 
@@ -168,21 +172,19 @@ final class ProductionStudioService: StudioServiceFacade {
         imageRemovalCommandIDs[confirmationToken] = commandID
         let request = DaemonXPCRequest(
             commandID: commandID,
-            kind: .removeImage,
-            payload: try JSONEncoder().encode(PXECore.ImageRemovalExecutionRequest(
+            payload: .removeImage(PXECore.ImageRemovalExecutionRequest(
                 confirmationToken: confirmationToken
             ))
         )
         let response = try await sendWithReconnectRetry(request)
-        let typed = try response.decodePayload(PXECore.ImageRemovalResponse.self, for: request)
+        guard case .imageRemoved(let typed) = try response.successPayload(for: request) else {
+            throw DaemonXPCContractError.kindMismatch
+        }
         imageRemovalCommandIDs.removeValue(forKey: confirmationToken)
         return try await applyImageRemovalResponse(typed) {
-            let refreshRequest = DaemonXPCRequest(kind: .snapshot)
+            let refreshRequest = DaemonXPCRequest(payload: .snapshot(PXECore.SnapshotRequest()))
             let refreshResponse = try await sendWithReconnectRetry(refreshRequest)
-            guard !refreshResponse.payload.isEmpty else {
-                throw StudioServiceError.helperUnavailable
-            }
-            return try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: refreshResponse.payload)
+            return try decodeCoreSnapshot(try refreshResponse.successPayload(for: refreshRequest))
         }
     }
 
@@ -221,40 +223,36 @@ final class ProductionStudioService: StudioServiceFacade {
 
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
         try await connect()
-        let response = try await client.send(kind: .upsertLibrarySource, payload: PXECore.LibrarySourceUpsertRequest(source: source.asCore()))
-        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
-        return adapt(backend)
+        let response = try await client.send(payload: .upsertLibrarySource(
+            PXECore.LibrarySourceUpsertRequest(source: source.asCore())
+        ))
+        return adapt(try decodeLibrarySourceListing(response))
     }
 
     func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing {
         try await connect()
-        let response = try await client.send(
-            kind: .removeLibrarySource,
-            payload: PXECore.LibrarySourceRemovalRequest(sourceID: sourceID)
-        )
-        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
-        return adapt(backend)
+        let response = try await client.send(payload: .removeLibrarySource(
+            PXECore.LibrarySourceRemovalRequest(sourceID: sourceID)
+        ))
+        return adapt(try decodeLibrarySourceListing(response))
     }
 
     func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
         try await connect()
-        let response = try await client.send(
-            kind: .commitLibrarySourceScan,
-            payload: PXECore.LibrarySourceScanCommitRequest(result: result)
-        )
-        let backend = try JSONDecoder().decode(PXECore.LibrarySourceListing.self, from: response.payload)
-        return adapt(backend)
+        let response = try await client.send(payload: .commitLibrarySourceScan(
+            PXECore.LibrarySourceScanCommitRequest(result: result)
+        ))
+        return adapt(try decodeLibrarySourceListing(response))
     }
 
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
         try await connect()
         let response = try await client.send(
-            kind: .diagnostics,
-            payload: DaemonDiagnosticPayload(
+            payload: .diagnostics(DaemonDiagnosticPayload(
                 selectedInterface: configuration.interfaceName,
                 address: configuration.address,
                 httpPort: configuration.httpPort
-            )
+            ))
         )
         snapshot = try decodeSnapshot(response)
         return snapshot
@@ -263,19 +261,17 @@ final class ProductionStudioService: StudioServiceFacade {
     func heartbeat() async throws -> StudioSnapshot {
         try await connect()
         do {
-            let response = try await client.send(
-                kind: .heartbeat,
-                payload: ProcessInfo.processInfo.processIdentifier
-            )
+            let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
+                processIdentifier: ProcessInfo.processInfo.processIdentifier
+            )))
             snapshot = try decodeSnapshot(response)
             return snapshot
         } catch {
             resetConnection()
             try await connect()
-            let response = try await client.send(
-                kind: .heartbeat,
-                payload: ProcessInfo.processInfo.processIdentifier
-            )
+            let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
+                processIdentifier: ProcessInfo.processInfo.processIdentifier
+            )))
             snapshot = try decodeSnapshot(response)
             return snapshot
         }
@@ -314,12 +310,37 @@ final class ProductionStudioService: StudioServiceFacade {
         }
     }
 
-    private func decodeSnapshot(_ response: DaemonXPCResponse) throws -> StudioSnapshot {
-        guard !response.payload.isEmpty else {
-            throw StudioServiceError.helperUnavailable
+    private func decodeSnapshot(_ response: DaemonXPCResponsePayload) throws -> StudioSnapshot {
+        adapt(try decodeCoreSnapshot(response))
+    }
+
+    private func decodeCoreSnapshot(_ response: DaemonXPCResponsePayload) throws -> PXECore.ServiceSnapshot {
+        switch response {
+        case .snapshot(let snapshot),
+             .managementOwnerClaimed(let snapshot),
+             .serverStarted(let snapshot),
+             .serverStopped(let snapshot),
+             .heartbeatAccepted(let snapshot),
+             .imageImported(let snapshot),
+             .diagnosticsCompleted(let snapshot):
+            return snapshot
+        default:
+            throw DaemonXPCContractError.kindMismatch
         }
-        let backend = try JSONDecoder().decode(PXECore.ServiceSnapshot.self, from: response.payload)
-        return adapt(backend)
+    }
+
+    private func decodeLibrarySourceListing(
+        _ response: DaemonXPCResponsePayload
+    ) throws -> PXECore.LibrarySourceListing {
+        switch response {
+        case .librarySourcesListed(let listing),
+             .librarySourceUpserted(let listing),
+             .librarySourceRemoved(let listing),
+             .librarySourceScanCommitted(let listing):
+            return listing
+        default:
+            throw DaemonXPCContractError.kindMismatch
+        }
     }
 
     func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
@@ -594,10 +615,3 @@ final class ProductionStudioService: StudioServiceFacade {
         return StudioLibrarySourceListing(sources: sources, discoveredImages: images)
     }
 }
-
-private struct ProductionStopPayload: Codable, Sendable {
-    let reason: String
-    let gracePeriod: TimeInterval
-}
-
-private struct ProductionEmptyPayload: Codable, Sendable {}

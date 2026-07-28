@@ -56,7 +56,7 @@ public actor DaemonServiceRuntime {
     private struct CommandFingerprint: Equatable {
         let protocolVersion: Int
         let kind: String
-        let payload: Data
+        let payload: DaemonXPCRequestPayload
     }
     private struct CachedCommandResponse {
         let fingerprint: CommandFingerprint
@@ -64,7 +64,7 @@ public actor DaemonServiceRuntime {
     }
     private struct PendingCommand {
         let fingerprint: CommandFingerprint
-        var waiters: [CheckedContinuation<DaemonXPCResponse, Never>]
+        var waiters: [(request: DaemonXPCRequest, continuation: CheckedContinuation<DaemonXPCResponse, Never>)]
     }
     private enum CommandAdmission {
         case execute(CommandKey, CommandFingerprint)
@@ -81,6 +81,7 @@ public actor DaemonServiceRuntime {
     private let httpExecutableOverride: URL?
     private let interfaceResolver: IPv4InterfaceResolver
     private let diagnosticEngine: DiagnosticEngine
+    private let serviceIdentityResolver: any ServiceIdentityResolving
     private let initializedAt: Date
 
     private var managementPolicy: ManagementOwnerPolicy?
@@ -100,6 +101,9 @@ public actor DaemonServiceRuntime {
     private var pendingCommands: [CommandKey: PendingCommand] = [:]
     private var mutationPhase: MutationPhase?
     private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Invalidates an in-flight start without making stop wait behind the
+    /// ordinary mutation queue.
+    private var stopGeneration: UInt64 = 0
 
     public init(
         baseRoot: URL = URL(fileURLWithPath: "/Library/Application Support/PXE Studio", isDirectory: true),
@@ -107,6 +111,7 @@ public actor DaemonServiceRuntime {
         httpExecutableURL: URL? = nil,
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
         diagnosticEngine: DiagnosticEngine = DiagnosticEngine(),
+        serviceIdentityResolver: any ServiceIdentityResolving = SystemServiceIdentityResolver(),
         managementPolicy: ManagementOwnerPolicy? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
@@ -114,11 +119,17 @@ public actor DaemonServiceRuntime {
         self.httpExecutableOverride = httpExecutableURL
         self.interfaceResolver = interfaceResolver
         self.diagnosticEngine = diagnosticEngine
+        self.serviceIdentityResolver = serviceIdentityResolver
         self.managementPolicy = managementPolicy
         self.initializedAt = Date()
     }
 
     public func handle(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> DaemonXPCResponse {
+        do {
+            try request.validate()
+        } catch {
+            return .failure(for: request, error: Self.transportError(error))
+        }
         let admission = await admit(request, client: client)
         let commandKey: CommandKey
         let fingerprint: CommandFingerprint
@@ -128,117 +139,104 @@ public actor DaemonServiceRuntime {
             commandKey = key
             fingerprint = admittedFingerprint
         }
-        await refreshExpiredSession()
+        // Stop owns a dedicated bounded lane. Do not put it behind a health
+        // snapshot on the coordinator actor, which may itself be wedged.
+        if request.kind != .stop {
+            await refreshExpiredSession()
+        }
         let response: DaemonXPCResponse
         do {
             try Task.checkCancellation()
-            switch request.kind {
+            try request.validate()
+            switch request.payload {
             case .snapshot:
-                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
-            case .listLibrarySources:
+                response = .success(for: request, payload: .snapshot(try await snapshot()))
+            case .listLibrarySources(let listingRequest):
                 try await ensureManagementPolicy().authorize(
                     operationID: request.commandID,
                     operation: .changeLibraryConfiguration,
                     target: "library-source-listing",
                     client: client
                 )
-                let listingRequest = request.payload.isEmpty
-                    ? PXECore.LibrarySourceListingRequest()
-                    : try JSONDecoder().decode(PXECore.LibrarySourceListingRequest.self, from: request.payload)
-                response = DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    payload: try JSONEncoder().encode(try await librarySourceListing(listingRequest))
+                response = .success(
+                    for: request,
+                    payload: .librarySourcesListed(try await librarySourceListing(listingRequest))
                 )
-            case .claimManagementOwner:
-                let claim = try JSONDecoder().decode(PXECore.ManagementOwnerClaim.self, from: request.payload)
+            case .claimManagementOwner(let claim):
                 _ = try await ensureManagementPolicy().claimInitialOwner(
                     operationID: request.commandID,
                     proof: claim.authorizationExternalForm,
                     client: client
                 )
-                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
-            case .start:
-                let payload = try JSONDecoder().decode(DaemonStartPayload.self, from: request.payload)
+                response = .success(for: request, payload: .managementOwnerClaimed(try await snapshot()))
+            case .start(let payload):
                 try await start(payload, operationID: request.commandID, client: client)
-                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
-            case .stop:
-                try await stop(client: client)
-                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
-            case .heartbeat:
-                let claimedPID = try JSONDecoder().decode(Int32.self, from: request.payload)
-                try await heartbeat(claimedPID: claimedPID, client: client)
-                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
-            case .preflightImageRemoval:
-                let payload = try JSONDecoder().decode(PXECore.ImageRemovalPreflightRequest.self, from: request.payload)
+                response = .success(for: request, payload: .serverStarted(try await snapshot()))
+            case .stop(let payload):
+                try await stop(
+                    operationID: request.commandID,
+                    gracePeriod: payload.gracePeriod,
+                    client: client
+                )
+                response = .success(for: request, payload: .serverStopped(try await snapshot()))
+            case .heartbeat(let payload):
+                try await heartbeat(claimedPID: payload.processIdentifier, client: client)
+                response = .success(for: request, payload: .heartbeatAccepted(try await snapshot()))
+            case .preflightImageRemoval(let payload):
                 let result = try await preflightImageRemoval(
                     payload,
                     operationID: request.commandID,
                     client: client
                 )
-                response = DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    payload: try JSONEncoder().encode(PXECore.ImageRemovalPreflightResponse(
+                response = .success(
+                    for: request,
+                    payload: .imageRemovalPrepared(PXECore.ImageRemovalPreflightResponse(
                         commandID: request.commandID,
                         preflight: result
                     ))
                 )
-            case .removeImage:
-                let payload = try JSONDecoder().decode(PXECore.ImageRemovalExecutionRequest.self, from: request.payload)
+            case .removeImage(let payload):
                 let result = try await executeImageRemoval(
                     payload,
                     operationID: request.commandID,
                     client: client
                 )
-                response = DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    payload: try JSONEncoder().encode(PXECore.ImageRemovalResponse(
+                response = .success(
+                    for: request,
+                    payload: .imageRemoved(PXECore.ImageRemovalResponse(
                         commandID: request.commandID,
                         auditResult: result,
                         snapshot: try? await snapshot()
                     ))
                 )
-            case .upsertLibrarySource:
-                let payload = try JSONDecoder().decode(PXECore.LibrarySourceUpsertRequest.self, from: request.payload)
+            case .upsertLibrarySource(let payload):
                 try await upsertLibrarySource(payload.source, operationID: request.commandID, client: client)
-                response = DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
+                response = .success(
+                    for: request,
+                    payload: .librarySourceUpserted(try await librarySourceListing(.init()))
                 )
-            case .removeLibrarySource:
-                let payload = try JSONDecoder().decode(PXECore.LibrarySourceRemovalRequest.self, from: request.payload)
+            case .removeLibrarySource(let payload):
                 try await removeLibrarySource(payload.sourceID, operationID: request.commandID, client: client)
-                response = DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    payload: try JSONEncoder().encode(try await librarySourceListing(.init()))
+                response = .success(
+                    for: request,
+                    payload: .librarySourceRemoved(try await librarySourceListing(.init()))
                 )
-            case .commitLibrarySourceScan:
-                let payload = try JSONDecoder().decode(PXECore.LibrarySourceScanCommitRequest.self, from: request.payload)
+            case .commitLibrarySourceScan(let payload):
                 try await commitLibrarySourceScan(payload.result, operationID: request.commandID, client: client)
-                response = DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    payload: try JSONEncoder().encode(try await librarySourceListing(
+                response = .success(
+                    for: request,
+                    payload: .librarySourceScanCommitted(try await librarySourceListing(
                         .init(sourceID: payload.result.sourceID)
                     ))
                 )
-            case .diagnostics:
-                let payload = try JSONDecoder().decode(DaemonDiagnosticPayload.self, from: request.payload)
+            case .diagnostics(let payload):
                 try await runDiagnostics(payload)
-                response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
+                response = .success(for: request, payload: .diagnosticsCompleted(try await snapshot()))
             case .importImage:
                 throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle XPC method.")
             }
         } catch {
-            response = DaemonXPCResponse(
-                commandID: request.commandID,
-                kind: request.kind,
-                errorMessage: error.localizedDescription
-            )
+            response = .failure(for: request, error: Self.transportError(error))
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
         return response
@@ -249,6 +247,11 @@ public actor DaemonServiceRuntime {
         readOnlyFileHandle: FileHandle,
         client: DaemonXPCClientIdentity
     ) async -> DaemonXPCResponse {
+        do {
+            try request.validate()
+        } catch {
+            return .failure(for: request, error: Self.transportError(error))
+        }
         let admission = await admit(request, client: client)
         let commandKey: CommandKey
         let fingerprint: CommandFingerprint
@@ -262,7 +265,10 @@ public actor DaemonServiceRuntime {
         let response: DaemonXPCResponse
         var trackedJobID: UUID?
         do {
-            let payload = try JSONDecoder().decode(DaemonImportPayload.self, from: request.payload)
+            try request.validate()
+            guard case .importImage(let payload) = request.payload else {
+                throw ServiceError.invalidConfiguration("The file-handle method requires an import-image payload.")
+            }
             try await ensureManagementPolicy().authorize(
                 operationID: request.commandID,
                 operation: .importImage,
@@ -315,7 +321,7 @@ public actor DaemonServiceRuntime {
                 importJobs[jobID] = job
             }
             revision &+= 1
-            response = try await encodedSnapshot(commandID: request.commandID, kind: request.kind)
+            response = .success(for: request, payload: .imageImported(try await snapshot()))
         } catch {
             if let trackedJobID, var job = importJobs[trackedJobID] {
                 job.state = error is CancellationError ? .cancelled : .failed
@@ -324,11 +330,7 @@ public actor DaemonServiceRuntime {
                 importJobs[trackedJobID] = job
                 revision &+= 1
             }
-            response = DaemonXPCResponse(
-                commandID: request.commandID,
-                kind: request.kind,
-                errorMessage: error.localizedDescription
-            )
+            response = .failure(for: request, error: Self.transportError(error))
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
         return response
@@ -355,10 +357,19 @@ public actor DaemonServiceRuntime {
     /// Stops every child process and temporary share before the launch daemon exits.
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
-        try await acquireMutation(.stopping, control: true)
-        defer { releaseMutation() }
+        stopGeneration &+= 1
         if let coordinator {
-            try await coordinator.shutdown(maximumAttempts: 3)
+            do {
+                try await Self.runBounded(
+                    timeout: 15,
+                    label: "PXE Studio daemon shutdown"
+                ) {
+                    try await coordinator.shutdown(maximumAttempts: 3)
+                }
+            } catch {
+                cleanupBlocked = true
+                throw error
+            }
             self.coordinator = nil
             lease = nil
             owner = nil
@@ -366,7 +377,14 @@ public actor DaemonServiceRuntime {
             cleanupBlocked = false
             revision &+= 1
         }
-        try await cleanUpOrphanedShares()
+        do {
+            try await Self.runBounded(timeout: 10, label: "PXE Studio orphan cleanup") {
+                try await self.cleanUpOrphanedShares()
+            }
+        } catch {
+            cleanupBlocked = true
+            throw error
+        }
     }
 
     private func start(
@@ -383,17 +401,28 @@ public actor DaemonServiceRuntime {
             target: "server:\(payload.interfaceName)",
             client: client
         )
+        if owner != nil, let coordinator {
+            let snapshot = await coordinator.snapshot()
+            if snapshot.state == .running, let currentLease = lease ?? snapshot.lease {
+                // Reclaiming an already-running service does not wait behind
+                // unrelated import/configuration mutation work.
+                self.lease = try await coordinator.reclaimLease(
+                    leaseID: currentLease.id,
+                    ownerPID: client.processIdentifier
+                )
+                self.owner = client
+                revision &+= 1
+                return
+            }
+            if snapshot.lease != nil { throw ServiceError.serviceAlreadyRunning }
+        }
         try await acquireMutation(.starting)
         defer { releaseMutation() }
+        let admittedStopGeneration = stopGeneration
         guard !cleanupBlocked else {
             throw ServiceError.serviceAlreadyRunning
         }
         let previousOwner = owner
-        if let owner {
-            guard owner == client else { throw ServiceError.leaseRejected }
-            if await coordinator?.snapshot().state == .running { return }
-            if await coordinator?.snapshot().lease != nil { throw ServiceError.serviceAlreadyRunning }
-        }
         // Reserve ownership before the first launch-related await. Concurrent XPC
         // starts wait on the mutation token and can never overwrite this session.
         owner = client
@@ -401,30 +430,33 @@ public actor DaemonServiceRuntime {
         guard client.effectiveUserIdentifier > 0 else {
             throw ServiceError.invalidConfiguration("A non-root client account is required to own the service lease.")
         }
-        guard let unprivilegedUser = getpwnam("nobody")?.pointee,
-              let unprivilegedGroup = getgrnam("nobody")?.pointee else {
-            throw ServiceError.invalidConfiguration("The macOS nobody account required for isolated LAN services is unavailable.")
-        }
-
         let binding = try interfaceResolver.resolve(interfaceName: payload.interfaceName, address: payload.address)
-        let libraryRoot = baseRoot.appendingPathComponent("Library", isDirectory: true)
-        let tftpRoot = baseRoot.appendingPathComponent("TFTP", isDirectory: true)
-        let stateRoot = baseRoot.appendingPathComponent("State", isDirectory: true)
-        try createManagedDirectory(baseRoot)
-        try createManagedDirectory(libraryRoot)
-        try createManagedDirectory(tftpRoot)
-        try createManagedDirectory(stateRoot)
+        guard geteuid() == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The PXE Studio control daemon must run as root before it can create read-only data-plane capabilities."
+            )
+        }
+        let serviceIdentity = try serviceIdentityResolver.resolve()
+        let filesystem = ServiceFilesystemPolicy(baseRoot: baseRoot, identity: serviceIdentity)
+        try filesystem.prepareRoots()
+        let libraryRoot = filesystem.layout.libraryRoot
+        let tftpRoot = filesystem.layout.tftpRoot
+        let stateRoot = filesystem.layout.stateRoot
 
         let componentLocator = try BundledComponentLocator(thirdPartyRoot: thirdPartyRoot)
         let components = try await componentLocator.locateAndValidate()
         try await componentLocator.stageBootstraps(
             in: tftpRoot,
-            ownerUserID: unprivilegedUser.pw_uid,
-            ownerGroupID: unprivilegedGroup.gr_gid
+            ownerUserID: geteuid(),
+            ownerGroupID: serviceIdentity.groupID
         )
+        try filesystem.sealTFTPRoot(allowedFilenames: BundledComponentLocator.stagedBootstrapNames)
 
         let library = try ensureManagedLibrary()
-        let publisher = BootScriptPublisher(libraryRoot: libraryRoot)
+        let publisher = BootScriptPublisher(
+            libraryRoot: libraryRoot,
+            trustedReaderGroupID: serviceIdentity.groupID
+        )
         self.publisher = publisher
         let catalog = try await library.catalogSnapshot()
         _ = try await library.reconcileOperations(publish: { catalog, record in
@@ -470,12 +502,18 @@ public actor DaemonServiceRuntime {
             tftpRoot: tftpRoot,
             biosBootstrap: "undionly.kpxe",
             uefiBootstrap: "snponly-unsigned.efi",
-            secureBootEnabled: false
+            secureBootEnabled: false,
+            serviceUserName: serviceIdentity.userName,
+            serviceGroupName: serviceIdentity.groupName
+        )
+        let dnsmasqLogSink = try PrivateBoundedLogSink(
+            fileURL: filesystem.layout.logsRoot.appendingPathComponent("dnsmasq.log")
         )
         let dnsmasq = DNSMasqSupervisor(
             executableURL: components.dnsmasq,
             configurationURL: stateRoot.appendingPathComponent("dnsmasq.conf"),
-            ownershipLedgerURL: stateRoot.appendingPathComponent("dnsmasq-process.json")
+            ownershipLedgerURL: stateRoot.appendingPathComponent("dnsmasq-process.json"),
+            logSink: dnsmasqLogSink
         )
         let smb = try TemporarySMBShareManager(
             allowedRoot: libraryRoot,
@@ -488,6 +526,9 @@ public actor DaemonServiceRuntime {
             smb: smb,
             leaseTimeToLive: coreConfiguration.leaseTimeoutSeconds
         )
+        guard stopGeneration == admittedStopGeneration else {
+            throw CancellationError()
+        }
         self.coordinator = coordinator
         let httpExecutable = try locateHTTPExecutable()
         let startConfiguration = BackendStartConfiguration(
@@ -498,15 +539,17 @@ public actor DaemonServiceRuntime {
                     "--serve", "--root", libraryRoot.path,
                     "--host", payload.address,
                     "--port", "\(payload.httpPort)",
-                    "--max-connections", "64",
-                    "--run-as-user", "\(unprivilegedUser.pw_uid)",
-                    "--run-as-group", "\(unprivilegedGroup.gr_gid)"
-                ],
+                    "--max-connections", "64"
+                ] + serviceIdentity.httpPrivilegeDropArguments,
                 ownershipLedgerURL: stateRoot.appendingPathComponent("http-process.json")
             ),
             ownerPID: client.processIdentifier
         )
         let lease = try await coordinator.start(startConfiguration)
+        guard stopGeneration == admittedStopGeneration else {
+            try? await coordinator.stop(force: true)
+            throw CancellationError()
+        }
         self.coordinator = coordinator
         self.serviceConfiguration = coreConfiguration
         self.lease = lease
@@ -537,16 +580,40 @@ public actor DaemonServiceRuntime {
         }
     }
 
-    private func stop(client: DaemonXPCClientIdentity) async throws {
-        try await acquireMutation(.stopping, control: true)
-        defer { releaseMutation() }
-        guard let owner, owner == client, let coordinator, let lease else {
-            if self.owner == nil { return }
-            throw ServiceError.leaseRejected
+    private func stop(
+        operationID: UUID,
+        gracePeriod: TimeInterval,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .stopServer,
+            target: "server",
+            client: client
+        )
+        stopGeneration &+= 1
+        guard let coordinator else {
+            self.lease = nil
+            self.owner = nil
+            revision &+= 1
+            return
         }
-        try await coordinator.stop(leaseID: lease.id)
+        do {
+            try await Self.runBounded(
+                timeout: max(0.25, min(gracePeriod, 30)),
+                label: "PXE Studio emergency stop"
+            ) {
+                // The stable management-owner policy authorizes this path. A
+                // stale lease PID must not prevent cleanup by a relaunched app.
+                try await coordinator.stop(force: true)
+            }
+        } catch {
+            cleanupBlocked = true
+            throw error
+        }
         self.lease = nil
         self.owner = nil
+        cleanupBlocked = false
         revision &+= 1
     }
 
@@ -797,8 +864,8 @@ public actor DaemonServiceRuntime {
                 httpPort: configuration.httpPort
             )
         }()
-        let durablePublisher = configuredContext?.publisher ?? BootScriptPublisher(libraryRoot: libraryRoot)
-        guard let active = try await durablePublisher.validatedActivePublication() else {
+        let probePublisher = configuredContext?.publisher ?? BootScriptPublisher(libraryRoot: libraryRoot)
+        guard let active = try await probePublisher.validatedActivePublication() else {
             return configuredContext
         }
         if let configuredContext {
@@ -813,8 +880,14 @@ public actor DaemonServiceRuntime {
             }
             return configuredContext
         }
+        let identity = try serviceIdentityResolver.resolve()
+        guard probePublisher.trustedReaderGroupID == identity.groupID else {
+            throw ServiceError.invalidConfiguration(
+                "The retained boot generation is not assigned to the dedicated _pxestudio group."
+            )
+        }
         return PublicationContext(
-            publisher: durablePublisher,
+            publisher: probePublisher,
             serverAddress: active.endpoint.address.rawValue,
             httpPort: active.endpoint.port
         )
@@ -844,17 +917,6 @@ public actor DaemonServiceRuntime {
             generationID: publication.generationID,
             previousGenerationID: publication.previousGenerationID,
             payloadsAreSelfContained: true
-        )
-    }
-
-    private func encodedSnapshot(
-        commandID: UUID,
-        kind: DaemonXPCRequestKind
-    ) async throws -> DaemonXPCResponse {
-        DaemonXPCResponse(
-            commandID: commandID,
-            kind: kind,
-            payload: try JSONEncoder().encode(try await snapshot())
         )
     }
 
@@ -1072,7 +1134,7 @@ public actor DaemonServiceRuntime {
 
     private func createManagedDirectory(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
     private func enforceReadOnlyHTTPContent(at root: URL) throws {
@@ -1092,27 +1154,31 @@ public actor DaemonServiceRuntime {
         )
         if let cached = responseCache[key] {
             guard cached.fingerprint == fingerprint else {
-                return .respond(DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    errorMessage: "The command ID was already used for a different request."
+                return .respond(.failure(
+                    for: request,
+                    error: PXECore.ServiceErrorDTO(
+                        code: "duplicateCommand",
+                        message: "The command ID was already used for a different request."
+                    )
                 ))
             }
-            return .respond(cached.response)
+            return .respond(recorrelate(cached.response, to: request))
         }
         if var pending = pendingCommands[key] {
             guard pending.fingerprint == fingerprint else {
-                return .respond(DaemonXPCResponse(
-                    commandID: request.commandID,
-                    kind: request.kind,
-                    errorMessage: "The command ID is already in flight for a different request."
+                return .respond(.failure(
+                    for: request,
+                    error: PXECore.ServiceErrorDTO(
+                        code: "duplicateCommand",
+                        message: "The command ID is already in flight for a different request."
+                    )
                 ))
             }
             guard pending.waiters.count < Self.maximumDuplicateWaiters else {
-                return .respond(busyResponse(commandID: request.commandID, kind: request.kind))
+                return .respond(busyResponse(for: request))
             }
             let response = await withCheckedContinuation { continuation in
-                pending.waiters.append(continuation)
+                pending.waiters.append((request, continuation))
                 pendingCommands[key] = pending
             }
             return .respond(response)
@@ -1129,8 +1195,9 @@ public actor DaemonServiceRuntime {
         let clientLimit = isControl
             ? Self.maximumPendingPerClient
             : Self.maximumPendingGeneralPerClient
-        guard pendingCommands.count < globalLimit, clientPending < clientLimit else {
-            return .respond(busyResponse(commandID: request.commandID, kind: request.kind))
+        guard request.kind == .stop ||
+                (pendingCommands.count < globalLimit && clientPending < clientLimit) else {
+            return .respond(busyResponse(for: request))
         }
         pendingCommands[key] = PendingCommand(fingerprint: fingerprint, waiters: [])
         return .execute(key, fingerprint)
@@ -1148,7 +1215,9 @@ public actor DaemonServiceRuntime {
             for expired in responseOrder.prefix(responseOrder.count - 256) { responseCache.removeValue(forKey: expired) }
             responseOrder.removeFirst(responseOrder.count - 256)
         }
-        for waiter in waiters { waiter.resume(returning: response) }
+        for waiter in waiters {
+            waiter.continuation.resume(returning: recorrelate(response, to: waiter.request))
+        }
     }
 
     private func existingManagedLibrary() throws -> ManagedLibrary? {
@@ -1185,12 +1254,112 @@ public actor DaemonServiceRuntime {
         mutationPhase = phase
     }
 
-    private func busyResponse(commandID: UUID, kind: DaemonXPCRequestKind) -> DaemonXPCResponse {
-        DaemonXPCResponse(
-            commandID: commandID,
-            kind: kind,
-            errorMessage: ServiceError.busy(retryAfterMilliseconds: 250).localizedDescription
+    private func busyResponse(for request: DaemonXPCRequest) -> DaemonXPCResponse {
+        .failure(
+            for: request,
+            error: PXECore.ServiceErrorDTO(
+                code: "busy",
+                message: ServiceError.busy(retryAfterMilliseconds: 250).localizedDescription,
+                retryAfterMilliseconds: 250
+            )
         )
+    }
+
+    private func recorrelate(
+        _ response: DaemonXPCResponse,
+        to request: DaemonXPCRequest
+    ) -> DaemonXPCResponse {
+        var response = response
+        response.protocolVersion = request.protocolVersion
+        response.commandID = request.commandID
+        response.correlationID = request.correlationID
+        response.kind = request.kind
+        return response
+    }
+
+    private nonisolated static func transportError(_ error: Error) -> PXECore.ServiceErrorDTO {
+        if error is CancellationError {
+            return PXECore.ServiceErrorDTO(code: "cancelled", message: "The operation was cancelled.")
+        }
+        if let contract = error as? DaemonXPCContractError {
+            let code = switch contract {
+            case .unsupportedVersion: "unsupportedVersion"
+            case .invalidDeadline: "invalidDeadline"
+            case .deadlineExceeded: "deadlineExceeded"
+            case .correlationMismatch: "correlationMismatch"
+            case .commandMismatch: "commandMismatch"
+            case .kindMismatch: "kindMismatch"
+            case .embeddedCommandMismatch: "embeddedCommandMismatch"
+            }
+            return PXECore.ServiceErrorDTO(code: code, message: contract.localizedDescription)
+        }
+        if let service = error as? ServiceError {
+            switch service {
+            case .busy(let retryAfterMilliseconds):
+                return PXECore.ServiceErrorDTO(
+                    code: "busy",
+                    message: service.localizedDescription,
+                    retryAfterMilliseconds: retryAfterMilliseconds
+                )
+            case .managementAuthorizationRequired:
+                return PXECore.ServiceErrorDTO(code: "authorizationRequired", message: service.localizedDescription)
+            case .managementOwnerMismatch:
+                return PXECore.ServiceErrorDTO(code: "managementOwnerMismatch", message: service.localizedDescription)
+            case .leaseRejected:
+                return PXECore.ServiceErrorDTO(code: "leaseRejected", message: service.localizedDescription)
+            case .serviceAlreadyRunning:
+                return PXECore.ServiceErrorDTO(code: "alreadyRunning", message: service.localizedDescription)
+            case .serviceNotRunning:
+                return PXECore.ServiceErrorDTO(code: "notRunning", message: service.localizedDescription)
+            case .commandTimedOut:
+                return PXECore.ServiceErrorDTO(code: "deadlineExceeded", message: service.localizedDescription)
+            case .invalidConfiguration:
+                return PXECore.ServiceErrorDTO(code: "invalidRequest", message: service.localizedDescription)
+            case .unsafePath:
+                return PXECore.ServiceErrorDTO(code: "unsafePath", message: service.localizedDescription)
+            case .importFailed:
+                return PXECore.ServiceErrorDTO(code: "importFailed", message: service.localizedDescription)
+            case .catalogCorrupt:
+                return PXECore.ServiceErrorDTO(code: "catalogCorrupt", message: service.localizedDescription)
+            case .commandFailed:
+                return PXECore.ServiceErrorDTO(code: "commandFailed", message: service.localizedDescription)
+            }
+        }
+        return PXECore.ServiceErrorDTO(
+            code: "internalError",
+            message: error.localizedDescription,
+            details: ["errorType": String(reflecting: type(of: error))]
+        )
+    }
+
+    /// Uses unstructured work so the caller is not held hostage by an actor or
+    /// process supervisor that ignores cancellation. On timeout, the underlying
+    /// cleanup remains isolated and runtime state stays fail-closed.
+    private nonisolated static func runBounded(
+        timeout: TimeInterval,
+        label: String,
+        operation: @escaping @Sendable () async throws -> Void
+    ) async throws {
+        let outcome = await withCheckedContinuation { continuation in
+            let completion = BoundedOperationCompletion(continuation)
+            Task {
+                do {
+                    try await operation()
+                    completion.resolve(.success)
+                } catch {
+                    completion.resolve(.failure(error))
+                }
+            }
+            Task {
+                let nanoseconds = UInt64(max(0.001, timeout) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                completion.resolve(.failure(ServiceError.commandTimedOut(executable: label)))
+            }
+        }
+        switch outcome {
+        case .success: return
+        case .failure(let error): throw error
+        }
     }
 
     private func releaseMutation() {
@@ -1231,8 +1400,30 @@ public actor DaemonServiceRuntime {
     }
 }
 
-/// Applies the HTTP worker's read-only permission policy without mutating the
-/// immutable boot generations or following the Active/Previous symlinks.
+private enum BoundedOperationOutcome: @unchecked Sendable {
+    case success
+    case failure(any Error)
+}
+
+private final class BoundedOperationCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<BoundedOperationOutcome, Never>?
+
+    init(_ continuation: CheckedContinuation<BoundedOperationOutcome, Never>) {
+        self.continuation = continuation
+    }
+
+    func resolve(_ outcome: BoundedOperationOutcome) {
+        let continuation = lock.withLock { () -> CheckedContinuation<BoundedOperationOutcome, Never>? in
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(returning: outcome)
+    }
+}
+
+/// Keeps source media daemon-private. The HTTP worker receives read-only access
+/// only through the separately sealed Boot/Active generation capability.
 enum HTTPContentPermissionEnforcer {
     static func enforce(at root: URL) throws {
         for name in ["Images", "Assets"] {
@@ -1240,24 +1431,40 @@ enum HTTPContentPermissionEnforcer {
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             let enumerator = FileManager.default.enumerator(
                 at: url,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
+                includingPropertiesForKeys: nil,
+                options: []
             )
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try rejectExtendedAccessControlList(at: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
             while let child = enumerator?.nextObject() as? URL {
-                let isDirectory = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                var metadata = stat()
+                guard lstat(child.path, &metadata) == 0, metadata.st_uid == geteuid() else {
+                    throw ServiceError.invalidConfiguration("Managed media has unsafe ownership or type.")
+                }
+                try rejectExtendedAccessControlList(at: child)
+                let permissions: Int
+                switch metadata.st_mode & S_IFMT {
+                case S_IFDIR: permissions = 0o700
+                case S_IFREG:
+                    guard metadata.st_nlink == 1 else {
+                        throw ServiceError.invalidConfiguration("Managed media must not be hard-linked.")
+                    }
+                    permissions = 0o600
+                default:
+                    throw ServiceError.invalidConfiguration("Managed media contains an unsupported filesystem entry.")
+                }
                 try FileManager.default.setAttributes(
-                    [.posixPermissions: isDirectory ? 0o755 : 0o644],
+                    [.posixPermissions: permissions],
                     ofItemAtPath: child.path
                 )
             }
         }
 
-        // BootScriptPublisher owns everything beneath Boot. Its 0444/0555
-        // generation seal and atomic pointers are security invariants, not
-        // permissions for this broad content pass to normalize.
+        // BootScriptPublisher owns everything beneath Boot. Its Active-only
+        // 0440/0550 capability, retained-root 0500 gate, and atomic pointers
+        // are invariants this broad content pass must not normalize.
         let bootRoot = root.appendingPathComponent(BootPublicationStore.bootDirectoryName, isDirectory: true)
         guard FileManager.default.fileExists(atPath: bootRoot.path) else { return }
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bootRoot.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o710], ofItemAtPath: bootRoot.path)
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 public struct PXEProtocolVersion: Codable, Hashable, Comparable, Sendable, CustomStringConvertible {
-    public static let current = PXEProtocolVersion(major: 1, minor: 0)
+    public static let current = PXEProtocolVersion(major: 2, minor: 0)
 
     public var major: UInt16
     public var minor: UInt16
@@ -40,7 +40,7 @@ public struct ServiceCapabilities: Codable, Hashable, Sendable {
 
     public init(
         protocolVersion: PXEProtocolVersion = .current,
-        minimumClientVersion: PXEProtocolVersion = PXEProtocolVersion(major: 1, minor: 0),
+        minimumClientVersion: PXEProtocolVersion = .current,
         serviceVersion: String,
         features: Set<ServiceFeature>,
         maximumMessageBytes: Int = 1_048_576
@@ -76,15 +76,45 @@ public enum CommandDisposition: String, Codable, CaseIterable, Hashable, Sendabl
     case rejected
 }
 
-public struct ServiceErrorDTO: Codable, Hashable, Sendable, Error {
+public struct ServiceErrorDTO: Codable, Hashable, Sendable, Error, LocalizedError {
     public var code: String
     public var message: String
     public var recoverySuggestion: String?
+    public var retryAfterMilliseconds: Int?
+    public var details: [String: String]
 
-    public init(code: String, message: String, recoverySuggestion: String? = nil) {
+    public init(
+        code: String,
+        message: String,
+        recoverySuggestion: String? = nil,
+        retryAfterMilliseconds: Int? = nil,
+        details: [String: String] = [:]
+    ) {
         self.code = code
         self.message = message
         self.recoverySuggestion = recoverySuggestion
+        self.retryAfterMilliseconds = retryAfterMilliseconds.map { max($0, 1) }
+        self.details = details
+    }
+
+    public var errorDescription: String? { message }
+
+    private enum CodingKeys: String, CodingKey {
+        case code
+        case message
+        case recoverySuggestion
+        case retryAfterMilliseconds
+        case details
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = try container.decode(String.self, forKey: .code)
+        message = try container.decode(String.self, forKey: .message)
+        recoverySuggestion = try container.decodeIfPresent(String.self, forKey: .recoverySuggestion)
+        retryAfterMilliseconds = try container.decodeIfPresent(Int.self, forKey: .retryAfterMilliseconds)
+            .map { max($0, 1) }
+        details = try container.decodeIfPresent([String: String].self, forKey: .details) ?? [:]
     }
 }
 

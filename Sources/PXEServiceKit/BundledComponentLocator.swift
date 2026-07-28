@@ -43,6 +43,16 @@ public struct ThirdPartyManifest: Codable, Sendable {
 }
 
 public actor BundledComponentLocator {
+    public nonisolated static let stagedBootstrapNames: Set<String> = [
+        "undionly.kpxe",
+        "snponly-unsigned.efi",
+        "ipxe-unsigned.efi",
+        "shimx64.efi",
+        "ipxe.efi",
+        "ipxe-signed.efi",
+        "wimboot",
+    ]
+
     public let thirdPartyRoot: URL
 
     public init(thirdPartyRoot: URL? = nil, bundle: Bundle = .main) throws {
@@ -104,6 +114,7 @@ public actor BundledComponentLocator {
               isDirectory.boolValue else {
             throw ServiceError.invalidConfiguration("The TFTP staging root must already exist.")
         }
+        try reclaimManagedBootstrapTemps(in: tftpRoot)
         let files: [(URL, String)] = [
             (runtime.biosIPXE, "undionly.kpxe"),
             (runtime.uefiSNP, "snponly-unsigned.efi"),
@@ -125,7 +136,7 @@ public actor BundledComponentLocator {
             } else {
                 try FileManager.default.moveItem(at: temporary, to: destination)
             }
-            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: destination.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: destination.path)
             if let ownerUserID, let ownerGroupID,
                chown(destination.path, ownerUserID, ownerGroupID) != 0 {
                 throw ServiceError.commandFailed(
@@ -135,7 +146,32 @@ public actor BundledComponentLocator {
                 )
             }
         }
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: tftpRoot.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o710], ofItemAtPath: tftpRoot.path)
+    }
+
+    private func reclaimManagedBootstrapTemps(in root: URL) throws {
+        let contents = try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil,
+            options: []
+        )
+        for url in contents where url.lastPathComponent.hasPrefix(".") && url.lastPathComponent.hasSuffix(".tmp") {
+            let body = String(url.lastPathComponent.dropFirst().dropLast(4))
+            guard let separator = body.lastIndex(of: "."),
+                  Self.stagedBootstrapNames.contains(String(body[..<separator])),
+                  UUID(uuidString: String(body[body.index(after: separator)...])) != nil else {
+                continue
+            }
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFREG,
+                  metadata.st_uid == geteuid(),
+                  metadata.st_nlink == 1 else {
+                throw ServiceError.invalidConfiguration("A managed TFTP staging file is unsafe to reclaim.")
+            }
+            try rejectExtendedAccessControlList(at: url)
+            try FileManager.default.removeItem(at: url)
+        }
     }
 
     private func artifact(_ name: String, in component: ThirdPartyManifest.IPXE) async throws -> URL {

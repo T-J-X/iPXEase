@@ -6,6 +6,7 @@ public enum DNSMasqConfigurationError: Error, Equatable, Sendable, CustomStringC
     case serverIsNetworkOrBroadcast(String)
     case invalidTFTPRoot(String)
     case invalidPXEServiceName(String)
+    case invalidServiceIdentity(String)
     case endpointAddressMismatch
 
     public var description: String {
@@ -15,6 +16,7 @@ public enum DNSMasqConfigurationError: Error, Equatable, Sendable, CustomStringC
         case .serverIsNetworkOrBroadcast(let address): "Server address is the subnet network or broadcast address: \(address)"
         case .invalidTFTPRoot(let root): "Invalid TFTP root: \(root)"
         case .invalidPXEServiceName(let name): "Invalid PXE service name: \(name)"
+        case .invalidServiceIdentity(let name): "Invalid dnsmasq service identity: \(name)"
         case .endpointAddressMismatch: "HTTP endpoint and PXE server addresses must match"
         }
     }
@@ -32,6 +34,8 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
     public var menuScript: ManagedRelativePath
     public var pxeServiceName: String
     public var logDHCP: Bool
+    public var serviceUserName: String
+    public var serviceGroupName: String
 
     public init(
         interfaceName: String,
@@ -44,7 +48,9 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         uefiFallbackBootstrap: ManagedRelativePath? = nil,
         menuScript: ManagedRelativePath,
         pxeServiceName: String = "PXE Studio",
-        logDHCP: Bool = true
+        logDHCP: Bool = true,
+        serviceUserName: String = "_pxestudio",
+        serviceGroupName: String = "_pxestudio"
     ) throws {
         guard !interfaceName.isEmpty,
               interfaceName.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) }) else {
@@ -72,6 +78,11 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
               !pxeServiceName.contains("\"") else {
             throw DNSMasqConfigurationError.invalidPXEServiceName(pxeServiceName)
         }
+        guard serviceUserName == "_pxestudio", serviceGroupName == "_pxestudio" else {
+            throw DNSMasqConfigurationError.invalidServiceIdentity(
+                "\(serviceUserName):\(serviceGroupName)"
+            )
+        }
 
         self.interfaceName = interfaceName
         self.subnet = subnet
@@ -84,11 +95,14 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         self.menuScript = menuScript
         self.pxeServiceName = pxeServiceName
         self.logDHCP = logDHCP
+        self.serviceUserName = serviceUserName
+        self.serviceGroupName = serviceGroupName
     }
 
     private enum CodingKeys: String, CodingKey {
         case interfaceName, subnet, serverAddress, tftpRootPath, httpEndpoint
         case biosBootstrap, uefiBootstrap, uefiFallbackBootstrap, menuScript, pxeServiceName, logDHCP
+        case serviceUserName, serviceGroupName
     }
 
     public init(from decoder: any Decoder) throws {
@@ -109,7 +123,9 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
             uefiFallbackBootstrap: values.decodeIfPresent(ManagedRelativePath.self, forKey: .uefiFallbackBootstrap),
             menuScript: values.decode(ManagedRelativePath.self, forKey: .menuScript),
             pxeServiceName: values.decode(String.self, forKey: .pxeServiceName),
-            logDHCP: values.decode(Bool.self, forKey: .logDHCP)
+            logDHCP: values.decode(Bool.self, forKey: .logDHCP),
+            serviceUserName: values.decodeIfPresent(String.self, forKey: .serviceUserName) ?? "_pxestudio",
+            serviceGroupName: values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? "_pxestudio"
         )
     }
 }
@@ -122,6 +138,8 @@ public enum DNSMasqConfigRenderer {
             "no-resolv",
             "no-hosts",
             "no-poll",
+            "user=\(configuration.serviceUserName)",
+            "group=\(configuration.serviceGroupName)",
             "interface=\(configuration.interfaceName)",
             "bind-dynamic",
             "dhcp-range=\(configuration.subnet.networkAddress.rawValue),proxy,\(configuration.subnet.netmask.rawValue)",
@@ -131,7 +149,6 @@ public enum DNSMasqConfigRenderer {
             "dhcp-match=set:efi64,option:client-arch,7",
             "dhcp-match=set:efi64,option:client-arch,9",
             "enable-tftp",
-            "tftp-secure",
             "tftp-no-blocksize",
             "tftp-root=\(configuration.tftpRootPath)",
             "dhcp-boot=tag:ipxe,\(configuration.httpEndpoint.url(for: configuration.menuScript))",
@@ -145,8 +162,9 @@ public enum DNSMasqConfigRenderer {
         }
         if configuration.logDHCP {
             lines.append("log-dhcp")
-            lines.append("log-facility=-")
         }
+        lines.append("log-async=25")
+        lines.append("log-facility=-")
         lines.append("")
         return lines.joined(separator: "\n")
     }

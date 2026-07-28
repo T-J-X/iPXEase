@@ -28,46 +28,57 @@ struct RemovalTests {
             operationID: UUID(),
             minimumFreeSpaceReserve: 0
         )
-        let runtime = DaemonServiceRuntime(baseRoot: baseRoot, managementPolicy: policy)
+        let testServiceIdentity = try ServiceIdentity(
+            userName: ServiceIdentity.accountName,
+            groupName: ServiceIdentity.accountName,
+            userID: geteuid(),
+            groupID: getegid()
+        )
+        let identityResolver = FixedServiceIdentityResolver(identity: testServiceIdentity)
+        let runtime = DaemonServiceRuntime(
+            baseRoot: baseRoot,
+            serviceIdentityResolver: identityResolver,
+            managementPolicy: policy
+        )
 
         let dependencyRequest = try removalRequest(
-            kind: .preflightImageRemoval,
-            payload: ImageRemovalPreflightRequest(
+            payload: .preflightImageRemoval(ImageRemovalPreflightRequest(
                 imageID: fixture.image.id,
                 targets: [.catalogRecord]
-            )
+            ))
         )
         let dependencyEnvelope = await runtime.handle(dependencyRequest, client: client)
-        let dependencyResponse = try dependencyEnvelope.decodePayload(
-            ImageRemovalPreflightResponse.self,
-            for: dependencyRequest
-        )
+        guard case .imageRemovalPrepared(let dependencyResponse) = try dependencyEnvelope.successPayload(for: dependencyRequest) else {
+            Issue.record("Expected a typed removal preflight response")
+            return
+        }
         #expect(!dependencyResponse.preflight.canExecute)
         #expect(dependencyResponse.preflight.blockers.contains { $0.contains("managed ISO") })
         #expect(dependencyResponse.preflight.blockers.contains { $0.contains("extracted assets") })
 
         let preflightRequest = try removalRequest(
-            kind: .preflightImageRemoval,
-            payload: ImageRemovalPreflightRequest(
+            payload: .preflightImageRemoval(ImageRemovalPreflightRequest(
                 imageID: fixture.image.id,
                 targets: [.catalogRecord, .managedISOCopy, .extractedAssets]
-            )
+            ))
         )
         let preflightEnvelope = await runtime.handle(preflightRequest, client: client)
-        let preflightResponse = try preflightEnvelope.decodePayload(
-            ImageRemovalPreflightResponse.self,
-            for: preflightRequest
-        )
+        guard case .imageRemovalPrepared(let preflightResponse) = try preflightEnvelope.successPayload(for: preflightRequest) else {
+            Issue.record("Expected a typed removal preflight response")
+            return
+        }
         let confirmationToken = try #require(preflightResponse.preflight.confirmationToken)
         #expect(preflightResponse.commandID == preflightRequest.commandID)
         #expect(preflightResponse.preflight.canExecute)
 
         let executeRequest = try removalRequest(
-            kind: .removeImage,
-            payload: ImageRemovalExecutionRequest(confirmationToken: confirmationToken)
+            payload: .removeImage(ImageRemovalExecutionRequest(confirmationToken: confirmationToken))
         )
         let committedEnvelope = await runtime.handle(executeRequest, client: client)
-        let committed = try committedEnvelope.decodePayload(ImageRemovalResponse.self, for: executeRequest)
+        guard case .imageRemoved(let committed) = try committedEnvelope.successPayload(for: executeRequest) else {
+            Issue.record("Expected a typed removal response")
+            return
+        }
         #expect(committed.commandID == executeRequest.commandID)
         #expect(committed.operationID == executeRequest.commandID)
         #expect(committed.catalogRevision == 11)
@@ -85,21 +96,30 @@ struct RemovalTests {
         // than attempting to consume the confirmation token a second time.
         let retryEnvelope = await runtime.handle(executeRequest, client: client)
         #expect(retryEnvelope == committedEnvelope)
-        #expect(try retryEnvelope.decodePayload(ImageRemovalResponse.self, for: executeRequest) == committed)
+        #expect(try retryEnvelope.successPayload(for: executeRequest) == .imageRemoved(committed))
 
         // A daemon restart loses the response cache and confirmation-token
         // memory. The command ID must still adopt the durable terminal record.
-        let restartedRuntime = DaemonServiceRuntime(baseRoot: baseRoot, managementPolicy: policy)
+        let restartedRuntime = DaemonServiceRuntime(
+            baseRoot: baseRoot,
+            serviceIdentityResolver: identityResolver,
+            managementPolicy: policy
+        )
         let restartedEnvelope = await restartedRuntime.handle(executeRequest, client: client)
-        let restarted = try restartedEnvelope.decodePayload(ImageRemovalResponse.self, for: executeRequest)
+        guard case .imageRemoved(let restarted) = try restartedEnvelope.successPayload(for: executeRequest) else {
+            Issue.record("Expected a typed removal response after restart")
+            return
+        }
         #expect(restarted.operationID == executeRequest.commandID)
         #expect(restarted.catalogRevision == committed.catalogRevision)
         #expect(!restarted.cleanupPending)
 
-        let refreshRequest = DaemonXPCRequest(kind: .snapshot)
+        let refreshRequest = DaemonXPCRequest(payload: .snapshot(.init()))
         let refreshEnvelope = await runtime.handle(refreshRequest, client: client)
-        try refreshEnvelope.validate(for: refreshRequest)
-        let refreshed = try JSONDecoder().decode(ServiceSnapshot.self, from: refreshEnvelope.payload)
+        guard case .snapshot(let refreshed) = try refreshEnvelope.successPayload(for: refreshRequest) else {
+            Issue.record("Expected a typed snapshot response")
+            return
+        }
         #expect(refreshed.images.isEmpty)
         #expect(refreshed.revision == committedSnapshot.revision)
     }
@@ -107,8 +127,10 @@ struct RemovalTests {
     @Test("response validation rejects protocol, correlation, kind, and typed command mismatches")
     func responseValidation() throws {
         let request = try removalRequest(
-            kind: .preflightImageRemoval,
-            payload: ImageRemovalPreflightRequest(imageID: UUID(), targets: [.catalogRecord])
+            payload: .preflightImageRemoval(ImageRemovalPreflightRequest(
+                imageID: UUID(),
+                targets: [.catalogRecord]
+            ))
         )
         let preflight = ImageRemovalPreflight(
             imageID: UUID(),
@@ -116,45 +138,46 @@ struct RemovalTests {
             resolvedTargets: [],
             blockers: ["blocked"]
         )
-        let payload = try JSONEncoder().encode(ImageRemovalPreflightResponse(
+        let payload = ImageRemovalPreflightResponse(
             commandID: request.commandID,
             preflight: preflight
-        ))
-        let valid = DaemonXPCResponse(
-            commandID: request.commandID,
-            kind: request.kind,
-            payload: payload
         )
-        #expect(try valid.decodePayload(ImageRemovalPreflightResponse.self, for: request).preflight == preflight)
+        let valid = DaemonXPCResponse.success(for: request, payload: .imageRemovalPrepared(payload))
+        #expect(try valid.successPayload(for: request) == .imageRemovalPrepared(payload))
 
         var wrongVersion = valid
         wrongVersion.protocolVersion += 1
-        #expect(throws: ServiceError.self) {
+        #expect(throws: DaemonXPCContractError.self) {
             try wrongVersion.validate(for: request)
         }
 
         var wrongCorrelation = valid
-        wrongCorrelation.commandID = UUID()
-        #expect(throws: ServiceError.self) {
+        wrongCorrelation.correlationID = UUID()
+        #expect(throws: DaemonXPCContractError.self) {
             try wrongCorrelation.validate(for: request)
+        }
+
+        var wrongCommand = valid
+        wrongCommand.commandID = UUID()
+        #expect(throws: DaemonXPCContractError.self) {
+            try wrongCommand.validate(for: request)
         }
 
         var wrongKind = valid
         wrongKind.kind = .removeImage
-        #expect(throws: ServiceError.self) {
+        #expect(throws: DaemonXPCContractError.self) {
             try wrongKind.validate(for: request)
         }
 
-        let wrongTypedCommand = DaemonXPCResponse(
-            commandID: request.commandID,
-            kind: request.kind,
-            payload: try JSONEncoder().encode(ImageRemovalPreflightResponse(
+        let wrongTypedCommand = DaemonXPCResponse.success(
+            for: request,
+            payload: .imageRemovalPrepared(ImageRemovalPreflightResponse(
                 commandID: UUID(),
                 preflight: preflight
             ))
         )
-        #expect(throws: ServiceError.self) {
-            try wrongTypedCommand.decodePayload(ImageRemovalPreflightResponse.self, for: request)
+        #expect(throws: DaemonXPCContractError.self) {
+            try wrongTypedCommand.successPayload(for: request)
         }
     }
 
@@ -332,15 +355,13 @@ private struct RemovalManagementVerifier: ManagementAuthorizationVerifying {
     }
 }
 
-private func removalRequest<Payload: Encodable & Sendable>(
-    kind: DaemonXPCRequestKind,
-    payload: Payload,
+private func removalRequest(
+    payload: DaemonXPCRequestPayload,
     commandID: UUID = UUID()
 ) throws -> DaemonXPCRequest {
     DaemonXPCRequest(
         commandID: commandID,
-        kind: kind,
-        payload: try JSONEncoder().encode(payload)
+        payload: payload
     )
 }
 

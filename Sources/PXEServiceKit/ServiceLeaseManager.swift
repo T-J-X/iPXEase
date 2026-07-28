@@ -30,6 +30,25 @@ public struct ServiceLeaseStateMachine: Sendable, Equatable {
         return lease
     }
 
+    /// Moves a still-live lease to a newly launched process while preserving
+    /// the lease identity. Authorization of the new process belongs to the
+    /// caller; the lease layer only enforces identity and liveness.
+    @discardableResult
+    public mutating func reclaim(leaseID: UUID, ownerPID: Int32, now: Date = Date()) throws -> ServiceLease {
+        guard let lease = current,
+              lease.id == leaseID,
+              lease.expiresAt > now else {
+            throw ServiceError.leaseRejected
+        }
+        let reclaimed = ServiceLease(
+            id: lease.id,
+            ownerPID: ownerPID,
+            expiresAt: now.addingTimeInterval(timeToLive)
+        )
+        current = reclaimed
+        return reclaimed
+    }
+
     public func isExpired(at date: Date = Date()) -> Bool {
         guard let current else { return false }
         return current.expiresAt <= date
@@ -82,6 +101,26 @@ public actor ServiceLeaseManager {
         currentLease = lease
         monotonicDeadline = self.deadline(after: elapsedNow)
         return lease
+    }
+
+    /// Rebinds a live lease to a replacement process after the caller has
+    /// authenticated that process as the same approved local account.
+    public func reclaim(leaseID: UUID, ownerPID: Int32, now: Date = Date()) throws -> ServiceLease {
+        let elapsedNow = monotonicNow()
+        guard let lease = currentLease,
+              lease.id == leaseID,
+              let deadline = monotonicDeadline,
+              elapsedNow < deadline else {
+            throw ServiceError.leaseRejected
+        }
+        let reclaimed = ServiceLease(
+            id: lease.id,
+            ownerPID: ownerPID,
+            expiresAt: now.addingTimeInterval(timeToLive)
+        )
+        currentLease = reclaimed
+        monotonicDeadline = self.deadline(after: elapsedNow)
+        return reclaimed
     }
 
     public func current() -> ServiceLease? { currentLease }

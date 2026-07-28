@@ -72,7 +72,7 @@ PXE Studio.app
       ├── ManagedLibrary → CatalogStore (SQLite) → hdiutil/classifier/assets
       └── PXEServiceCoordinator
           ├── DNSMasqSupervisor → dnsmasq proxyDHCP + TFTP
-          ├── ChildProcessSupervisor → PXEHTTPServer as nobody
+          ├── ChildProcessSupervisor → PXEHTTPServer as dedicated `_pxestudio`
           └── TemporarySMBShareManager (primitive only; Windows caller disabled)
 ```
 

@@ -1,0 +1,525 @@
+import Darwin
+import Foundation
+
+public struct ServiceIdentity: Hashable, Sendable {
+    public static let accountName = "_pxestudio"
+
+    public let userName: String
+    public let groupName: String
+    public let userID: uid_t
+    public let groupID: gid_t
+
+    public var httpPrivilegeDropArguments: [String] {
+        ["--run-as-user", "\(userID)", "--run-as-group", "\(groupID)"]
+    }
+
+    public init(userName: String, groupName: String, userID: uid_t, groupID: gid_t) throws {
+        guard userName == Self.accountName,
+              groupName == Self.accountName,
+              userID > 0,
+              groupID > 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The data plane requires the dedicated non-root _pxestudio user and group."
+            )
+        }
+        self.userName = userName
+        self.groupName = groupName
+        self.userID = userID
+        self.groupID = groupID
+    }
+}
+
+public struct ServiceIdentityInstallContract: Hashable, Sendable {
+    public let accountName = ServiceIdentity.accountName
+    public let groupName = ServiceIdentity.accountName
+    public let homeDirectory = "/var/empty"
+    public let loginShell = "/usr/bin/false"
+    public let isHidden = true
+    public let passwordAuthenticationIsDisabled = true
+    public let allowsSupplementaryGroups = false
+
+    public init() {}
+}
+
+public protocol ServiceIdentityResolving: Sendable {
+    func resolve() throws -> ServiceIdentity
+}
+
+public struct SystemServiceIdentityResolver: ServiceIdentityResolving {
+    public init() {}
+
+    public func resolve() throws -> ServiceIdentity {
+        let account = ServiceIdentity.accountName
+        guard let password = getpwnam(account)?.pointee else {
+            throw ServiceError.invalidConfiguration(
+                "The dedicated _pxestudio service identity is not installed. Run the privileged install/repair workflow before starting services."
+            )
+        }
+        let userName = String(cString: password.pw_name)
+        let userID = password.pw_uid
+        let primaryGroupID = password.pw_gid
+        guard String(cString: password.pw_dir) == "/var/empty",
+              String(cString: password.pw_shell) == "/usr/bin/false" else {
+            throw ServiceError.invalidConfiguration(
+                "The _pxestudio account must use /var/empty and the non-login /usr/bin/false shell."
+            )
+        }
+        guard let group = getgrnam(account)?.pointee else {
+            throw ServiceError.invalidConfiguration(
+                "The dedicated _pxestudio service identity is not installed. Run the privileged install/repair workflow before starting services."
+            )
+        }
+        let groupName = String(cString: group.gr_name)
+        guard primaryGroupID == group.gr_gid else {
+            throw ServiceError.invalidConfiguration(
+                "The _pxestudio account primary group does not match the dedicated _pxestudio group."
+            )
+        }
+        var explicitMembers = [String]()
+        if let members = group.gr_mem {
+            var index = 0
+            while let member = members[index] {
+                explicitMembers.append(String(cString: member))
+                index += 1
+            }
+        }
+        guard explicitMembers.allSatisfy({ $0 == account }) else {
+            throw ServiceError.invalidConfiguration(
+                "The dedicated _pxestudio group must not grant service capabilities to another account."
+            )
+        }
+        let identity = try ServiceIdentity(
+            userName: userName,
+            groupName: groupName,
+            userID: userID,
+            groupID: group.gr_gid
+        )
+        guard let canonicalUser = getpwuid(identity.userID)?.pointee.pw_name,
+              String(cString: canonicalUser) == account,
+              let canonicalGroup = getgrgid(identity.groupID)?.pointee.gr_name,
+              String(cString: canonicalGroup) == account else {
+            throw ServiceError.invalidConfiguration(
+                "The _pxestudio numeric identity does not resolve uniquely back to the dedicated account."
+            )
+        }
+        let groups = try supplementaryGroups(for: identity)
+        guard groups == [identity.groupID] else {
+            throw ServiceError.invalidConfiguration(
+                "The _pxestudio account must not belong to supplementary groups."
+            )
+        }
+        return identity
+    }
+
+    private func supplementaryGroups(for identity: ServiceIdentity) throws -> [gid_t] {
+        guard identity.groupID <= gid_t(Int32.max) else {
+            throw ServiceError.invalidConfiguration("The _pxestudio group identifier is outside the supported range.")
+        }
+        var count: Int32 = 0
+        _ = identity.userName.withCString { name in
+            getgrouplist(name, Int32(identity.groupID), nil, &count)
+        }
+        guard count > 0, count <= 1_024 else {
+            throw ServiceError.invalidConfiguration("Could not enumerate the _pxestudio account groups safely.")
+        }
+        var groups = [Int32](repeating: 0, count: Int(count))
+        let status = identity.userName.withCString { name in
+            groups.withUnsafeMutableBufferPointer { buffer in
+                getgrouplist(name, Int32(identity.groupID), buffer.baseAddress, &count)
+            }
+        }
+        guard status >= 0, count > 0, count <= groups.count else {
+            throw ServiceError.invalidConfiguration("Could not verify the _pxestudio account group isolation.")
+        }
+        return Set(groups.prefix(Int(count)).map { gid_t(bitPattern: $0) }).sorted()
+    }
+}
+
+public struct FixedServiceIdentityResolver: ServiceIdentityResolving {
+    public let identity: ServiceIdentity
+
+    public init(identity: ServiceIdentity) {
+        self.identity = identity
+    }
+
+    public func resolve() throws -> ServiceIdentity { identity }
+}
+
+public struct ServiceFilesystemLayout: Sendable, Equatable {
+    public let baseRoot: URL
+    public var libraryRoot: URL { baseRoot.appendingPathComponent("Library", isDirectory: true) }
+    public var imagesRoot: URL { libraryRoot.appendingPathComponent("Images", isDirectory: true) }
+    public var assetsRoot: URL { libraryRoot.appendingPathComponent("Assets", isDirectory: true) }
+    public var tftpRoot: URL { baseRoot.appendingPathComponent("TFTP", isDirectory: true) }
+    public var stateRoot: URL { baseRoot.appendingPathComponent("State", isDirectory: true) }
+    public var logsRoot: URL { baseRoot.appendingPathComponent("Logs", isDirectory: true) }
+
+    public init(baseRoot: URL) {
+        self.baseRoot = baseRoot.standardizedFileURL
+    }
+}
+
+public struct ServiceFilesystemPolicy: Sendable {
+    public let layout: ServiceFilesystemLayout
+    public let identity: ServiceIdentity
+
+    public init(baseRoot: URL, identity: ServiceIdentity) {
+        self.layout = ServiceFilesystemLayout(baseRoot: baseRoot)
+        self.identity = identity
+    }
+
+    /// Creates only the stable ownership boundary. State and Logs remain
+    /// daemon-private; Images and Assets are never capabilities of data-plane children.
+    public func prepareRoots() throws {
+        try secureDirectory(layout.baseRoot, owner: geteuid(), group: identity.groupID, mode: 0o710)
+        try secureDirectory(layout.libraryRoot, owner: geteuid(), group: identity.groupID, mode: 0o710)
+        try secureDirectory(layout.imagesRoot, owner: geteuid(), group: getegid(), mode: 0o700)
+        try secureDirectory(layout.assetsRoot, owner: geteuid(), group: getegid(), mode: 0o700)
+        try secureDirectory(layout.tftpRoot, owner: geteuid(), group: identity.groupID, mode: 0o710)
+        try secureDirectory(layout.stateRoot, owner: geteuid(), group: getegid(), mode: 0o700)
+        try secureDirectory(layout.logsRoot, owner: geteuid(), group: getegid(), mode: 0o700)
+        for privateRoot in [layout.imagesRoot, layout.assetsRoot, layout.stateRoot, layout.logsRoot] {
+            try secureTree(
+                at: privateRoot,
+                fileOwner: geteuid(),
+                group: getegid(),
+                fileMode: 0o600,
+                directoryMode: 0o700,
+                rootOwner: geteuid()
+            )
+        }
+    }
+
+    public func sealTFTPRoot(allowedFilenames: Set<String>) throws {
+        guard !allowedFilenames.isEmpty,
+              allowedFilenames.allSatisfy({ name in
+                  !name.isEmpty && name == URL(fileURLWithPath: name).lastPathComponent && !name.hasPrefix(".")
+              }) else {
+            throw ServiceError.invalidConfiguration("The managed TFTP allowlist is invalid.")
+        }
+        let contents = try FileManager.default.contentsOfDirectory(
+            at: layout.tftpRoot,
+            includingPropertiesForKeys: nil,
+            options: []
+        )
+        guard Set(contents.map(\.lastPathComponent)) == allowedFilenames else {
+            throw ServiceError.invalidConfiguration(
+                "The managed TFTP root must contain exactly the verified bootstrap allowlist."
+            )
+        }
+        for url in contents {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFREG,
+                  metadata.st_uid == geteuid(),
+                  metadata.st_nlink == 1,
+                  chown(url.path, geteuid(), identity.groupID) == 0,
+                  chmod(url.path, 0o440) == 0 else {
+                throw filesystemFailure("seal TFTP bootstrap", url)
+            }
+            try rejectExtendedACL(at: url)
+        }
+        var rootMetadata = stat()
+        guard lstat(layout.tftpRoot.path, &rootMetadata) == 0,
+              rootMetadata.st_mode & S_IFMT == S_IFDIR,
+              rootMetadata.st_uid == geteuid(),
+              chown(layout.tftpRoot.path, geteuid(), identity.groupID) == 0,
+              chmod(layout.tftpRoot.path, 0o510) == 0 else {
+            throw filesystemFailure("seal TFTP root", layout.tftpRoot)
+        }
+        try rejectExtendedACL(at: layout.tftpRoot)
+    }
+
+    private func secureTree(
+        at root: URL,
+        fileOwner: uid_t,
+        group: gid_t,
+        fileMode: mode_t,
+        directoryMode: mode_t,
+        rootOwner: uid_t
+    ) throws {
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
+        var directories = [root]
+        while let url = enumerator?.nextObject() as? URL {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0 else { throw filesystemFailure("inspect", url) }
+            switch metadata.st_mode & S_IFMT {
+            case S_IFDIR:
+                directories.append(url)
+            case S_IFREG:
+                guard metadata.st_nlink == 1,
+                      chown(url.path, fileOwner, group) == 0,
+                      chmod(url.path, fileMode) == 0 else {
+                    throw filesystemFailure("seal", url)
+                }
+                try rejectExtendedACL(at: url)
+            default:
+                throw ServiceError.invalidConfiguration("A service data root contains an unsupported filesystem entry.")
+            }
+        }
+        for directory in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
+            let owner = directory == root ? rootOwner : fileOwner
+            guard chown(directory.path, owner, group) == 0,
+                  chmod(directory.path, directoryMode) == 0 else {
+                throw filesystemFailure("seal", directory)
+            }
+            try rejectExtendedACL(at: directory)
+        }
+    }
+
+    private func secureDirectory(_ url: URL, owner: uid_t, group: gid_t, mode: mode_t) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              chown(url.path, owner, group) == 0,
+              chmod(url.path, mode) == 0,
+              lstat(url.path, &metadata) == 0,
+              metadata.st_uid == owner,
+              metadata.st_gid == group,
+              metadata.st_mode & mode_t(0o7777) == mode else {
+            throw filesystemFailure("secure", url)
+        }
+        try rejectExtendedACL(at: url)
+    }
+
+    private func rejectExtendedACL(at url: URL) throws {
+        errno = 0
+        if let accessControlList = acl_get_file(url.path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(accessControlList))
+            throw ServiceError.invalidConfiguration(
+                "A private service path must not contain an extended access-control list: \(url.path)"
+            )
+        }
+        guard errno == ENOENT || errno == ENOTSUP else {
+            throw filesystemFailure("inspect access control", url)
+        }
+    }
+
+    private func filesystemFailure(_ operation: String, _ url: URL) -> ServiceError {
+        ServiceError.commandFailed(
+            executable: operation,
+            status: Int32(errno),
+            message: "Could not enforce the private service filesystem policy at \(url.path)."
+        )
+    }
+}
+
+public actor PrivateBoundedLogSink {
+    public let fileURL: URL
+    public let maximumByteCount: Int
+
+    public init(fileURL: URL, maximumByteCount: Int = 1 * 1_024 * 1_024) throws {
+        guard fileURL.isFileURL,
+              fileURL.path.hasPrefix("/"),
+              (4 * 1_024...16 * 1_024 * 1_024).contains(maximumByteCount) else {
+            throw ServiceError.invalidConfiguration("The private log sink configuration is invalid.")
+        }
+        self.fileURL = fileURL.standardizedFileURL
+        self.maximumByteCount = maximumByteCount
+        try Self.prepare(fileURL: self.fileURL, maximumByteCount: maximumByteCount)
+    }
+
+    public func append(_ text: String) throws {
+        let incoming = Data(Data(Self.redact(text).utf8).suffix(maximumByteCount))
+        let descriptor = open(fileURL.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw Self.posixFailure("open", fileURL) }
+        defer { close(descriptor) }
+        try Self.validate(descriptor: descriptor, fileURL: fileURL)
+        guard flock(descriptor, LOCK_EX) == 0 else { throw Self.posixFailure("lock", fileURL) }
+        defer { flock(descriptor, LOCK_UN) }
+
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else { throw Self.posixFailure("inspect", fileURL) }
+        let retainedCount = min(maximumByteCount - incoming.count, max(0, Int(metadata.st_size)))
+        var retained = Data(count: retainedCount)
+        if retainedCount > 0 {
+            let offset = max(0, metadata.st_size - off_t(retainedCount))
+            try Self.readExactly(into: &retained, descriptor: descriptor, offset: offset, fileURL: fileURL)
+        }
+        let result = retained + incoming
+        guard ftruncate(descriptor, 0) == 0 else { throw Self.posixFailure("truncate", fileURL) }
+        var written = 0
+        while written < result.count {
+            let count = result.withUnsafeBytes { bytes in
+                pwrite(descriptor, bytes.baseAddress?.advanced(by: written), result.count - written, off_t(written))
+            }
+            guard count > 0 else {
+                if count < 0, errno == EINTR { continue }
+                throw Self.posixFailure("write", fileURL)
+            }
+            written += count
+        }
+        guard fsync(descriptor) == 0 else { throw Self.posixFailure("synchronize", fileURL) }
+    }
+
+    public func snapshot() throws -> String {
+        let descriptor = open(fileURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw Self.posixFailure("open", fileURL) }
+        defer { close(descriptor) }
+        try Self.validate(descriptor: descriptor, fileURL: fileURL)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else { throw Self.posixFailure("inspect", fileURL) }
+        let count = min(maximumByteCount, max(0, Int(metadata.st_size)))
+        var data = Data(count: count)
+        try Self.readExactly(
+            into: &data,
+            descriptor: descriptor,
+            offset: max(0, metadata.st_size - off_t(count)),
+            fileURL: fileURL
+        )
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    public nonisolated static func redact(_ text: String) -> String {
+        let text = redactIPv6(in: text)
+        let replacements = [
+            (#"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b"#, "<mac>"),
+            (#"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b"#, "<ipv4>"),
+            (#"(?i)\b(hostname|client-id|clientid|client-name|name)\s*[=:]\s*[^\s,]+"#, "$1=<client>"),
+            (#"(?im)(\bDHCP(?:ACK|OFFER|REQUEST|DISCOVER|INFORM|DECLINE|RELEASE|NAK)\([^\r\n)]*\)[^\r\n]*?<mac>\s+)[^\s,\r\n]+(?=\s*$)"#, "$1<client>"),
+            (#"(?im)\b(vendor class|user class)\s*:\s*[^\r\n]*"#, "$1: <client-class>"),
+        ]
+        return replacements.reduce(text) { value, replacement in
+            guard let expression = try? NSRegularExpression(pattern: replacement.0) else { return value }
+            let range = NSRange(value.startIndex..<value.endIndex, in: value)
+            return expression.stringByReplacingMatches(in: value, range: range, withTemplate: replacement.1)
+        }
+    }
+
+    private nonisolated static func redactIPv6(in text: String) -> String {
+        guard let expression = try? NSRegularExpression(
+            pattern: #"(?i)(?<![0-9a-f:])[0-9a-f:]{2,39}(?![0-9a-f:])"#
+        ) else {
+            return text
+        }
+        var redacted = text
+        let matches = expression.matches(
+            in: text,
+            range: NSRange(text.startIndex..<text.endIndex, in: text)
+        )
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: redacted) else { continue }
+            let candidate = String(redacted[range])
+            var address = in6_addr()
+            let isIPv6 = candidate.withCString { inet_pton(AF_INET6, $0, &address) == 1 }
+            if isIPv6 {
+                redacted.replaceSubrange(range, with: "<ipv6>")
+            }
+        }
+        return redacted
+    }
+
+    private nonisolated static func prepare(fileURL: URL, maximumByteCount: Int) throws {
+        let directory = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var directoryMetadata = stat()
+        guard lstat(directory.path, &directoryMetadata) == 0,
+              directoryMetadata.st_mode & S_IFMT == S_IFDIR,
+              directoryMetadata.st_uid == geteuid() else {
+            throw ServiceError.invalidConfiguration("The private log directory has unsafe ownership, type, or permissions.")
+        }
+        try rejectExtendedAccessControlList(at: directory)
+        guard chmod(directory.path, 0o700) == 0,
+              lstat(directory.path, &directoryMetadata) == 0,
+              directoryMetadata.st_mode & mode_t(0o7777) == 0o700 else {
+            throw posixFailure("secure", directory)
+        }
+        let descriptor = open(fileURL.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
+        guard descriptor >= 0 else { throw posixFailure("create", fileURL) }
+        defer { close(descriptor) }
+        guard fchmod(descriptor, 0o600) == 0 else { throw posixFailure("secure", fileURL) }
+        try validate(descriptor: descriptor, fileURL: fileURL)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else { throw posixFailure("inspect", fileURL) }
+        if metadata.st_size > 0 {
+            let retainedCount = Int(min(metadata.st_size, off_t(maximumByteCount)))
+            var retained = Data(count: retainedCount)
+            try readExactly(
+                into: &retained,
+                descriptor: descriptor,
+                offset: metadata.st_size - off_t(retainedCount),
+                fileURL: fileURL
+            )
+            if metadata.st_size > off_t(retainedCount) {
+                if let newline = retained.firstIndex(of: 0x0A) {
+                    retained.removeSubrange(...newline)
+                } else {
+                    retained.removeAll()
+                }
+            }
+            let sanitized = Data(Data(redact(String(decoding: retained, as: UTF8.self)).utf8)
+                .suffix(maximumByteCount))
+            guard ftruncate(descriptor, 0) == 0 else { throw posixFailure("truncate", fileURL) }
+            var written = 0
+            while written < sanitized.count {
+                let count = sanitized.withUnsafeBytes { bytes in
+                    pwrite(
+                        descriptor,
+                        bytes.baseAddress?.advanced(by: written),
+                        sanitized.count - written,
+                        off_t(written)
+                    )
+                }
+                guard count > 0 else {
+                    if count < 0, errno == EINTR { continue }
+                    throw posixFailure("write", fileURL)
+                }
+                written += count
+            }
+            guard fsync(descriptor) == 0 else { throw posixFailure("synchronize", fileURL) }
+        }
+    }
+
+    private nonisolated static func validate(descriptor: Int32, fileURL: URL) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == geteuid(),
+              metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(0o7777) == 0o600 else {
+            throw ServiceError.invalidConfiguration("The private log sink has unsafe ownership, type, or permissions.")
+        }
+        errno = 0
+        if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(accessControlList))
+            throw ServiceError.invalidConfiguration("The private log sink must not have an extended access-control list.")
+        }
+        guard errno == ENOENT || errno == ENOTSUP else {
+            throw posixFailure("inspect access control", fileURL)
+        }
+    }
+
+    private nonisolated static func readExactly(
+        into data: inout Data,
+        descriptor: Int32,
+        offset: off_t,
+        fileURL: URL
+    ) throws {
+        let byteCount = data.count
+        var readCount = 0
+        while readCount < byteCount {
+            let result = data.withUnsafeMutableBytes { bytes in
+                pread(
+                    descriptor,
+                    bytes.baseAddress?.advanced(by: readCount),
+                    byteCount - readCount,
+                    offset + off_t(readCount)
+                )
+            }
+            guard result > 0 else {
+                if result < 0, errno == EINTR { continue }
+                throw posixFailure("read", fileURL)
+            }
+            readCount += result
+        }
+    }
+
+    private nonisolated static func posixFailure(_ operation: String, _ url: URL) -> ServiceError {
+        ServiceError.commandFailed(
+            executable: operation,
+            status: Int32(errno),
+            message: "Private log sink failure at \(url.path)."
+        )
+    }
+}

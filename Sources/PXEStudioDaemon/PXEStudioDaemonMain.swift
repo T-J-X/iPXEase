@@ -34,8 +34,10 @@ struct PXEStudioDaemonMain {
                 )
                 listener.resume()
                 await waitForTerminationSignal()
+                // Close admission first so cleanup cannot race a newly accepted
+                // request. The listener also cancels work owned by connections.
+                _ = await listener.invalidateAndDrain(timeout: 5)
                 try await runtime.shutdown()
-                listener.invalidate()
                 return
             }
             guard arguments.count == 2, arguments[0] == "--preflight" else {

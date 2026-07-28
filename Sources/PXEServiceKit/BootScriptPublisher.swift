@@ -5,12 +5,21 @@ import PXECore
 
 public actor BootScriptPublisher {
     public let libraryRoot: URL
+    public let trustedReaderGroupID: gid_t
     private let faultInjector: @Sendable (BootPublicationFaultPoint, URL) throws -> Void
     private let forceSnapshotCopyFallback: Bool
     private let availableCapacity: @Sendable (URL) throws -> Int64?
 
-    public init(libraryRoot: URL) {
+    public init(libraryRoot: URL, trustedReaderGroupID: UInt32? = nil) {
         self.libraryRoot = libraryRoot.standardizedFileURL
+        if let trustedReaderGroupID {
+            self.trustedReaderGroupID = trustedReaderGroupID
+        } else {
+            var metadata = stat()
+            self.trustedReaderGroupID = lstat(self.libraryRoot.path, &metadata) == 0
+                ? metadata.st_gid
+                : getegid()
+        }
         self.faultInjector = { _, _ in }
         self.forceSnapshotCopyFallback = false
         self.availableCapacity = Self.volumeAvailableCapacity
@@ -20,12 +29,14 @@ public actor BootScriptPublisher {
         libraryRoot: URL,
         faultInjector: @escaping @Sendable (BootPublicationFaultPoint, URL) throws -> Void,
         forceSnapshotCopyFallback: Bool = false,
-        availableCapacity: @escaping @Sendable (URL) throws -> Int64? = BootScriptPublisher.volumeAvailableCapacity
+        availableCapacity: @escaping @Sendable (URL) throws -> Int64? = BootScriptPublisher.volumeAvailableCapacity,
+        trustedReaderGroupID: gid_t = getegid()
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
         self.forceSnapshotCopyFallback = forceSnapshotCopyFallback
         self.availableCapacity = availableCapacity
+        self.trustedReaderGroupID = trustedReaderGroupID
     }
 
     /// Conservative capacity needed when APFS cloning is unavailable and all
@@ -60,12 +71,16 @@ public actor BootScriptPublisher {
     /// every retained route is backed by a sealed schema-v2 generation-owned
     /// payload. Removal code must treat any thrown error as fail-closed.
     public func validatedSelfContainedRetainedGenerationIDs() throws -> [UUID] {
-        let store = try BootPublicationStore(libraryRoot: libraryRoot)
+        let store = try publicationStore()
         try store.prepareRoots()
         let publicationLock = try store.acquireExclusivePublicationLock()
         defer { _ = publicationLock }
         try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
         let pointers = try store.pointerState()
+        try store.restrictDataPlaneAccess(
+            to: pointers.active,
+            retaining: Set([pointers.previous].compactMap { $0 })
+        )
         let identifiers = Set([pointers.active, pointers.previous].compactMap { $0 })
         for identifier in identifiers {
             let snapshot = try store.snapshot(for: identifier)
@@ -79,12 +94,12 @@ public actor BootScriptPublisher {
         return identifiers.sorted { $0.uuidString < $1.uuidString }
     }
 
-    /// Read-only cold-start probe. Returns nil only when no Active/Previous
-    /// pointers exist, and otherwise returns the fully validated schema-v2
-    /// Active publication. Invalid or incompatible retained state throws.
+    /// Cold-start probe. Returns nil only when no Active/Previous pointers
+    /// exist. Before validation it repairs the narrow root-mode capability so
+    /// a prior interruption cannot leave Previous readable by the data plane.
     public func validatedActivePublication() throws -> BootPublication? {
-        let store = try BootPublicationStore(libraryRoot: libraryRoot)
-        let pointers = try store.pointerState()
+        let store = try publicationStore()
+        var pointers = try store.pointerState()
         guard let activeID = pointers.active else {
             guard pointers.previous == nil else {
                 throw ServiceError.invalidConfiguration(
@@ -93,6 +108,17 @@ public actor BootScriptPublisher {
             }
             return nil
         }
+        try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        pointers = try store.pointerState()
+        guard pointers.active == activeID else {
+            throw ServiceError.invalidConfiguration("The Active boot generation changed during cold-start validation.")
+        }
+        try store.restrictDataPlaneAccess(
+            to: activeID,
+            retaining: Set([pointers.previous].compactMap { $0 })
+        )
         let active = try store.snapshot(for: activeID)
         try validateGeneration(
             at: active.generationURL,
@@ -135,12 +161,16 @@ public actor BootScriptPublisher {
             address: PXECore.IPv4Address(serverAddress),
             port: httpPort
         )
-        let store = try BootPublicationStore(libraryRoot: libraryRoot)
+        let store = try publicationStore()
         try store.prepareRoots()
         let publicationLock = try store.acquireExclusivePublicationLock()
         defer { _ = publicationLock }
         try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
         let initialPointers = try store.pointerState()
+        try store.restrictDataPlaneAccess(
+            to: initialPointers.active,
+            retaining: Set([initialPointers.previous].compactMap { $0 })
+        )
         let catalogSHA256 = try catalogDigest(catalog)
         let activeSnapshot = initialPointers.active.flatMap { try? store.snapshot(for: $0) }
         let compatiblePriorID: UUID?
@@ -244,9 +274,14 @@ public actor BootScriptPublisher {
                 with: compatiblePriorID
             )
             try faultInjector(.afterPreviousPointer, generationURL)
+            try store.grantDataPlaneAccess(to: generationID)
             try store.replacePointer(
                 named: BootPublicationStore.activePointerName,
                 with: generationID
+            )
+            try store.restrictDataPlaneAccess(
+                to: generationID,
+                retaining: Set([compatiblePriorID].compactMap { $0 })
             )
             try faultInjector(.afterActivation, generationURL)
             try faultInjector(.beforeCleanup, generationURL)
@@ -270,6 +305,10 @@ public actor BootScriptPublisher {
             if pointerUpdatesBegan {
                 do {
                     try store.restorePointers(initialPointers)
+                    try store.restrictDataPlaneAccess(
+                        to: initialPointers.active,
+                        retaining: Set([initialPointers.previous].compactMap { $0 })
+                    )
                 } catch {
                     throw ServiceError.invalidConfiguration(
                         "Boot publication failed and the previous generation pointers could not be restored: \(error.localizedDescription)"
@@ -295,12 +334,16 @@ public actor BootScriptPublisher {
     /// and asset recorded by its immutable manifest.
     @discardableResult
     public func rollbackToPreviousGeneration() throws -> BootPublication {
-        let store = try BootPublicationStore(libraryRoot: libraryRoot)
+        let store = try publicationStore()
         try store.prepareRoots()
         let publicationLock = try store.acquireExclusivePublicationLock()
         defer { _ = publicationLock }
         try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
         let initialPointers = try store.pointerState()
+        try store.restrictDataPlaneAccess(
+            to: initialPointers.active,
+            retaining: Set([initialPointers.previous].compactMap { $0 })
+        )
         guard let activeID = initialPointers.active,
               let previousID = initialPointers.previous,
               activeID != previousID else {
@@ -322,11 +365,17 @@ public actor BootScriptPublisher {
         )
 
         do {
+            try store.grantDataPlaneAccess(to: previousID)
             try store.replacePointer(named: BootPublicationStore.previousPointerName, with: activeID)
             try store.replacePointer(named: BootPublicationStore.activePointerName, with: previousID)
+            try store.restrictDataPlaneAccess(to: previousID, retaining: [activeID])
         } catch {
             do {
                 try store.restorePointers(initialPointers)
+                try store.restrictDataPlaneAccess(
+                    to: initialPointers.active,
+                    retaining: Set([initialPointers.previous].compactMap { $0 })
+                )
             } catch {
                 throw ServiceError.invalidConfiguration(
                     "Boot rollback failed and the original pointers could not be restored: \(error.localizedDescription)"
@@ -798,6 +847,7 @@ public actor BootScriptPublisher {
             options: []
         )
         var directories = [generationURL]
+        try rejectExtendedAccessControlList(at: generationURL)
         while let url = enumerator?.nextObject() as? URL {
             var metadata = stat()
             guard lstat(url.path, &metadata) == 0 else {
@@ -805,9 +855,12 @@ public actor BootScriptPublisher {
             }
             switch metadata.st_mode & S_IFMT {
             case S_IFDIR:
+                try rejectExtendedAccessControlList(at: url)
                 directories.append(url)
             case S_IFREG:
-                guard chmod(url.path, 0o444) == 0 else {
+                try rejectExtendedAccessControlList(at: url)
+                guard chown(url.path, geteuid(), trustedReaderGroupID) == 0,
+                      chmod(url.path, 0o440) == 0 else {
                     throw posixFailure("seal a boot-generation file", code: errno)
                 }
             default:
@@ -815,9 +868,14 @@ public actor BootScriptPublisher {
             }
         }
         for directory in directories.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
-            guard chmod(directory.path, 0o555) == 0 else {
+            guard chown(directory.path, geteuid(), trustedReaderGroupID) == 0,
+                  chmod(directory.path, 0o550) == 0 else {
                 throw posixFailure("seal a boot-generation directory", code: errno)
             }
+        }
+        // A committed candidate is owner-only until the atomic Active swap.
+        guard chmod(generationURL.path, 0o500) == 0 else {
+            throw posixFailure("restrict an inactive boot-generation root", code: errno)
         }
     }
 
@@ -827,7 +885,7 @@ public actor BootScriptPublisher {
         catalog: ImageCatalog?,
         revalidateCatalog: Bool
     ) throws {
-        let store = try BootPublicationStore(libraryRoot: libraryRoot)
+        let store = try publicationStore()
         let decodedManifest = try store.loadManifest(from: generationURL)
         guard decodedManifest == expectedManifest,
               decodedManifest.schemaVersion == BootGenerationManifest.currentSchemaVersion else {
@@ -875,7 +933,7 @@ public actor BootScriptPublisher {
     }
 
     private func validateGenerationTree(at root: URL, manifest: BootGenerationManifest) throws {
-        try validateSealedDirectory(root)
+        try validateSealedDirectory(root, permitsRetainedRoot: true)
         let expectedFiles = Set(
             manifest.scripts.map(\.relativePath)
                 + manifest.assets.map(\.relativePath)
@@ -909,9 +967,10 @@ public actor BootScriptPublisher {
             case S_IFREG:
                 try validateRegularFile(
                     url,
-                    expectedPermissions: 0o444,
+                    expectedPermissions: 0o440,
                     expectedByteCount: nil,
-                    expectedOwner: geteuid()
+                    expectedOwner: geteuid(),
+                    expectedGroup: trustedReaderGroupID
                 )
                 observedFiles.insert(relativePath)
             default:
@@ -934,9 +993,10 @@ public actor BootScriptPublisher {
             let url = root.appendingPathComponent(scriptRecord.relativePath)
             try validateRegularFile(
                 url,
-                expectedPermissions: 0o444,
+                expectedPermissions: 0o440,
                 expectedByteCount: Int64(scriptRecord.byteCount),
-                expectedOwner: geteuid()
+                expectedOwner: geteuid(),
+                expectedGroup: trustedReaderGroupID
             )
             guard try bootPublicationSHA256(of: url) == scriptRecord.sha256,
                   let script = String(data: try Data(contentsOf: url), encoding: .utf8),
@@ -1029,9 +1089,10 @@ public actor BootScriptPublisher {
             let url = try resolver.resolve(relativePath: asset.relativePath)
             try validateRegularFile(
                 url,
-                expectedPermissions: 0o444,
+                expectedPermissions: 0o440,
                 expectedByteCount: asset.byteCount,
-                expectedOwner: geteuid()
+                expectedOwner: geteuid(),
+                expectedGroup: trustedReaderGroupID
             )
             guard try bootPublicationSHA256(of: url) == asset.sha256 else {
                 throw ServiceError.invalidConfiguration("A published asset changed before generation activation.")
@@ -1084,14 +1145,26 @@ public actor BootScriptPublisher {
         }
     }
 
-    private func validateSealedDirectory(_ url: URL) throws {
+    private func validateSealedDirectory(_ url: URL, permitsRetainedRoot: Bool = false) throws {
         var metadata = stat()
         guard lstat(url.path, &metadata) == 0,
               metadata.st_mode & S_IFMT == S_IFDIR,
               metadata.st_uid == geteuid(),
-              metadata.st_mode & mode_t(0o7777) == 0o555 else {
-            throw ServiceError.invalidConfiguration("Boot-generation directories must be sealed with 0555 permissions.")
+              metadata.st_gid == trustedReaderGroupID,
+              (metadata.st_mode & mode_t(0o7777) == 0o550
+                  || permitsRetainedRoot && metadata.st_mode & mode_t(0o7777) == 0o500) else {
+            throw ServiceError.invalidConfiguration(
+                "Boot-generation directories must use the sealed Active or retained permission policy."
+            )
         }
+        try rejectExtendedAccessControlList(at: url)
+    }
+
+    private func publicationStore() throws -> BootPublicationStore {
+        try BootPublicationStore(
+            libraryRoot: libraryRoot,
+            trustedReaderGroupID: trustedReaderGroupID
+        )
     }
 
     private func relativePath(of url: URL, beneath root: URL) throws -> String {

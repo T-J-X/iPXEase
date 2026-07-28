@@ -156,9 +156,12 @@ struct ServiceDTOTests {
 
     @Test("Protocol compatibility is major-version based")
     func protocolCompatibility() {
+        #expect(PXEProtocolVersion.current == .init(major: 2, minor: 0))
         #expect(PXEProtocolVersion(major: 1, minor: 0).isWireCompatible(with: .init(major: 1, minor: 9)))
         #expect(!PXEProtocolVersion(major: 1, minor: 0).isWireCompatible(with: .init(major: 2, minor: 0)))
         #expect(PXEProtocolVersion(major: 1, minor: 9) < PXEProtocolVersion(major: 2, minor: 0))
+        let capabilities = ServiceCapabilities(serviceVersion: "test", features: [])
+        #expect(capabilities.minimumClientVersion == .current)
     }
 
     @Test("Configuration validates again when decoded")
