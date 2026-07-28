@@ -1,0 +1,30 @@
+warning: 'pxe': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'sparkle': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-nio': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-atomics': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-collections': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-system': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+Building for debugging...
+[Computing dependencies]
+[Provisioning 37 / 43]
+[Pre-planning 1 / 1041]
+[Planning deferred tasks]
+[1 / 59] PXEHTTPServer-product
+[2 / 60]
+[10 / 25] PXEHTTPServer-product
+[25 / 50] PXEStudio-product
+[29 / 50] PXEStudioDaemon-product
+[32 / 50] PXEStudioDaemon-product
+[36 / 50] PXEStudio-product
+[38 / 50] PXEHTTPServer-product
+[39 / 50] PXEStudioApp
+[45 / 55] PXEStudio-product
+[46 / 55] PXEServiceKit
+[49 / 58] PXEServiceKit
+[55 / 57] PXEServiceKit-product
+[67 / 71] PXEStudioApp
+[68 / 71] PXEStudioDaemon-product
+[69 / 71] PXEStudioDaemon
+[72 / 74] PXEHTTPServer-product
+[73 / 75] PXEStudioApp
+Build complete! (6.24 secs)

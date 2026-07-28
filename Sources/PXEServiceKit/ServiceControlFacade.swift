@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 
 public struct BackendCapabilities: Codable, Sendable, Equatable {
     public static let protocolVersion = 2
@@ -37,7 +38,8 @@ public actor ServiceControlFacade {
     }
 
     public func getSnapshot() async throws -> (service: BackendServiceSnapshot, catalog: ImageCatalog) {
-        (await coordinator.snapshot(), try await library.catalogSnapshot())
+        let snap = try await library.catalogSnapshot()
+        return (await coordinator.snapshot(), snap.legacyCatalog())
     }
 
     public func startServer(configuration: BackendStartConfiguration) async throws -> ServiceLease {
@@ -57,7 +59,9 @@ public actor ServiceControlFacade {
         options: ImportOptions = ImportOptions(),
         progress: ManagedLibrary.ProgressHandler? = nil
     ) async throws -> ManagedBootImage {
-        try await library.importISO(from: sourceURL, options: options, progress: progress)
+        let canonical = try await library.importISO(from: sourceURL, options: options, progress: progress)
+        let snap = ManagedLibrary.CatalogSnapshot(images: [canonical])
+        return snap.legacyCatalog().images.first!
     }
 
     public func removeImage(id: UUID) async throws -> Bool {

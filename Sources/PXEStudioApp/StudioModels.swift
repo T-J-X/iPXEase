@@ -642,7 +642,6 @@ struct StudioResolvedImageRemovalTarget: Hashable, Sendable {
 
 struct StudioImageRemovalPreflight: Sendable {
     let imageID: UUID
-    let catalogRevision: UInt64
     let resolvedTargets: [StudioResolvedImageRemovalTarget]
     let blockers: [String]
     let confirmationToken: UUID?
@@ -652,7 +651,6 @@ struct StudioImageRemovalPreflight: Sendable {
 
     init(core preflight: PXECore.ImageRemovalPreflight) {
         imageID = preflight.imageID
-        catalogRevision = preflight.catalogRevision
         resolvedTargets = preflight.resolvedTargets.map(StudioResolvedImageRemovalTarget.init)
         blockers = preflight.blockers
         confirmationToken = preflight.confirmationToken
@@ -665,14 +663,12 @@ struct StudioImageRemovalPreflight: Sendable {
 
     init(
         imageID: UUID,
-        catalogRevision: UInt64,
         resolvedTargets: [StudioResolvedImageRemovalTarget],
         blockers: [String],
         confirmationToken: UUID?,
         expiresAt: Date?
     ) {
         self.imageID = imageID
-        self.catalogRevision = catalogRevision
         self.resolvedTargets = resolvedTargets
         self.blockers = blockers
         self.confirmationToken = confirmationToken

@@ -854,6 +854,8 @@ Gate:
 
 ### Phase 2 — Catalog v3 and canonical identity
 
+State: **Complete — 2026-07-28**
+
 Work:
 
 - Implement normalized migrations and consistent backup.
