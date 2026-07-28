@@ -2,6 +2,8 @@
 
 PXE Studio is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXE Studio advertises only network-boot information.
 
+The canonical completion plan is [Docs/MASTER_PLAN_IVENTOY_KILLER_2026-07-28.md](Docs/MASTER_PLAN_IVENTOY_KILLER_2026-07-28.md). A paste-ready prompt for continuing the full implementation in a new Codex chat is [Docs/FINISH_PROJECT_CHAT_PROMPT.md](Docs/FINISH_PROJECT_CHAT_PROMPT.md).
+
 ## Implementation status
 
 This repository now contains an executable product foundation rather than only a design document:
@@ -12,9 +14,9 @@ This repository now contains an executable product foundation rather than only a
 - A native SwiftUI dashboard, library, profiles, sessions, network, activity, diagnostics, settings, first-run flow, and menu-bar experience.
 - Universal pinned dnsmasq, official iPXE Secure Boot artifacts, wimboot, verified hashes, license texts, Xcode archive packaging, and notarization tooling.
 
-It is not yet a release-qualified PXE appliance. The default debug UI intentionally uses an inert preview service; the production path now connects the authenticated XPC listener to a stateful daemon runtime that owns imports, diagnostics, service start/heartbeat/stop, and cleanup. Linux recipes still require the VM and physical-hardware acceptance matrix. Windows media is deliberately left **Action Required**: the safe SMB manager and wimboot payload are present, but the end-to-end WinPE injection/session workflow is not enabled. No complete Windows installation or Secure Boot hardware run is claimed by this repository.
+It is not yet a release-qualified PXE appliance. Fixture data and the inert preview service still compile into the application and are the ordinary Debug default; removing them from the shipping target is a stop-ship item. The production path connects the authenticated XPC listener to a stateful daemon runtime, but its removal response contract, per-service health, telemetry, durable profiles/sessions, and publication transaction boundaries still need completion. Linux recipes require the VM and physical-hardware acceptance matrix. Windows media remains **Action Required** because the end-to-end WinPE injection/session workflow is not enabled. No complete Windows installation or Secure Boot hardware run is claimed by this repository.
 
-Before a public release, the project still needs per-user administrative authorization for root mutations, persistent event/session history, HTTP/TFTP transfer telemetry, the Windows orchestration gate, signed/notarized clean-machine validation, and the physical/VM/24-hour soak matrix. The UI treats missing telemetry conservatively and asks before every online Stop or Quit.
+Before a public release, the project still needs typed and recoverable daemon contracts, normalized persistent data, real event/session history and transfer telemetry, persistent profiles, generation-atomic publication, the Windows orchestration gate, a no-fixture native UI overhaul, signed/notarized clean-machine validation, and the physical/VM/24-hour soak matrix. Missing telemetry and unverified compatibility must render as unavailable or unknown rather than fabricated zero, healthy, or Ready values.
 
 ## Requirements
 
