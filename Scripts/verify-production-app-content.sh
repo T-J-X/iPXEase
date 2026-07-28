@@ -27,12 +27,8 @@ fixture_markers=(
     "98:FA:9B:31:0C:52"
 )
 
-executable_strings=$(mktemp -t pxe-production-strings.XXXXXX)
-trap 'rm -f "$executable_strings"' EXIT
-/usr/bin/strings "$executable_path" > "$executable_strings"
-
 for marker in "${fixture_markers[@]}"; do
-    if /usr/bin/grep -Fq -- "$marker" "$executable_strings"; then
+    if /usr/bin/grep -aFq -- "$marker" "$executable_path"; then
         print -u2 "shipping fixture marker found in production executable: $marker"
         exit 1
     fi
