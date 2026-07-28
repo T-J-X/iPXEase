@@ -308,7 +308,7 @@ public actor DaemonServiceRuntime {
             if publicationRequired {
                 _ = try? await reconcileLibraryOperationsIfRequired(library)
             }
-            let operation = await library.operationRecord(jobID)
+            let operation = try? await library.operationRecord(jobID)
             if var job = importJobs[jobID] {
                 job.state = .succeeded
                 job.phase = .complete
@@ -469,7 +469,7 @@ public actor DaemonServiceRuntime {
                 libraryRoot: libraryRoot
             )
         })
-        guard (await library.operationRecords(includeTerminal: false)).isEmpty else {
+        guard (try await library.operationRecords(includeTerminal: false)).isEmpty else {
             throw ServiceError.invalidConfiguration(
                 "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
             )
@@ -682,7 +682,7 @@ public actor DaemonServiceRuntime {
         if publicationRequired {
             _ = try? await reconcileLibraryOperationsIfRequired(library)
         }
-        let operation = await library.operationRecord(operationID)
+        let operation = try? await library.operationRecord(operationID)
         revision &+= 1
         return PXECore.ImageRemovalAuditResult(
             operationID: result.operationID,
@@ -838,7 +838,7 @@ public actor DaemonServiceRuntime {
         _ library: ManagedLibrary
     ) async throws -> [LibraryOperationRecord] {
         guard let context = try await publicationContext(for: library) else {
-            return await library.operationRecords(includeTerminal: false)
+            return try await library.operationRecords(includeTerminal: false)
         }
         let libraryRoot = library.root
         let remaining = try await library.reconcileOperations(publish: { catalog, record in

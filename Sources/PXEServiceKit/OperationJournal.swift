@@ -405,30 +405,32 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
 }
 
 public actor LibraryOperationJournal {
-    public let journalURL: URL
-    private let ownerUserID: uid_t
-    private var recordsByID: [UUID: LibraryOperationRecord]
-
-    public init(journalURL: URL) throws {
-        let canonical = journalURL.standardizedFileURL
-        guard canonical.isFileURL, canonical.path.hasPrefix("/"), !canonical.lastPathComponent.isEmpty else {
-            throw LibraryOperationJournalError.invalidRecord(
-                "The operation journal requires an absolute local file path."
-            )
+    public let catalogStore: CatalogStore
+    private var loadTask: Task<[UUID: LibraryOperationRecord], Error>!
+    
+    public init(catalogStore: CatalogStore) {
+        self.catalogStore = catalogStore
+        self.loadTask = Task {
+            let loaded = try await catalogStore.loadOperations()
+            try Self.validateRecords(loaded)
+            return loaded
         }
-        let owner = geteuid()
-        self.journalURL = canonical
-        self.ownerUserID = owner
-        self.recordsByID = try LibraryOperationJournalPersistence.load(from: canonical, ownerUserID: owner)
-        try Self.validateRecords(recordsByID)
     }
 
-    public func record(_ operationID: UUID) -> LibraryOperationRecord? {
-        recordsByID[operationID]
+    private func getRecords() async throws -> [UUID: LibraryOperationRecord] {
+        return try await loadTask.value
+    }
+    
+    private func updateRecords(_ records: [UUID: LibraryOperationRecord]) {
+        self.loadTask = Task { records }
     }
 
-    public func records(includeTerminal: Bool = true) -> [LibraryOperationRecord] {
-        recordsByID.values
+    public func record(_ operationID: UUID) async throws -> LibraryOperationRecord? {
+        try await getRecords()[operationID]
+    }
+
+    public func records(includeTerminal: Bool = true) async throws -> [LibraryOperationRecord] {
+        try await getRecords().values
             .filter { includeTerminal || !$0.stage.isTerminal }
             .sorted { lhs, rhs in
                 lhs.requestedAt == rhs.requestedAt
@@ -437,19 +439,20 @@ public actor LibraryOperationJournal {
             }
     }
 
-    public func begin(_ record: LibraryOperationRecord) throws {
+    public func begin(_ record: LibraryOperationRecord) async throws {
         try Self.validate(record)
-        guard recordsByID[record.id] == nil else {
+        var records = try await getRecords()
+        guard records[record.id] == nil else {
             throw LibraryOperationJournalError.duplicateOperation(record.id)
         }
-        compactTerminalRecordsIfNeeded()
-        guard recordsByID.count < 4_096 else {
+        records = try await compactTerminalRecordsIfNeeded(records: records)
+        guard records.count < 4_096 else {
             throw LibraryOperationJournalError.invalidRecord(
                 "The operation journal reached its bounded record limit."
             )
         }
-        recordsByID[record.id] = record
-        try persistResolvingOutcome()
+        records[record.id] = record
+        try await persistResolvingOutcome(records)
     }
 
     @discardableResult
@@ -459,8 +462,9 @@ public actor LibraryOperationJournal {
         reservedCapacityBytes: Int64? = nil,
         expectedCatalogRevision: UInt64? = nil,
         at date: Date = Date()
-    ) throws -> LibraryOperationRecord {
-        guard var record = recordsByID[operationID] else {
+    ) async throws -> LibraryOperationRecord {
+        var records = try await getRecords()
+        guard var record = records[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
         guard record.stage == .requested || record.stage == .staged else {
@@ -472,8 +476,8 @@ public actor LibraryOperationJournal {
         if let reservedCapacityBytes { record.reservedCapacityBytes = max(0, reservedCapacityBytes) }
         if let expectedCatalogRevision { record.expectedCatalogRevision = expectedCatalogRevision }
         record.updatedAt = max(date, record.updatedAt)
-        recordsByID[operationID] = record
-        try persistResolvingOutcome()
+        records[operationID] = record
+        try await persistResolvingOutcome(records)
         return record
     }
 
@@ -482,8 +486,9 @@ public actor LibraryOperationJournal {
         _ operationID: UUID,
         reservedCapacityBytes: Int64,
         at date: Date = Date()
-    ) throws -> LibraryOperationRecord {
-        guard var record = recordsByID[operationID] else {
+    ) async throws -> LibraryOperationRecord {
+        var records = try await getRecords()
+        guard var record = records[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
         guard record.kind == .importImage,
@@ -495,8 +500,8 @@ public actor LibraryOperationJournal {
         }
         record.reservedCapacityBytes = reservedCapacityBytes
         record.updatedAt = max(date, record.updatedAt)
-        recordsByID[operationID] = record
-        try persistResolvingOutcome()
+        records[operationID] = record
+        try await persistResolvingOutcome(records)
         return record
     }
 
@@ -509,8 +514,9 @@ public actor LibraryOperationJournal {
         catalogRevision: UInt64? = nil,
         publicationReceipt: LibraryOperationPublicationReceipt? = nil,
         message: String? = nil
-    ) throws -> LibraryOperationRecord {
-        guard var record = recordsByID[operationID] else {
+    ) async throws -> LibraryOperationRecord {
+        var records = try await getRecords()
+        guard var record = records[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
         guard Self.canTransition(from: record.stage, to: nextStage),
@@ -533,8 +539,8 @@ public actor LibraryOperationJournal {
             message: message
         ))
         if nextStage != .failed { record.lastFailure = nil }
-        recordsByID[operationID] = record
-        try persistResolvingOutcome()
+        records[operationID] = record
+        try await persistResolvingOutcome(records)
         return record
     }
 
@@ -543,8 +549,8 @@ public actor LibraryOperationJournal {
         _ operationID: UUID,
         receipt: LibraryOperationPublicationReceipt,
         at date: Date = Date()
-    ) throws -> LibraryOperationRecord {
-        try transition(
+    ) async throws -> LibraryOperationRecord {
+        try await transition(
             operationID,
             to: .published,
             at: date,
@@ -558,8 +564,9 @@ public actor LibraryOperationJournal {
         _ operationID: UUID,
         message: String,
         at date: Date = Date()
-    ) throws -> LibraryOperationRecord {
-        guard var record = recordsByID[operationID] else {
+    ) async throws -> LibraryOperationRecord {
+        var records = try await getRecords()
+        guard var record = records[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
         guard !record.stage.isTerminal else {
@@ -590,8 +597,8 @@ public actor LibraryOperationJournal {
             occurredAt: record.updatedAt,
             isRetriable: postCommit
         )
-        recordsByID[operationID] = record
-        try persistResolvingOutcome()
+        records[operationID] = record
+        try await persistResolvingOutcome(records)
         return record
     }
 
@@ -600,8 +607,9 @@ public actor LibraryOperationJournal {
         _ operationID: UUID,
         message: String,
         at date: Date = Date()
-    ) throws -> LibraryOperationRecord {
-        guard var record = recordsByID[operationID] else {
+    ) async throws -> LibraryOperationRecord {
+        var records = try await getRecords()
+        guard var record = records[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
         guard !record.stage.isTerminal else {
@@ -613,14 +621,15 @@ public actor LibraryOperationJournal {
             occurredAt: record.updatedAt,
             isRetriable: true
         )
-        recordsByID[operationID] = record
-        try persistResolvingOutcome()
+        records[operationID] = record
+        try await persistResolvingOutcome(records)
         return record
     }
 
-    public func compactTerminalRecords(keepingMostRecent limit: Int = 1_024) throws {
+    public func compactTerminalRecords(keepingMostRecent limit: Int = 1_024) async throws {
+        var records = try await getRecords()
         let boundedLimit = max(0, min(limit, 2_048))
-        let terminal = recordsByID.values
+        let terminal = records.values
             .filter { $0.stage.isTerminal }
             .sorted { lhs, rhs in
                 lhs.updatedAt == rhs.updatedAt
@@ -628,14 +637,15 @@ public actor LibraryOperationJournal {
                     : lhs.updatedAt > rhs.updatedAt
             }
         for record in terminal.dropFirst(boundedLimit) {
-            recordsByID.removeValue(forKey: record.id)
+            records.removeValue(forKey: record.id)
         }
-        try persistResolvingOutcome()
+        try await persistResolvingOutcome(records)
     }
 
-    private func compactTerminalRecordsIfNeeded() {
-        guard recordsByID.count >= 3_072 else { return }
-        let terminal = recordsByID.values
+    private func compactTerminalRecordsIfNeeded(records: [UUID: LibraryOperationRecord]) async throws -> [UUID: LibraryOperationRecord] {
+        var newRecords = records
+        guard newRecords.count >= 3_072 else { return newRecords }
+        let terminal = newRecords.values
             .filter { $0.stage.isTerminal }
             .sorted { lhs, rhs in
                 lhs.updatedAt == rhs.updatedAt
@@ -643,35 +653,30 @@ public actor LibraryOperationJournal {
                     : lhs.updatedAt > rhs.updatedAt
             }
         for record in terminal.dropFirst(1_024) {
-            recordsByID.removeValue(forKey: record.id)
+            newRecords.removeValue(forKey: record.id)
         }
+        return newRecords
     }
 
-    private func persist() throws {
-        try Self.validateRecords(recordsByID)
-        try LibraryOperationJournalPersistence.persist(
-            recordsByID,
-            to: journalURL,
-            ownerUserID: ownerUserID
-        )
+    private func persist(_ records: [UUID: LibraryOperationRecord]) async throws {
+        try Self.validateRecords(records)
+        try await catalogStore.overwriteOperations(records)
+        updateRecords(records)
     }
 
     /// Atomic replacement can fail after `rename(2)` has changed the visible
     /// inode but before directory durability is confirmed. Never restore only
     /// the actor's old cache in that outcome-unknown window: reload the exact
     /// on-disk state, then fail-stop so callers reconcile before another effect.
-    private func persistResolvingOutcome() throws {
+    private func persistResolvingOutcome(_ records: [UUID: LibraryOperationRecord]) async throws {
         do {
-            try persist()
+            try await persist(records)
         } catch {
             let originalMessage = error.localizedDescription
             do {
-                let reloaded = try LibraryOperationJournalPersistence.load(
-                    from: journalURL,
-                    ownerUserID: ownerUserID
-                )
+                let reloaded = try await catalogStore.loadOperations()
                 try Self.validateRecords(reloaded)
-                recordsByID = reloaded
+                updateRecords(reloaded)
                 throw LibraryOperationJournalError.persistenceFailed(
                     "Operation-journal durability was not confirmed; the visible state was reloaded and mutations are fail-stopped: \(originalMessage)"
                 )
@@ -772,235 +777,3 @@ public actor LibraryOperationJournal {
     }
 }
 
-private enum LibraryOperationJournalPersistence {
-    private static let schemaVersion = 1
-    private static let maximumByteCount = 4 * 1_024 * 1_024
-
-    private struct Document: Codable {
-        var schemaVersion: Int
-        var records: [LibraryOperationRecord]
-    }
-
-    static func load(from journalURL: URL, ownerUserID: uid_t) throws -> [UUID: LibraryOperationRecord] {
-        let directoryURL = journalURL.deletingLastPathComponent()
-        let directory = open(directoryURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-        if directory < 0, errno == ENOENT { return [:] }
-        guard directory >= 0 else { throw posixError("open the operation-journal directory") }
-        defer { close(directory) }
-        try validateDirectory(descriptor: directory, ownerUserID: ownerUserID)
-        let descriptor = openat(
-            directory,
-            journalURL.lastPathComponent,
-            O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
-        )
-        if descriptor < 0, errno == ENOENT { return [:] }
-        guard descriptor >= 0 else { throw posixError("open the operation journal") }
-        defer { close(descriptor) }
-        try validate(descriptor: descriptor, ownerUserID: ownerUserID)
-        let data = try read(descriptor: descriptor)
-        let document: Document
-        do {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .millisecondsSince1970
-            document = try decoder.decode(Document.self, from: data)
-        } catch {
-            throw LibraryOperationJournalError.corruptJournal(
-                "The durable library operation journal is not valid JSON: \(error.localizedDescription)"
-            )
-        }
-        guard document.schemaVersion == schemaVersion,
-              document.records.count <= 4_096 else {
-            throw LibraryOperationJournalError.corruptJournal(
-                "The durable library operation journal has an unsupported schema or record count."
-            )
-        }
-        var records: [UUID: LibraryOperationRecord] = [:]
-        for record in document.records {
-            guard records.updateValue(record, forKey: record.id) == nil else {
-                throw LibraryOperationJournalError.corruptJournal(
-                    "The durable library operation journal contains duplicate identifiers."
-                )
-            }
-        }
-        return records
-    }
-
-    static func persist(
-        _ records: [UUID: LibraryOperationRecord],
-        to journalURL: URL,
-        ownerUserID: uid_t
-    ) throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .millisecondsSince1970
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let document = Document(
-            schemaVersion: schemaVersion,
-            records: records.values.sorted { $0.id.uuidString < $1.id.uuidString }
-        )
-        let data: Data
-        do {
-            data = try encoder.encode(document)
-        } catch {
-            throw LibraryOperationJournalError.persistenceFailed(
-                "The operation journal could not be encoded: \(error.localizedDescription)"
-            )
-        }
-        guard data.count <= maximumByteCount else {
-            throw LibraryOperationJournalError.persistenceFailed(
-                "The operation journal exceeds its durable size limit."
-            )
-        }
-
-        let directoryURL = journalURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        } catch {
-            throw LibraryOperationJournalError.persistenceFailed(
-                "The operation-journal directory could not be created: \(error.localizedDescription)"
-            )
-        }
-        let directory = open(directoryURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-        guard directory >= 0 else { throw posixError("open the operation-journal directory") }
-        defer { close(directory) }
-        try validateDirectory(descriptor: directory, ownerUserID: ownerUserID)
-
-        let existing = openat(
-            directory,
-            journalURL.lastPathComponent,
-            O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
-        )
-        if existing >= 0 {
-            defer { close(existing) }
-            try validate(descriptor: existing, ownerUserID: ownerUserID)
-        } else if errno != ENOENT {
-            throw posixError("inspect the existing operation journal")
-        }
-
-        let temporaryName = ".\(journalURL.lastPathComponent).\(UUID().uuidString).tmp"
-        var temporary = openat(
-            directory,
-            temporaryName,
-            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
-            S_IRUSR | S_IWUSR
-        )
-        guard temporary >= 0 else { throw posixError("create the temporary operation journal") }
-        var temporaryExists = true
-        defer {
-            if temporary >= 0 { close(temporary) }
-            if temporaryExists { unlinkat(directory, temporaryName, 0) }
-        }
-        guard fchmod(temporary, S_IRUSR | S_IWUSR) == 0 else {
-            throw posixError("set private operation-journal permissions")
-        }
-        try write(data, descriptor: temporary)
-        try synchronize(descriptor: temporary)
-        guard close(temporary) == 0 else {
-            let code = errno
-            temporary = -1
-            throw posixError("close the temporary operation journal", code: code)
-        }
-        temporary = -1
-        guard renameat(directory, temporaryName, directory, journalURL.lastPathComponent) == 0 else {
-            throw posixError("atomically replace the operation journal")
-        }
-        temporaryExists = false
-        guard fsync(directory) == 0 else { throw posixError("synchronize the operation-journal directory") }
-
-        let persisted = openat(
-            directory,
-            journalURL.lastPathComponent,
-            O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
-        )
-        guard persisted >= 0 else { throw posixError("verify the persisted operation journal") }
-        defer { close(persisted) }
-        try validate(descriptor: persisted, ownerUserID: ownerUserID)
-    }
-
-    private static func validate(descriptor: Int32, ownerUserID: uid_t) throws {
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else { throw posixError("inspect the operation journal") }
-        guard info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == ownerUserID,
-              info.st_mode & mode_t(0o7777) == mode_t(S_IRUSR | S_IWUSR),
-              info.st_nlink == 1 else {
-            throw LibraryOperationJournalError.corruptJournal(
-                "The operation journal must be a single owner-controlled regular file with 0600 permissions."
-            )
-        }
-        errno = 0
-        if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
-            acl_free(UnsafeMutableRawPointer(accessControlList))
-            throw LibraryOperationJournalError.corruptJournal(
-                "The operation journal must not contain an extended access-control list."
-            )
-        }
-        guard errno == ENOENT || errno == ENOTSUP else {
-            throw posixError("inspect the operation-journal access-control list")
-        }
-    }
-
-    private static func validateDirectory(descriptor: Int32, ownerUserID: uid_t) throws {
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else {
-            throw posixError("inspect the operation-journal directory")
-        }
-        guard info.st_mode & S_IFMT == S_IFDIR,
-              info.st_uid == ownerUserID,
-              info.st_mode & mode_t(0o022) == 0 else {
-            throw LibraryOperationJournalError.corruptJournal(
-                "The operation-journal directory must be owner-controlled and not group/world writable."
-            )
-        }
-    }
-
-    private static func read(descriptor: Int32) throws -> Data {
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 8_192)
-        while true {
-            let count = buffer.withUnsafeMutableBytes { bytes in
-                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
-            }
-            if count == 0 { return data }
-            if count < 0 {
-                if errno == EINTR { continue }
-                throw posixError("read the operation journal")
-            }
-            guard data.count + count <= maximumByteCount else {
-                throw LibraryOperationJournalError.corruptJournal(
-                    "The operation journal exceeds its durable size limit."
-                )
-            }
-            data.append(contentsOf: buffer.prefix(count))
-        }
-    }
-
-    private static func write(_ data: Data, descriptor: Int32) throws {
-        try data.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            var written = 0
-            while written < bytes.count {
-                let count = Darwin.write(descriptor, base.advanced(by: written), bytes.count - written)
-                if count < 0 {
-                    if errno == EINTR { continue }
-                    throw posixError("write the operation journal")
-                }
-                written += count
-            }
-        }
-    }
-
-    private static func synchronize(descriptor: Int32) throws {
-        if fcntl(descriptor, F_FULLFSYNC) == 0 { return }
-        let fullSyncError = errno
-        guard fullSyncError == EINVAL || fullSyncError == ENOTSUP || fullSyncError == ENOTTY else {
-            throw posixError("fully synchronize the operation journal", code: fullSyncError)
-        }
-        guard fsync(descriptor) == 0 else { throw posixError("synchronize the operation journal") }
-    }
-
-    private static func posixError(_ operation: String, code: Int32 = errno) -> LibraryOperationJournalError {
-        LibraryOperationJournalError.persistenceFailed(
-            "Could not \(operation): \(String(cString: strerror(code)))."
-        )
-    }
-}

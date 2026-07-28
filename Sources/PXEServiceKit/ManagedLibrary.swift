@@ -110,7 +110,7 @@ public actor ManagedLibrary {
         self.assetsDirectory = canonicalAssets
         self.operationJournalURL = canonicalState.appendingPathComponent("library-operations.json")
         self.catalogStore = CatalogStore(catalogURL: canonicalRoot.appendingPathComponent("catalog.sqlite3"))
-        self.operationJournal = try LibraryOperationJournal(journalURL: self.operationJournalURL)
+        self.operationJournal = LibraryOperationJournal(catalogStore: self.catalogStore)
         self.classifier = classifier
         self.mounter = mounter
         self.faultInjector = faultInjector
@@ -172,12 +172,12 @@ public actor ManagedLibrary {
         try await catalogStore.commitLibrarySourceScan(result)
     }
 
-    public func operationRecord(_ operationID: UUID) async -> LibraryOperationRecord? {
-        await operationJournal.record(operationID)
+    public func operationRecord(_ operationID: UUID) async throws -> LibraryOperationRecord? {
+        try await operationJournal.record(operationID)
     }
 
-    public func operationRecords(includeTerminal: Bool = true) async -> [LibraryOperationRecord] {
-        await operationJournal.records(includeTerminal: includeTerminal)
+    public func operationRecords(includeTerminal: Bool = true) async throws -> [LibraryOperationRecord] {
+        try await operationJournal.records(includeTerminal: includeTerminal)
     }
 
     @discardableResult
@@ -186,7 +186,7 @@ public actor ManagedLibrary {
     ) async throws -> [LibraryOperationRecord] {
         let (images, _) = try await catalogStore.listCanonicalImages(limit: 1000)
         let catalog = CatalogSnapshot(images: images)
-        for record in await operationJournal.records(includeTerminal: false) {
+        for record in try try await operationJournal.records(includeTerminal: false) {
             do {
                 try await reconcileOperation(record, catalog: catalog, publish: publish)
             } catch {
@@ -196,7 +196,7 @@ public actor ManagedLibrary {
                 )
             }
         }
-        return await operationJournal.records(includeTerminal: false)
+        return try try await operationJournal.records(includeTerminal: false)
     }
 
     private func reconcileLocalOperationsIfNeeded() async throws {
@@ -211,7 +211,7 @@ public actor ManagedLibrary {
     }
 
     private func requireNoPendingOperation() async throws {
-        guard await operationJournal.records(includeTerminal: false).isEmpty else {
+        guard try try await operationJournal.records(includeTerminal: false).isEmpty else {
             throw ServiceError.busy(retryAfterMilliseconds: 500)
         }
     }
@@ -589,7 +589,7 @@ public actor ManagedLibrary {
                         "The catalog commit outcome could not be established. Import cleanup is paused for startup reconciliation."
                     )
                 }
-                let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+                let record = try requireOperationRecord(operationID, try await operationJournal.record(operationID))
                 if operationCommitIsVisible(record, in: authoritativeCatalog),
                    let authoritativeImage = authoritativeCatalog.images.first(where: { $0.id == record.imageID }) {
                     cachedCatalog = authoritativeCatalog
@@ -609,7 +609,7 @@ public actor ManagedLibrary {
                 }
             }
             do {
-                var record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+                var record = try requireOperationRecord(operationID, try await operationJournal.record(operationID))
                 if record.stage != .cleanupPending {
                     record = try await operationJournal.transition(
                         operationID,
@@ -652,7 +652,7 @@ public actor ManagedLibrary {
         var blockers: [String] = []
         if targets.isEmpty { blockers.append("Select at least one exact removal target.") }
         if catalogMutationInProgress { blockers.append("Another library mutation is in progress.") }
-        if !(await operationJournal.records(includeTerminal: false)).isEmpty {
+        if !(try await operationJournal.records(includeTerminal: false)).isEmpty {
             blockers.append("A durable library operation must finish reconciliation before another removal can begin.")
         }
         if activeWorkCount > 0 {
@@ -837,7 +837,7 @@ public actor ManagedLibrary {
                         "The catalog commit outcome could not be established. Removal cleanup is paused for startup reconciliation."
                     )
                 }
-                let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+                let record = try requireOperationRecord(operationID, try await operationJournal.record(operationID))
                 if operationCommitIsVisible(record, in: authoritativeCatalog) {
                     cachedCatalog = authoritativeCatalog
                     do {
@@ -861,7 +861,7 @@ public actor ManagedLibrary {
                     )
                 }
             }
-            let record = await operationJournal.record(operationID)
+            let record = try await operationJournal.record(operationID)
             do {
                 if let record, record.stage != .cleanupPending {
                     _ = try await operationJournal.transition(operationID, to: .cleanupPending)
@@ -889,7 +889,7 @@ public actor ManagedLibrary {
                 )
                 _ = try await operationJournal.transition(operationID, to: .cleanupPending)
                 try faultInjector(.cleanupPendingPersisted)
-                let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+                let record = try requireOperationRecord(operationID, try await operationJournal.record(operationID))
                 try removeCommittedTargets(record.targets)
                 try faultInjector(.cleanupCompleted)
                 _ = try await operationJournal.transition(operationID, to: .complete)
@@ -897,7 +897,7 @@ public actor ManagedLibrary {
                 _ = try? await operationJournal.noteRetry(operationID, message: error.localizedDescription)
             }
         }
-        let operation = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+        let operation = try requireOperationRecord(operationID, try await operationJournal.record(operationID))
         return removalAuditResult(
             operationID: operationID,
             imageID: image.id,
@@ -1067,7 +1067,7 @@ public actor ManagedLibrary {
         operationID: UUID,
         sourceFilename: String
     ) async throws -> PXECore.CanonicalImage? {
-        guard let record = await operationJournal.record(operationID) else { return nil }
+        guard let record = try await operationJournal.record(operationID) else { return nil }
         guard record.kind == .importImage, record.sourceFilename == sourceFilename else {
             throw ServiceError.invalidConfiguration(
                 "The command ID is already journaled for a different library operation."
@@ -1102,7 +1102,7 @@ public actor ManagedLibrary {
     private func replayedRemovalResult(
         operationID: UUID
     ) async throws -> PXECore.ImageRemovalAuditResult? {
-        guard let record = await operationJournal.record(operationID) else { return nil }
+        guard let record = try await operationJournal.record(operationID) else { return nil }
         guard record.kind == .removeImage else {
             throw ServiceError.invalidConfiguration(
                 "The command ID is already journaled for a different library operation."
@@ -1353,7 +1353,7 @@ public actor ManagedLibrary {
         operationID: UUID,
         error: Error
     ) async throws -> LibraryOperationRecord {
-        var record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+        var record = try requireOperationRecord(operationID, try await operationJournal.record(operationID))
         if record.stage == .requested {
             record = try await operationJournal.transition(operationID, to: .staged)
         }
