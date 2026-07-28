@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct MountedDiskImage: Sendable, Equatable {
@@ -28,13 +29,25 @@ public struct DiskImageMountRecord: Codable, Sendable, Equatable {
 public struct DiskImageMountLedger: Sendable {
     public let ledgerURL: URL
     public let allowedImagesRoot: URL
+    private let ownerUserID: uid_t
+    private static let maximumLedgerByteCount = 64 * 1_024
 
     public init(ledgerURL: URL, allowedImagesRoot: URL) throws {
+        try self.init(
+            ledgerURL: ledgerURL,
+            allowedImagesRoot: allowedImagesRoot,
+            ownerUserID: geteuid()
+        )
+    }
+
+    init(ledgerURL: URL, allowedImagesRoot: URL, ownerUserID: uid_t) throws {
         guard ledgerURL.isFileURL, allowedImagesRoot.isFileURL else {
             throw ServiceError.invalidConfiguration("The disk-image ledger requires local paths.")
         }
         self.ledgerURL = ledgerURL.standardizedFileURL
         self.allowedImagesRoot = allowedImagesRoot.standardizedFileURL.resolvingSymlinksInPath()
+        self.ownerUserID = ownerUserID
+        try validateExistingLedgerIfPresent()
     }
 
     public func recordProvisional(imageURL: URL) throws {
@@ -61,16 +74,23 @@ public struct DiskImageMountLedger: Sendable {
     }
 
     public func clear() throws {
-        guard FileManager.default.fileExists(atPath: ledgerURL.path) else { return }
-        try FileManager.default.removeItem(at: ledgerURL)
+        guard let directoryDescriptor = try openLedgerDirectory(createIfMissing: false) else { return }
+        defer { close(directoryDescriptor) }
+        guard let ledgerDescriptor = try openValidatedLedger(in: directoryDescriptor) else { return }
+        guard close(ledgerDescriptor) == 0 else {
+            throw posixFailure("close", code: errno)
+        }
+        guard unlinkat(directoryDescriptor, ledgerURL.lastPathComponent, 0) == 0 else {
+            throw posixFailure("remove", code: errno)
+        }
+        try synchronizeDirectory(directoryDescriptor)
     }
 
     public func cleanOrphan(
         runner: any CommandRunning = FoundationCommandRunner(),
         executableURL: URL = URL(fileURLWithPath: "/usr/bin/hdiutil")
     ) async throws {
-        guard FileManager.default.fileExists(atPath: ledgerURL.path) else { return }
-        let record = try JSONDecoder().decode(DiskImageMountRecord.self, from: Data(contentsOf: ledgerURL))
+        guard let record = try loadRecord() else { return }
         let imageURL = try validatedImageURL(record.imagePath)
         var attachments = try await attachedDevices(
             for: imageURL,
@@ -177,15 +197,208 @@ public struct DiskImageMountLedger: Sendable {
     }
 
     private func persist(_ record: DiskImageMountRecord) throws {
-        try FileManager.default.createDirectory(
-            at: ledgerURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
+        let data = try JSONEncoder().encode(record)
+        guard data.count <= Self.maximumLedgerByteCount else {
+            throw ServiceError.invalidConfiguration("The disk-image mount ledger is unexpectedly large.")
+        }
+        guard let directoryDescriptor = try openLedgerDirectory(createIfMissing: true) else {
+            throw ServiceError.invalidConfiguration("The disk-image mount ledger directory is unavailable.")
+        }
+        defer { close(directoryDescriptor) }
+
+        if let existingDescriptor = try openValidatedLedger(in: directoryDescriptor) {
+            guard close(existingDescriptor) == 0 else {
+                throw posixFailure("close", code: errno)
+            }
+        }
+
+        // Foundation's complete-unless-open protection makes a closed ledger
+        // unreadable while the Mac is locked. Create a private inode using the
+        // volume's normal protection class, sync it, then replace in-directory.
+        let temporaryName = ".\(ledgerURL.lastPathComponent).\(UUID().uuidString).tmp"
+        var temporaryDescriptor = openat(
+            directoryDescriptor,
+            temporaryName,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            S_IRUSR | S_IWUSR
         )
-        try JSONEncoder().encode(record).write(
-            to: ledgerURL,
-            options: [.atomic, .completeFileProtectionUnlessOpen]
+        guard temporaryDescriptor >= 0 else {
+            throw posixFailure("create temporary state", code: errno)
+        }
+        var temporaryExists = true
+        defer {
+            if temporaryDescriptor >= 0 { close(temporaryDescriptor) }
+            if temporaryExists { unlinkat(directoryDescriptor, temporaryName, 0) }
+        }
+
+        guard fchmod(temporaryDescriptor, S_IRUSR | S_IWUSR) == 0 else {
+            throw posixFailure("set private permissions on", code: errno)
+        }
+        try validateLedgerMetadata(descriptor: temporaryDescriptor)
+        try write(data, to: temporaryDescriptor)
+        try synchronizeFile(temporaryDescriptor)
+        guard close(temporaryDescriptor) == 0 else {
+            let code = errno
+            temporaryDescriptor = -1
+            throw posixFailure("close", code: code)
+        }
+        temporaryDescriptor = -1
+
+        guard renameat(
+            directoryDescriptor,
+            temporaryName,
+            directoryDescriptor,
+            ledgerURL.lastPathComponent
+        ) == 0 else {
+            throw posixFailure("atomically replace", code: errno)
+        }
+        temporaryExists = false
+        try synchronizeDirectory(directoryDescriptor)
+
+        guard let persistedDescriptor = try openValidatedLedger(in: directoryDescriptor) else {
+            throw ServiceError.invalidConfiguration("The disk-image mount ledger disappeared after replacement.")
+        }
+        guard close(persistedDescriptor) == 0 else {
+            throw posixFailure("close", code: errno)
+        }
+    }
+
+    private func validateExistingLedgerIfPresent() throws {
+        guard let directoryDescriptor = try openLedgerDirectory(createIfMissing: false) else { return }
+        defer { close(directoryDescriptor) }
+        guard let ledgerDescriptor = try openValidatedLedger(in: directoryDescriptor) else { return }
+        guard close(ledgerDescriptor) == 0 else {
+            throw posixFailure("close", code: errno)
+        }
+    }
+
+    private func loadRecord() throws -> DiskImageMountRecord? {
+        guard let directoryDescriptor = try openLedgerDirectory(createIfMissing: false) else { return nil }
+        defer { close(directoryDescriptor) }
+        guard let ledgerDescriptor = try openValidatedLedger(in: directoryDescriptor) else { return nil }
+        defer { close(ledgerDescriptor) }
+        let data = try readLedgerData(from: ledgerDescriptor)
+        return try JSONDecoder().decode(DiskImageMountRecord.self, from: data)
+    }
+
+    private func openLedgerDirectory(createIfMissing: Bool) throws -> Int32? {
+        let directory = ledgerURL.deletingLastPathComponent()
+        if createIfMissing {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let descriptor = open(
+            directory.path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
         )
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledgerURL.path)
+        if descriptor < 0, !createIfMissing, errno == ENOENT { return nil }
+        guard descriptor >= 0 else {
+            throw posixFailure("open the state directory for", code: errno)
+        }
+        return descriptor
+    }
+
+    private func openValidatedLedger(in directoryDescriptor: Int32) throws -> Int32? {
+        let descriptor = openat(
+            directoryDescriptor,
+            ledgerURL.lastPathComponent,
+            O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
+        )
+        if descriptor < 0, errno == ENOENT { return nil }
+        guard descriptor >= 0 else {
+            throw posixFailure("open", code: errno)
+        }
+        do {
+            try validateLedgerMetadata(descriptor: descriptor)
+            return descriptor
+        } catch {
+            close(descriptor)
+            throw error
+        }
+    }
+
+    private func validateLedgerMetadata(descriptor: Int32) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            throw posixFailure("inspect", code: errno)
+        }
+        guard metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == ownerUserID,
+              metadata.st_mode & mode_t(0o7777) == mode_t(S_IRUSR | S_IWUSR),
+              metadata.st_nlink == 1 else {
+            throw ServiceError.invalidConfiguration(
+                "The disk-image mount ledger must be a single owner-controlled regular file with 0600 permissions."
+            )
+        }
+
+        errno = 0
+        if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(accessControlList))
+            throw ServiceError.invalidConfiguration(
+                "The disk-image mount ledger must not contain an extended access-control list."
+            )
+        }
+        guard errno == ENOENT || errno == ENOTSUP else {
+            throw posixFailure("inspect the access-control list on", code: errno)
+        }
+    }
+
+    private func readLedgerData(from descriptor: Int32) throws -> Data {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
+            }
+            if count == 0 { return data }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw posixFailure("read", code: errno)
+            }
+            guard data.count + count <= Self.maximumLedgerByteCount else {
+                throw ServiceError.invalidConfiguration("The disk-image mount ledger is unexpectedly large.")
+            }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+    }
+
+    private func write(_ data: Data, to descriptor: Int32) throws {
+        try data.withUnsafeBytes { bytes in
+            guard let baseAddress = bytes.baseAddress else { return }
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.write(
+                    descriptor,
+                    baseAddress.advanced(by: offset),
+                    bytes.count - offset
+                )
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw posixFailure("write", code: errno)
+                }
+                guard count > 0 else {
+                    throw ServiceError.invalidConfiguration("The disk-image mount ledger write made no progress.")
+                }
+                offset += count
+            }
+        }
+    }
+
+    private func synchronizeFile(_ descriptor: Int32) throws {
+        guard fcntl(descriptor, F_FULLFSYNC) == 0 else {
+            throw posixFailure("synchronize", code: errno)
+        }
+    }
+
+    private func synchronizeDirectory(_ descriptor: Int32) throws {
+        guard fsync(descriptor) == 0 else {
+            throw posixFailure("synchronize the directory containing", code: errno)
+        }
+    }
+
+    private func posixFailure(_ action: String, code: Int32) -> ServiceError {
+        ServiceError.invalidConfiguration(
+            "Could not \(action) the disk-image mount ledger: \(String(cString: strerror(code)))."
+        )
     }
 }
 

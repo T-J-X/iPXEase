@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import PXECore
 import Testing
@@ -476,25 +477,195 @@ func commandFingerprinting() async {
 
 @Test("orphaned ISO cleanup detaches only the exact ledgered image association")
 func diskImageMountCrashCleanup() async throws {
-    let root = try makeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let images = root.appendingPathComponent("Library/Images", isDirectory: true)
-    try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-    let image = images.appendingPathComponent("\(UUID().uuidString).iso")
-    try Data("iso".utf8).write(to: image)
-    let ledgerURL = root.appendingPathComponent("State/iso-mount.json")
-    let ledger = try DiskImageMountLedger(ledgerURL: ledgerURL, allowedImagesRoot: images)
-    try ledger.recordProvisional(imageURL: image)
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    try ledger.recordProvisional(imageURL: fixture.image)
     try ledger.recordAttached(
-        imageURL: image,
+        imageURL: fixture.image,
         mounted: MountedDiskImage(deviceIdentifier: "/dev/disk99s1", mountPoint: URL(fileURLWithPath: "/Volumes/PXE-Test"))
     )
-    let permissions = try FileManager.default.attributesOfItem(atPath: ledgerURL.path)[.posixPermissions] as? NSNumber
+    let permissions = try FileManager.default.attributesOfItem(atPath: fixture.ledgerURL.path)[.posixPermissions] as? NSNumber
     #expect(permissions?.intValue == 0o600)
-    let runner = DiskImageStateRunner(imagePath: image.path, device: "/dev/disk99s1")
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99s1")
     try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    #expect(!FileManager.default.fileExists(atPath: ledgerURL.path))
+    #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
     #expect(await runner.detachTargets == ["/dev/disk99s1"])
+}
+
+@Test("ISO mount ledger creates, atomically updates, and reopens private state")
+func diskImageMountLedgerPersistence() async throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+
+    try ledger.recordProvisional(imageURL: fixture.image)
+    let provisionalAttributes = try FileManager.default.attributesOfItem(atPath: fixture.ledgerURL.path)
+    let provisionalRecord = try JSONDecoder().decode(
+        DiskImageMountRecord.self,
+        from: Data(contentsOf: fixture.ledgerURL)
+    )
+    #expect((provisionalAttributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid())
+    #expect((provisionalAttributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    #expect(provisionalAttributes[.protectionKey] as? FileProtectionType != .completeUnlessOpen)
+    #expect(provisionalRecord.imagePath == fixture.image.path)
+    #expect(provisionalRecord.deviceIdentifier == nil)
+
+    try ledger.recordAttached(
+        imageURL: fixture.image,
+        mounted: MountedDiskImage(
+            deviceIdentifier: "/dev/disk99s1",
+            mountPoint: URL(fileURLWithPath: "/Volumes/PXE-Test")
+        )
+    )
+    let attachedAttributes = try FileManager.default.attributesOfItem(atPath: fixture.ledgerURL.path)
+    let attachedRecord = try JSONDecoder().decode(
+        DiskImageMountRecord.self,
+        from: Data(contentsOf: fixture.ledgerURL)
+    )
+    #expect(attachedAttributes[.systemFileNumber] as? NSNumber != provisionalAttributes[.systemFileNumber] as? NSNumber)
+    #expect((attachedAttributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid())
+    #expect((attachedAttributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    #expect(attachedAttributes[.protectionKey] as? FileProtectionType != .completeUnlessOpen)
+    #expect(attachedRecord.deviceIdentifier == "/dev/disk99s1")
+    #expect(try FileManager.default.contentsOfDirectory(
+        atPath: fixture.ledgerURL.deletingLastPathComponent().path
+    ) == [fixture.ledgerURL.lastPathComponent])
+
+    let reopened = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99s1")
+    try await reopened.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    #expect(await runner.detachTargets == ["/dev/disk99s1"])
+    #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
+}
+
+@Test("provisional ISO mount ledger recovers an attachment after a crash")
+func provisionalDiskImageMountCrashCleanup() async throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    try ledger.recordProvisional(imageURL: fixture.image)
+
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk98s2")
+    try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    #expect(await runner.detachTargets == ["/dev/disk98s2"])
+    #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
+}
+
+@Test("corrupt ISO mount ledger is preserved without detaching a device")
+func corruptDiskImageMountLedger() async throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try FileManager.default.createDirectory(
+        at: fixture.ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try Data("not-json".utf8).write(to: fixture.ledgerURL)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o600],
+        ofItemAtPath: fixture.ledgerURL.path
+    )
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk97s1")
+
+    await #expect(throws: DecodingError.self) {
+        try await ledger.cleanOrphan(
+            runner: runner,
+            executableURL: URL(fileURLWithPath: "/usr/bin/true")
+        )
+    }
+    #expect(FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
+    #expect(await runner.detachTargets.isEmpty)
+}
+
+@Test("ISO mount ledger rejects non-private permissions before reading state")
+func diskImageMountLedgerRejectsWrongPermissions() throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try FileManager.default.createDirectory(
+        at: fixture.ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try JSONEncoder().encode(DiskImageMountRecord(
+        imagePath: fixture.image.path,
+        deviceIdentifier: nil,
+        mountPoint: nil,
+        createdAt: Date()
+    )).write(to: fixture.ledgerURL)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o644],
+        ofItemAtPath: fixture.ledgerURL.path
+    )
+
+    #expect(throws: ServiceError.self) {
+        _ = try DiskImageMountLedger(
+            ledgerURL: fixture.ledgerURL,
+            allowedImagesRoot: fixture.images
+        )
+    }
+}
+
+@Test("ISO mount ledger rejects a file owned by another expected identity")
+func diskImageMountLedgerRejectsWrongOwner() throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    try ledger.recordProvisional(imageURL: fixture.image)
+
+    #expect(throws: ServiceError.self) {
+        _ = try DiskImageMountLedger(
+            ledgerURL: fixture.ledgerURL,
+            allowedImagesRoot: fixture.images,
+            ownerUserID: geteuid() &+ 1
+        )
+    }
+}
+
+@Test("ISO mount ledger rejects an extended access-control list")
+func diskImageMountLedgerRejectsExtendedACL() throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    try ledger.recordProvisional(imageURL: fixture.image)
+
+    let chmodProcess = Process()
+    chmodProcess.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    chmodProcess.arguments = [
+        "+a",
+        "everyone allow read",
+        fixture.ledgerURL.path,
+    ]
+    try chmodProcess.run()
+    chmodProcess.waitUntilExit()
+    #expect(chmodProcess.terminationStatus == 0)
+
+    #expect(throws: ServiceError.self) {
+        _ = try DiskImageMountLedger(
+            ledgerURL: fixture.ledgerURL,
+            allowedImagesRoot: fixture.images
+        )
+    }
 }
 
 @Test("ISO mounting disables automatic handling and stays in a private root")
@@ -675,6 +846,27 @@ private func makeTemporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("PXEServiceKitTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private struct DiskImageLedgerFixture {
+    let root: URL
+    let images: URL
+    let image: URL
+    let ledgerURL: URL
+}
+
+private func makeDiskImageLedgerFixture() throws -> DiskImageLedgerFixture {
+    let root = try makeTemporaryDirectory()
+    let images = root.appendingPathComponent("Library/Images", isDirectory: true)
+    try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+    let image = images.appendingPathComponent("\(UUID().uuidString).iso")
+    try Data("iso".utf8).write(to: image)
+    return DiskImageLedgerFixture(
+        root: root,
+        images: images,
+        image: image,
+        ledgerURL: root.appendingPathComponent("State/iso-mount.json")
+    )
 }
 
 private func testSHA256(_ data: Data) -> String {
