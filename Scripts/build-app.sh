@@ -11,6 +11,7 @@ configuration="${CONFIGURATION:-Release}"
 architectures="${ARCHS:-arm64 x86_64}"
 marketing_version="${MARKETING_VERSION:-0.1.0}"
 build_number="${BUILD_NUMBER:-1}"
+release_channel="${RELEASE_CHANNEL:-Stable}"
 sign_identity="${SIGN_IDENTITY:-}"
 team_id="${TEAM_ID:-}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
@@ -143,6 +144,7 @@ build_settings=(
   "MACOSX_DEPLOYMENT_TARGET=26.0"
   "MARKETING_VERSION=$marketing_version"
   "CURRENT_PROJECT_VERSION=$build_number"
+  "PXE_STUDIO_RELEASE_CHANNEL=$release_channel"
 )
 
 if [[ -n "$sign_identity" ]]; then
@@ -184,6 +186,7 @@ require_file "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
 require_file "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
 require_file "$archived_app/Contents/Frameworks/PXECore.framework/Versions/A/PXECore"
 require_file "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions/A/PXEServiceKit"
+"$project_root/Scripts/verify-production-app-content.sh" "$archived_app"
 
 # Keep notices beside the payload they describe. This happens before the final
 # app signature so the notice is covered by the outer bundle seal.

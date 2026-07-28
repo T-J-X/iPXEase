@@ -9,10 +9,7 @@ struct StudioSettingsView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var selection: SettingsSection = .general
-    @State private var automaticallyCheckForUpdates = false
-    @State private var sendAnonymousDiagnostics = false
-    @State private var updateChannel = "Stable"
-    @State private var verboseLogging = false
+    private let buildInfo = StudioBuildInfo()
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
         case general = "General"
@@ -90,9 +87,7 @@ struct StudioSettingsView: View {
         Form {
             Section("App behavior") {
                 Toggle("Show PXE Studio in the menu bar", isOn: binding(\.showMenuBarItem))
-                Toggle("Share anonymous crash diagnostics", isOn: $sendAnonymousDiagnostics)
-                    .disabled(true)
-                    .help("A production telemetry contract and consent flow are not configured")
+                LabeledContent("Crash diagnostics", value: "Off · not configured")
                 Text("Closing the main window keeps the menu-bar service running. Quitting PXE Studio stops all listeners and temporary shares.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -220,9 +215,7 @@ struct StudioSettingsView: View {
                 }
                 TextField("IPv4 address", text: binding(\.serverAddress)).font(.body.monospaced())
                 TextField("HTTP port", value: binding(\.httpPort), format: .number).font(.body.monospaced())
-                Toggle("ProxyDHCP only", isOn: binding(\.proxyModeOnly))
-                    .disabled(true)
-                    .help("Full DHCP mode is intentionally unsupported")
+                LabeledContent("Address allocation", value: "Router only (ProxyDHCP)")
             }
             .disabled(model.isOnline)
 
@@ -297,18 +290,10 @@ struct StudioSettingsView: View {
     private var updateSettings: some View {
         Form {
             Section("Secure updates") {
-                Toggle("Automatically check for updates", isOn: $automaticallyCheckForUpdates)
-                    .disabled(true)
-                    .help("A signed production appcast is not configured")
-                Picker("Update channel", selection: $updateChannel) {
-                    Text("Stable").tag("Stable")
-                    Text("Preview").tag("Preview")
-                }
-                .disabled(true)
-                LabeledContent("Current version", value: "0.1.0 (Prototype)")
-                Button("Check for Updates…") {}
-                    .disabled(true)
-                    .help("A signed production appcast and EdDSA key are not configured")
+                LabeledContent("Update checks", value: "Not configured")
+                LabeledContent("Release channel", value: buildInfo.releaseChannel)
+                LabeledContent("Current version", value: buildInfo.version)
+                LabeledContent("Build", value: buildInfo.build)
             }
             Section {
                 Text("Update checks remain disabled until a production HTTPS appcast and EdDSA public key are configured. Active services must stop before the app and helper are replaced.")
@@ -339,9 +324,7 @@ struct StudioSettingsView: View {
     private var advancedSettings: some View {
         Form {
             Section("Diagnostics") {
-                Toggle("Verbose service logging", isOn: $verboseLogging)
-                    .disabled(true)
-                    .help("A persistent logging-level contract is not available")
+                LabeledContent("Service logging", value: "Helper-managed default")
                 Button("Copy Diagnostic Summary") { copyDiagnosticSummary() }
             }
             Section("Onboarding") {
@@ -361,7 +344,8 @@ struct StudioSettingsView: View {
     private var aboutSettings: some View {
         Form {
             Section("PXE Studio") {
-                LabeledContent("Version", value: "0.1.0 (Prototype)")
+                LabeledContent("Version", value: buildInfo.versionAndBuild)
+                LabeledContent("Release channel", value: buildInfo.releaseChannel)
                 LabeledContent("Platform", value: "Native SwiftUI for macOS")
                 Text("A safe proxyDHCP control room for validated x86 network-boot media.")
                     .font(.caption)

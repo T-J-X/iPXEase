@@ -91,6 +91,34 @@
                ReferencedContainer = "container:PXEStudio.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "201B3AF4D4EEDEF4888F5351"
+               BuildableName = "PXEStudioIntegrationTests.xctest"
+               BlueprintName = "PXEStudioIntegrationTests"
+               ReferencedContainer = "container:PXEStudio.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "1A69821393304F9001F354FA"
+               BuildableName = "PXEStudioUITests.xctest"
+               BlueprintName = "PXEStudioUITests"
+               ReferencedContainer = "container:PXEStudio.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -139,6 +167,28 @@
                BlueprintIdentifier = "EC1A3DF5D37EBB75DCBA53AC"
                BuildableName = "PXEStudioAppTests.xctest"
                BlueprintName = "PXEStudioAppTests"
+               ReferencedContainer = "container:PXEStudio.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "201B3AF4D4EEDEF4888F5351"
+               BuildableName = "PXEStudioIntegrationTests.xctest"
+               BlueprintName = "PXEStudioIntegrationTests"
+               ReferencedContainer = "container:PXEStudio.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "1A69821393304F9001F354FA"
+               BuildableName = "PXEStudioUITests.xctest"
+               BlueprintName = "PXEStudioUITests"
                ReferencedContainer = "container:PXEStudio.xcodeproj">
             </BuildableReference>
          </TestableReference>

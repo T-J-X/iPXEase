@@ -20,6 +20,7 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "26.0"
     CURRENT_PROJECT_VERSION: 1
     MARKETING_VERSION: 0.1.0
+    PXE_STUDIO_RELEASE_CHANNEL: Stable
     CODE_SIGN_STYLE: Automatic
     OTHER_SWIFT_FLAGS: "$(inherited) -package-name PXEStudio"
 
@@ -131,16 +132,16 @@ targets:
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEStudioDaemon"
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEHTTPServer"
           fi
-      - name: Reject shipping fixture content
+      - name: Reject fixture content in every app build
         basedOnDependencyAnalysis: false
         script: |
-          if [ "$CONFIGURATION" = "Release" ]; then
-            "$SRCROOT/Scripts/verify-production-app-content.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"
-          fi
+          "$SRCROOT/Scripts/verify-production-app-content.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.app
         PRODUCT_NAME: PXE Studio
+        PRODUCT_MODULE_NAME: PXEStudioApp
+        DEFINES_MODULE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Resources/App/PXEStudio.entitlements
         GENERATE_INFOPLIST_FILE: NO
@@ -178,6 +179,31 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
+  PXEStudioIntegrationTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PXEStudioIntegrationTests
+    dependencies:
+      - target: PXECore
+      - target: PXEServiceKit
+      - target: PXEStudioApp
+    settings:
+      base:
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  PXEStudioUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: Tests/PXEStudioUITests
+    dependencies:
+      - target: PXEStudioApp
+    settings:
+      base:
+        TEST_TARGET_NAME: PXEStudioApp
+
 schemes:
   PXE Studio:
     build:
@@ -188,6 +214,8 @@ schemes:
         PXECoreTests: [test]
         PXEServiceKitTests: [test]
         PXEStudioAppTests: [test]
+        PXEStudioIntegrationTests: [test]
+        PXEStudioUITests: [test]
     run:
       config: Debug
     test:
@@ -196,5 +224,7 @@ schemes:
         - PXECoreTests
         - PXEServiceKitTests
         - PXEStudioAppTests
+        - PXEStudioIntegrationTests
+        - PXEStudioUITests
     archive:
       config: Release

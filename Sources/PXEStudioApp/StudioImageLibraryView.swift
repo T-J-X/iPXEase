@@ -439,8 +439,7 @@ struct StudioImageLibraryView: View {
             if let selected = model.selectedImage {
                 imageContextMenu(selected)
             } else if model.selectedImageIDs.count > 1 {
-                Button("Bulk removal is unavailable") {}
-                    .disabled(true)
+                Label("Bulk removal is unavailable", systemImage: "info.circle")
             }
         }
     }

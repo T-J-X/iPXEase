@@ -161,5 +161,6 @@ verify_architectures "$app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_architectures "$app/Contents/Library/LaunchServices/PXEHTTPServer"
 verify_helper_linkage "$app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_helper_linkage "$app/Contents/Library/LaunchServices/PXEHTTPServer"
+"$project_root/Scripts/verify-production-app-content.sh" "$app"
 
 echo "All manifest, SwiftPM, and universal Xcode checks passed."

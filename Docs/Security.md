@@ -26,7 +26,7 @@ Native XPC signing requirements are the primary peer-authentication boundary. Th
 
 Code-signing validation authenticates the PXE Studio executable, not the intent or administrative authority of the person running it. A release must add and validate an Authorization Services management right (or an equivalent per-user administrative authorization boundary) before root service or library mutations are accepted.
 
-Debug UI builds normally use an inert local facade. The production XPC transport is wired to a stateful daemon runtime and coordinator, but it still needs adversarial and signed end-to-end validation before the app is a release-safe PXE controller.
+Debug and Release UI builds both use the production XPC facade; legacy environment variables cannot select a local fixture service. The production transport is wired to a stateful daemon runtime and coordinator, but it still needs adversarial and signed end-to-end validation before the app is a release-safe PXE controller.
 
 Imports use a security-scoped read-only ISO handle. The privileged helper validates that descriptor as a regular read-only file and never resolves a GUI-supplied source path.
 

@@ -15,7 +15,7 @@ The managed library is the only filesystem tree exposed to clients. The daemon i
 
 ## Current composition status
 
-The service engine, safe development facade, production XPC client, helper registration, and authenticated daemon listener are implemented as separate pieces. Debug builds select the inert local facade unless `PXE_STUDIO_SERVICE_MODE=production` is set; release builds select the production facade.
+The service engine, production XPC client, helper registration, and authenticated daemon listener are implemented as separate pieces. Every ordinary app composition, including Debug, selects the production XPC facade; legacy demo and service-mode environment variables are ignored. Constructing the facade does not install the helper or start a listener.
 
 The daemon's no-argument launch mode constructs a stateful `DaemonServiceRuntime`, reconciles orphaned mounts, child processes, and shares, and routes authenticated XPC snapshot, start, stop, heartbeat, import, removal, and diagnostic requests into the managed library and `PXEServiceCoordinator`. Construction remains inert: listeners start only after an authenticated explicit start request. Import jobs are visible in snapshots, while event subscriptions, client-session persistence, and HTTP/TFTP telemetry remain release work. The daemon's explicit `--preflight` mode validates an engineering configuration without starting listeners.
 

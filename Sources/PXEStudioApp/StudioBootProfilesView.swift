@@ -162,9 +162,7 @@ struct StudioBootProfilesView: View {
         }
         .disabled(!model.canEditProfiles)
         Divider()
-        Button("Duplicate", systemImage: "plus.square.on.square") {}.disabled(true)
-        Button("Edit…", systemImage: "pencil") {}.disabled(true)
-        Button("Delete", systemImage: "trash", role: .destructive) {}.disabled(true)
+        Label("Duplicate, edit, and delete are unavailable", systemImage: "lock.fill")
     }
 
     private var bootMenuPreview: some View {
