@@ -68,25 +68,17 @@ struct StudioSettingsView: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
         } detail: {
             Group {
-                VStack(spacing: 0) {
-                    if model.isLocalPreview {
-                        StudioLocalPreviewIndicator()
-                            .padding(.horizontal, StudioSpacing.xLarge)
-                            .padding(.top, StudioSpacing.large)
-                            .padding(.bottom, StudioSpacing.medium)
-                    }
-                    switch selection {
-                    case .general: generalSettings
-                    case .storage: storageSettings
-                    case .network: networkSettings
-                    case .downloads: downloadsSettings
-                    case .recipes: recipeSettings
-                    case .security: securitySettings
-                    case .updates: updateSettings
-                    case .appearance: appearanceSettings
-                    case .advanced: advancedSettings
-                    case .about: aboutSettings
-                    }
+                switch selection {
+                case .general: generalSettings
+                case .storage: storageSettings
+                case .network: networkSettings
+                case .downloads: downloadsSettings
+                case .recipes: recipeSettings
+                case .security: securitySettings
+                case .updates: updateSettings
+                case .appearance: appearanceSettings
+                case .advanced: advancedSettings
+                case .about: aboutSettings
                 }
             }
             .navigationTitle(selection.rawValue)
@@ -313,8 +305,8 @@ struct StudioSettingsView: View {
             Section("System appearance") {
                 LabeledContent("Current appearance", value: colorScheme == .dark ? "Dark" : "Light")
                 LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
-                LabeledContent("Reduce Transparency", value: reduceTransparency || StudioVisualEnvironment.forceReduceTransparency ? "On" : "Off")
-                LabeledContent("Increase Contrast", value: contrast == .increased || StudioVisualEnvironment.forceIncreaseContrast ? "On" : "Off")
+                LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
+                LabeledContent("Increase Contrast", value: contrast == .increased ? "On" : "Off")
             }
             Section {
                 Text("PXE Studio follows macOS appearance and accessibility settings. Change them in System Settings → Appearance or Accessibility.")

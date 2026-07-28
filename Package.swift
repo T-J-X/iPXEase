@@ -68,6 +68,10 @@ let package = Package(
             name: "PXEServiceKitTests",
             dependencies: ["PXECore", "PXEServiceKit"]
         ),
+        .testTarget(
+            name: "PXEStudioAppTests",
+            dependencies: ["PXECore", "PXEServiceKit", "PXEStudioApp"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

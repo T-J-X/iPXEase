@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		04F676815D0ED34209F43B7F /* PXEServiceKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; };
+		06F06B15ACD8D19FA4114856 /* PXEServiceKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		071BFB3DFBC2CBA6EF912356 /* DiskImageMounter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE340583513CAEBBD3A4E25 /* DiskImageMounter.swift */; };
 		07FC0087F3E79527407D0D44 /* ServiceControlFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78C809BFA6B45C51758B9ACD /* ServiceControlFacade.swift */; };
 		08B301C81A2F1D7C002B5D2A /* DaemonServiceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954F26A97FAC2339A98347C5 /* DaemonServiceRuntime.swift */; };
@@ -27,6 +28,7 @@
 		266E8D904C9B496A2019430C /* SafePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE18D9E87D907B4A99804794 /* SafePath.swift */; };
 		279CE8E2261C83B9718BD6BD /* ServiceDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F483D4A7DD593BB7B36235A /* ServiceDTOs.swift */; };
 		2AD6F77565612B0C910B8EC4 /* ChildProcessSupervisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0550B99BC34ED7E1652CA7 /* ChildProcessSupervisor.swift */; };
+		2F4DBBF70430307642A7C826 /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
 		35B5F305E39AB8CA2BF2F908 /* StudioModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC132C4467507928D9C62993 /* StudioModels.swift */; };
 		41135916B20813219A4A2E50 /* BootScriptPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9700219F8F1003D22555770D /* BootScriptPublisher.swift */; };
 		4193D2040ED237B990D023DE /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
@@ -49,6 +51,7 @@
 		71862B8CC099B163330836FF /* PXEServiceKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; };
 		733B9370263760BF90EFDBE9 /* LibrarySourceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86630B0700F9AAD82FC8C6E4 /* LibrarySourceModels.swift */; };
 		742A108954E03CB64DFCFC7E /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
+		7495A1834E25869F0C5C3FD4 /* ProductionCompositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D614DB96375DC1B243F50089 /* ProductionCompositionTests.swift */; };
 		7ACDC13993AACEAFC5904303 /* BootReadinessValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3CC9E78F4ED145213640A6A /* BootReadinessValidator.swift */; };
 		7BF5C5647EB62B38AC891831 /* StudioDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4339E11BCD68A523263C19 /* StudioDesignSystem.swift */; };
 		7C9C2BCB9A73B01A6214DDB8 /* PXEServiceKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -74,6 +77,7 @@
 		B649B2683EB752C695C3E385 /* OwnedProcessLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A377C4DB6B7F56C612D3CAE7 /* OwnedProcessLedger.swift */; };
 		B6D4CF663AADDA6256611715 /* HTTPAssetServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1A5522FF28831856D98E6C /* HTTPAssetServer.swift */; };
 		B7108ABE825962A62E4A111D /* ServiceLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC17FA7670600F48233F8A37 /* ServiceLifecycle.swift */; };
+		B87924A0505723B60C6FF992 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BCE6AD5138BA10EF44A5B66E /* StudioNetworkInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */; };
 		BEB09B298E049CE935155310 /* BackendLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBF1BB0D6BEA6B56A33CE689 /* BackendLogicTests.swift */; };
 		C08E0F17502A5284C945AA00 /* BundledComponentLocator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2511958CB23BBE42AF5C43C9 /* BundledComponentLocator.swift */; };
@@ -97,6 +101,7 @@
 		F335F3F4B1531FFB132BD743 /* NIOFoundationCompat in Frameworks */ = {isa = PBXBuildFile; productRef = 714D40A8F05654386EF1EFF3 /* NIOFoundationCompat */; };
 		F53CE866C7AFCC29E0ABE59F /* RemovalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24BD4BA66AA85D14E8E38CE /* RemovalTests.swift */; };
 		F9D0AA7409CD031C57F15A59 /* DaemonXPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D6B74B1065DE0F99D8417A8 /* DaemonXPC.swift */; };
+		F9DF12F8C32EB42845E49899 /* PXEServiceKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; };
 		FBEB26A4BADE56B4BF1E0BA3 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		FC325A328A1CF2F8C6A2B0E7 /* LibrarySourceModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6E6D365CFF936CE641C5E5 /* LibrarySourceModelTests.swift */; };
 /* End PBXBuildFile section */
@@ -123,6 +128,13 @@
 			remoteGlobalIDString = 5B5AA24CE3353AE0C06A9C04;
 			remoteInfo = PXEServiceKit;
 		};
+		186A3CC969810EC794CFE696 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7B73ACD89725E4168AE81BD2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AB9666CE7D830683A6E55524;
+			remoteInfo = PXECore;
+		};
 		19E1E903D08AE2191DC7DE0D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 7B73ACD89725E4168AE81BD2 /* Project object */;
@@ -144,6 +156,13 @@
 			remoteGlobalIDString = AB9666CE7D830683A6E55524;
 			remoteInfo = PXECore;
 		};
+		4E61768F7768A22F3AA81C06 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7B73ACD89725E4168AE81BD2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5B5AA24CE3353AE0C06A9C04;
+			remoteInfo = PXEServiceKit;
+		};
 		9CD667325B8C25ADDEC88D0A /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 7B73ACD89725E4168AE81BD2 /* Project object */;
@@ -164,6 +183,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = AB9666CE7D830683A6E55524;
 			remoteInfo = PXECore;
+		};
+		C3633BB44CD796F3FCC5C4B5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7B73ACD89725E4168AE81BD2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3E28160BC183139D5729325F;
+			remoteInfo = PXEStudioApp;
 		};
 		D70B3BDC2FCBF891990407DF /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -189,6 +215,18 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		05D7C653F79A0FC3C0C37D49 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				B87924A0505723B60C6FF992 /* PXECore.framework in Embed Frameworks */,
+				06F06B15ACD8D19FA4114856 /* PXEServiceKit.framework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		1AC00C6E6EB5E8813F7FB3F1 /* Embed Frameworks */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -243,6 +281,7 @@
 		26F0287624FC8D12BDA9C32A /* PXECore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = PXECore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		28CD85CD94F97B6E07B0EAD3 /* PXEStudioApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PXEStudioApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNetworkInterface.swift; sourceTree = "<group>"; };
+		341A906CAFB436730AF3D1D0 /* PXEStudioAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PXEStudioAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		357EE1D5D530BDD09B54FF2C /* ServiceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceModels.swift; sourceTree = "<group>"; };
 		3B824DDCCD747F16FE297C97 /* ServiceLeaseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceLeaseManager.swift; sourceTree = "<group>"; };
 		42326B21D2454493C44A8FDA /* ManagementAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagementAuthorization.swift; sourceTree = "<group>"; };
@@ -298,6 +337,7 @@
 		C373A32F6034E15A6CCB9E14 /* StudioSettingsOnboardingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioSettingsOnboardingViews.swift; sourceTree = "<group>"; };
 		D139BBDB468ABBD50CF9795F /* StudioDevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDevicesView.swift; sourceTree = "<group>"; };
 		D182C064481B3651DAE6F22C /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		D614DB96375DC1B243F50089 /* ProductionCompositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductionCompositionTests.swift; sourceTree = "<group>"; };
 		D7F880B5D4BB9138520D588C /* IPv4InterfaceResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPv4InterfaceResolver.swift; sourceTree = "<group>"; };
 		DBF1BB0D6BEA6B56A33CE689 /* BackendLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackendLogicTests.swift; sourceTree = "<group>"; };
 		E2175E16A4F459121D62B23C /* CatalogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogStore.swift; sourceTree = "<group>"; };
@@ -315,6 +355,15 @@
 			files = (
 				4193D2040ED237B990D023DE /* PXECore.framework in Frameworks */,
 				6B5B883862F3AADED05005C2 /* PXEServiceKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		64777004000F783C4636C09A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2F4DBBF70430307642A7C826 /* PXECore.framework in Frameworks */,
+				F9DF12F8C32EB42845E49899 /* PXEServiceKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -442,9 +491,18 @@
 				1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */,
 				60E1F22FAD958164BC351F1D /* PXEServiceKitTests.xctest */,
 				28CD85CD94F97B6E07B0EAD3 /* PXEStudioApp.app */,
+				341A906CAFB436730AF3D1D0 /* PXEStudioAppTests.xctest */,
 				E955AD9315256F83CC7A08AC /* PXEStudioDaemon */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		7CED0A41F019322DEBCC42BE /* PXEStudioAppTests */ = {
+			isa = PBXGroup;
+			children = (
+				D614DB96375DC1B243F50089 /* ProductionCompositionTests.swift */,
+			);
+			path = PXEStudioAppTests;
 			sourceTree = "<group>";
 		};
 		8E850464372BF2CE499BBA7D /* PXEStudioDaemon */ = {
@@ -536,6 +594,7 @@
 			children = (
 				910E069DE12D6EB9EC03BF58 /* PXECoreTests */,
 				10A266412BFEB19672A22CF3 /* PXEServiceKitTests */,
+				7CED0A41F019322DEBCC42BE /* PXEStudioAppTests */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -594,6 +653,7 @@
 				CAC8C974E19E4D5C06F3D0EF /* Frameworks */,
 				1AC00C6E6EB5E8813F7FB3F1 /* Embed Frameworks */,
 				AD5A4C15E1CDDD373BEA57B0 /* Embed service executables and launch daemon metadata */,
+				D9EB7F7A3B98F3D7A90BF299 /* Reject shipping fixture content */,
 			);
 			buildRules = (
 			);
@@ -692,6 +752,28 @@
 			productReference = 26F0287624FC8D12BDA9C32A /* PXECore.framework */;
 			productType = "com.apple.product-type.framework";
 		};
+		EC1A3DF5D37EBB75DCBA53AC /* PXEStudioAppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D159FB46D74BA6E554189B65 /* Build configuration list for PBXNativeTarget "PXEStudioAppTests" */;
+			buildPhases = (
+				80E2154AE0E2D0517EFFBB4C /* Sources */,
+				64777004000F783C4636C09A /* Frameworks */,
+				05D7C653F79A0FC3C0C37D49 /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5256E2A00737C3871F666459 /* PBXTargetDependency */,
+				AABE91A58B34D0D6E744489E /* PBXTargetDependency */,
+				29724029144720A1F9EC5499 /* PBXTargetDependency */,
+			);
+			name = PXEStudioAppTests;
+			packageProductDependencies = (
+			);
+			productName = PXEStudioAppTests;
+			productReference = 341A906CAFB436730AF3D1D0 /* PXEStudioAppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		FDCE866B67EE5430490A2AF4 /* PXEStudioDaemon */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 71D8EFD0E4C740619C5C790F /* Build configuration list for PBXNativeTarget "PXEStudioDaemon" */;
@@ -739,6 +821,9 @@
 					AB9666CE7D830683A6E55524 = {
 						ProvisioningStyle = Automatic;
 					};
+					EC1A3DF5D37EBB75DCBA53AC = {
+						ProvisioningStyle = Automatic;
+					};
 					FDCE866B67EE5430490A2AF4 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -769,6 +854,7 @@
 				3E28160BC183139D5729325F /* PXEStudioApp */,
 				415835ED08A81EE915B0DC89 /* PXECoreTests */,
 				46A2C0DC55A8A217293FD957 /* PXEServiceKitTests */,
+				EC1A3DF5D37EBB75DCBA53AC /* PXEStudioAppTests */,
 			);
 		};
 /* End PBXProject section */
@@ -804,6 +890,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\nhelper_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchServices\"\ndaemon_plist_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\nmkdir -p \"$helper_dir\" \"$daemon_plist_dir\"\nditto \"$BUILT_PRODUCTS_DIR/PXEStudioDaemon\" \"$helper_dir/PXEStudioDaemon\"\nditto \"$BUILT_PRODUCTS_DIR/PXEHTTPServer\" \"$helper_dir/PXEHTTPServer\"\nditto \"$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist\" \"$daemon_plist_dir/dev.pxestudio.daemon.plist\"\nif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEStudioDaemon\"\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEHTTPServer\"\nfi\n";
+		};
+		D9EB7F7A3B98F3D7A90BF299 /* Reject shipping fixture content */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Reject shipping fixture content";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ]; then\n  \"$SRCROOT/Scripts/verify-production-app-content.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -895,6 +1000,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		80E2154AE0E2D0517EFFBB4C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7495A1834E25869F0C5C3FD4 /* ProductionCompositionTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		965B98520745D4B3CB700252 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -931,6 +1044,11 @@
 			target = 5B5AA24CE3353AE0C06A9C04 /* PXEServiceKit */;
 			targetProxy = F3748A22487E600E37992FFB /* PBXContainerItemProxy */;
 		};
+		29724029144720A1F9EC5499 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3E28160BC183139D5729325F /* PXEStudioApp */;
+			targetProxy = C3633BB44CD796F3FCC5C4B5 /* PBXContainerItemProxy */;
+		};
 		371EBED0984EAED54E818815 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = FDCE866B67EE5430490A2AF4 /* PXEStudioDaemon */;
@@ -940,6 +1058,11 @@
 			isa = PBXTargetDependency;
 			target = AB9666CE7D830683A6E55524 /* PXECore */;
 			targetProxy = D70B3BDC2FCBF891990407DF /* PBXContainerItemProxy */;
+		};
+		5256E2A00737C3871F666459 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AB9666CE7D830683A6E55524 /* PXECore */;
+			targetProxy = 186A3CC969810EC794CFE696 /* PBXContainerItemProxy */;
 		};
 		5EEB6838AFEEF7A143743914 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -965,6 +1088,11 @@
 			isa = PBXTargetDependency;
 			target = 5B5AA24CE3353AE0C06A9C04 /* PXEServiceKit */;
 			targetProxy = 38F208E26D5E0BD8F03A4C5C /* PBXContainerItemProxy */;
+		};
+		AABE91A58B34D0D6E744489E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5B5AA24CE3353AE0C06A9C04 /* PXEServiceKit */;
+			targetProxy = 4E61768F7768A22F3AA81C06 /* PBXContainerItemProxy */;
 		};
 		ACC2E3DEE5E3F10BEC9DBEEA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1001,6 +1129,22 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.pxestudio.PXEServiceKitTests;
 				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		150D089BD00F8397ABBCE727 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.pxestudio.PXEStudioAppTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio";
 			};
 			name = Release;
 		};
@@ -1154,6 +1298,22 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.pxestudio.PXECoreTests;
 				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		7D974535E0909A97E38A8F57 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.pxestudio.PXEStudioAppTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio";
 			};
 			name = Debug;
 		};
@@ -1409,6 +1569,15 @@
 			buildConfigurations = (
 				E570C9097055865F82F08CD4 /* Debug */,
 				0389057753A6A7FC9C79C2C7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D159FB46D74BA6E554189B65 /* Build configuration list for PBXNativeTarget "PXEStudioAppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7D974535E0909A97E38A8F57 /* Debug */,
+				150D089BD00F8397ABBCE727 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

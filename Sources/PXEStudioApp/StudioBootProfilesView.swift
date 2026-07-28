@@ -288,11 +288,9 @@ struct StudioProfileInspector: View {
                 StudioPropertyRow(title: "Image", value: image?.name ?? (profile.imageID == nil ? "Local disk" : "Missing"))
                 StudioPropertyRow(title: "Image readiness", value: image?.readiness.rawValue ?? (profile.imageID == nil ? "Built in" : "Unavailable"))
                 StudioNotice(
-                    title: model.canEditProfiles ? "Local preview editing" : "Read-only production profile",
-                    detail: model.canEditProfiles
-                        ? "Ordering, default, and enablement changes affect only the inert local preview."
-                        : "Persistent profile mutation is not part of the current helper contract.",
-                    symbol: model.canEditProfiles ? "hammer.fill" : "lock.fill",
+                    title: "Read-only production profile",
+                    detail: "Persistent profile mutation is not part of the current helper contract.",
+                    symbol: "lock.fill",
                     tint: StudioPalette.indigo
                 )
                 if !profile.isDefault {

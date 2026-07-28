@@ -83,11 +83,6 @@ enum StudioTypography {
     static let metric = Font.title3.weight(.semibold).monospacedDigit()
 }
 
-enum StudioVisualEnvironment {
-    static let forceReduceTransparency = ProcessInfo.processInfo.environment["PXE_STUDIO_REDUCE_TRANSPARENCY"] == "1"
-    static let forceIncreaseContrast = ProcessInfo.processInfo.environment["PXE_STUDIO_INCREASE_CONTRAST"] == "1"
-}
-
 enum StudioSurface {
     case content
     case grouped
@@ -100,7 +95,7 @@ struct StudioWorkspaceBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
 
     private var reduceTransparency: Bool {
-        systemReduceTransparency || StudioVisualEnvironment.forceReduceTransparency
+        systemReduceTransparency
     }
 
     var body: some View {
@@ -157,11 +152,11 @@ struct StudioSurfaceBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
 
     private var reduceTransparency: Bool {
-        systemReduceTransparency || StudioVisualEnvironment.forceReduceTransparency
+        systemReduceTransparency
     }
 
     private var increasedContrast: Bool {
-        systemContrast == .increased || StudioVisualEnvironment.forceIncreaseContrast
+        systemContrast == .increased
     }
 
     private var fill: AnyShapeStyle {
@@ -196,8 +191,7 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let reduceTransparency = systemReduceTransparency || StudioVisualEnvironment.forceReduceTransparency
-        if #available(macOS 27.0, *), !reduceTransparency {
+        if #available(macOS 27.0, *), !systemReduceTransparency {
             content.glassEffect(.regular.tint(tint).interactive(), in: shape)
         } else {
             content
@@ -268,35 +262,6 @@ struct StudioStatusPill: View {
             .background(color.opacity(0.105), in: Capsule())
             .overlay { Capsule().strokeBorder(color.opacity(0.24), lineWidth: 1) }
             .accessibilityElement(children: .combine)
-    }
-}
-
-struct StudioLocalPreviewIndicator: View {
-    var body: some View {
-        HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: "hammer.fill")
-                .foregroundStyle(StudioPalette.indigo)
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                Text("Local Preview")
-                    .font(StudioTypography.groupTitle)
-                Text("Fixture data · no network changes")
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, StudioSpacing.medium)
-        .padding(.vertical, StudioSpacing.small)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
-                .strokeBorder(StudioPalette.indigo.opacity(0.28), lineWidth: 1)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Local preview mode active")
-        .accessibilityValue("Displayed records are fixture data and no network changes apply.")
     }
 }
 

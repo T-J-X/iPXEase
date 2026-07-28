@@ -70,9 +70,7 @@ final class StudioAppModel {
     var selectedProfileID: UUID?
     var isInspectorPresented: Bool {
         didSet {
-            if ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] != "1" {
-                UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
-            }
+            UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
         }
     }
     var isPerformingCommand = false
@@ -108,45 +106,22 @@ final class StudioAppModel {
         let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
         let selectedInterface = interfaces.first
         let initialSnapshot = service.initialSnapshot
-        var initialInterfaceName = selectedInterface?.name ?? ""
-        var initialServerAddress = selectedInterface?.address ?? ""
-        if !service.requiresEnabledHelper, initialInterfaceName.isEmpty {
-            initialInterfaceName = initialSnapshot.selectedInterface == "—" ? "preview0" : initialSnapshot.selectedInterface
-            initialServerAddress = initialSnapshot.serverAddress == "Not configured" ? "192.168.1.24" : initialSnapshot.serverAddress
-        }
+        let initialInterfaceName = selectedInterface?.name ?? ""
+        let initialServerAddress = selectedInterface?.address ?? ""
         availableInterfaces = interfaces
         interfaceName = initialInterfaceName
         serverAddress = initialServerAddress
         self.service = service
         snapshot = initialSnapshot
         let inspectorPreference = UserDefaults.standard.object(forKey: "PXEStudio.isInspectorPresented") as? Bool
-        isInspectorPresented = ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] == "1"
-            ? true
-            : inspectorPreference ?? true
-        if ProcessInfo.processInfo.environment["PXE_STUDIO_INSPECTOR"] == "hidden" {
-            isInspectorPresented = false
-        }
-        if let fixtureWidth = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init),
-           fixtureWidth < 1_100 {
-            isInspectorPresented = false
-        }
+        isInspectorPresented = inspectorPreference ?? true
         selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
         selectedSessionID = initialSnapshot.sessions.first?.id
         selectedProfileID = initialSnapshot.profiles.first?.id
         helperStatus = helperRegistration.status
-
-        if let requestedDestination = ProcessInfo.processInfo.environment["PXE_STUDIO_DESTINATION"],
-           let fixtureDestination = StudioDestination(rawValue: requestedDestination) {
-            destination = fixtureDestination
-            if fixtureDestination == .devices, initialSnapshot.sessions.isEmpty {
-                isInspectorPresented = false
-            }
-        }
-
     }
 
     var serviceModeDescription: String { service.modeDescription }
-    var isLocalPreview: Bool { service.isLocalPreview }
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
     var canEditProfiles: Bool { service.supportsProfileEditing }
     var isOnline: Bool { snapshot.phase == .online }
@@ -629,7 +604,7 @@ final class StudioAppModel {
             detail = "The helper is bundled but has not been registered."
             status = .warning
         case .notFound:
-            detail = "Helper metadata is unavailable in this developer run. Local preview remains safe to use."
+            detail = "Helper metadata is unavailable. PXE services cannot start until the signed helper is present."
             status = .warning
         }
 

@@ -1,14 +1,10 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("PXEStudio.sidebarVisible") private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var didOpenFixtureSettings = false
 
     var body: some View {
         @Bindable var model = model
@@ -87,37 +83,13 @@ struct StudioRootView: View {
             .environment(model)
         }
         .onAppear {
-            columnVisibility = ProcessInfo.processInfo.environment["PXE_STUDIO_DEMO_MODE"] == "1"
-                ? .all
-                : sidebarVisible ? .all : .detailOnly
-            if let width = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_WIDTH"].flatMap(Double.init),
-               let height = ProcessInfo.processInfo.environment["PXE_STUDIO_FIXTURE_HEIGHT"].flatMap(Double.init) {
-                if width < 1_100 {
-                    model.isInspectorPresented = false
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
-                    window.setContentSize(NSSize(width: width, height: height))
-                    window.center()
-                }
-            }
+            columnVisibility = sidebarVisible ? .all : .detailOnly
             model.refreshHelperStatus()
             model.refreshNetworkInterfaces()
             model.startHeartbeatLoop()
             model.reconcileServiceState()
             model.refreshLibrarySources()
-            if ProcessInfo.processInfo.environment["PXE_STUDIO_IMAGE_SELECTION"] == "multiple" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    model.selectedImageIDs = Set(model.snapshot.images.prefix(2).map(\.id))
-                }
-            }
-            if ProcessInfo.processInfo.environment["PXE_STUDIO_OPEN_SETTINGS"] == "1", !didOpenFixtureSettings {
-                didOpenFixtureSettings = true
-                DispatchQueue.main.async { openSettings() }
-            }
-            if ProcessInfo.processInfo.environment["PXE_STUDIO_SHOW_ONBOARDING"] == "1" {
-                model.isShowingOnboarding = true
-            } else if !hasCompletedOnboarding && ProcessInfo.processInfo.environment["PXE_STUDIO_SKIP_ONBOARDING"] != "1" {
+            if !hasCompletedOnboarding {
                 model.isShowingOnboarding = true
             }
         }
@@ -128,23 +100,14 @@ struct StudioRootView: View {
 
     @ViewBuilder
     private var destinationView: some View {
-        VStack(spacing: 0) {
-            if model.isLocalPreview {
-                StudioLocalPreviewIndicator()
-                    .padding(.horizontal, StudioSpacing.xLarge)
-                    .padding(.top, StudioSpacing.large)
-                    .padding(.bottom, StudioSpacing.medium)
-            }
-
-            switch model.destination {
-            case .overview: StudioOverviewView()
-            case .images: StudioImageLibraryView()
-            case .profiles: StudioBootProfilesView()
-            case .devices: StudioDevicesView()
-            case .network: StudioNetworkServicesView()
-            case .activity: StudioActivityView()
-            case .diagnostics: StudioDiagnosticsView()
-            }
+        switch model.destination {
+        case .overview: StudioOverviewView()
+        case .images: StudioImageLibraryView()
+        case .profiles: StudioBootProfilesView()
+        case .devices: StudioDevicesView()
+        case .network: StudioNetworkServicesView()
+        case .activity: StudioActivityView()
+        case .diagnostics: StudioDiagnosticsView()
         }
     }
 }

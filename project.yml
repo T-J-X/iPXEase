@@ -131,6 +131,12 @@ targets:
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEStudioDaemon"
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEHTTPServer"
           fi
+      - name: Reject shipping fixture content
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ "$CONFIGURATION" = "Release" ]; then
+            "$SRCROOT/Scripts/verify-production-app-content.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"
+          fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.app
@@ -158,6 +164,20 @@ targets:
       - target: PXECore
       - target: PXEServiceKit
 
+  PXEStudioAppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PXEStudioAppTests
+    dependencies:
+      - target: PXECore
+      - target: PXEServiceKit
+      - target: PXEStudioApp
+    settings:
+      base:
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
 schemes:
   PXE Studio:
     build:
@@ -167,6 +187,7 @@ schemes:
         PXEHTTPServer: all
         PXECoreTests: [test]
         PXEServiceKitTests: [test]
+        PXEStudioAppTests: [test]
     run:
       config: Debug
     test:
@@ -174,5 +195,6 @@ schemes:
       targets:
         - PXECoreTests
         - PXEServiceKitTests
+        - PXEStudioAppTests
     archive:
       config: Release
