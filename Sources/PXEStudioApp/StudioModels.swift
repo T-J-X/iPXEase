@@ -30,6 +30,12 @@ enum StudioServerPhase: String, Sendable {
     }
 }
 
+enum StudioObservationAvailability: String, Sendable {
+    case available
+    case stale
+    case unavailable
+}
+
 enum StudioImageFamily: String, CaseIterable, Sendable {
     case ubuntu = "Ubuntu"
     case debian = "Debian"
@@ -134,14 +140,15 @@ struct StudioClientSession: Identifiable, Hashable, Sendable {
     var imageName: String
     var stage: StudioSessionStage
     var progress: Double
-    var bytesPerSecond: Double
+    var bytesPerSecond: Double?
     var bytesTransferred: Int64 = 0
     var startedAt: Date
     var lastSeen: Date
     var events: [StudioSessionEvent] = []
 
     var formattedRate: String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytesPerSecond), countStyle: .file) + "/s"
+        guard let bytesPerSecond else { return "Unavailable" }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytesPerSecond), countStyle: .file) + "/s"
     }
 }
 
@@ -180,8 +187,48 @@ enum StudioServiceKind: String, CaseIterable, Sendable {
 struct StudioServiceState: Identifiable, Hashable, Sendable {
     var id: StudioServiceKind { kind }
     let kind: StudioServiceKind
-    var isHealthy: Bool
-    var detail: String
+    var lifecycle: PXECore.ServiceComponentLifecycle
+    var processIdentifier: Int32?
+    var bindEndpoints: [PXECore.ServiceBindEndpoint]
+    var observedAt: Date?
+    var lastTransitionAt: Date?
+    var lastError: String?
+    var activeGeneration: String?
+    var healthEvidence: [PXECore.ServiceHealthEvidence]
+    var observationAvailability: StudioObservationAvailability
+
+    var isHealthy: Bool {
+        observationAvailability == .available && lifecycle == .running
+    }
+
+    var endpointSummary: String {
+        guard !bindEndpoints.isEmpty else { return "Not bound" }
+        let endpoints = bindEndpoints.map { endpoint in
+            let interface = endpoint.interfaceName.map { " on \($0)" } ?? ""
+            return "\(endpoint.transport.rawValue.uppercased()) \(endpoint.address):\(endpoint.port)\(interface)"
+        }.joined(separator: " · ")
+        return "Configured · \(endpoints)"
+    }
+
+    var detail: String {
+        switch observationAvailability {
+        case .unavailable:
+            return lastError ?? "Unavailable — helper disconnected"
+        case .stale:
+            return "Stale — last observed \(observedAt?.formatted(date: .omitted, time: .standard) ?? "at an unknown time")"
+        case .available:
+            if let lastError, !lastError.isEmpty { return lastError }
+            if let evidence = healthEvidence.last?.summary, !evidence.isEmpty { return evidence }
+            switch lifecycle {
+            case .unavailable: return "Unavailable"
+            case .stopped: return "Stopped"
+            case .starting: return "Starting"
+            case .running: return "Process running"
+            case .stopping: return "Stopping"
+            case .failed: return "Failed without additional evidence"
+            }
+        }
+    }
 }
 
 struct StudioThroughputPoint: Identifiable, Hashable, Sendable {
@@ -241,6 +288,7 @@ struct StudioDiagnosticCheck: Identifiable, Hashable, Sendable {
 }
 
 struct StudioSnapshot: Sendable {
+    var connectionState: StudioObservationAvailability = .available
     var phase: StudioServerPhase
     var serverAddress: String
     var selectedInterface: String
@@ -250,18 +298,87 @@ struct StudioSnapshot: Sendable {
     var sessions: [StudioClientSession]
     var services: [StudioServiceState]
     var throughput: [StudioThroughputPoint]
+    var sessionTelemetryAvailability: StudioObservationAvailability = .unavailable
+    var throughputTelemetryAvailability: StudioObservationAvailability = .unavailable
+    var activeTransferTelemetryAvailability: StudioObservationAvailability = .unavailable
     var activity: [StudioActivityEvent]
     var diagnostics: [StudioDiagnosticCheck]
-    var authoritativeActiveWorkCount: Int = 0
+    var authoritativeActiveWorkCount: Int?
     var libraryBytes: Int64
     var revision: Int
+    var generatedAt: Date = Date()
+    var staleAfter: TimeInterval = 15
+    var connectionChangedAt: Date = Date()
 
     var activeSessions: [StudioClientSession] {
         sessions.filter { ![.complete, .failed].contains($0.stage) }
     }
 
+    var activeSessionCount: Int? {
+        guard connectionState == .available, sessionTelemetryAvailability == .available else { return nil }
+        return activeSessions.count
+    }
+
+    var activeSessionCountText: String {
+        activeSessionCount.map(String.init) ?? "Unavailable"
+    }
+
+    var currentThroughputMegabytesPerSecond: Double? {
+        guard connectionState == .available,
+              throughputTelemetryAvailability == .available else { return nil }
+        return throughput.last?.megabytesPerSecond
+    }
+
+    var currentThroughputText: String {
+        guard let value = currentThroughputMegabytesPerSecond else { return "Unavailable" }
+        return value < 0.1 ? "No active transfer" : String(format: "%.1f MB/s", value)
+    }
+
+    var activeWorkCountText: String {
+        guard connectionState == .available,
+              activeTransferTelemetryAvailability == .available else { return "Unavailable" }
+        return authoritativeActiveWorkCount.map(String.init) ?? "Unavailable"
+    }
+
+    mutating func markConnectionStale(at date: Date) {
+        connectionState = .stale
+        if phase != .offline { phase = .degraded }
+        for index in services.indices where services[index].observationAvailability == .available {
+            services[index].observationAvailability = .stale
+        }
+        if sessionTelemetryAvailability == .available { sessionTelemetryAvailability = .stale }
+        if throughputTelemetryAvailability == .available { throughputTelemetryAvailability = .stale }
+        if activeTransferTelemetryAvailability == .available { activeTransferTelemetryAvailability = .stale }
+        connectionChangedAt = date
+    }
+
+    mutating func markConnectionUnavailable(at date: Date, reason: String) {
+        connectionState = .unavailable
+        if phase != .offline { phase = .degraded }
+        sessions = []
+        throughput = []
+        sessionTelemetryAvailability = .unavailable
+        throughputTelemetryAvailability = .unavailable
+        activeTransferTelemetryAvailability = .unavailable
+        authoritativeActiveWorkCount = nil
+        connectionChangedAt = date
+        for index in services.indices {
+            services[index].lifecycle = .unavailable
+            services[index].processIdentifier = nil
+            services[index].observedAt = date
+            services[index].lastError = reason
+            services[index].healthEvidence = [PXECore.ServiceHealthEvidence(
+                kind: .notObserved,
+                summary: reason,
+                observedAt: date
+            )]
+            services[index].observationAvailability = .unavailable
+        }
+    }
+
     static var empty: StudioSnapshot {
         StudioSnapshot(
+            connectionState: .unavailable,
             phase: .offline,
             serverAddress: "Not configured",
             selectedInterface: "—",
@@ -270,13 +387,31 @@ struct StudioSnapshot: Sendable {
             profiles: [],
             sessions: [],
             services: StudioServiceKind.allCases.map {
-                StudioServiceState(kind: $0, isHealthy: false, detail: "Unavailable — helper disconnected")
+                StudioServiceState(
+                    kind: $0,
+                    lifecycle: .unavailable,
+                    processIdentifier: nil,
+                    bindEndpoints: [],
+                    observedAt: nil,
+                    lastTransitionAt: nil,
+                    lastError: "Unavailable — helper disconnected",
+                    activeGeneration: nil,
+                    healthEvidence: [],
+                    observationAvailability: .unavailable
+                )
             },
             throughput: [],
+            sessionTelemetryAvailability: .unavailable,
+            throughputTelemetryAvailability: .unavailable,
+            activeTransferTelemetryAvailability: .unavailable,
             activity: [],
             diagnostics: [],
+            authoritativeActiveWorkCount: nil,
             libraryBytes: 0,
-            revision: 0
+            revision: 0,
+            generatedAt: Date(),
+            staleAfter: 15,
+            connectionChangedAt: Date()
         )
     }
 

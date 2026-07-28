@@ -2,6 +2,48 @@ import Foundation
 import Testing
 @testable import PXECore
 
+@Test("service snapshot defaults telemetry to unavailable rather than zero")
+func unavailableTelemetryDefaults() {
+    let observedAt = Date(timeIntervalSince1970: 12_345)
+    let snapshot = ServiceSnapshot(updatedAt: observedAt)
+
+    #expect(snapshot.sessions.availability == .unavailable)
+    #expect(snapshot.sessions.value == nil)
+    #expect(snapshot.throughput.availability == .unavailable)
+    #expect(snapshot.throughput.value == nil)
+    #expect(snapshot.activeTransferCount.availability == .unavailable)
+    #expect(snapshot.activeTransferCount.value == nil)
+}
+
+@Test("legacy zero-valued telemetry decodes as unavailable")
+func legacyTelemetryIsNotTrustedAsZero() throws {
+    let legacy = Data(#"""
+    {
+        "schemaVersion": 1,
+        "revision": 4,
+        "state": "running",
+        "images": [],
+        "profiles": [],
+        "sessions": [],
+        "importJobs": [],
+        "diagnostics": [],
+        "throughput": {
+            "bytesPerSecond": 0,
+            "totalBytesServed": 0,
+            "activeHTTPConnections": 0,
+            "activeTFTPTransfers": 0
+        },
+        "activeTransferCount": 0,
+        "updatedAt": 0
+    }
+    """#.utf8)
+    let snapshot = try JSONDecoder().decode(ServiceSnapshot.self, from: legacy)
+
+    #expect(snapshot.sessions.availability == .unavailable)
+    #expect(snapshot.throughput.availability == .unavailable)
+    #expect(snapshot.activeTransferCount.availability == .unavailable)
+}
+
 @Suite("Service lifecycle")
 struct ServiceLifecycleTests {
     @Test("A valid lease starts, heartbeats, and expires deterministically")
@@ -91,8 +133,11 @@ struct ServiceDTOTests {
             revision: 9,
             state: .running,
             configuration: configuration,
-            throughput: ThroughputSnapshot(bytesPerSecond: 1_000_000, totalBytesServed: 4_000_000),
-            activeTransferCount: 2,
+            throughput: .available(
+                value: ThroughputSnapshot(bytesPerSecond: 1_000_000, totalBytesServed: 4_000_000),
+                observedAt: Date(timeIntervalSince1970: 10)
+            ),
+            activeTransferCount: .available(value: 2, observedAt: Date(timeIntervalSince1970: 10)),
             updatedAt: Date(timeIntervalSince1970: 10)
         )
         let request = StartServerRequest(

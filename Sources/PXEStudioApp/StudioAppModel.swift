@@ -167,8 +167,16 @@ final class StudioAppModel {
         }
     }
     var canRunManualScan: Bool { usesPrivilegedService ? hasManagementOwner : true }
-    var activeWorkCount: Int {
-        max(snapshot.authoritativeActiveWorkCount, snapshot.activeSessions.count) + (isImporting ? 1 : 0)
+    var activeWorkCount: Int? {
+        guard let authoritative = snapshot.authoritativeActiveWorkCount else { return nil }
+        return max(authoritative, snapshot.activeSessionCount ?? 0) + (isImporting ? 1 : 0)
+    }
+    var activeWorkCountText: String {
+        activeWorkCount.map(String.init) ?? "Unavailable"
+    }
+    var activeWorkMayExist: Bool {
+        if let activeWorkCount { return activeWorkCount > 0 }
+        return snapshot.phase != .offline || isImporting
     }
     var canCompleteNetworkOnboarding: Bool {
         guard !interfaceName.isEmpty, !serverAddress.isEmpty else { return false }
@@ -205,8 +213,8 @@ final class StudioAppModel {
         guard canToggleServer else { return }
         if shouldStop {
             let alert = NSAlert()
-            alert.messageText = activeWorkCount > 0 ? "Stop active PXE work?" : "Stop the PXE server?"
-            alert.informativeText = activeWorkCount > 0
+            alert.messageText = activeWorkMayExist ? "Stop active or unobserved PXE work?" : "Stop the PXE server?"
+            alert.informativeText = activeWorkMayExist
                 ? "Active client sessions will be interrupted and temporary Windows shares will be removed."
                 : "Connected clients may be booting even when transfer telemetry is unavailable. PXE services and temporary shares will be stopped."
             alert.alertStyle = .warning
@@ -234,7 +242,7 @@ final class StudioAppModel {
                     )
                 }
             } catch {
-                snapshot.phase = .degraded
+                snapshot.markConnectionStale(at: Date())
                 presentedError = error.localizedDescription
             }
         }
@@ -706,6 +714,9 @@ final class StudioAppModel {
                 )
             )
         }
+        if helperStatus != .enabled, snapshot.connectionState != .unavailable {
+            snapshot.markConnectionUnavailable(at: Date(), reason: "The privileged helper is not connected.")
+        }
     }
 
     func reconcileServiceState() {
@@ -725,7 +736,11 @@ final class StudioAppModel {
                 heartbeatFailureCount = 0
             } catch {
                 // Registration can be enabled while launchd is still activating the
-                // helper. Keep the UI offline; an explicit command will retry XPC.
+                // helper. Preserve the last observation as stale rather than
+                // reporting cached services as healthy.
+                if snapshot.connectionState == .available {
+                    snapshot.markConnectionStale(at: Date())
+                }
             }
         }
     }
@@ -821,7 +836,14 @@ final class StudioAppModel {
                             self.snapshot = latest
                             self.heartbeatFailureCount = 0
                         } else {
-                            self.snapshot.phase = .degraded
+                            if self.heartbeatFailureCount >= 3 {
+                                self.snapshot.markConnectionUnavailable(
+                                    at: Date(),
+                                    reason: "The privileged helper could not be reached after three consecutive observations."
+                                )
+                            } else {
+                                self.snapshot.markConnectionStale(at: Date())
+                            }
                             if self.heartbeatFailureCount == 1 {
                                 self.presentedError = "The helper heartbeat was interrupted. PXE Studio is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
                             }
@@ -836,7 +858,9 @@ final class StudioAppModel {
         heartbeatTask?.cancel()
         heartbeatTask = nil
         service.prepareForApplicationTermination()
-        snapshot.phase = .offline
+        if snapshot.phase != .offline {
+            snapshot.markConnectionUnavailable(at: Date(), reason: "The application disconnected from the helper.")
+        }
     }
 
     private var currentConfiguration: StudioServerConfiguration {
@@ -901,8 +925,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 
         if model.snapshot.phase != .offline {
             let alert = NSAlert()
-            alert.messageText = model.activeWorkCount > 0 ? "Stop active PXE work and quit?" : "Stop the PXE server and quit?"
-            alert.informativeText = model.activeWorkCount > 0
+            alert.messageText = model.activeWorkMayExist ? "Stop active or unobserved PXE work and quit?" : "Stop the PXE server and quit?"
+            alert.informativeText = model.activeWorkMayExist
                 ? "Quitting will interrupt active client sessions, stop network services, and close temporary shares."
                 : "A client may still be booting when transfer telemetry is unavailable. Quitting stops network services and closes temporary shares."
             alert.alertStyle = .warning

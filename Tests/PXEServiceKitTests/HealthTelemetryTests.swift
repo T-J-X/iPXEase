@@ -1,0 +1,105 @@
+import Darwin
+import Foundation
+import PXECore
+import Testing
+@testable import PXEServiceKit
+
+@Test("one child exit marks only that child failed")
+func singleChildFailureEvidence() async throws {
+    let root = try healthTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let executable = root.appendingPathComponent("long-running-child")
+    try Data("#!/bin/sh\nexec /bin/sleep 60\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+
+    let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+    try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+    try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("undionly.kpxe"))
+    try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("shimx64.efi"))
+
+    let dnsmasq = DNSMasqSupervisor(
+        executableURL: executable,
+        configurationURL: root.appendingPathComponent("dnsmasq.conf"),
+        runner: SuccessfulHealthCommandRunner()
+    )
+    let http = ChildProcessSupervisor()
+    let smb = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: root.appendingPathComponent("shares.json"),
+        runner: SuccessfulHealthCommandRunner()
+    )
+    let coordinator = PXEServiceCoordinator(
+        dnsmasq: dnsmasq,
+        http: http,
+        smb: smb,
+        leaseTimeToLive: 30
+    )
+    let proxy = ProxyDHCPConfiguration(
+        interfaceName: "en7",
+        subnetNetwork: "192.168.50.0",
+        subnetMask: "255.255.255.0",
+        serverAddress: "192.168.50.2",
+        httpPort: 8080,
+        tftpRoot: tftpRoot
+    )
+
+    _ = try await coordinator.start(BackendStartConfiguration(
+        proxyDHCP: proxy,
+        httpProcess: ChildProcessConfiguration(executableURL: executable, arguments: []),
+        ownerPID: 42
+    ))
+
+    let running = await coordinator.snapshot()
+    let httpPID = try #require(running.services.first(where: { $0.kind == .http })?.processIdentifier)
+    #expect(running.services.first(where: { $0.kind == .proxyDHCP })?.lifecycle == .running)
+    #expect(running.services.first(where: { $0.kind == .tftp })?.lifecycle == .running)
+    #expect(kill(httpPID, SIGKILL) == 0)
+
+    var failed = await coordinator.snapshot()
+    for _ in 0..<40 where failed.state != .failed {
+        try await Task.sleep(for: .milliseconds(50))
+        failed = await coordinator.snapshot()
+    }
+
+    #expect(failed.state == .failed)
+    #expect(failed.services.filter { $0.lifecycle == .failed }.map(\.kind) == [.http])
+    #expect(failed.services.first(where: { $0.kind == .proxyDHCP })?.lifecycle == .stopped)
+    #expect(failed.services.first(where: { $0.kind == .tftp })?.lifecycle == .stopped)
+    #expect(failed.services.first(where: { $0.kind == .http })?.lastError?.contains("exited unexpectedly") == true)
+    #expect(failed.services.first(where: { $0.kind == .http })?.healthEvidence.contains(where: { $0.kind == .processExited }) == true)
+
+    try? await coordinator.shutdown()
+}
+
+@Test("daemon snapshot reports service evidence and unavailable Phase 3 telemetry")
+func daemonHealthTelemetryContract() async throws {
+    let root = try healthTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let runtime = DaemonServiceRuntime(baseRoot: root.appendingPathComponent("not-created"))
+    let response = await runtime.handle(
+        DaemonXPCRequest(kind: .snapshot),
+        client: DaemonXPCClientIdentity(processIdentifier: 71, effectiveUserIdentifier: 501)
+    )
+    let snapshot = try JSONDecoder().decode(ServiceSnapshot.self, from: response.payload)
+
+    #expect(snapshot.services.map(\.kind) == ServiceComponentKind.allCases)
+    #expect(snapshot.services.allSatisfy { $0.lifecycle == .stopped })
+    #expect(snapshot.services.allSatisfy { $0.observedAt >= $0.lastTransitionAt })
+    #expect(snapshot.services.allSatisfy { $0.activeGeneration == nil })
+    #expect(snapshot.sessions.availability == .unavailable)
+    #expect(snapshot.throughput.availability == .unavailable)
+    #expect(snapshot.activeTransferCount.availability == .unavailable)
+}
+
+private actor SuccessfulHealthCommandRunner: CommandRunning {
+    func run(executable _: URL, arguments _: [String], timeout _: Duration) async throws -> CommandResult {
+        CommandResult(status: 0, standardOutput: Data("ok".utf8), standardError: Data())
+    }
+}
+
+private func healthTemporaryDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("pxe-health-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}

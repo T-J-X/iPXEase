@@ -1,19 +1,53 @@
 import Foundation
+import PXECore
 
 public struct BackendStartConfiguration: Sendable {
     public var proxyDHCP: ProxyDHCPConfiguration
     public var httpProcess: ChildProcessConfiguration
     public var ownerPID: Int32
+    public var activeGeneration: String?
 
-    public init(proxyDHCP: ProxyDHCPConfiguration, httpProcess: ChildProcessConfiguration, ownerPID: Int32) {
+    public init(
+        proxyDHCP: ProxyDHCPConfiguration,
+        httpProcess: ChildProcessConfiguration,
+        ownerPID: Int32,
+        activeGeneration: String? = nil
+    ) {
         self.proxyDHCP = proxyDHCP
         self.httpProcess = httpProcess
         self.ownerPID = ownerPID
+        self.activeGeneration = activeGeneration
     }
 }
 
 /// Coordinates explicit service starts. Initializing this type never opens a socket or modifies host networking.
 public actor PXEServiceCoordinator {
+    private struct ComponentRecord: Sendable {
+        var kind: ServiceComponentKind
+        var lifecycle: ServiceComponentLifecycle
+        var processIdentifier: Int32?
+        var bindEndpoints: [ServiceBindEndpoint]
+        var observedAt: Date
+        var lastTransitionAt: Date
+        var lastError: String?
+        var activeGeneration: String?
+        var healthEvidence: [ServiceHealthEvidence]
+
+        var snapshot: ServiceComponentSnapshot {
+            ServiceComponentSnapshot(
+                kind: kind,
+                lifecycle: lifecycle,
+                processIdentifier: processIdentifier,
+                bindEndpoints: bindEndpoints,
+                observedAt: observedAt,
+                lastTransitionAt: lastTransitionAt,
+                lastError: lastError,
+                activeGeneration: activeGeneration,
+                healthEvidence: healthEvidence
+            )
+        }
+    }
+
     private let dnsmasq: DNSMasqSupervisor
     private let http: ChildProcessSupervisor
     private let smb: TemporarySMBShareManager
@@ -21,6 +55,8 @@ public actor PXEServiceCoordinator {
     private var state: ServiceRunState = .idle
     private var startedAt: Date?
     private var lastError: String?
+    private var activeGeneration: String?
+    private var components: [ServiceComponentKind: ComponentRecord]
     private var expiryTask: Task<Void, Never>?
     private var stopWaiters: [CheckedContinuation<Void, any Error>] = []
 
@@ -30,10 +66,28 @@ public actor PXEServiceCoordinator {
         smb: TemporarySMBShareManager,
         leaseTimeToLive: TimeInterval = 30
     ) {
+        let now = Date()
         self.dnsmasq = dnsmasq
         self.http = http
         self.smb = smb
         self.leases = ServiceLeaseManager(timeToLive: leaseTimeToLive)
+        self.components = Dictionary(uniqueKeysWithValues: ServiceComponentKind.allCases.map { kind in
+            (kind, ComponentRecord(
+                kind: kind,
+                lifecycle: .stopped,
+                processIdentifier: nil,
+                bindEndpoints: [],
+                observedAt: now,
+                lastTransitionAt: now,
+                lastError: nil,
+                activeGeneration: nil,
+                healthEvidence: [ServiceHealthEvidence(
+                    kind: .notObserved,
+                    summary: "No supervised process or owned share is active.",
+                    observedAt: now
+                )]
+            ))
+        })
     }
 
     @discardableResult
@@ -42,13 +96,24 @@ public actor PXEServiceCoordinator {
         guard state == .idle || (state == .failed && existingLease == nil) else {
             throw ServiceError.serviceAlreadyRunning
         }
+        let startAt = Date()
         state = .starting
         lastError = nil
+        activeGeneration = configuration.activeGeneration
+        configureComponents(for: configuration, at: startAt)
+        var startupFailureKinds: Set<ServiceComponentKind> = [.proxyDHCP, .tftp]
         do {
             _ = try await dnsmasq.preflight(configuration.proxyDHCP)
+            startupFailureKinds = [.http]
             try await http.start(configuration.httpProcess)
+            let httpObservation = await http.observation()
+            observeRunning(.http, process: httpObservation)
             do {
+                startupFailureKinds = [.proxyDHCP, .tftp]
                 try await dnsmasq.start(configuration.proxyDHCP)
+                let dnsmasqObservation = await dnsmasq.observation()
+                observeRunning(.proxyDHCP, process: dnsmasqObservation)
+                observeRunning(.tftp, process: dnsmasqObservation)
             } catch {
                 do {
                     try await http.stop()
@@ -68,12 +133,26 @@ public actor PXEServiceCoordinator {
             return lease
         } catch {
             let startupError = error
+            let failureAt = Date()
+            let message = startupError.localizedDescription
             state = .failed
-            lastError = startupError.localizedDescription
+            lastError = message
+            for kind in startupFailureKinds {
+                transitionComponent(
+                    kind,
+                    to: .failed,
+                    processIdentifier: nil,
+                    at: failureAt,
+                    error: message,
+                    evidence: ServiceHealthEvidence(
+                        kind: .processExited,
+                        summary: "Service startup failed: \(message)",
+                        observedAt: failureAt
+                    )
+                )
+            }
             do {
-                try await stopInternal()
-                state = .failed
-                lastError = startupError.localizedDescription
+                try await stopInternal(preservingFailures: startupFailureKinds, aggregateFailure: message)
             } catch let cleanupError {
                 throw ServiceError.commandFailed(
                     executable: "PXE Studio service startup",
@@ -124,12 +203,16 @@ public actor PXEServiceCoordinator {
 
     public func snapshot() async -> BackendServiceSnapshot {
         await reconcileChildHealth()
+        let shares = await smb.activeShares().map(\.name)
+        observeSMB(shares: shares, at: Date())
         return BackendServiceSnapshot(
             state: state,
             lease: await leases.current(),
             startedAt: startedAt,
             lastError: lastError,
-            activeSMBShares: await smb.activeShares().map(\.name)
+            activeSMBShares: shares,
+            services: ServiceComponentKind.allCases.compactMap { components[$0]?.snapshot },
+            activeGeneration: activeGeneration
         )
     }
 
@@ -152,7 +235,10 @@ public actor PXEServiceCoordinator {
         try? await stopInternal()
     }
 
-    private func stopInternal() async throws {
+    private func stopInternal(
+        preservingFailures: Set<ServiceComponentKind> = [],
+        aggregateFailure: String? = nil
+    ) async throws {
         if state == .stopping {
             try await withCheckedThrowingContinuation { continuation in
                 stopWaiters.append(continuation)
@@ -161,6 +247,25 @@ public actor PXEServiceCoordinator {
         }
         guard state != .idle else { return }
         state = .stopping
+        let stoppingAt = Date()
+        for kind in ServiceComponentKind.allCases where !preservingFailures.contains(kind) {
+            guard let lifecycle = components[kind]?.lifecycle,
+                  lifecycle == .starting || lifecycle == .running || lifecycle == .failed else { continue }
+            transitionComponent(
+                kind,
+                to: .stopping,
+                processIdentifier: components[kind]?.processIdentifier,
+                at: stoppingAt,
+                error: nil,
+                evidence: ServiceHealthEvidence(
+                    kind: .notObserved,
+                    summary: aggregateFailure == nil
+                        ? "Stop requested; waiting for the supervised resource to exit."
+                        : "Containment stop requested after a dependent service failed.",
+                    observedAt: stoppingAt
+                )
+            )
+        }
         expiryTask?.cancel()
         expiryTask = nil
         var failures: [String] = []
@@ -168,22 +273,49 @@ public actor PXEServiceCoordinator {
             try await dnsmasq.stop(grace: .seconds(3))
         } catch {
             failures.append("dnsmasq: \(error.localizedDescription)")
+            markStopFailure([.proxyDHCP, .tftp], error: error, at: Date())
         }
         do {
             try await http.stop(grace: .seconds(10))
         } catch {
             failures.append("HTTP: \(error.localizedDescription)")
+            markStopFailure([.http], error: error, at: Date())
         }
         do {
             try await smb.removeAllShares()
         } catch {
             failures.append("SMB: \(error.localizedDescription)")
+            markStopFailure([.smb], error: error, at: Date())
         }
         if failures.isEmpty {
+            let stoppedAt = Date()
             await leases.clear()
-            state = .idle
-            lastError = nil
+            for kind in ServiceComponentKind.allCases {
+                components[kind]?.activeGeneration = nil
+                if preservingFailures.contains(kind) {
+                    components[kind]?.processIdentifier = nil
+                    components[kind]?.observedAt = stoppedAt
+                    continue
+                }
+                transitionComponent(
+                    kind,
+                    to: .stopped,
+                    processIdentifier: nil,
+                    at: stoppedAt,
+                    error: nil,
+                    evidence: ServiceHealthEvidence(
+                        kind: .notObserved,
+                        summary: aggregateFailure == nil
+                            ? "The supervised resource is stopped."
+                            : "Stopped as containment after another service failed.",
+                        observedAt: stoppedAt
+                    )
+                )
+            }
+            state = preservingFailures.isEmpty ? .idle : .failed
+            lastError = aggregateFailure
             startedAt = nil
+            activeGeneration = nil
             completeStopWaiters(with: .success(()))
             return
         }
@@ -211,23 +343,169 @@ public actor PXEServiceCoordinator {
 
     private func reconcileChildHealth() async {
         guard state == .running else { return }
-        let dnsmasqRunning = await dnsmasq.isRunning
-        let httpRunning = await http.isRunning
-        guard dnsmasqRunning, httpRunning else {
-            let failedService = !dnsmasqRunning && !httpRunning
+        let observedAt = Date()
+        let dnsmasqObservation = await dnsmasq.observation(at: observedAt)
+        let httpObservation = await http.observation(at: observedAt)
+        if dnsmasqObservation.isRunning {
+            observeRunning(.proxyDHCP, process: dnsmasqObservation)
+            observeRunning(.tftp, process: dnsmasqObservation)
+        }
+        if httpObservation.isRunning {
+            observeRunning(.http, process: httpObservation)
+        }
+        guard dnsmasqObservation.isRunning, httpObservation.isRunning else {
+            let failedService = !dnsmasqObservation.isRunning && !httpObservation.isRunning
                 ? "dnsmasq and HTTP exited unexpectedly"
-                : (!dnsmasqRunning ? "dnsmasq exited unexpectedly" : "HTTP exited unexpectedly")
-            let output = !dnsmasqRunning ? await dnsmasq.capturedOutput() : await http.capturedOutput()
+                : (!dnsmasqObservation.isRunning ? "dnsmasq exited unexpectedly" : "HTTP exited unexpectedly")
+            let output = !dnsmasqObservation.isRunning
+                ? dnsmasqObservation.capturedOutput
+                : httpObservation.capturedOutput
+            let message = [failedService, output.trimmingCharacters(in: .whitespacesAndNewlines)]
+                .filter { !$0.isEmpty }.joined(separator: ": ")
+            var failedKinds = Set<ServiceComponentKind>()
+            if !dnsmasqObservation.isRunning {
+                failedKinds.formUnion([.proxyDHCP, .tftp])
+                markUnexpectedExit([.proxyDHCP, .tftp], process: dnsmasqObservation, message: message)
+            }
+            if !httpObservation.isRunning {
+                failedKinds.insert(.http)
+                markUnexpectedExit([.http], process: httpObservation, message: message)
+            }
             do {
-                try await stopInternal()
-                state = .failed
-                lastError = [failedService, output.trimmingCharacters(in: .whitespacesAndNewlines)]
-                    .filter { !$0.isEmpty }.joined(separator: ": ")
+                try await stopInternal(preservingFailures: failedKinds, aggregateFailure: message)
             } catch {
-                lastError = "\(failedService): \(error.localizedDescription)"
+                state = .failed
+                lastError = "\(message): \(error.localizedDescription)"
             }
             return
         }
+    }
+
+    private func configureComponents(for configuration: BackendStartConfiguration, at date: Date) {
+        let address = configuration.proxyDHCP.serverAddress
+        let interface = configuration.proxyDHCP.interfaceName
+        let endpoints: [ServiceComponentKind: [ServiceBindEndpoint]] = [
+            .proxyDHCP: [
+                ServiceBindEndpoint(address: address, port: 67, transport: .udp, interfaceName: interface),
+                ServiceBindEndpoint(address: address, port: 4_011, transport: .udp, interfaceName: interface),
+            ],
+            .tftp: [ServiceBindEndpoint(address: address, port: 69, transport: .udp, interfaceName: interface)],
+            .http: [ServiceBindEndpoint(address: address, port: configuration.proxyDHCP.httpPort, transport: .tcp, interfaceName: interface)],
+            .smb: [],
+        ]
+        for kind in ServiceComponentKind.allCases {
+            components[kind]?.bindEndpoints = endpoints[kind] ?? []
+            components[kind]?.activeGeneration = configuration.activeGeneration
+            transitionComponent(
+                kind,
+                to: kind == .smb ? .stopped : .starting,
+                processIdentifier: nil,
+                at: date,
+                error: nil,
+                evidence: ServiceHealthEvidence(
+                    kind: kind == .smb ? .notObserved : .configuredEndpoint,
+                    summary: kind == .smb
+                        ? "No daemon-owned SMB share is active."
+                        : "Endpoint configured; process health has not yet been observed.",
+                    observedAt: date
+                )
+            )
+        }
+    }
+
+    private func observeRunning(_ kind: ServiceComponentKind, process: SupervisedProcessObservation) {
+        let pidDescription = process.processIdentifier.map(String.init) ?? "unknown"
+        transitionComponent(
+            kind,
+            to: .running,
+            processIdentifier: process.processIdentifier,
+            at: process.observedAt,
+            error: nil,
+            evidence: ServiceHealthEvidence(
+                kind: .processRunning,
+                summary: "The supervisor observed Process.isRunning for PID \(pidDescription).",
+                observedAt: process.observedAt
+            )
+        )
+    }
+
+    private func observeSMB(shares: [String], at date: Date) {
+        guard state == .running || state == .failed else { return }
+        let running = !shares.isEmpty
+        transitionComponent(
+            .smb,
+            to: running ? .running : .stopped,
+            processIdentifier: nil,
+            at: date,
+            error: nil,
+            evidence: ServiceHealthEvidence(
+                kind: running ? .ownedShare : .notObserved,
+                summary: running
+                    ? "The daemon ledger reports \(shares.count) owned SMB share\(shares.count == 1 ? "" : "s")."
+                    : "The daemon ledger reports no owned SMB shares.",
+                observedAt: date
+            )
+        )
+    }
+
+    private func markUnexpectedExit(
+        _ kinds: Set<ServiceComponentKind>,
+        process: SupervisedProcessObservation,
+        message: String
+    ) {
+        let pidDescription = process.processIdentifier.map(String.init) ?? "unknown"
+        let statusDescription = process.terminationStatus.map(String.init) ?? "unknown"
+        for kind in kinds {
+            transitionComponent(
+                kind,
+                to: .failed,
+                processIdentifier: nil,
+                at: process.observedAt,
+                error: message,
+                evidence: ServiceHealthEvidence(
+                    kind: .processExited,
+                    summary: "Supervised PID \(pidDescription) exited unexpectedly with status \(statusDescription).",
+                    observedAt: process.observedAt
+                )
+            )
+        }
+    }
+
+    private func markStopFailure(_ kinds: Set<ServiceComponentKind>, error: any Error, at date: Date) {
+        for kind in kinds {
+            transitionComponent(
+                kind,
+                to: .failed,
+                processIdentifier: components[kind]?.processIdentifier,
+                at: date,
+                error: error.localizedDescription,
+                evidence: ServiceHealthEvidence(
+                    kind: .processRunning,
+                    summary: "The supervisor could not confirm that the resource stopped.",
+                    observedAt: date
+                )
+            )
+        }
+    }
+
+    private func transitionComponent(
+        _ kind: ServiceComponentKind,
+        to lifecycle: ServiceComponentLifecycle,
+        processIdentifier: Int32?,
+        at date: Date,
+        error: String?,
+        evidence: ServiceHealthEvidence
+    ) {
+        guard var component = components[kind] else { return }
+        if component.lifecycle != lifecycle {
+            component.lifecycle = lifecycle
+            component.lastTransitionAt = date
+        }
+        component.processIdentifier = processIdentifier
+        component.observedAt = date
+        component.lastError = error
+        component.healthEvidence = [evidence]
+        components[kind] = component
     }
 
     private func completeStopWaiters(with result: Result<Void, any Error>) {

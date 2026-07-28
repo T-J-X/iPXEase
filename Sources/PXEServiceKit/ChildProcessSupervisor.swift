@@ -30,6 +30,19 @@ public actor ChildProcessSupervisor {
 
     public var isRunning: Bool { process?.isRunning == true }
 
+    public var processIdentifier: Int32? { process?.processIdentifier }
+
+    public func observation(at date: Date = Date()) -> SupervisedProcessObservation {
+        let running = process?.isRunning == true
+        return SupervisedProcessObservation(
+            processIdentifier: process?.processIdentifier,
+            isRunning: running,
+            terminationStatus: process.flatMap { running ? nil : $0.terminationStatus },
+            capturedOutput: recentOutput,
+            observedAt: date
+        )
+    }
+
     public func start(_ configuration: ChildProcessConfiguration) async throws {
         guard !isRunning else { throw ServiceError.serviceAlreadyRunning }
         guard configuration.executableURL.isFileURL,

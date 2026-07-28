@@ -180,6 +180,139 @@ public enum ServiceState: String, Codable, CaseIterable, Hashable, Sendable {
     case failed
 }
 
+public enum TelemetryAvailability: String, Codable, CaseIterable, Hashable, Sendable {
+    case available
+    case stale
+    case unavailable
+}
+
+/// A value whose absence and freshness are part of the wire contract. An
+/// unavailable observation deliberately carries no substitute value, so clients
+/// cannot accidentally turn missing telemetry into zero.
+public enum TelemetryValue<Value>: Codable, Hashable, Sendable
+where Value: Codable & Hashable & Sendable {
+    case available(value: Value, observedAt: Date)
+    case stale(value: Value, observedAt: Date)
+    case unavailable(observedAt: Date, reason: String)
+
+    public var availability: TelemetryAvailability {
+        switch self {
+        case .available: .available
+        case .stale: .stale
+        case .unavailable: .unavailable
+        }
+    }
+
+    public var value: Value? {
+        switch self {
+        case .available(let value, _), .stale(let value, _): value
+        case .unavailable: nil
+        }
+    }
+
+    public var observedAt: Date {
+        switch self {
+        case .available(_, let observedAt), .stale(_, let observedAt), .unavailable(let observedAt, _): observedAt
+        }
+    }
+
+    public var unavailableReason: String? {
+        guard case .unavailable(_, let reason) = self else { return nil }
+        return reason
+    }
+}
+
+public enum ServiceComponentKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case proxyDHCP
+    case tftp
+    case http
+    case smb
+}
+
+public enum ServiceComponentLifecycle: String, Codable, CaseIterable, Hashable, Sendable {
+    case unavailable
+    case stopped
+    case starting
+    case running
+    case stopping
+    case failed
+}
+
+public enum ServiceTransport: String, Codable, CaseIterable, Hashable, Sendable {
+    case tcp
+    case udp
+    case system
+}
+
+public struct ServiceBindEndpoint: Codable, Hashable, Sendable {
+    public var address: String
+    public var port: Int
+    public var transport: ServiceTransport
+    public var interfaceName: String?
+
+    public init(address: String, port: Int, transport: ServiceTransport, interfaceName: String? = nil) {
+        precondition((0...65_535).contains(port), "Service bind ports must be valid numeric ports.")
+        self.address = address
+        self.port = port
+        self.transport = transport
+        self.interfaceName = interfaceName
+    }
+}
+
+public enum ServiceHealthEvidenceKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case processRunning
+    case processExited
+    case configuredEndpoint
+    case ownedShare
+    case notObserved
+}
+
+public struct ServiceHealthEvidence: Codable, Hashable, Sendable {
+    public var kind: ServiceHealthEvidenceKind
+    public var summary: String
+    public var observedAt: Date
+
+    public init(kind: ServiceHealthEvidenceKind, summary: String, observedAt: Date) {
+        self.kind = kind
+        self.summary = summary
+        self.observedAt = observedAt
+    }
+}
+
+public struct ServiceComponentSnapshot: Codable, Hashable, Sendable {
+    public var kind: ServiceComponentKind
+    public var lifecycle: ServiceComponentLifecycle
+    public var processIdentifier: Int32?
+    public var bindEndpoints: [ServiceBindEndpoint]
+    public var observedAt: Date
+    public var lastTransitionAt: Date
+    public var lastError: String?
+    public var activeGeneration: String?
+    public var healthEvidence: [ServiceHealthEvidence]
+
+    public init(
+        kind: ServiceComponentKind,
+        lifecycle: ServiceComponentLifecycle,
+        processIdentifier: Int32? = nil,
+        bindEndpoints: [ServiceBindEndpoint] = [],
+        observedAt: Date,
+        lastTransitionAt: Date,
+        lastError: String? = nil,
+        activeGeneration: String? = nil,
+        healthEvidence: [ServiceHealthEvidence] = []
+    ) {
+        self.kind = kind
+        self.lifecycle = lifecycle
+        self.processIdentifier = processIdentifier
+        self.bindEndpoints = bindEndpoints
+        self.observedAt = observedAt
+        self.lastTransitionAt = lastTransitionAt
+        self.lastError = lastError
+        self.activeGeneration = activeGeneration
+        self.healthEvidence = healthEvidence
+    }
+}
+
 public struct ThroughputSnapshot: Codable, Hashable, Sendable {
     public var bytesPerSecond: Int64
     public var totalBytesServed: Int64
@@ -200,7 +333,7 @@ public struct ThroughputSnapshot: Codable, Hashable, Sendable {
 }
 
 public struct ServiceSnapshot: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var revision: UInt64
@@ -208,13 +341,15 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
     public var configuration: ServerConfiguration?
     public var images: [BootImage]
     public var profiles: [BootProfile]
-    public var sessions: [ClientSession]
+    public var services: [ServiceComponentSnapshot]
+    public var sessions: TelemetryValue<[ClientSession]>
     public var importJobs: [ImportJob]
     public var diagnostics: [DiagnosticReport]
-    public var throughput: ThroughputSnapshot
-    public var activeTransferCount: Int
+    public var throughput: TelemetryValue<ThroughputSnapshot>
+    public var activeTransferCount: TelemetryValue<Int>
     public var statusMessage: String?
     public var updatedAt: Date
+    public var staleAfter: TimeInterval
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -223,13 +358,15 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         configuration: ServerConfiguration? = nil,
         images: [BootImage] = [],
         profiles: [BootProfile] = [],
-        sessions: [ClientSession] = [],
+        services: [ServiceComponentSnapshot] = [],
+        sessions: TelemetryValue<[ClientSession]>? = nil,
         importJobs: [ImportJob] = [],
         diagnostics: [DiagnosticReport] = [],
-        throughput: ThroughputSnapshot = ThroughputSnapshot(),
-        activeTransferCount: Int = 0,
+        throughput: TelemetryValue<ThroughputSnapshot>? = nil,
+        activeTransferCount: TelemetryValue<Int>? = nil,
         statusMessage: String? = nil,
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        staleAfter: TimeInterval = 15
     ) {
         self.schemaVersion = schemaVersion
         self.revision = revision
@@ -237,13 +374,99 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         self.configuration = configuration
         self.images = images
         self.profiles = profiles
-        self.sessions = sessions
+        self.services = services
+        self.sessions = sessions ?? .unavailable(
+            observedAt: updatedAt,
+            reason: "Authoritative client-session telemetry is not implemented."
+        )
         self.importJobs = importJobs
         self.diagnostics = diagnostics
-        self.throughput = throughput
-        self.activeTransferCount = max(activeTransferCount, 0)
+        self.throughput = throughput ?? .unavailable(
+            observedAt: updatedAt,
+            reason: "Authoritative transfer-rate telemetry is not implemented."
+        )
+        self.activeTransferCount = activeTransferCount ?? .unavailable(
+            observedAt: updatedAt,
+            reason: "Authoritative active-transfer telemetry is not implemented."
+        )
         self.statusMessage = statusMessage
         self.updatedAt = updatedAt
+        self.staleAfter = max(staleAfter, 1)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, revision, state, configuration, images, profiles, services, sessions
+        case importJobs, diagnostics, throughput, activeTransferCount, statusMessage, updatedAt, staleAfter
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedUpdatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt)
+            ?? Date(timeIntervalSince1970: 0)
+        schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        revision = try values.decodeIfPresent(UInt64.self, forKey: .revision) ?? 0
+        state = try values.decodeIfPresent(ServiceState.self, forKey: .state) ?? .stopped
+        configuration = try values.decodeIfPresent(ServerConfiguration.self, forKey: .configuration)
+        images = try values.decodeIfPresent([BootImage].self, forKey: .images) ?? []
+        profiles = try values.decodeIfPresent([BootProfile].self, forKey: .profiles) ?? []
+        services = try values.decodeIfPresent([ServiceComponentSnapshot].self, forKey: .services) ?? []
+        if schemaVersion >= Self.currentSchemaVersion {
+            sessions = try values.decodeIfPresent(TelemetryValue<[ClientSession]>.self, forKey: .sessions)
+                ?? .unavailable(
+                    observedAt: decodedUpdatedAt,
+                    reason: "The snapshot omitted client-session telemetry."
+                )
+        } else {
+            sessions = .unavailable(
+                observedAt: decodedUpdatedAt,
+                reason: "Legacy snapshots do not carry authoritative client-session availability."
+            )
+        }
+        importJobs = try values.decodeIfPresent([ImportJob].self, forKey: .importJobs) ?? []
+        diagnostics = try values.decodeIfPresent([DiagnosticReport].self, forKey: .diagnostics) ?? []
+        if schemaVersion >= Self.currentSchemaVersion {
+            throughput = try values.decodeIfPresent(TelemetryValue<ThroughputSnapshot>.self, forKey: .throughput)
+                ?? .unavailable(
+                    observedAt: decodedUpdatedAt,
+                    reason: "The snapshot omitted transfer-rate telemetry."
+                )
+            activeTransferCount = try values.decodeIfPresent(TelemetryValue<Int>.self, forKey: .activeTransferCount)
+                ?? .unavailable(
+                    observedAt: decodedUpdatedAt,
+                    reason: "The snapshot omitted active-transfer telemetry."
+                )
+        } else {
+            throughput = .unavailable(
+                observedAt: decodedUpdatedAt,
+                reason: "Legacy snapshots do not carry authoritative transfer-rate availability."
+            )
+            activeTransferCount = .unavailable(
+                observedAt: decodedUpdatedAt,
+                reason: "Legacy snapshots do not carry authoritative active-transfer availability."
+            )
+        }
+        statusMessage = try values.decodeIfPresent(String.self, forKey: .statusMessage)
+        updatedAt = decodedUpdatedAt
+        staleAfter = max(try values.decodeIfPresent(TimeInterval.self, forKey: .staleAfter) ?? 15, 1)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(schemaVersion, forKey: .schemaVersion)
+        try values.encode(revision, forKey: .revision)
+        try values.encode(state, forKey: .state)
+        try values.encodeIfPresent(configuration, forKey: .configuration)
+        try values.encode(images, forKey: .images)
+        try values.encode(profiles, forKey: .profiles)
+        try values.encode(services, forKey: .services)
+        try values.encode(sessions, forKey: .sessions)
+        try values.encode(importJobs, forKey: .importJobs)
+        try values.encode(diagnostics, forKey: .diagnostics)
+        try values.encode(throughput, forKey: .throughput)
+        try values.encode(activeTransferCount, forKey: .activeTransferCount)
+        try values.encodeIfPresent(statusMessage, forKey: .statusMessage)
+        try values.encode(updatedAt, forKey: .updatedAt)
+        try values.encode(staleAfter, forKey: .staleAfter)
     }
 }
 

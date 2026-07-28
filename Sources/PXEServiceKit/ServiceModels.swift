@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 
 public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
     case invalidConfiguration(String)
@@ -262,18 +263,46 @@ public struct BackendServiceSnapshot: Codable, Sendable, Equatable {
     public var startedAt: Date?
     public var lastError: String?
     public var activeSMBShares: [String]
+    public var services: [PXECore.ServiceComponentSnapshot]
+    public var activeGeneration: String?
 
     public init(
         state: ServiceRunState = .idle,
         lease: ServiceLease? = nil,
         startedAt: Date? = nil,
         lastError: String? = nil,
-        activeSMBShares: [String] = []
+        activeSMBShares: [String] = [],
+        services: [PXECore.ServiceComponentSnapshot] = [],
+        activeGeneration: String? = nil
     ) {
         self.state = state
         self.lease = lease
         self.startedAt = startedAt
         self.lastError = lastError
         self.activeSMBShares = activeSMBShares
+        self.services = services
+        self.activeGeneration = activeGeneration
+    }
+}
+
+public struct SupervisedProcessObservation: Sendable, Equatable {
+    public var processIdentifier: Int32?
+    public var isRunning: Bool
+    public var terminationStatus: Int32?
+    public var capturedOutput: String
+    public var observedAt: Date
+
+    public init(
+        processIdentifier: Int32?,
+        isRunning: Bool,
+        terminationStatus: Int32?,
+        capturedOutput: String,
+        observedAt: Date
+    ) {
+        self.processIdentifier = processIdentifier
+        self.isRunning = isRunning
+        self.terminationStatus = terminationStatus
+        self.capturedOutput = capturedOutput
+        self.observedAt = observedAt
     }
 }

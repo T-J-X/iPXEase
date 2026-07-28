@@ -145,6 +145,19 @@ public actor DNSMasqSupervisor {
 
     public var isRunning: Bool { process?.isRunning == true }
 
+    public var processIdentifier: Int32? { process?.processIdentifier }
+
+    public func observation(at date: Date = Date()) -> SupervisedProcessObservation {
+        let running = process?.isRunning == true
+        return SupervisedProcessObservation(
+            processIdentifier: process?.processIdentifier,
+            isRunning: running,
+            terminationStatus: process.flatMap { running ? nil : $0.terminationStatus },
+            capturedOutput: recentOutput,
+            observedAt: date
+        )
+    }
+
     /// Performs syntax and version checks only. It never opens DHCP/TFTP sockets.
     public func preflight(_ configuration: ProxyDHCPConfiguration) async throws -> DNSMasqPreflightResult {
         let rendered = try renderer.render(configuration)

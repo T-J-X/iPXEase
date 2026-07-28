@@ -125,7 +125,7 @@ private struct StudioSidebar: View {
             }
 
             Section("Operate") {
-                sidebarRow(.devices, badge: model.snapshot.activeSessions.count)
+                sidebarRow(.devices, badge: model.snapshot.activeSessionCount)
                 sidebarRow(.network)
                 sidebarRow(.activity)
                 sidebarRow(
@@ -243,7 +243,9 @@ private struct StudioServerInspector: View {
     }
 
     private var unhealthyServices: [StudioServiceState] {
-        model.snapshot.services.filter { !$0.isHealthy && $0.detail != "Stopped" }
+        model.snapshot.services.filter {
+            !$0.isHealthy && $0.lifecycle != .stopped && $0.lifecycle != .unavailable
+        }
     }
 
     var body: some View {
@@ -326,7 +328,7 @@ private struct StudioServerInspector: View {
                 Text("Live service").font(StudioTypography.groupTitle)
                 commonProperties
                 StudioPropertyRow(title: "Ready images", value: "\(model.readyImageCount)", symbol: "checkmark.seal")
-                StudioPropertyRow(title: "Active clients", value: "\(model.snapshot.activeSessions.count)", symbol: "laptopcomputer")
+                StudioPropertyRow(title: "Active clients", value: model.snapshot.activeSessionCountText, symbol: "laptopcomputer")
                 StudioPropertyRow(title: "Throughput", value: currentThroughput, symbol: "arrow.up.arrow.down", monospaced: true)
                 Text("Service health").font(StudioTypography.groupTitle).padding(.top, StudioSpacing.xSmall)
                 ForEach(model.snapshot.services) { service in
@@ -370,8 +372,7 @@ private struct StudioServerInspector: View {
     }
 
     private var currentThroughput: String {
-        let value = model.snapshot.throughput.last?.megabytesPerSecond ?? 0
-        return value < 0.1 ? "No active transfer" : String(format: "%.1f MB/s", value)
+        model.snapshot.currentThroughputText
     }
 
     private var degradedEvidence: String {
@@ -406,9 +407,9 @@ struct StudioMenuBarView: View {
 
             if model.isOnline {
                 HStack {
-                    menuMetric("Clients", "\(model.snapshot.activeSessions.count)")
+                    menuMetric("Clients", model.snapshot.activeSessionCountText)
                     Divider().frame(height: 28)
-                    menuMetric("Active work", "\(model.activeWorkCount)")
+                    menuMetric("Active work", model.activeWorkCountText)
                     Divider().frame(height: 28)
                     menuMetric("Images", "\(model.readyImageCount)")
                 }

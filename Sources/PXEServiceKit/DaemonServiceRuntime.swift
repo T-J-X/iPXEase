@@ -76,6 +76,7 @@ public actor DaemonServiceRuntime {
     private let httpExecutableOverride: URL?
     private let interfaceResolver: IPv4InterfaceResolver
     private let diagnosticEngine: DiagnosticEngine
+    private let initializedAt: Date
 
     private var managementPolicy: ManagementOwnerPolicy?
     private var coordinator: PXEServiceCoordinator?
@@ -109,6 +110,7 @@ public actor DaemonServiceRuntime {
         self.interfaceResolver = interfaceResolver
         self.diagnosticEngine = diagnosticEngine
         self.managementPolicy = managementPolicy
+        self.initializedAt = Date()
     }
 
     public func handle(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> DaemonXPCResponse {
@@ -729,6 +731,7 @@ public actor DaemonServiceRuntime {
 
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
         let backend = await coordinator?.snapshot()
+        let observedAt = Date()
         let catalog = try await existingManagedLibrary()?.catalogSnapshot() ?? ImageCatalog()
         let images = try catalog.images.map(mapImage)
         let profiles = images.filter { $0.status == .ready }.map { image in
@@ -747,14 +750,50 @@ public actor DaemonServiceRuntime {
             configuration: serviceConfiguration,
             images: images,
             profiles: profiles,
+            services: backend?.services ?? stoppedServiceComponents(observedAt: observedAt),
+            sessions: .unavailable(
+                observedAt: observedAt,
+                reason: "Client sessions are unavailable until the authoritative Phase 3 event pipeline is implemented."
+            ),
             importJobs: importJobOrder.compactMap { importJobs[$0] },
             diagnostics: diagnosticReports,
-            throughput: PXECore.ThroughputSnapshot(),
-            activeTransferCount: importJobs.values.filter { $0.state == .running || $0.state == .queued }.count
-                + (backend?.activeSMBShares.count ?? 0),
+            throughput: .unavailable(
+                observedAt: observedAt,
+                reason: "Transfer rates are unavailable until the authoritative Phase 3 event pipeline is implemented."
+            ),
+            activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
             statusMessage: backend?.lastError,
-            updatedAt: Date()
+            updatedAt: observedAt
         )
+    }
+
+    private func activeTransferTelemetry(
+        backend: BackendServiceSnapshot?,
+        observedAt: Date
+    ) -> PXECore.TelemetryValue<Int> {
+        if backend?.state == .idle, backend?.activeSMBShares.isEmpty != false {
+            return .available(value: 0, observedAt: observedAt)
+        }
+        return .unavailable(
+            observedAt: observedAt,
+            reason: "Active transfer counts are unavailable while the Phase 3 event pipeline is not implemented."
+        )
+    }
+
+    private func stoppedServiceComponents(observedAt: Date) -> [PXECore.ServiceComponentSnapshot] {
+        PXECore.ServiceComponentKind.allCases.map { kind in
+            PXECore.ServiceComponentSnapshot(
+                kind: kind,
+                lifecycle: .stopped,
+                observedAt: observedAt,
+                lastTransitionAt: initializedAt,
+                healthEvidence: [PXECore.ServiceHealthEvidence(
+                    kind: .notObserved,
+                    summary: "The daemon owns no supervisor for this service in the current stopped state.",
+                    observedAt: observedAt
+                )]
+            )
+        }
     }
 
     private func mapImage(_ image: ManagedBootImage) throws -> PXECore.BootImage {

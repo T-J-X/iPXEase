@@ -322,22 +322,35 @@ final class ProductionStudioService: StudioServiceFacade {
         return adapt(backend)
     }
 
-    private func adapt(_ backend: PXECore.ServiceSnapshot) -> StudioSnapshot {
+    func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
         let images = backend.images.map(adaptImage)
         let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
-        let sessions = backend.sessions.map { adaptSession($0, imageNames: imageNames) }
-        let isRunning = backend.state == .running
-        let configuredHTTPPort = backend.configuration?.httpPort ?? 8080
-        let now = Date()
-        var throughput = snapshot.throughput.suffix(29).map { $0 }
-        throughput.append(
-            StudioThroughputPoint(
-                date: now,
-                megabytesPerSecond: Double(backend.throughput.bytesPerSecond) / 1_000_000
-            )
-        )
+        let sessions = (backend.sessions.value ?? []).map { adaptSession($0, imageNames: imageNames) }
+        let throughput: [StudioThroughputPoint]
+        switch backend.throughput {
+        case .available(let value, let observedAt):
+            var points = snapshot.throughput.suffix(29).map { $0 }
+            points.append(StudioThroughputPoint(
+                date: observedAt,
+                megabytesPerSecond: Double(value.bytesPerSecond) / 1_000_000
+            ))
+            throughput = points
+        case .stale(let value, let observedAt):
+            if snapshot.throughput.isEmpty {
+                throughput = [StudioThroughputPoint(
+                    date: observedAt,
+                    megabytesPerSecond: Double(value.bytesPerSecond) / 1_000_000
+                )]
+            } else {
+                throughput = snapshot.throughput
+            }
+        case .unavailable:
+            throughput = []
+        }
+        let componentByKind = Dictionary(uniqueKeysWithValues: backend.services.map { ($0.kind, $0) })
 
-        return StudioSnapshot(
+        var adapted = StudioSnapshot(
+            connectionState: .available,
             phase: adaptPhase(backend.state),
             serverAddress: backend.configuration?.serverAddress.rawValue ?? snapshot.serverAddress,
             selectedInterface: backend.configuration?.interfaceName ?? snapshot.selectedInterface,
@@ -357,19 +370,78 @@ final class ProductionStudioService: StudioServiceFacade {
             },
             sessions: sessions,
             services: StudioServiceKind.allCases.map { kind in
-                StudioServiceState(
-                    kind: kind,
-                    isHealthy: isRunning && kind != .smb,
-                    detail: isRunning ? (kind == .smb ? "Ready on demand" : "Listening · \(kind.endpoint(httpPort: configuredHTTPPort))") : "Stopped"
-                )
+                guard let component = componentByKind[coreKind(kind)] else {
+                    return unavailableService(kind: kind, observedAt: backend.updatedAt)
+                }
+                return adaptService(component, kind: kind)
             },
             throughput: throughput,
+            sessionTelemetryAvailability: adaptAvailability(backend.sessions.availability),
+            throughputTelemetryAvailability: adaptAvailability(backend.throughput.availability),
+            activeTransferTelemetryAvailability: adaptAvailability(backend.activeTransferCount.availability),
             activity: snapshot.activity,
             diagnostics: adaptDiagnostics(backend.diagnostics),
-            authoritativeActiveWorkCount: backend.activeTransferCount,
+            authoritativeActiveWorkCount: backend.activeTransferCount.value,
             libraryBytes: images.reduce(0) { $0 + $1.sizeBytes },
-            revision: Int(clamping: backend.revision)
+            revision: Int(clamping: backend.revision),
+            generatedAt: backend.updatedAt,
+            staleAfter: backend.staleAfter,
+            connectionChangedAt: now
         )
+        if now.timeIntervalSince(backend.updatedAt) > backend.staleAfter {
+            adapted.markConnectionStale(at: now)
+        }
+        return adapted
+    }
+
+    private func adaptService(
+        _ service: PXECore.ServiceComponentSnapshot,
+        kind: StudioServiceKind
+    ) -> StudioServiceState {
+        StudioServiceState(
+            kind: kind,
+            lifecycle: service.lifecycle,
+            processIdentifier: service.processIdentifier,
+            bindEndpoints: service.bindEndpoints,
+            observedAt: service.observedAt,
+            lastTransitionAt: service.lastTransitionAt,
+            lastError: service.lastError,
+            activeGeneration: service.activeGeneration,
+            healthEvidence: service.healthEvidence,
+            observationAvailability: .available
+        )
+    }
+
+    private func unavailableService(kind: StudioServiceKind, observedAt: Date) -> StudioServiceState {
+        StudioServiceState(
+            kind: kind,
+            lifecycle: .unavailable,
+            processIdentifier: nil,
+            bindEndpoints: [],
+            observedAt: observedAt,
+            lastTransitionAt: nil,
+            lastError: "The helper did not include this service in its authoritative snapshot.",
+            activeGeneration: nil,
+            healthEvidence: [],
+            observationAvailability: .unavailable
+        )
+    }
+
+    private func coreKind(_ kind: StudioServiceKind) -> PXECore.ServiceComponentKind {
+        switch kind {
+        case .proxyDHCP: .proxyDHCP
+        case .tftp: .tftp
+        case .http: .http
+        case .smb: .smb
+        }
+    }
+
+    private func adaptAvailability(_ availability: PXECore.TelemetryAvailability) -> StudioObservationAvailability {
+        switch availability {
+        case .available: .available
+        case .stale: .stale
+        case .unavailable: .unavailable
+        }
     }
 
     private func adaptImage(_ image: PXECore.BootImage) -> StudioBootImage {
@@ -409,7 +481,7 @@ final class ProductionStudioService: StudioServiceFacade {
             imageName: session.imageID.flatMap { imageNames[$0] } ?? "Boot menu",
             stage: adaptStage(session.stage),
             progress: session.stage == .completed ? 1 : 0,
-            bytesPerSecond: 0,
+            bytesPerSecond: nil,
             bytesTransferred: session.bytesTransferred,
             startedAt: session.startedAt,
             lastSeen: session.events.last?.timestamp ?? session.startedAt,

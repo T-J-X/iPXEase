@@ -42,15 +42,15 @@ struct StudioOverviewView: View {
                     )
                     StudioMetricCard(
                         title: "Active clients",
-                        value: "\(model.snapshot.activeSessions.count)",
-                        detail: model.isOnline ? "Live PXE sessions" : "Server offline",
+                        value: model.snapshot.activeSessionCountText,
+                        detail: sessionMetricDetail,
                         symbol: "laptopcomputer.and.arrow.down",
                         tint: StudioPalette.cyan
                     )
                     StudioMetricCard(
                         title: "Current throughput",
                         value: currentThroughput,
-                        detail: model.activeWorkCount == 1 ? "1 active operation" : "\(model.activeWorkCount) active operations",
+                        detail: activeWorkDetail,
                         symbol: "arrow.up.arrow.down.circle.fill",
                         tint: StudioPalette.mint
                     )
@@ -84,8 +84,20 @@ struct StudioOverviewView: View {
     }
 
     private var currentThroughput: String {
-        let value = model.snapshot.throughput.last?.megabytesPerSecond ?? 0
-        return value < 0.1 ? "—" : String(format: "%.1f MB/s", value)
+        model.snapshot.currentThroughputText
+    }
+
+    private var sessionMetricDetail: String {
+        switch model.snapshot.sessionTelemetryAvailability {
+        case .available: return model.isOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
+        case .stale: return "Last session observation is stale"
+        case .unavailable: return "Phase 3 session pipeline unavailable"
+        }
+    }
+
+    private var activeWorkDetail: String {
+        guard let activeWorkCount = model.activeWorkCount else { return "Active operations unavailable" }
+        return activeWorkCount == 1 ? "1 active operation" : "\(activeWorkCount) active operations"
     }
 
     private var operationalStatus: some View {
@@ -94,9 +106,11 @@ struct StudioOverviewView: View {
                 HStack(spacing: StudioSpacing.xLarge) {
                     serverSummary
                     Spacer(minLength: StudioSpacing.large)
-                    if model.isOnline {
+                    if model.isOnline, model.snapshot.sessionTelemetryAvailability == .available {
                         StudioNetworkConstellation(sessions: model.snapshot.activeSessions)
                             .frame(width: 260, height: 128)
+                    } else if model.isOnline {
+                        unavailableSessionSummary.frame(width: 260)
                     } else {
                         preflightSummary.frame(width: 260)
                     }
@@ -105,13 +119,26 @@ struct StudioOverviewView: View {
                 VStack(alignment: .leading, spacing: StudioSpacing.large) {
                     serverSummary
                     Divider()
-                    if model.isOnline {
+                    if model.isOnline, model.snapshot.sessionTelemetryAvailability == .available {
                         StudioNetworkConstellation(sessions: model.snapshot.activeSessions).frame(height: 128)
+                    } else if model.isOnline {
+                        unavailableSessionSummary
                     } else {
                         preflightSummary
                     }
                 }
             }
+        }
+    }
+
+    private var unavailableSessionSummary: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            Label("Session telemetry unavailable", systemImage: "questionmark.circle")
+                .font(StudioTypography.groupTitle)
+            Text("PXE Studio does not report zero clients until the daemon has an authoritative session event pipeline.")
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -180,7 +207,13 @@ struct StudioOverviewView: View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioSectionHeader("Network throughput", subtitle: "Last three minutes · HTTP boot assets")
-                if model.isOnline || model.snapshot.throughput.contains(where: { $0.megabytesPerSecond > 0 }) {
+                if model.snapshot.throughputTelemetryAvailability != .unavailable,
+                   !model.snapshot.throughput.isEmpty {
+                    if model.snapshot.throughputTelemetryAvailability == .stale {
+                        Label("Last rate observation is stale", systemImage: "clock.badge.exclamationmark")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(StudioPalette.amber)
+                    }
                     Chart(model.snapshot.throughput) { point in
                         AreaMark(
                             x: .value("Time", point.date),
@@ -218,7 +251,7 @@ struct StudioOverviewView: View {
                     .accessibilityLabel("Network throughput chart")
                     .accessibilityValue(currentThroughput)
                 } else {
-                    Text("No transfer telemetry while the server is offline.")
+                    Text("Transfer-rate telemetry is unavailable until the authoritative Phase 3 event pipeline is implemented.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 130, alignment: .center)
@@ -231,7 +264,21 @@ struct StudioOverviewView: View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioSectionHeader("Active clients", subtitle: model.isOnline ? "Current network boot sessions" : "Server is offline")
-                if model.snapshot.activeSessions.isEmpty {
+                if model.snapshot.sessionTelemetryAvailability == .unavailable {
+                    StudioEmptyState(
+                        symbol: "questionmark.circle",
+                        title: "Session telemetry unavailable",
+                        detail: "No client count is shown because the daemon does not yet have an authoritative session event pipeline."
+                    )
+                    .frame(minHeight: 130)
+                } else if model.snapshot.sessionTelemetryAvailability == .stale {
+                    StudioEmptyState(
+                        symbol: "clock.badge.exclamationmark",
+                        title: "Session telemetry is stale",
+                        detail: "Reconnect to the helper before relying on cached client-session evidence."
+                    )
+                    .frame(minHeight: 130)
+                } else if model.snapshot.activeSessions.isEmpty {
                     StudioEmptyState(
                         symbol: "laptopcomputer.slash",
                         title: "No active clients",
@@ -255,7 +302,7 @@ struct StudioOverviewView: View {
                                     Text(session.stage.rawValue).font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if session.bytesPerSecond > 0 {
+                                if let bytesPerSecond = session.bytesPerSecond, bytesPerSecond > 0 {
                                     Text(session.formattedRate).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
                                 }
                             }
@@ -275,7 +322,15 @@ struct StudioOverviewView: View {
                     model.destination = .devices
                 }
                 let completed = model.snapshot.sessions.filter { $0.stage == .complete || $0.stage == .failed }
-                if completed.isEmpty {
+                if model.snapshot.sessionTelemetryAvailability == .unavailable {
+                    Text("Boot history is unavailable until the authoritative session event pipeline is implemented.")
+                        .font(StudioTypography.body)
+                        .foregroundStyle(.secondary)
+                } else if model.snapshot.sessionTelemetryAvailability == .stale {
+                    Text("Boot history is stale. Reconnect to the helper before relying on cached session evidence.")
+                        .font(StudioTypography.body)
+                        .foregroundStyle(.secondary)
+                } else if completed.isEmpty {
                     Text("No completed boots have been reported in this session.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)

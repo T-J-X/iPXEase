@@ -52,9 +52,9 @@ struct StudioDevicesView: View {
                     .frame(width: 300)
                     Spacer()
                     StudioStatusPill(
-                        text: model.isOnline ? "Listening" : "Offline",
-                        symbol: model.isOnline ? "dot.radiowaves.left.and.right" : "circle",
-                        color: model.isOnline ? StudioPalette.mint : .secondary
+                        text: sessionStatusText,
+                        symbol: model.snapshot.sessionTelemetryAvailability == .available ? "dot.radiowaves.left.and.right" : "questionmark.circle",
+                        color: model.snapshot.sessionTelemetryAvailability == .available ? StudioPalette.mint : .secondary
                     )
                 }
 
@@ -63,7 +63,9 @@ struct StudioDevicesView: View {
                         Label("Server offline", systemImage: "power")
                             .font(StudioTypography.groupTitle)
                             .foregroundStyle(StudioPalette.indigo)
-                        Text("History remains available; start the server to discover new clients.")
+                        Text(model.snapshot.sessionTelemetryAvailability == .available
+                            ? "The last authoritative session snapshot remains available."
+                            : "Session history is unavailable until the authoritative event pipeline is implemented.")
                             .font(StudioTypography.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -112,9 +114,9 @@ struct StudioDevicesView: View {
                     .width(95)
 
                     TableColumn("Rate") { session in
-                        Text(session.bytesPerSecond > 0 ? session.formattedRate : "—")
+                        Text(session.bytesPerSecond.map { $0 > 0 ? session.formattedRate : "No transfer" } ?? "Unavailable")
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(session.bytesPerSecond > 0 ? StudioPalette.cyan : Color.secondary)
+                            .foregroundStyle((session.bytesPerSecond ?? 0) > 0 ? StudioPalette.cyan : Color.secondary)
                     }
                     .width(58)
 
@@ -144,7 +146,7 @@ struct StudioDevicesView: View {
                             .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(StudioPalette.cyan)
                             .accessibilityHidden(true)
-                        Text(filter == .all ? "No sessions to show" : "No matching sessions")
+                        Text(emptyStateTitle)
                             .font(StudioTypography.sectionTitle)
                         Text(emptyStateDetail)
                             .font(StudioTypography.body)
@@ -169,12 +171,34 @@ struct StudioDevicesView: View {
     }
 
     private var emptyStateDetail: String {
+        if model.snapshot.sessionTelemetryAvailability == .unavailable {
+            return "Missing session evidence is not a zero count. Client sessions remain unavailable until the daemon event pipeline is implemented."
+        }
+        if model.snapshot.sessionTelemetryAvailability == .stale {
+            return "The cached session observation is stale. Reconnect to the helper before relying on it."
+        }
         if !searchQuery.isEmpty || filter != .all {
             return "Clear the search or choose another session state."
         }
         return model.isOnline
             ? "A client appears here as soon as its firmware requests network boot."
             : "Start the server, then choose Network Boot from a device on the same wired network."
+    }
+
+    private var emptyStateTitle: String {
+        switch model.snapshot.sessionTelemetryAvailability {
+        case .unavailable: "Session telemetry unavailable"
+        case .stale: "Session telemetry stale"
+        case .available: filter == .all ? "No sessions to show" : "No matching sessions"
+        }
+    }
+
+    private var sessionStatusText: String {
+        switch model.snapshot.sessionTelemetryAvailability {
+        case .available: model.isOnline ? "Observed" : "Last observed"
+        case .stale: "Stale"
+        case .unavailable: "Unavailable"
+        }
     }
 
     private func resultText(_ stage: StudioSessionStage) -> String {
@@ -251,12 +275,12 @@ struct StudioSessionInspector: View {
                                     .font(.caption.monospacedDigit())
                             }
                         }
-                        if session.bytesPerSecond > 0 {
+                        if let bytesPerSecond = session.bytesPerSecond, bytesPerSecond > 0 {
                             ProgressView(value: session.progress).tint(StudioPalette.cyan)
                         } else {
                             ProgressView().tint(StudioPalette.cyan)
                         }
-                        Text(session.bytesPerSecond > 0 ? session.formattedRate : "Per-device rate unavailable")
+                        Text(session.bytesPerSecond.map { $0 > 0 ? session.formattedRate : "No active transfer" } ?? "Per-device rate unavailable")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(StudioPalette.cyan)
                     }

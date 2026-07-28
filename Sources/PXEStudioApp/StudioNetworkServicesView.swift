@@ -136,6 +136,9 @@ struct StudioNetworkServicesView: View {
                 }
                 Text(dependency.endpoint).font(StudioTypography.log).foregroundStyle(.secondary)
                 Text(dependency.evidence).font(StudioTypography.caption).foregroundStyle(.secondary)
+                if let metadata = dependency.metadata {
+                    Text(metadata).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+                }
                 if let impact = dependency.impact {
                     Text("Impact: \(impact)").font(.caption2).foregroundStyle(dependency.tint)
                 }
@@ -143,7 +146,7 @@ struct StudioNetworkServicesView: View {
             Spacer(minLength: StudioSpacing.small)
             VStack(alignment: .trailing, spacing: 2) {
                 Text("Last check").font(.caption2).foregroundStyle(.tertiary)
-                Text("Not reported").font(.caption2)
+                Text(dependency.lastCheck).font(.caption2)
                 if dependency.name == "HTTP" {
                     Text(currentTraffic).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
                 }
@@ -200,32 +203,42 @@ struct StudioNetworkServicesView: View {
 
     private var dependencies: [ServiceDependency] {
         let serviceByKind = Dictionary(uniqueKeysWithValues: model.snapshot.services.map { ($0.kind, $0) })
-        let proxy = dependency(for: serviceByKind[.proxyDHCP], name: "ProxyDHCP", symbol: StudioServiceKind.proxyDHCP.symbol, endpoint: StudioServiceKind.proxyDHCP.endpoint(), impact: "Clients do not learn that PXE Studio exists.")
-        let tftp = dependency(for: serviceByKind[.tftp], name: "TFTP", symbol: StudioServiceKind.tftp.symbol, endpoint: StudioServiceKind.tftp.endpoint(), impact: "Firmware cannot chainload iPXE.")
+        let proxy = dependency(for: serviceByKind[.proxyDHCP], name: "ProxyDHCP", symbol: StudioServiceKind.proxyDHCP.symbol, impact: "Clients do not learn that PXE Studio exists.")
+        let tftp = dependency(for: serviceByKind[.tftp], name: "TFTP", symbol: StudioServiceKind.tftp.symbol, impact: "Firmware cannot chainload iPXE.")
         let httpState = serviceByKind[.http]
+        let scriptObserved = httpState?.isHealthy == true && httpState?.activeGeneration != nil
         let ipxe = ServiceDependency(
             id: "ipxe",
             name: "iPXE script",
             symbol: "terminal",
             endpoint: "Delivered through HTTP",
-            status: httpState?.isHealthy == true ? "Available" : model.snapshot.phase == .offline ? "Stopped" : "Not reported",
-            statusSymbol: httpState?.isHealthy == true ? "checkmark.circle.fill" : "circle",
-            tint: httpState?.isHealthy == true ? StudioPalette.mint : Color.secondary,
-            evidence: httpState?.isHealthy == true ? "The current snapshot reports HTTP healthy; script-level validation is not separately reported." : "No iPXE-specific health field exists in the current service snapshot.",
-            impact: "Clients cannot load a validated boot menu."
+            status: scriptObserved ? "Generation observed" : "Not observed",
+            statusSymbol: scriptObserved ? "checkmark.circle.fill" : "questionmark.circle",
+            tint: scriptObserved ? StudioPalette.mint : Color.secondary,
+            evidence: scriptObserved
+                ? "HTTP is running with an explicitly reported active publication generation."
+                : "Process health alone does not prove that a complete iPXE generation is active.",
+            metadata: httpState?.activeGeneration.map { "Generation \($0)" },
+            lastCheck: httpState?.observedAt?.formatted(date: .omitted, time: .standard) ?? "Unavailable",
+            impact: scriptObserved ? nil : "Clients may not receive a complete validated boot menu."
         )
-        let http = dependency(for: httpState, name: "HTTP", symbol: StudioServiceKind.http.symbol, endpoint: StudioServiceKind.http.endpoint(httpPort: model.httpPort), impact: "Clients cannot download boot assets.")
-        let smb = dependency(for: serviceByKind[.smb], name: "Windows SMB", symbol: StudioServiceKind.smb.symbol, endpoint: StudioServiceKind.smb.endpoint(), impact: "Interactive Windows source access is unavailable.")
-        let clientCount = model.snapshot.activeSessions.count
+        let http = dependency(for: httpState, name: "HTTP", symbol: StudioServiceKind.http.symbol, impact: "Clients cannot download boot assets.")
+        let smb = dependency(for: serviceByKind[.smb], name: "Windows SMB", symbol: StudioServiceKind.smb.symbol, impact: "Interactive Windows source access is unavailable.")
+        let clientCount = model.snapshot.activeSessionCount
         let client = ServiceDependency(
             id: "client",
             name: "Client",
             symbol: "laptopcomputer",
             endpoint: "Same layer-2 wired network",
-            status: clientCount > 0 ? "\(clientCount) active" : model.isOnline ? "Awaiting" : "Offline",
-            statusSymbol: clientCount > 0 ? "dot.radiowaves.left.and.right" : "circle",
-            tint: clientCount > 0 ? StudioPalette.mint : Color.secondary,
-            evidence: clientCount > 0 ? "Session telemetry is available." : "No active client session is currently reported.",
+            status: clientCount.map { $0 > 0 ? "\($0) active" : "None observed" } ?? "Unavailable",
+            statusSymbol: clientCount.map { $0 > 0 ? "dot.radiowaves.left.and.right" : "circle" } ?? "questionmark.circle",
+            tint: clientCount.map { $0 > 0 ? StudioPalette.mint : Color.secondary } ?? Color.secondary,
+            evidence: clientCount.map { $0 > 0 ? "The authoritative session snapshot reports active clients." : "The authoritative session snapshot reports no active clients." }
+                ?? "Client-session telemetry is not available from the daemon.",
+            metadata: nil,
+            lastCheck: model.snapshot.sessionTelemetryAvailability == .available
+                ? model.snapshot.generatedAt.formatted(date: .omitted, time: .standard)
+                : "Unavailable",
             impact: nil
         )
         return [proxy, tftp, ipxe, http, smb, client]
@@ -235,22 +248,45 @@ struct StudioNetworkServicesView: View {
         for state: StudioServiceState?,
         name: String,
         symbol: String,
-        endpoint: String,
         impact: String
     ) -> ServiceDependency {
-        let isHealthy = state?.isHealthy == true
-        let isStopped = state?.detail == "Stopped" || model.snapshot.phase == .offline
+        let presentation = servicePresentation(state)
+        let metadata: String? = state.map { service in
+            let pid = service.processIdentifier.map { "PID \($0)" } ?? "PID —"
+            let generation = service.activeGeneration.map { "generation \($0)" } ?? "generation unavailable"
+            let transition = service.lastTransitionAt.map { "transition \($0.formatted(date: .omitted, time: .standard))" }
+            return [pid, generation, transition].compactMap { $0 }.joined(separator: " · ")
+        }
         return ServiceDependency(
             id: name,
             name: name,
             symbol: symbol,
-            endpoint: endpoint,
-            status: isHealthy ? "Healthy" : isStopped ? "Stopped" : "Degraded",
-            statusSymbol: isHealthy ? "checkmark.circle.fill" : isStopped ? "circle" : "exclamationmark.triangle.fill",
-            tint: isHealthy ? StudioPalette.mint : isStopped ? Color.secondary : StudioPalette.amber,
+            endpoint: state?.endpointSummary ?? "Bind endpoint unavailable",
+            status: presentation.status,
+            statusSymbol: presentation.symbol,
+            tint: presentation.tint,
             evidence: state?.detail ?? "Not reported by the current service snapshot.",
-            impact: !isHealthy && !isStopped ? impact : nil
+            metadata: metadata,
+            lastCheck: state?.observedAt?.formatted(date: .omitted, time: .standard) ?? "Unavailable",
+            impact: state?.isHealthy == true || state?.lifecycle == .stopped ? nil : impact
         )
+    }
+
+    private func servicePresentation(_ state: StudioServiceState?) -> (status: String, symbol: String, tint: Color) {
+        guard let state else { return ("Unavailable", "questionmark.circle", .secondary) }
+        switch state.observationAvailability {
+        case .stale: return ("Stale", "clock.badge.exclamationmark", StudioPalette.amber)
+        case .unavailable: return ("Unavailable", "questionmark.circle", .secondary)
+        case .available:
+            switch state.lifecycle {
+            case .running: return ("Running", "checkmark.circle.fill", StudioPalette.mint)
+            case .starting: return ("Starting", "ellipsis.circle.fill", StudioPalette.cyan)
+            case .stopping: return ("Stopping", "stop.circle", StudioPalette.amber)
+            case .failed: return ("Failed", "xmark.octagon.fill", StudioPalette.rose)
+            case .stopped: return ("Stopped", "circle", .secondary)
+            case .unavailable: return ("Unavailable", "questionmark.circle", .secondary)
+            }
+        }
     }
 
     private var sortedDiagnostics: [StudioDiagnosticCheck] {
@@ -267,8 +303,7 @@ struct StudioNetworkServicesView: View {
     }
 
     private var currentTraffic: String {
-        let rate = model.snapshot.throughput.last?.megabytesPerSecond ?? 0
-        return rate > 0 ? String(format: "%.1f MB/s", rate) : "No traffic"
+        model.snapshot.currentThroughputText
     }
 
     private func binding<Value>(_ keyPath: ReferenceWritableKeyPath<StudioAppModel, Value>) -> Binding<Value> {
@@ -289,5 +324,7 @@ private struct ServiceDependency: Identifiable {
     let statusSymbol: String
     let tint: Color
     let evidence: String
+    let metadata: String?
+    let lastCheck: String
     let impact: String?
 }
