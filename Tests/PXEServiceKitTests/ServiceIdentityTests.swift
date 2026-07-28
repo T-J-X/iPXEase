@@ -246,7 +246,7 @@ struct PrivateBoundedLogSinkTests {
             #!/bin/sh
             if [ ! -e "\(marker.path)" ]; then
                 : > "\(marker.path)"
-                /bin/sleep 0.25
+                /bin/sleep 0.5
                 printf '%s' 'restart-tail-without-newline' >&2
                 exit 9
             fi
