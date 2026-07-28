@@ -135,14 +135,18 @@ struct ReadinessTests {
         let kernel = fixture.root.appendingPathComponent("Assets/\(fixture.image.id.uuidString)/casper/vmlinuz")
         try Data("changed-kernel".utf8).write(to: kernel)
 
-        try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
             catalog: ImageCatalog(images: [fixture.image]),
             serverAddress: "192.0.2.1",
             httpPort: 8080
         )
-        let imageScript = fixture.root.appendingPathComponent("Boot/Images/\(fixture.image.id.uuidString).ipxe")
+        let imageScript = publication.generationURL
+            .appendingPathComponent("Images/\(fixture.image.id.uuidString).ipxe")
         #expect(!FileManager.default.fileExists(atPath: imageScript.path))
-        let menu = try String(contentsOf: fixture.root.appendingPathComponent("Boot/menu.ipxe"), encoding: .utf8)
+        let menu = try String(
+            contentsOf: publication.generationURL.appendingPathComponent("menu.ipxe"),
+            encoding: .utf8
+        )
         #expect(!menu.contains(fixture.image.id.uuidString.lowercased()))
     }
 

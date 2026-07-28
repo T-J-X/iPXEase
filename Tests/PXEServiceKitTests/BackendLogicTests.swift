@@ -46,12 +46,15 @@ func rangeParsing() {
 }
 
 @Test("HTTP router exposes only declared endpoints")
-func HTTPRouteAllowlist() throws {
+func HTTPRouteAllowlist() async throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let menu = root.appendingPathComponent("Boot/menu.ipxe")
-    try FileManager.default.createDirectory(at: menu.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data("#!ipxe".utf8).write(to: menu)
+    let publication = try await BootScriptPublisher(libraryRoot: root).publish(
+        catalog: ImageCatalog(),
+        serverAddress: "192.0.2.1",
+        httpPort: 8080
+    )
+    let menu = publication.generationURL.appendingPathComponent("menu.ipxe")
     let router = try HTTPAssetRouter(contentRoot: root)
 
     #expect(try router.route(uri: "/healthz") == .health)
@@ -350,13 +353,14 @@ func publishedUbuntuRoutes() async throws {
             ),
         ]
     )
-    try await BootScriptPublisher(libraryRoot: root).publish(
+    let publication = try await BootScriptPublisher(libraryRoot: root).publish(
         catalog: ImageCatalog(images: [image]),
         serverAddress: "192.168.50.2",
         httpPort: 8080
     )
 
-    let scriptURL = root.appendingPathComponent("Boot/Images/\(imageID.uuidString).ipxe")
+    let scriptURL = publication.generationURL
+        .appendingPathComponent("Images/\(imageID.uuidString).ipxe")
     let script = try String(contentsOf: scriptURL, encoding: .utf8)
     #expect(script.contains("boot=casper"))
     #expect(script.contains("url=http://192.168.50.2:8080/assets/\(imageID.uuidString)/source.iso"))

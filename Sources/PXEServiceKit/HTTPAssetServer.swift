@@ -2,6 +2,7 @@ import Foundation
 import NIOCore
 import NIOHTTP1
 import NIOPosix
+import PXECore
 
 public struct HTTPServerConfiguration: Codable, Sendable, Equatable {
     public var host: String
@@ -90,10 +91,13 @@ public struct HTTPAssetRouter: Sendable {
         case file(URL)
     }
 
-    private let resolver: SafeAssetResolver
+    private let publicationStore: BootPublicationStore
 
     public init(contentRoot: URL) throws {
-        resolver = try SafeAssetResolver(root: contentRoot)
+        // Retain the existing root validation at this public boundary. Route
+        // resolution itself is constrained by the active generation manifest.
+        _ = try SafeAssetResolver(root: contentRoot)
+        publicationStore = try BootPublicationStore(libraryRoot: contentRoot)
     }
 
     public func route(uri: String) throws -> Route {
@@ -108,24 +112,28 @@ public struct HTTPAssetRouter: Sendable {
         if decoded == "/healthz" { return .health }
 
         if decoded == "/boot/menu.ipxe" {
-            return .file(try resolver.resolve(relativePath: "Boot/menu.ipxe"))
+            return .file(try publicationStore.resolveActiveRoute("/boot/menu.ipxe"))
         }
         if decoded.hasPrefix("/boot/image/"), decoded.hasSuffix(".ipxe") {
             let filename = String(decoded.dropFirst("/boot/image/".count))
             let identifier = String(filename.dropLast(".ipxe".count))
-            guard UUID(uuidString: identifier) != nil else { throw ServiceError.unsafePath("Invalid image identifier.") }
-            return .file(try resolver.resolve(relativePath: "Boot/Images/\(identifier).ipxe"))
+            guard let imageID = UUID(uuidString: identifier) else {
+                throw ServiceError.unsafePath("Invalid image identifier.")
+            }
+            return .file(try publicationStore.resolveActiveRoute(
+                "/boot/image/\(imageID.uuidString).ipxe"
+            ))
         }
         if decoded.hasPrefix("/assets/") {
             let remainder = String(decoded.dropFirst("/assets/".count))
             let parts = remainder.split(separator: "/", maxSplits: 1).map(String.init)
-            guard parts.count == 2, UUID(uuidString: parts[0]) != nil else {
+            guard parts.count == 2, let imageID = UUID(uuidString: parts[0]) else {
                 throw ServiceError.unsafePath("Invalid asset identifier.")
             }
-            if parts[1] == "source.iso" {
-                return .file(try resolver.resolve(relativePath: "Images/\(parts[0]).iso"))
-            }
-            return .file(try resolver.resolve(relativePath: "Assets/\(parts[0])/\(parts[1])"))
+            let assetPath = try PXECore.ManagedRelativePath(parts[1])
+            return .file(try publicationStore.resolveActiveRoute(
+                "/assets/\(imageID.uuidString)/\(assetPath.rawValue)"
+            ))
         }
         throw ServiceError.unsafePath("Unknown endpoint.")
     }

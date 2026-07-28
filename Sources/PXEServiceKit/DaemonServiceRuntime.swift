@@ -941,24 +941,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func enforceReadOnlyHTTPContent(at root: URL) throws {
-        let exposed = ["Images", "Assets", "Boot"]
-        for name in exposed {
-            let url = root.appendingPathComponent(name, isDirectory: true)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            let enumerator = FileManager.default.enumerator(
-                at: url,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-            while let child = enumerator?.nextObject() as? URL {
-                let isDirectory = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                try FileManager.default.setAttributes(
-                    [.posixPermissions: isDirectory ? 0o755 : 0o644],
-                    ofItemAtPath: child.path
-                )
-            }
-        }
+        try HTTPContentPermissionEnforcer.enforce(at: root)
     }
 
     private func admit(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> CommandAdmission {
@@ -1110,5 +1093,36 @@ public actor DaemonServiceRuntime {
             importJobs.removeValue(forKey: id)
             importJobOrder.removeAll { $0 == id }
         }
+    }
+}
+
+/// Applies the HTTP worker's read-only permission policy without mutating the
+/// immutable boot generations or following the Active/Previous symlinks.
+enum HTTPContentPermissionEnforcer {
+    static func enforce(at root: URL) throws {
+        for name in ["Images", "Assets"] {
+            let url = root.appendingPathComponent(name, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            let enumerator = FileManager.default.enumerator(
+                at: url,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            while let child = enumerator?.nextObject() as? URL {
+                let isDirectory = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: isDirectory ? 0o755 : 0o644],
+                    ofItemAtPath: child.path
+                )
+            }
+        }
+
+        // BootScriptPublisher owns everything beneath Boot. Its 0444/0555
+        // generation seal and atomic pointers are security invariants, not
+        // permissions for this broad content pass to normalize.
+        let bootRoot = root.appendingPathComponent(BootPublicationStore.bootDirectoryName, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: bootRoot.path) else { return }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bootRoot.path)
     }
 }
