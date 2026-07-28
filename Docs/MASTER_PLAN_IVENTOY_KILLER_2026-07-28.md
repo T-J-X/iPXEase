@@ -764,6 +764,23 @@ of the backend.
 
 ### Phase 0 — Truthful baseline
 
+State: **Complete — 2026-07-28**
+
+Closure evidence:
+
+- Production composition is disconnected/empty in every ordinary build; the
+  Debug and Release artifact scanner rejects fixture markers.
+- Removal uses correlated typed responses and durable operation IDs.
+- Service health is child-specific and absent telemetry remains unavailable.
+- The ISO ledger, import/removal journal, and immutable Active/Previous boot
+  generations pass crash/replay, ownership, permission, route, and rollback
+  tests.
+- Bundle metadata supplies version, build, and release channel; app,
+  integration, and UI-test targets compile without inert production controls.
+- One direct Xcode 27 Swift package gate passed 139 tests (33 core, 92 service,
+  12 app, and 2 integration). The arm64 Xcode Debug build-for-testing gate also
+  compiled the app, integration, and UI-test targets.
+
 Scope:
 
 - Complete the containment gate for P0-1 through P0-8.
@@ -1805,12 +1822,12 @@ Update this table in the same commit that closes a gate.
 
 | Phase | State | Evidence |
 | --- | --- | --- |
-| Branch integration | Complete | master fast-forwarded to eff139c |
+| Branch integration | Complete | one canonical `master`; prior worktrees preserved in recovery bundles before consolidation |
 | Baseline package build | Pass | direct Xcode 27 beta Swift product build |
-| Baseline tests | Blocked | 81/82; ISO ledger EPERM |
+| Baseline tests | Pass | 139/139 via direct Xcode 27 beta Swift on 2026-07-28 |
 | Full Xcode arm64 build | Pass | unsigned Debug build via direct Xcode 27 beta xcodebuild |
 | Universal Xcode build | Environment blocked | beta toolchain has arm64-only compatibility archives; x86_64 link fails |
-| Phase 0 truthful baseline | Not started | P0 ledger above |
+| Phase 0 truthful baseline | Complete | `5738369`, `0325f52`, `4909e0c` plus the preceding isolated P0 commits; 139/139 package tests and arm64 Debug build-for-testing pass |
 | Phase 1 XPC v2 | Not started | |
 | Phase 2 catalog v3 | Not started | |
 | Phase 3 events/telemetry | Not started | |
