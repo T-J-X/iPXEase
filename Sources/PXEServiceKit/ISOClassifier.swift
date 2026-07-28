@@ -20,12 +20,7 @@ public struct BundledISOClassifier: ISOClassifying {
             return ISOClassification(
                 family: isWindows11 ? .windows11 : .windows10,
                 displayName: isWindows11 ? "Windows 11" : "Windows 10",
-                architecture: .x86_64,
-                // The bootstrap chain is signed, but imported WIM/boot payload
-                // trust has not been verified. Do not claim Secure Boot here.
-                supportedFirmware: [.bios, .uefiX64],
-                requiredRelativePaths: ["sources/boot.wim", "boot/bcd", "boot/boot.sdi"],
-                recommendation: "Windows Setup also requires a temporary read-only SMB source share."
+                recommendation: "Windows boot publication is disabled until its release matrix and complete delivery path pass qualification. Keep this image in Action Required."
             )
         }
 
@@ -88,21 +83,11 @@ public struct BundledISOClassifier: ISOClassifying {
         return .unknown
     }
 
-    private func classificationFromFilename(_ name: String) -> ISOClassification {
-        let family: (OperatingSystemFamily, String)?
-        if name.contains("ubuntu") { family = (.ubuntu, "Ubuntu") }
-        else if name.contains("debian") { family = (.debian, "Debian") }
-        else if name.contains("fedora") { family = (.fedora, "Fedora") }
-        else if name.contains("archlinux") { family = (.archLinux, "Arch Linux") }
-        else if name.contains("win11") || name.contains("windows11") { family = (.windows11, "Windows 11") }
-        else if name.contains("win10") || name.contains("windows10") { family = (.windows10, "Windows 10") }
-        else { family = nil }
-        guard let family else { return .unknown }
+    private func classificationFromFilename(_: String) -> ISOClassification {
         return ISOClassification(
-            family: family.0,
-            displayName: family.1,
-            architecture: .x86_64,
-            recommendation: "Mount inspection was unavailable, so this image must not be advertised until its required assets are verified."
+            family: .unknown,
+            displayName: "Unverified ISO",
+            recommendation: "Filename text is not boot-readiness evidence. Mount inspection and a qualified recipe are required before advertising this image."
         )
     }
 

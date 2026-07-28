@@ -354,7 +354,7 @@ public extension BootRecipeManifest {
             id: "org.pxestudio.ubuntu.lts",
             displayName: "Ubuntu LTS Desktop and Server",
             family: .ubuntu,
-            secureBootPolicy: .supported,
+            secureBootPolicy: .unsupported,
             validatedReleasePatterns: ["24.04*", "26.04*"],
             strategy: .linuxKernel,
             detection: RecipeDetectionRule(
@@ -374,7 +374,7 @@ public extension BootRecipeManifest {
             id: "org.pxestudio.debian.stable",
             displayName: "Debian stable netinst and live",
             family: .debian,
-            secureBootPolicy: .supported,
+            secureBootPolicy: .unsupported,
             validatedReleasePatterns: ["12*", "13*"],
             strategy: .linuxKernel,
             detection: RecipeDetectionRule(
@@ -393,7 +393,7 @@ public extension BootRecipeManifest {
             id: "org.pxestudio.fedora",
             displayName: "Fedora Workstation and Server",
             family: .fedora,
-            secureBootPolicy: .supported,
+            secureBootPolicy: .unsupported,
             validatedReleasePatterns: ["43*", "44*"],
             strategy: .linuxKernel,
             detection: RecipeDetectionRule(
@@ -426,46 +426,5 @@ public extension BootRecipeManifest {
             kernelArguments: ["ip=dhcp"],
             priority: 90
         ),
-        windowsRecipe(
-            id: "org.pxestudio.windows.10.22h2",
-            name: "Windows 10 22H2",
-            productPatterns: ["Windows 10*"],
-            validatedReleases: ["22H2"]
-        ),
-        windowsRecipe(
-            id: "org.pxestudio.windows.11",
-            name: "Windows 11",
-            productPatterns: ["Windows 11*"],
-            validatedReleases: ["24H2", "25H2", "26H2"]
-        ),
     ])
-
-    private static func windowsRecipe(
-        id: String,
-        name: String,
-        productPatterns: [String],
-        validatedReleases: [String]
-    ) -> BootRecipe {
-        BootRecipe(
-            id: id,
-            displayName: name,
-            family: .windows,
-            supportedFirmware: [.legacyBIOS, .uefiX64],
-            secureBootPolicy: .supported,
-            validatedReleasePatterns: validatedReleases,
-            strategy: .windowsWIM,
-            detection: RecipeDetectionRule(
-                requiredPathPatterns: ["sources/boot.wim", "boot/bcd", "boot/boot.sdi"],
-                optionalPathPatterns: ["bootmgr", "efi/microsoft/boot/bootmgfw.efi"],
-                requiredMetadataPatterns: ["productName": productPatterns]
-            ),
-            assets: [
-                RecipeAssetRule(role: "bootmgr", kind: .windowsBootManager, candidatePaths: ["bootmgr", "efi/microsoft/boot/bootmgfw.efi"]),
-                RecipeAssetRule(role: "bcd", kind: .windowsBCD, candidatePaths: ["boot/bcd"]),
-                RecipeAssetRule(role: "boot.sdi", kind: .windowsBootSDI, candidatePaths: ["boot/boot.sdi"]),
-                RecipeAssetRule(role: "boot.wim", kind: .windowsBootWIM, candidatePaths: ["sources/boot.wim"]),
-            ],
-            priority: 110
-        )
-    }
 }

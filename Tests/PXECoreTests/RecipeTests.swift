@@ -14,7 +14,9 @@ struct RecipeTests {
 
         #expect(decoded == .builtIn)
         #expect(decoded.recipes.map(\.family).contains(.ubuntu))
-        #expect(decoded.recipes.map(\.family).contains(.windows))
+        #expect(!decoded.recipes.map(\.family).contains(.windows))
+        #expect(!decoded.recipes.map(\.strategy).contains(.windowsWIM))
+        #expect(decoded.recipes.allSatisfy { $0.secureBootPolicy == .unsupported })
     }
 
     @Test("Ubuntu media resolves required boot assets")
@@ -37,8 +39,8 @@ struct RecipeTests {
         #expect(match?.resolvedAssets["initrd"]?.rawValue == "casper/initrd")
     }
 
-    @Test("Windows metadata disambiguates Windows 10 and Windows 11")
-    func matchesWindowsVersion() throws {
+    @Test("Unqualified Windows media has no bundled boot recipe")
+    func rejectsUnqualifiedWindowsMedia() throws {
         let paths = ["sources/boot.wim", "boot/bcd", "boot/boot.sdi", "bootmgr"]
         let windows10 = try ISOInspection(
             architecture: .x86_64,
@@ -51,8 +53,8 @@ struct RecipeTests {
             metadata: ["productName": "Windows 11 Pro"]
         )
 
-        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows10)?.recipe.id == "org.pxestudio.windows.10.22h2")
-        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows11)?.recipe.id == "org.pxestudio.windows.11")
+        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows10) == nil)
+        #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows11) == nil)
     }
 
     @Test("Debian netinst and live layouts are both supported")

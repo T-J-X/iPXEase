@@ -16,7 +16,7 @@ func singleChildFailureEvidence() async throws {
     let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
     try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
     try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("undionly.kpxe"))
-    try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("shimx64.efi"))
+    try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("snponly-unsigned.efi"))
 
     let dnsmasq = DNSMasqSupervisor(
         executableURL: executable,

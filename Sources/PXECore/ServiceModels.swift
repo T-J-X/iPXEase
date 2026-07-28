@@ -113,7 +113,7 @@ public struct ServerConfiguration: Codable, Hashable, Sendable {
         httpPort: Int = 8080,
         libraryRootPath: String,
         tftpRootPath: String,
-        secureBootEnabled: Bool = true,
+        secureBootEnabled: Bool = false,
         heartbeatIntervalSeconds: TimeInterval = 10,
         leaseTimeoutSeconds: TimeInterval = 30
     ) throws {
@@ -164,7 +164,7 @@ public struct ServerConfiguration: Codable, Hashable, Sendable {
             httpPort: values.decode(Int.self, forKey: .httpPort),
             libraryRootPath: values.decode(String.self, forKey: .libraryRootPath),
             tftpRootPath: values.decode(String.self, forKey: .tftpRootPath),
-            secureBootEnabled: values.decode(Bool.self, forKey: .secureBootEnabled),
+            secureBootEnabled: values.decodeIfPresent(Bool.self, forKey: .secureBootEnabled) ?? false,
             heartbeatIntervalSeconds: values.decode(TimeInterval.self, forKey: .heartbeatIntervalSeconds),
             leaseTimeoutSeconds: values.decode(TimeInterval.self, forKey: .leaseTimeoutSeconds)
         )

@@ -3,6 +3,8 @@ import Foundation
 import SwiftUI
 
 struct StudioOverviewView: View {
+    static let offlineStatusDetail = "Review preflight, then advertise only boot entries backed by current readiness evidence without replacing router DHCP."
+
     @Environment(StudioAppModel.self) private var model
 
     private let metricColumns = [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: StudioSpacing.medium)]
@@ -195,7 +197,7 @@ struct StudioOverviewView: View {
 
     private var statusDetail: String {
         switch model.snapshot.phase {
-        case .offline: "Review preflight, then advertise validated Linux and Windows boot entries without replacing router DHCP."
+        case .offline: Self.offlineStatusDetail
         case .starting: model.lastCommandLabel ?? "PXE Studio is checking the interface, ports, and service dependencies."
         case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
         case .stopping: "Listeners and temporary shares are being closed."

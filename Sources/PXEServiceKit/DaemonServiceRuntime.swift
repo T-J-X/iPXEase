@@ -421,7 +421,7 @@ public actor DaemonServiceRuntime {
             httpPort: payload.httpPort,
             libraryRootPath: libraryRoot.path,
             tftpRootPath: tftpRoot.path,
-            secureBootEnabled: true
+            secureBootEnabled: false
         )
         let proxyConfiguration = ProxyDHCPConfiguration(
             interfaceName: payload.interfaceName,
@@ -431,8 +431,8 @@ public actor DaemonServiceRuntime {
             httpPort: payload.httpPort,
             tftpRoot: tftpRoot,
             biosBootstrap: "undionly.kpxe",
-            uefiBootstrap: "shimx64.efi",
-            secureBootEnabled: true
+            uefiBootstrap: "snponly-unsigned.efi",
+            secureBootEnabled: false
         )
         let dnsmasq = DNSMasqSupervisor(
             executableURL: components.dnsmasq,
@@ -820,7 +820,8 @@ public actor DaemonServiceRuntime {
         let firmware = Set(image.classification.supportedFirmware.compactMap { value -> PXECore.FirmwareMode? in
             switch value {
             case .bios: .legacyBIOS
-            case .uefiX64, .secureBootX64: .uefiX64
+            case .uefiX64: .uefiX64
+            case .secureBootX64: nil
             }
         }).sorted { $0.rawValue < $1.rawValue }
         let assets = try image.classification.requiredRelativePaths.map { path in
@@ -853,7 +854,7 @@ public actor DaemonServiceRuntime {
             relativeISOPath: try PXECore.ManagedRelativePath("Images/\(image.storedFilename)"),
             assets: assets,
             supportedFirmware: firmware,
-            secureBootPolicy: image.classification.supportedFirmware.contains(.secureBootX64) ? .supported : .unsupported
+            secureBootPolicy: .unsupported
         )
     }
 

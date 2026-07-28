@@ -6,6 +6,86 @@ import Testing
 
 @Suite("Boot readiness truth")
 struct ReadinessTests {
+    @Test("filename-only classification stays unknown")
+    func rejectsFilenameOnlyClassification() async throws {
+        for filename in ["ubuntu-24.04.2.iso", "windows11.iso"] {
+            let classification = try await BundledISOClassifier().classify(
+                sourceFilename: filename,
+                mountedAt: nil
+            )
+
+            #expect(classification.family == .unknown)
+            #expect(classification.architecture == .unknown)
+            #expect(classification.recipeID == nil)
+            #expect(classification.supportedFirmware.isEmpty)
+            #expect(classification.requiredRelativePaths.isEmpty)
+            #expect(classification.recommendation?.contains("Filename") == true)
+        }
+    }
+
+    @Test("Windows inspection stays action-required and stages no boot assets")
+    func quarantinesWindowsMedia() async throws {
+        let root = try readinessTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (path, contents) in [
+            ("sources/boot.wim", "wim"),
+            ("sources/product.ini", "BuildNumber = 26100"),
+            ("boot/bcd", "bcd"),
+            ("boot/boot.sdi", "sdi"),
+        ] {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data(contents.utf8).write(to: url)
+        }
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "installer.iso",
+            mountedAt: root
+        )
+
+        #expect(classification.family == .windows11)
+        #expect(classification.architecture == .unknown)
+        #expect(classification.recipeID == nil)
+        #expect(classification.supportedFirmware.isEmpty)
+        #expect(classification.requiredRelativePaths.isEmpty)
+        #expect(classification.recommendation?.contains("disabled") == true)
+    }
+
+    @Test("Windows and Secure Boot claims cannot become Ready")
+    func rejectsUnqualifiedBootPaths() throws {
+        let fixture = try makeReadyFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let validator = BootReadinessValidator()
+        let endpoint = try HTTPServerEndpoint(address: IPv4Address("192.0.2.1"), port: 8080)
+
+        var windows = fixture.image
+        windows.classification.family = .windows11
+        let windowsResult = validator.assess(
+            image: windows,
+            libraryRoot: fixture.root,
+            endpoint: endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(!windowsResult.isReady)
+        #expect(windowsResult.message?.contains("Windows") == true)
+        #expect(windowsResult.message?.contains("disabled") == true)
+
+        var secureBoot = fixture.image
+        secureBoot.classification.supportedFirmware.insert(.secureBootX64)
+        let secureBootResult = validator.assess(
+            image: secureBoot,
+            libraryRoot: fixture.root,
+            endpoint: endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(!secureBootResult.isReady)
+        #expect(secureBootResult.message?.contains("Secure Boot") == true)
+        #expect(secureBootResult.message?.contains("Action Required") == true)
+    }
+
     @Test("empty and symbolic-link boot assets never match a recipe")
     func rejectsEmptyAndLinkedAssets() async throws {
         let root = try readinessTemporaryDirectory()

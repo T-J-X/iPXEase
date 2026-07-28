@@ -20,8 +20,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         httpPort: Int = 8080,
         tftpRoot: URL,
         biosBootstrap: String = "undionly.kpxe",
-        uefiBootstrap: String = "shimx64.efi",
-        secureBootEnabled: Bool = true
+        uefiBootstrap: String = "snponly-unsigned.efi",
+        secureBootEnabled: Bool = false
     ) {
         self.interfaceName = interfaceName
         self.subnetNetwork = subnetNetwork
@@ -74,6 +74,13 @@ public struct DNSMasqConfigurationRenderer: Sendable {
     }
 
     public func validate(_ configuration: ProxyDHCPConfiguration) throws {
+        let secureBootFilenames = ["shimx64.efi", "ipxe.efi", "ipxe-signed.efi"]
+        guard !configuration.secureBootEnabled,
+              !secureBootFilenames.contains(configuration.uefiBootstrap.lowercased()) else {
+            throw ServiceError.invalidConfiguration(
+                "Secure Boot bootstraps are disabled until the complete payload chain passes qualification."
+            )
+        }
         let interfacePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/
         guard configuration.interfaceName.wholeMatch(of: interfacePattern) != nil else {
             throw ServiceError.invalidConfiguration("The network interface name is invalid.")

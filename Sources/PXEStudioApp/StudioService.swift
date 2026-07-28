@@ -445,24 +445,40 @@ final class ProductionStudioService: StudioServiceFacade {
     }
 
     private func adaptImage(_ image: PXECore.BootImage) -> StudioBootImage {
-        StudioBootImage(
+        let isWindows = image.operatingSystem.family == .windows
+        let unqualifiedSecureBoot = image.secureBootPolicy != .unsupported
+        let backendReadiness = adaptReadiness(image.status)
+        let readiness: StudioImageReadiness = if backendReadiness == .ready,
+                                                 isWindows || image.secureBootPolicy == .required {
+            .actionRequired
+        } else {
+            backendReadiness
+        }
+        var notes = image.statusMessage.map { [$0] } ?? []
+        if isWindows {
+            notes.append("Windows boot remains Action Required until its release matrix and complete delivery path pass qualification.")
+        }
+        if unqualifiedSecureBoot {
+            notes.append("Secure Boot is not qualified; any Ready state applies only to the non-Secure-Boot path.")
+        }
+        return StudioBootImage(
             id: image.id,
             name: image.displayName,
             release: image.operatingSystem.release ?? "Unknown release",
             family: adaptFamily(image.operatingSystem.family),
             architecture: image.operatingSystem.architecture.rawValue.replacingOccurrences(of: "_", with: "-"),
             sizeBytes: image.byteCount,
-            readiness: adaptReadiness(image.status),
-            secureBoot: image.secureBootPolicy != .unsupported,
+            readiness: readiness,
+            secureBoot: false,
             firmwareModes: image.supportedFirmware.map { mode in
                 switch mode {
                 case .legacyBIOS: "BIOS"
                 case .uefiX64: "UEFI"
                 }
-            } + (image.secureBootPolicy == .supported || image.secureBootPolicy == .required ? ["Secure Boot"] : []),
+            },
             checksum: image.sha256,
             importedAt: image.importedAt,
-            note: image.statusMessage
+            note: notes.isEmpty ? nil : notes.joined(separator: " ")
         )
     }
 

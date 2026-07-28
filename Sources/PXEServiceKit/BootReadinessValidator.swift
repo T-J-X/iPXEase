@@ -34,6 +34,15 @@ public struct BootReadinessValidator: Sendable {
         endpoint: PXECore.HTTPServerEndpoint,
         requireRecordedIntegrity: Bool
     ) -> BootReadinessAssessment {
+        switch image.classification.family {
+        case .windows10, .windows11:
+            return failed("Windows boot publication is disabled until the Windows release matrix passes qualification.")
+        default:
+            break
+        }
+        guard !image.classification.supportedFirmware.contains(.secureBootX64) else {
+            return failed("Secure Boot remains Action Required until the complete payload chain passes trust and release-matrix qualification.")
+        }
         guard image.classification.family != .unknown,
               image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID,
