@@ -1,6 +1,49 @@
 # PXE Studio design system
 
-PXE Studio is a native Mac control room: compact, technical, calm, and explicit about safety. Graphite supplies the foundation, cyan denotes networking/live data, indigo denotes primary commands, and monospaced type is reserved for machine-readable values.
+PXE Studio is a native Mac control room: compact, technical, vibrant, and explicit about safety. The selected **Vibrant Cosmic Control Room** direction blends the strongest parts of visual concepts 3, 4, and 5: graphite and near-black navy provide the working canvas; dark indigo glass defines navigation and transient chrome; violet and cyan light live mainly at the perimeter; monospaced type is reserved for machine-readable values.
+
+The centre of the workspace must remain visually calm. The product should feel luminous because surfaces have depth and edge light, not because the whole window is blue. A useful composition target is 65% neutral graphite/navy, 25% restrained peripheral cosmic colour, and 10% semantic or interactive accent.
+
+## North-star composition
+
+- Use a native labelled sidebar, a compact 52-point toolbar, a dense operational workspace, and a selection-driven inspector.
+- Keep one global server action. Never repeat Start/Stop in the sidebar, page body, and inspector.
+- Put the boot-readiness path and blocking evidence ahead of decorative metrics.
+- Prefer native tables, lists, disclosure groups, separators, and aligned evidence rows over a grid of dashboard cards.
+- Let violet/cyan ambient bloom sit behind chrome and at window edges. Keep tables and long-form evidence on stable, low-chroma surfaces.
+- Use concentric continuous corners: 14 points for an outer elevated surface, 10 for nested groups, and 7–8 for controls.
+- Hide the inspector before collapsing the labelled sidebar at the 900×620 supported minimum.
+
+## Appearance contract
+
+The app follows the current macOS appearance on first launch and whenever **Use System Appearance** is enabled. Settings exposes a native toggle for that behaviour. Light and Dark choices remain disabled while the toggle is on; turning it off enables an explicit Light/Dark choice. Re-enabling it clears the app-level override immediately.
+
+Do not persist the launch-time system colour scheme as if it were a user preference. Persist only the user’s override policy. Every surface must also respond to Increase Contrast, Differentiate Without Color, Reduce Transparency, and Reduce Motion.
+
+### Colour tokens
+
+Dark mode is deliberately cosmic but not OLED-black. Values are starting tokens to be validated against system materials and accessibility settings, not permission to replace semantic system colours everywhere.
+
+| Token | Dark reference | Intent |
+|---|---:|---|
+| `background.window` | `#090C14` | outer window and titlebar depth |
+| `background.workspace` | `#11161F` | primary working canvas |
+| `surface.panel` | `#181F2A` | stable content groups and tables |
+| `surface.raised` | `#202936` | inspector, popover, selected elevated region |
+| `surface.hover` | `#293647` | hover and keyboard-row emphasis |
+| `text.primary` | `#F3F5F9` | primary labels and values |
+| `text.secondary` | `#BDC5D2` | supporting content |
+| `text.tertiary` | `#929CAD` | timestamps and low-priority metadata |
+| `accent.label` | `#AA9CFF` | focus, selection label, small highlights |
+| `accent.fill` | `#6553D6` | primary command and selected control |
+| `network.cyan` | `#5AD5E7` | networking/live transport evidence |
+| `status.success` | `#4DD488` | proved healthy/complete only |
+| `status.warning` | `#FFB340` | degraded/action required |
+| `status.error` | `#FF6B63` | failed/destructive impact |
+
+Ambient dark-mode light is limited to a soft violet bloom around 14% opacity near the upper leading edge, cyan around 10% near the lower trailing edge, and optional rose around 5% in a small corner. These are background atmosphere, never content fills or borders.
+
+Light mode uses the same hue relationships on warm-neutral system backgrounds. It must not become a pale-blue theme. Prefer system window/control backgrounds, graphite text, very low-opacity violet/cyan edge atmosphere, and opaque grouped content whenever transparency would reduce legibility.
 
 ## Semantic tokens
 
@@ -42,7 +85,11 @@ PXE Studio is a native Mac control room: compact, technical, calm, and explicit 
 | Disabled | native disabled opacity plus adjacent explanation when capability is absent |
 | Warning/critical | amber/rose tint with symbol, label, impact, and remediation |
 
-Liquid Glass is limited to toolbar, sidebar structure, inspector controls, and transient overlays on supported systems. Operational content is grouped, not individually glazed.
+Liquid Glass is limited to toolbar controls, sidebar/navigation structure, inspector chrome, selection affordances, and transient overlays on supported systems. Operational content is grouped, not individually glazed.
+
+On macOS 27 and later use native SwiftUI/AppKit Liquid Glass APIs and regular glass. Avoid clear glass over dense or moving content. Let the system provide optical response, refraction, hover, focus, and accessibility adaptation; do not imitate glass with stacked gradients. Use a restrained indigo tint only for an important selected or primary interactive surface. On earlier systems, or with Reduce Transparency, fall back to semantic opaque backgrounds, a one-pixel separator, and normal native pressed/hover states.
+
+Never place independent glass on every row or card. Adjacent glass controls that belong together should share a native container so their shapes and transitions read as one control family. Content tables, logs, scripts, destructive confirmations, and long evidence panels remain stable and opaque enough for sustained reading.
 
 ## Status language
 
@@ -98,3 +145,19 @@ Use native buttons, lists, tables, focus rings, context menus, progress views, a
 - Ultrawide/full screen: content remains bounded around 1,200 points; cards and paragraphs do not stretch indefinitely.
 - Boot preview moves below the profile list when horizontal space is constrained.
 - Grids change column count adaptively; filters wrap or move into a menu.
+
+## Reference products and research guardrails
+
+The interaction benchmark is the restraint and information density of polished native Mac utilities such as Little Snitch, Transmit, Tower, TablePlus, Nova, Xcode, Pixelmator Pro, Raycast, and iStat Menus. PXE Studio borrows principles rather than copying a product skin: native hierarchy, excellent keyboard behaviour, dense evidence, clear selection, and selective visual delight.
+
+Implementation decisions must stay aligned with Apple’s current guidance for [materials](https://developer.apple.com/design/human-interface-guidelines/materials), [Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass), [colour](https://developer.apple.com/design/human-interface-guidelines/color), [dark mode](https://developer.apple.com/design/human-interface-guidelines/dark-mode), [toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars), [sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars), [motion](https://developer.apple.com/design/human-interface-guidelines/motion), and [accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility). New visual APIs are adopted behind availability checks and must preserve the same information architecture on the project’s minimum supported macOS release.
+
+## Visual rejection criteria
+
+- The workspace reads as blue before it reads as graphite.
+- The centre is so dark that table boundaries, focus, or secondary text disappear.
+- Every section is a floating rounded card or every card uses glass.
+- Large empty hero areas displace blockers, operations, or evidence.
+- Ambient colour competes with semantic warning/error/success colour.
+- A custom effect replaces native selection, focus rings, resizing, toolbar behaviour, or accessibility adaptation.
+- Light mode is merely the dark palette inverted or washed in cyan.
