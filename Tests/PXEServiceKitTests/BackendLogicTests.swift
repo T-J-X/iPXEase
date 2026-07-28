@@ -365,9 +365,17 @@ func publishedUbuntuRoutes() async throws {
     #expect(script.contains("boot=casper"))
     #expect(script.contains("url=http://192.168.50.2:8080/assets/\(imageID.uuidString)/source.iso"))
     let router = try HTTPAssetRouter(contentRoot: root)
-    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/source.iso") == .file(iso))
-    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/vmlinuz") == .file(kernel))
-    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/initrd") == .file(initrd))
+    let payloadRoot = publication.generationURL
+        .appendingPathComponent("Payloads/\(imageID.uuidString)", isDirectory: true)
+    let publishedISO = payloadRoot.appendingPathComponent("source.iso")
+    let publishedKernel = payloadRoot.appendingPathComponent("assets/casper/vmlinuz")
+    let publishedInitrd = payloadRoot.appendingPathComponent("assets/casper/initrd")
+    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/source.iso") == .file(publishedISO))
+    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/vmlinuz") == .file(publishedKernel))
+    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/initrd") == .file(publishedInitrd))
+    #expect(try Data(contentsOf: publishedISO) == Data(contentsOf: iso))
+    #expect(try Data(contentsOf: publishedKernel) == Data(contentsOf: kernel))
+    #expect(try Data(contentsOf: publishedInitrd) == Data(contentsOf: initrd))
     #expect(try router.route(uri: "/boot/image/\(imageID.uuidString).ipxe") == .file(scriptURL))
 }
 

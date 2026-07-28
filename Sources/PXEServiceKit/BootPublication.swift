@@ -9,19 +9,25 @@ public struct BootPublication: Sendable, Equatable {
     public let catalogRevision: UInt64
     public let endpoint: PXECore.HTTPServerEndpoint
     public let generationURL: URL
+    /// True only after the active and retained Previous generation passed the
+    /// schema-v2 validation that proves every routed payload lives under its
+    /// immutable generation root.
+    public let payloadsAreSelfContained: Bool
 
     init(
         generationID: UUID,
         previousGenerationID: UUID?,
         catalogRevision: UInt64,
         endpoint: PXECore.HTTPServerEndpoint,
-        generationURL: URL
+        generationURL: URL,
+        payloadsAreSelfContained: Bool = true
     ) {
         self.generationID = generationID
         self.previousGenerationID = previousGenerationID
         self.catalogRevision = catalogRevision
         self.endpoint = endpoint
         self.generationURL = generationURL
+        self.payloadsAreSelfContained = payloadsAreSelfContained
     }
 }
 
@@ -50,13 +56,15 @@ struct BootGenerationAsset: Codable, Sendable, Equatable {
 }
 
 struct BootGenerationManifest: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     let schemaVersion: Int
     let generationID: UUID
+    let operationID: UUID?
     let createdAt: Date
     let catalogSchemaVersion: Int
     let catalogRevision: UInt64
+    let catalogSHA256: String
     let endpoint: PXECore.HTTPServerEndpoint
     let imageIDs: [UUID]
     let scripts: [BootGenerationScript]
@@ -79,24 +87,87 @@ struct BootPublicationStore: Sendable {
     static let activePointerName = "Active"
     static let previousPointerName = "Previous"
     static let manifestFilename = "manifest.json"
+    static let manifestDigestFilename = "manifest.sha256"
+    static let publicationLockFilename = ".publication.lock"
 
     let libraryRoot: URL
     let bootRoot: URL
     let generationsRoot: URL
+    let trustedOwnerUserID: uid_t
 
-    init(libraryRoot: URL) throws {
+    init(libraryRoot: URL, trustedOwnerUserID: uid_t? = nil) throws {
         guard libraryRoot.isFileURL, libraryRoot.path.hasPrefix("/") else {
             throw ServiceError.invalidConfiguration("Boot publication requires an absolute local library root.")
         }
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.bootRoot = self.libraryRoot.appendingPathComponent(Self.bootDirectoryName, isDirectory: true)
         self.generationsRoot = self.bootRoot.appendingPathComponent(Self.generationsDirectoryName, isDirectory: true)
+        var metadata = stat()
+        let rootExists: Bool
+        if lstat(self.libraryRoot.path, &metadata) == 0 {
+            rootExists = true
+            guard metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_mode & mode_t(0o022) == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The managed library root must be a non-symlink owner-controlled directory."
+                )
+            }
+        } else if errno == ENOENT {
+            rootExists = false
+        } else {
+            throw posixFailure("inspect the managed library owner", code: errno)
+        }
+        if let trustedOwnerUserID {
+            if rootExists, metadata.st_uid != trustedOwnerUserID {
+                throw ServiceError.invalidConfiguration(
+                    "The configured boot publisher UID does not own the managed library."
+                )
+            }
+            self.trustedOwnerUserID = trustedOwnerUserID
+        } else {
+            if rootExists {
+                self.trustedOwnerUserID = metadata.st_uid
+            } else {
+                self.trustedOwnerUserID = geteuid()
+            }
+        }
     }
 
     func prepareRoots() throws {
         try FileManager.default.createDirectory(at: libraryRoot, withIntermediateDirectories: true)
         try createOrValidateManagedDirectory(bootRoot, permissions: 0o755)
         try createOrValidateManagedDirectory(generationsRoot, permissions: 0o755)
+    }
+
+    func acquireExclusivePublicationLock() throws -> BootPublicationLock {
+        let lockURL = bootRoot.appendingPathComponent(Self.publicationLockFilename)
+        let descriptor = open(
+            lockURL.path,
+            O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard descriptor >= 0 else {
+            throw posixFailure("open the boot publication lock", code: errno)
+        }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw posixFailure("inspect the boot publication lock", code: code)
+        }
+        guard metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == trustedOwnerUserID,
+              metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(0o7777) == 0o600 else {
+            close(descriptor)
+            throw ServiceError.invalidConfiguration("The boot publication lock is unsafe.")
+        }
+        guard flock(descriptor, LOCK_EX) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw posixFailure("acquire the boot publication lock", code: code)
+        }
+        return BootPublicationLock(descriptor: descriptor)
     }
 
     func createStagingDirectory(generationID: UUID) throws -> URL {
@@ -216,40 +287,157 @@ struct BootPublicationStore: Sendable {
                 scriptURL,
                 expectedPermissions: 0o444,
                 expectedByteCount: Int64(script.byteCount),
-                expectedOwner: geteuid()
+                expectedOwner: trustedOwnerUserID
             )
+            guard try bootPublicationSHA256(of: scriptURL) == script.sha256 else {
+                throw ServiceError.invalidConfiguration("A published boot script failed immutable digest validation.")
+            }
             return scriptURL.standardizedFileURL
         }
         if let asset = snapshot.manifest.assets.first(where: { $0.route == route }) {
-            let resolved = try SafeAssetResolver(root: libraryRoot).resolve(relativePath: asset.relativePath)
+            let resolved = try SafeAssetResolver(root: snapshot.generationURL)
+                .resolve(relativePath: asset.relativePath)
             try validateRegularFile(
                 resolved,
-                expectedPermissions: nil,
+                expectedPermissions: 0o444,
                 expectedByteCount: asset.byteCount,
-                expectedOwner: geteuid()
+                expectedOwner: trustedOwnerUserID
             )
+            guard try bootPublicationSHA256(of: resolved) == asset.sha256 else {
+                throw ServiceError.invalidConfiguration("A published boot payload failed immutable digest validation.")
+            }
             return resolved.standardizedFileURL
         }
         throw ServiceError.unsafePath("The requested route is not present in the active boot generation.")
     }
 
-    func loadManifest(from generationURL: URL) throws -> BootGenerationManifest {
-        let manifestURL = generationURL.appendingPathComponent(Self.manifestFilename)
-        try validateRegularFile(
-            manifestURL,
-            expectedPermissions: 0o444,
-            expectedByteCount: nil,
-            expectedOwner: geteuid()
+    /// Pins the exact generation-owned file descriptor that was validated.
+    /// The HTTP worker can therefore stream the descriptor without reopening a
+    /// path that may have changed after route authorization.
+    func openActiveRoute(
+        _ route: String,
+        verificationCache: BootPublicationVerificationCache
+    ) throws -> BootPublicationOpenFile {
+        guard let generationID = try pointerGenerationID(named: Self.activePointerName) else {
+            throw ServiceError.invalidConfiguration("No active boot generation has been published.")
+        }
+        let manifestStamp = try manifestFileStamp(for: generationID)
+        let snapshot = try verificationCache.snapshot(
+            generationID: generationID,
+            manifestStamp: manifestStamp
+        ) {
+            try self.snapshot(for: generationID)
+        }
+        let relativePath: String
+        let expectedByteCount: Int64
+        let expectedSHA256: String
+        if let script = snapshot.manifest.scripts.first(where: { $0.route == route }) {
+            relativePath = script.relativePath
+            expectedByteCount = Int64(script.byteCount)
+            expectedSHA256 = script.sha256
+        } else if let asset = snapshot.manifest.assets.first(where: { $0.route == route }) {
+            relativePath = asset.relativePath
+            expectedByteCount = asset.byteCount
+            expectedSHA256 = asset.sha256
+        } else {
+            throw ServiceError.unsafePath("The requested route is not present in the active boot generation.")
+        }
+
+        let descriptor = try openRegularFile(
+            relativePath: relativePath,
+            beneath: snapshot.generationURL,
+            expectedByteCount: expectedByteCount
         )
-        let attributes = try FileManager.default.attributesOfItem(atPath: manifestURL.path)
-        guard let size = attributes[.size] as? NSNumber, size.intValue <= 4 * 1_024 * 1_024 else {
+        do {
+            let stamp = try BootPublicationFileStamp(descriptor: descriptor)
+            let key = BootPublicationVerificationCache.Key(
+                generationID: snapshot.manifest.generationID,
+                relativePath: relativePath,
+                expectedSHA256: expectedSHA256
+            )
+            if !verificationCache.contains(key, stamp: stamp) {
+                // Full payload digests were proved before activation. Recheck
+                // small files here, but never hash a multi-gigabyte ISO on a
+                // NIO event loop. The sealed tree, trusted ownership, pinned
+                // descriptor, and full metadata stamp protect large streams.
+                if expectedByteCount <= 16 * 1_024 * 1_024,
+                   try bootPublicationSHA256(descriptor: descriptor) != expectedSHA256 {
+                    throw ServiceError.invalidConfiguration(
+                        "A published boot file failed immutable digest validation."
+                    )
+                }
+                verificationCache.insert(key, stamp: stamp)
+            }
+            return BootPublicationOpenFile(
+                url: snapshot.generationURL.appendingPathComponent(relativePath),
+                byteCount: expectedByteCount,
+                descriptor: descriptor
+            )
+        } catch {
+            close(descriptor)
+            throw error
+        }
+    }
+
+    func prewarmActiveSnapshot(verificationCache: BootPublicationVerificationCache) throws {
+        guard let generationID = try pointerGenerationID(named: Self.activePointerName) else { return }
+        let manifestStamp = try manifestFileStamp(for: generationID)
+        _ = try verificationCache.snapshot(
+            generationID: generationID,
+            manifestStamp: manifestStamp
+        ) {
+            try self.snapshot(for: generationID)
+        }
+    }
+
+    func loadManifest(from generationURL: URL) throws -> BootGenerationManifest {
+        let manifestDescriptor = try openRegularFile(
+            relativePath: Self.manifestFilename,
+            beneath: generationURL,
+            expectedByteCount: nil
+        )
+        defer { close(manifestDescriptor) }
+        var manifestMetadata = stat()
+        guard fstat(manifestDescriptor, &manifestMetadata) == 0 else {
+            throw posixFailure("inspect the pinned boot-generation manifest", code: errno)
+        }
+        guard manifestMetadata.st_size <= 4 * 1_024 * 1_024 else {
             throw ServiceError.invalidConfiguration("The boot-generation manifest is unexpectedly large.")
         }
-        let manifest = try JSONDecoder().decode(BootGenerationManifest.self, from: Data(contentsOf: manifestURL))
+        let digestDescriptor = try openRegularFile(
+            relativePath: Self.manifestDigestFilename,
+            beneath: generationURL,
+            expectedByteCount: 65
+        )
+        defer { close(digestDescriptor) }
+        let data = try bootPublicationData(
+            descriptor: manifestDescriptor,
+            maximumByteCount: 4 * 1_024 * 1_024
+        )
+        let digestData = try bootPublicationData(descriptor: digestDescriptor, maximumByteCount: 65)
+        guard let digestText = String(data: digestData, encoding: .utf8) else {
+            throw ServiceError.invalidConfiguration("The boot-generation manifest digest is malformed.")
+        }
+        let recordedDigest = digestText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let actualDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard recordedDigest.count == 64, recordedDigest == actualDigest else {
+            throw ServiceError.invalidConfiguration("The boot-generation manifest failed digest validation.")
+        }
+        let manifest = try JSONDecoder().decode(BootGenerationManifest.self, from: data)
         guard manifest.schemaVersion == BootGenerationManifest.currentSchemaVersion else {
             throw ServiceError.invalidConfiguration("The boot-generation manifest schema is unsupported.")
         }
         return manifest
+    }
+
+    func manifestFileStamp(for generationID: UUID) throws -> BootPublicationFileStamp {
+        let descriptor = try openRegularFile(
+            relativePath: Self.manifestFilename,
+            beneath: generationURL(for: generationID),
+            expectedByteCount: nil
+        )
+        defer { close(descriptor) }
+        return try BootPublicationFileStamp(descriptor: descriptor)
     }
 
     func removeGeneration(at generationURL: URL) throws {
@@ -264,7 +452,7 @@ struct BootPublicationStore: Sendable {
 
     func removeStagingDirectory(at stagingURL: URL) throws {
         guard stagingURL.deletingLastPathComponent().standardizedFileURL == generationsRoot.standardizedFileURL,
-              stagingURL.lastPathComponent.hasPrefix(".staging-") else {
+              stagingGenerationID(from: stagingURL.lastPathComponent) != nil else {
             throw ServiceError.unsafePath("Refusing to remove an unknown publication staging directory.")
         }
         guard FileManager.default.fileExists(atPath: stagingURL.path) else { return }
@@ -283,6 +471,33 @@ struct BootPublicationStore: Sendable {
             guard let generationID = UUID(uuidString: url.lastPathComponent),
                   !generationIDs.contains(generationID) else { continue }
             try removeGeneration(at: url)
+        }
+    }
+
+    /// Removes only old, UUID-named staging directories after proving that the
+    /// entire tree is owned by the trusted publisher and contains no links.
+    func reclaimStaleStagingDirectories(olderThan minimumAge: TimeInterval) throws {
+        let contents = try FileManager.default.contentsOfDirectory(
+            at: generationsRoot,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: []
+        )
+        let now = Date()
+        for url in contents {
+            guard stagingGenerationID(from: url.lastPathComponent) != nil else { continue }
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_uid == trustedOwnerUserID else {
+                throw ServiceError.invalidConfiguration(
+                    "A boot publication staging entry has unsafe ownership or type."
+                )
+            }
+            let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+            guard let modified = values.contentModificationDate,
+                  now.timeIntervalSince(modified) >= minimumAge else { continue }
+            try validateRemovableTree(url)
+            try removeStagingDirectory(at: url)
         }
     }
 
@@ -340,7 +555,7 @@ struct BootPublicationStore: Sendable {
             }
         }
         guard metadata.st_mode & S_IFMT == S_IFDIR,
-              metadata.st_uid == geteuid(),
+              metadata.st_uid == trustedOwnerUserID,
               metadata.st_mode & mode_t(0o7777) == permissions else {
             throw ServiceError.invalidConfiguration(
                 "Boot publication directories must be owner-controlled directories with \(String(permissions, radix: 8)) permissions."
@@ -355,11 +570,48 @@ struct BootPublicationStore: Sendable {
             throw posixFailure("inspect a boot generation", code: errno)
         }
         return metadata.st_mode & S_IFMT == S_IFDIR
-            && metadata.st_uid == geteuid()
+            && metadata.st_uid == trustedOwnerUserID
             && metadata.st_mode & mode_t(0o7777) == 0o555
     }
 
+    private func stagingGenerationID(from name: String) -> UUID? {
+        let prefix = ".staging-"
+        guard name.hasPrefix(prefix) else { return nil }
+        let value = String(name.dropFirst(prefix.count))
+        guard value == value.lowercased() else { return nil }
+        return UUID(uuidString: value)
+    }
+
+    private func validateRemovableTree(_ root: URL) throws {
+        let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: nil,
+            options: []
+        )
+        while let url = enumerator?.nextObject() as? URL {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  metadata.st_uid == trustedOwnerUserID else {
+                throw ServiceError.invalidConfiguration("A stale boot staging tree has unsafe ownership.")
+            }
+            switch metadata.st_mode & S_IFMT {
+            case S_IFDIR:
+                continue
+            case S_IFREG where metadata.st_nlink == 1:
+                continue
+            default:
+                throw ServiceError.invalidConfiguration("A stale boot staging tree contains an unsafe entry.")
+            }
+        }
+    }
+
     private func makeTreeRemovable(_ root: URL) throws {
+        var rootMetadata = stat()
+        guard lstat(root.path, &rootMetadata) == 0,
+              rootMetadata.st_mode & S_IFMT == S_IFDIR,
+              rootMetadata.st_uid == trustedOwnerUserID else {
+            throw ServiceError.invalidConfiguration("A boot-generation root has unsafe ownership or type.")
+        }
         let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -370,8 +622,16 @@ struct BootPublicationStore: Sendable {
             var metadata = stat()
             guard lstat(url.path, &metadata) == 0 else { continue }
             if metadata.st_mode & S_IFMT == S_IFDIR {
+                guard metadata.st_uid == trustedOwnerUserID else {
+                    throw ServiceError.invalidConfiguration("A boot-generation directory has unsafe ownership.")
+                }
                 directories.append(url)
             } else if metadata.st_mode & S_IFMT == S_IFREG {
+                guard metadata.st_uid == trustedOwnerUserID, metadata.st_nlink == 1 else {
+                    throw ServiceError.invalidConfiguration(
+                        "Refusing to mutate a boot-generation file that may share a live-library inode."
+                    )
+                }
                 guard chmod(url.path, 0o600) == 0 else {
                     throw posixFailure("make a boot-generation file removable", code: errno)
                 }
@@ -383,6 +643,197 @@ struct BootPublicationStore: Sendable {
             }
         }
     }
+
+    private func openRegularFile(
+        relativePath: String,
+        beneath root: URL,
+        expectedByteCount: Int64?
+    ) throws -> Int32 {
+        let managedPath = try PXECore.ManagedRelativePath(relativePath)
+        guard let filename = managedPath.components.last else {
+            throw ServiceError.unsafePath("A boot-generation path is empty.")
+        }
+        var directoryDescriptor = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard directoryDescriptor >= 0 else {
+            throw posixFailure("open the active boot generation", code: errno)
+        }
+        defer { if directoryDescriptor >= 0 { close(directoryDescriptor) } }
+        var rootMetadata = stat()
+        guard fstat(directoryDescriptor, &rootMetadata) == 0 else {
+            throw posixFailure("inspect the active boot generation", code: errno)
+        }
+        guard rootMetadata.st_mode & S_IFMT == S_IFDIR,
+              rootMetadata.st_uid == trustedOwnerUserID,
+              rootMetadata.st_mode & mode_t(0o7777) == 0o555 else {
+            throw ServiceError.invalidConfiguration(
+                "The active boot-generation root failed immutable ownership validation."
+            )
+        }
+
+        for component in managedPath.components.dropLast() {
+            let next = openat(
+                directoryDescriptor,
+                component,
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+            )
+            guard next >= 0 else {
+                throw posixFailure("open a boot-generation directory", code: errno)
+            }
+            var metadata = stat()
+            guard fstat(next, &metadata) == 0 else {
+                let code = errno
+                close(next)
+                throw posixFailure("inspect a boot-generation directory", code: code)
+            }
+            guard metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_uid == trustedOwnerUserID,
+                  metadata.st_mode & mode_t(0o7777) == 0o555 else {
+                close(next)
+                throw ServiceError.invalidConfiguration(
+                    "A boot-generation directory failed immutable validation."
+                )
+            }
+            close(directoryDescriptor)
+            directoryDescriptor = next
+        }
+
+        let descriptor = openat(directoryDescriptor, filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw posixFailure("open a published boot file", code: errno)
+        }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw posixFailure("inspect an opened boot file", code: code)
+        }
+        guard metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == trustedOwnerUserID,
+              metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(0o7777) == 0o444 else {
+            close(descriptor)
+            throw ServiceError.invalidConfiguration("An opened boot file failed immutable metadata validation.")
+        }
+        if let expectedByteCount, metadata.st_size != expectedByteCount {
+            close(descriptor)
+            throw ServiceError.invalidConfiguration("An opened boot file changed size.")
+        }
+        return descriptor
+    }
+}
+
+final class BootPublicationLock: @unchecked Sendable {
+    private let descriptor: Int32
+
+    init(descriptor: Int32) {
+        self.descriptor = descriptor
+    }
+
+    deinit {
+        _ = flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
+}
+
+final class BootPublicationOpenFile: @unchecked Sendable {
+    let url: URL
+    let byteCount: Int64
+    private let lock = NSLock()
+    private var descriptor: Int32
+
+    init(url: URL, byteCount: Int64, descriptor: Int32) {
+        self.url = url
+        self.byteCount = byteCount
+        self.descriptor = descriptor
+    }
+
+    func takeDescriptorOwnership() throws -> Int32 {
+        try lock.withLock {
+            guard descriptor >= 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The routed boot file descriptor was already consumed."
+                )
+            }
+            defer { descriptor = -1 }
+            return descriptor
+        }
+    }
+
+    deinit {
+        let current = lock.withLock { () -> Int32 in
+            defer { descriptor = -1 }
+            return descriptor
+        }
+        if current >= 0 { close(current) }
+    }
+}
+
+struct BootPublicationFileStamp: Sendable, Equatable {
+    let device: UInt64
+    let inode: UInt64
+    let byteCount: Int64
+    let modificationSeconds: Int
+    let modificationNanoseconds: Int
+    let statusChangeSeconds: Int
+    let statusChangeNanoseconds: Int
+
+    init(descriptor: Int32) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            throw posixFailure("inspect a pinned boot file", code: errno)
+        }
+        device = UInt64(metadata.st_dev)
+        inode = UInt64(metadata.st_ino)
+        byteCount = metadata.st_size
+        modificationSeconds = metadata.st_mtimespec.tv_sec
+        modificationNanoseconds = metadata.st_mtimespec.tv_nsec
+        statusChangeSeconds = metadata.st_ctimespec.tv_sec
+        statusChangeNanoseconds = metadata.st_ctimespec.tv_nsec
+    }
+}
+
+final class BootPublicationVerificationCache: @unchecked Sendable {
+    struct Key: Hashable, Sendable {
+        let generationID: UUID
+        let relativePath: String
+        let expectedSHA256: String
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: BootPublicationFileStamp] = [:]
+    private var cachedSnapshot: (BootPublicationSnapshot, BootPublicationFileStamp)?
+    private var snapshotValidationCount = 0
+
+    func snapshot(
+        generationID: UUID,
+        manifestStamp: BootPublicationFileStamp,
+        loader: () throws -> BootPublicationSnapshot
+    ) throws -> BootPublicationSnapshot {
+        try lock.withLock {
+            if let cachedSnapshot,
+               cachedSnapshot.0.manifest.generationID == generationID,
+               cachedSnapshot.1 == manifestStamp {
+                return cachedSnapshot.0
+            }
+            let loaded = try loader()
+            entries.removeAll(keepingCapacity: true)
+            cachedSnapshot = (loaded, manifestStamp)
+            snapshotValidationCount += 1
+            return loaded
+        }
+    }
+
+    func contains(_ key: Key, stamp: BootPublicationFileStamp) -> Bool {
+        lock.withLock { entries[key] == stamp }
+    }
+
+    func insert(_ key: Key, stamp: BootPublicationFileStamp) {
+        lock.withLock { entries[key] = stamp }
+    }
+
+    var manifestValidationCount: Int {
+        lock.withLock { snapshotValidationCount }
+    }
 }
 
 func bootPublicationSHA256(of url: URL) throws -> String {
@@ -393,6 +844,51 @@ func bootPublicationSHA256(of url: URL) throws -> String {
         hasher.update(data: data)
     }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+func bootPublicationSHA256(descriptor: Int32) throws -> String {
+    guard lseek(descriptor, 0, SEEK_SET) >= 0 else {
+        throw posixFailure("rewind a published boot file", code: errno)
+    }
+    defer { _ = lseek(descriptor, 0, SEEK_SET) }
+    var hasher = SHA256()
+    var buffer = [UInt8](repeating: 0, count: 4 * 1_024 * 1_024)
+    while true {
+        let count = buffer.withUnsafeMutableBytes { rawBuffer in
+            read(descriptor, rawBuffer.baseAddress, rawBuffer.count)
+        }
+        if count == 0 { break }
+        guard count > 0 else {
+            if errno == EINTR { continue }
+            throw posixFailure("read a published boot file", code: errno)
+        }
+        hasher.update(data: Data(buffer.prefix(count)))
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+func bootPublicationData(descriptor: Int32, maximumByteCount: Int) throws -> Data {
+    guard lseek(descriptor, 0, SEEK_SET) >= 0 else {
+        throw posixFailure("rewind a boot publication file", code: errno)
+    }
+    defer { _ = lseek(descriptor, 0, SEEK_SET) }
+    var result = Data()
+    var buffer = [UInt8](repeating: 0, count: min(maximumByteCount + 1, 64 * 1_024))
+    while true {
+        let count = buffer.withUnsafeMutableBytes { rawBuffer in
+            read(descriptor, rawBuffer.baseAddress, rawBuffer.count)
+        }
+        if count == 0 { break }
+        guard count > 0 else {
+            if errno == EINTR { continue }
+            throw posixFailure("read a boot publication file", code: errno)
+        }
+        guard result.count + count <= maximumByteCount else {
+            throw ServiceError.invalidConfiguration("A boot publication file exceeds its size limit.")
+        }
+        result.append(contentsOf: buffer.prefix(count))
+    }
+    return result
 }
 
 func validateRegularFile(

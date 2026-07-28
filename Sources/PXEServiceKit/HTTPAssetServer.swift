@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NIOCore
 import NIOHTTP1
@@ -9,17 +10,22 @@ public struct HTTPServerConfiguration: Codable, Sendable, Equatable {
     public var port: Int
     public var contentRoot: URL
     public var maximumConnections: Int
+    /// UID that owns immutable boot publications. It is intentionally
+    /// independent from the unprivileged UID that reads them over HTTP.
+    public var trustedPublisherUserID: UInt32?
 
     public init(
         host: String = "0.0.0.0",
         port: Int = 8080,
         contentRoot: URL,
-        maximumConnections: Int = 64
+        maximumConnections: Int = 64,
+        trustedPublisherUserID: UInt32? = nil
     ) {
         self.host = host
         self.port = port
         self.contentRoot = contentRoot
         self.maximumConnections = maximumConnections
+        self.trustedPublisherUserID = trustedPublisherUserID
     }
 
     public func validated() throws -> Self {
@@ -33,7 +39,13 @@ public struct HTTPServerConfiguration: Codable, Sendable, Equatable {
             throw ServiceError.invalidConfiguration("The HTTP bind host must be a numeric IP address.")
         }
         _ = try SafeAssetResolver(root: contentRoot)
-        return self
+        let store = try BootPublicationStore(
+            libraryRoot: contentRoot,
+            trustedOwnerUserID: trustedPublisherUserID.map { uid_t($0) }
+        )
+        var validated = self
+        validated.trustedPublisherUserID = UInt32(store.trustedOwnerUserID)
+        return validated
     }
 }
 
@@ -92,15 +104,54 @@ public struct HTTPAssetRouter: Sendable {
     }
 
     private let publicationStore: BootPublicationStore
+    private let verificationCache = BootPublicationVerificationCache()
 
-    public init(contentRoot: URL) throws {
+    var manifestValidationCount: Int { verificationCache.manifestValidationCount }
+
+    public init(contentRoot: URL, trustedPublisherUserID: UInt32? = nil) throws {
         // Retain the existing root validation at this public boundary. Route
         // resolution itself is constrained by the active generation manifest.
         _ = try SafeAssetResolver(root: contentRoot)
-        publicationStore = try BootPublicationStore(libraryRoot: contentRoot)
+        let store = try BootPublicationStore(
+            libraryRoot: contentRoot,
+            trustedOwnerUserID: trustedPublisherUserID.map { uid_t($0) }
+        )
+        publicationStore = store
+        // Production constructs the router before binding NIO event loops, so
+        // validate/decode the current immutable manifest here instead of on the
+        // first client GET. A later Active switch invalidates by generation ID.
+        try store.prewarmActiveSnapshot(verificationCache: verificationCache)
     }
 
     public func route(uri: String) throws -> Route {
+        switch try parsedTarget(uri: uri) {
+        case .health:
+            return .health
+        case .manifestRoute(let route):
+            return .file(try publicationStore.resolveActiveRoute(route))
+        }
+    }
+
+    enum OpenRoute {
+        case health
+        case file(BootPublicationOpenFile)
+    }
+
+    func openRoute(uri: String) throws -> OpenRoute {
+        switch try parsedTarget(uri: uri) {
+        case .health:
+            return .health
+        case .manifestRoute(let route):
+            return .file(try publicationStore.openActiveRoute(route, verificationCache: verificationCache))
+        }
+    }
+
+    private enum ParsedTarget {
+        case health
+        case manifestRoute(String)
+    }
+
+    private func parsedTarget(uri: String) throws -> ParsedTarget {
         guard uri.utf8.count <= 4_096 else { throw ServiceError.unsafePath("Request URI is too long.") }
         let rawPath = String(uri.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
         guard rawPath.hasPrefix("/"),
@@ -112,7 +163,7 @@ public struct HTTPAssetRouter: Sendable {
         if decoded == "/healthz" { return .health }
 
         if decoded == "/boot/menu.ipxe" {
-            return .file(try publicationStore.resolveActiveRoute("/boot/menu.ipxe"))
+            return .manifestRoute("/boot/menu.ipxe")
         }
         if decoded.hasPrefix("/boot/image/"), decoded.hasSuffix(".ipxe") {
             let filename = String(decoded.dropFirst("/boot/image/".count))
@@ -120,9 +171,7 @@ public struct HTTPAssetRouter: Sendable {
             guard let imageID = UUID(uuidString: identifier) else {
                 throw ServiceError.unsafePath("Invalid image identifier.")
             }
-            return .file(try publicationStore.resolveActiveRoute(
-                "/boot/image/\(imageID.uuidString).ipxe"
-            ))
+            return .manifestRoute("/boot/image/\(imageID.uuidString).ipxe")
         }
         if decoded.hasPrefix("/assets/") {
             let remainder = String(decoded.dropFirst("/assets/".count))
@@ -131,9 +180,7 @@ public struct HTTPAssetRouter: Sendable {
                 throw ServiceError.unsafePath("Invalid asset identifier.")
             }
             let assetPath = try PXECore.ManagedRelativePath(parts[1])
-            return .file(try publicationStore.resolveActiveRoute(
-                "/assets/\(imageID.uuidString)/\(assetPath.rawValue)"
-            ))
+            return .manifestRoute("/assets/\(imageID.uuidString)/\(assetPath.rawValue)")
         }
         throw ServiceError.unsafePath("Unknown endpoint.")
     }
@@ -153,7 +200,10 @@ public final class PXEHTTPServer: @unchecked Sendable {
     }
 
     public func start() async throws {
-        let router = try HTTPAssetRouter(contentRoot: configuration.contentRoot)
+        let router = try HTTPAssetRouter(
+            contentRoot: configuration.contentRoot,
+            trustedPublisherUserID: configuration.trustedPublisherUserID
+        )
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 128)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
@@ -420,7 +470,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
             return
         }
         do {
-            switch try router.route(uri: request.uri) {
+            switch try router.openRoute(uri: request.uri) {
             case .health:
                 sendText(
                     status: .ok,
@@ -430,8 +480,8 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
                     keepAlive: keepAlive,
                     context: context
                 )
-            case .file(let url):
-                try sendFile(url: url, request: request, keepAlive: keepAlive, context: context)
+            case .file(let file):
+                try sendFile(file: file, request: request, keepAlive: keepAlive, context: context)
             }
         } catch {
             sendText(status: .notFound, text: "Not found\n", includeBody: request.method == .GET, keepAlive: keepAlive, context: context)
@@ -439,16 +489,12 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
     }
 
     private func sendFile(
-        url: URL,
+        file: BootPublicationOpenFile,
         request: HTTPRequestHead,
         keepAlive: Bool,
         context: ChannelHandlerContext
     ) throws {
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard values.isRegularFile == true, let sizeNumber = values.fileSize else {
-            throw ServiceError.unsafePath("Asset is not a regular file.")
-        }
-        let size = Int64(sizeNumber)
+        let size = file.byteCount
         let parsedRange = rangeParser.parse(request.headers.first(name: "range"), resourceSize: size)
         if parsedRange == .unsatisfiable {
             sendText(
@@ -466,10 +512,13 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         let responseSize = byteRange?.length ?? size
         var headers = HTTPHeaders()
         headers.add(name: "content-length", value: "\(responseSize)")
-        headers.add(name: "content-type", value: contentType(for: url.pathExtension))
+        headers.add(name: "content-type", value: contentType(for: file.url.pathExtension))
         headers.add(name: "accept-ranges", value: "bytes")
         headers.add(name: "x-content-type-options", value: "nosniff")
-        headers.add(name: "cache-control", value: url.pathExtension == "ipxe" ? "no-store" : "public, max-age=3600")
+        headers.add(
+            name: "cache-control",
+            value: file.url.pathExtension == "ipxe" ? "no-store" : "public, max-age=3600"
+        )
         if let byteRange { headers.add(name: "content-range", value: "bytes \(byteRange.start)-\(byteRange.end)/\(size)") }
         if keepAlive { headers.add(name: "connection", value: "keep-alive") }
         else { headers.add(name: "connection", value: "close") }
@@ -477,8 +526,9 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         let status: HTTPResponseStatus = byteRange == nil ? .ok : .partialContent
         let fileHandle: NIOFileHandle?
         if request.method == .GET, responseSize > 0 {
-            // `_deprecatedPath` is the non-deprecated compatibility initializer in NIO 2.x.
-            fileHandle = try NIOFileHandle(_deprecatedPath: url.path)
+            fileHandle = NIOFileHandle(
+                _deprecatedTakingOwnershipOfDescriptor: try file.takeDescriptorOwnership()
+            )
         } else {
             fileHandle = nil
         }

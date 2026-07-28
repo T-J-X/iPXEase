@@ -68,7 +68,9 @@ struct BootPublicationTests {
         )
         #expect(
             try router.route(uri: "/assets/\(secondImage.id.uuidString)/source.iso")
-                == .file(fixture.root.appendingPathComponent("Images/\(secondImage.id.uuidString).iso"))
+                == .file(second.generationURL.appendingPathComponent(
+                    "Payloads/\(secondImage.id.uuidString)/source.iso"
+                ))
         )
 
         var demotedImage = secondImage
@@ -241,6 +243,329 @@ struct BootPublicationTests {
             try router.route(uri: "/boot/image/\(secondImage.id.uuidString).ipxe")
         }
     }
+
+    @Test("Active and Previous retain immutable payloads after live-library mutation")
+    func retainedGenerationsOwnPayloads() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let firstImage = try fixture.makeReadyImage(name: "Retained")
+        let secondImage = try fixture.makeReadyImage(name: "Active")
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let first = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [firstImage]),
+            serverAddress: "192.0.2.41",
+            httpPort: 8080
+        )
+        let second = try await publisher.publish(
+            catalog: ImageCatalog(revision: 2, images: [secondImage]),
+            serverAddress: "192.0.2.41",
+            httpPort: 8080
+        )
+
+        let firstSnapshot = first.generationURL.appendingPathComponent(
+            "Payloads/\(firstImage.id.uuidString)/source.iso"
+        )
+        let secondSnapshot = second.generationURL.appendingPathComponent(
+            "Payloads/\(secondImage.id.uuidString)/source.iso"
+        )
+        #expect(try publicationIdentity(firstSnapshot) != publicationIdentity(fixture.isoURL(for: firstImage.id)))
+        #expect(try publicationIdentity(secondSnapshot) != publicationIdentity(fixture.isoURL(for: secondImage.id)))
+
+        try FileManager.default.removeItem(at: fixture.isoURL(for: firstImage.id))
+        try FileManager.default.removeItem(at: fixture.assetRoot(for: firstImage.id))
+        try Data("mutated-active".utf8).write(to: fixture.isoURL(for: secondImage.id))
+        try Data("mutated-kernel".utf8).write(
+            to: fixture.assetURL(for: secondImage.id, name: "casper/vmlinuz")
+        )
+
+        let router = try HTTPAssetRouter(contentRoot: fixture.root)
+        #expect(
+            try router.route(uri: "/assets/\(secondImage.id.uuidString)/source.iso")
+                == .file(secondSnapshot)
+        )
+        #expect(try Data(contentsOf: secondSnapshot) == Data("iso-Active".utf8))
+
+        let restored = try await publisher.rollbackToPreviousGeneration()
+        #expect(restored.generationID == first.generationID)
+        #expect(restored.payloadsAreSelfContained)
+        #expect(
+            try router.route(uri: "/assets/\(firstImage.id.uuidString)/source.iso")
+                == .file(firstSnapshot)
+        )
+        #expect(try Data(contentsOf: firstSnapshot) == Data("iso-Retained".utf8))
+    }
+
+    @Test("safe-copy fallback creates independent payload inodes and cleanup leaves live files unchanged")
+    func copyFallbackIsIndependent() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Fallback")
+        let source = fixture.isoURL(for: image.id)
+        let initialMode = try publicationMode(source)
+        let initialData = try Data(contentsOf: source)
+        let expectedCapacity = image.byteCount
+            + (image.extractedAssetIntegrity ?? []).reduce(Int64(0)) { $0 + $1.byteCount }
+        #expect(
+            try BootScriptPublisher.worstCaseSnapshotByteCount(
+                for: ImageCatalog(images: [image])
+            ) == expectedCapacity
+        )
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            forceSnapshotCopyFallback: true
+        )
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            serverAddress: "192.0.2.42",
+            httpPort: 8080
+        )
+        let snapshot = publication.generationURL.appendingPathComponent(
+            "Payloads/\(image.id.uuidString)/source.iso"
+        )
+        #expect(try publicationIdentity(snapshot) != publicationIdentity(source))
+
+        _ = try await publisher.publish(
+            catalog: ImageCatalog(revision: 2),
+            serverAddress: "192.0.2.42",
+            httpPort: 8080
+        )
+        _ = try await publisher.publish(
+            catalog: ImageCatalog(revision: 3),
+            serverAddress: "192.0.2.42",
+            httpPort: 8080
+        )
+        #expect(!FileManager.default.fileExists(atPath: publication.generationURL.path))
+        #expect(try publicationMode(source) == initialMode)
+        #expect(try Data(contentsOf: source) == initialData)
+    }
+
+    @Test("unrecorded extracted files reject publication instead of becoming LAN routes")
+    func unrecordedAssetsAreRejected() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Allowlist")
+        try Data("secret".utf8).write(to: fixture.assetURL(for: image.id, name: "secret.txt"))
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+
+        await #expect(throws: ServiceError.self) {
+            try await publisher.publish(
+                catalog: ImageCatalog(revision: 1, images: [image]),
+                serverAddress: "192.0.2.43",
+                httpPort: 8080
+            )
+        }
+        #expect(try activeGenerationID(in: fixture.root) == nil)
+        #expect(try generationIDs(in: fixture.root).isEmpty)
+    }
+
+    @Test("duplicate catalog identities and integrity paths throw instead of trapping")
+    func duplicateMetadataFailsClosed() async throws {
+        do {
+            let fixture = try PublicationFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            var image = try fixture.makeReadyImage(name: "Duplicate-Path")
+            let duplicateIntegrity = try #require(image.extractedAssetIntegrity?.first)
+            image.extractedAssetIntegrity?.append(duplicateIntegrity)
+            let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+                catalog: ImageCatalog(images: [image]),
+                serverAddress: "192.0.2.48",
+                httpPort: 8080
+            )
+            let manifest = try JSONDecoder().decode(
+                BootGenerationManifest.self,
+                from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+            )
+            #expect(manifest.imageIDs.isEmpty)
+            #expect(manifest.assets.isEmpty)
+        }
+
+        do {
+            let fixture = try PublicationFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let ready = try fixture.makeReadyImage(name: "Duplicate-ID")
+            var duplicate = ready
+            duplicate.state = .actionRequired
+            await #expect(throws: ServiceError.self) {
+                try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+                    catalog: ImageCatalog(images: [ready, duplicate]),
+                    serverAddress: "192.0.2.48",
+                    httpPort: 8080
+                )
+            }
+        }
+    }
+
+    @Test("operation replay returns the durable Active generation without live payloads")
+    func operationReplayIsIdempotent() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Replay")
+        let catalog = ImageCatalog(revision: 7, images: [image])
+        let operationID = UUID()
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let first = try await publisher.publish(
+            catalog: catalog,
+            serverAddress: "192.0.2.44",
+            httpPort: 8080,
+            operationID: operationID
+        )
+        try FileManager.default.removeItem(at: fixture.isoURL(for: image.id))
+        try FileManager.default.removeItem(at: fixture.assetRoot(for: image.id))
+
+        let lowCapacityPublisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            availableCapacity: { _ in 0 }
+        )
+        let replay = try await lowCapacityPublisher.publish(
+            catalog: catalog,
+            serverAddress: "192.0.2.44",
+            httpPort: 8080,
+            operationID: operationID
+        )
+        #expect(replay.generationID == first.generationID)
+        #expect(replay.payloadsAreSelfContained)
+        #expect(try generationIDs(in: fixture.root) == [first.generationID])
+        await #expect(throws: ServiceError.self) {
+            try await lowCapacityPublisher.publish(
+                catalog: catalog,
+                serverAddress: "192.0.2.44",
+                httpPort: 8080,
+                operationID: UUID()
+            )
+        }
+        await #expect(throws: ServiceError.self) {
+            try await lowCapacityPublisher.publish(
+                catalog: catalog,
+                serverAddress: "192.0.2.45",
+                httpPort: 8080,
+                operationID: operationID
+            )
+        }
+    }
+
+    @Test("cold-start publication probe is read-only and fails closed on incompatible state")
+    func coldStartProbe() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let emptyPublication = try await publisher.validatedActivePublication()
+        #expect(emptyPublication == nil)
+        #expect(!FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("Boot").path))
+
+        let image = try fixture.makeReadyImage(name: "Probe")
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 9, images: [image]),
+            serverAddress: "192.0.2.49",
+            httpPort: 8080
+        )
+        let activePublication = try await publisher.validatedActivePublication()
+        let validated = try #require(activePublication)
+        #expect(validated.generationID == publication.generationID)
+        #expect(validated.endpoint == publication.endpoint)
+        try rewriteAsLegacyGeneration(publication.generationURL)
+        await #expect(throws: ServiceError.self) {
+            try await publisher.validatedActivePublication()
+        }
+    }
+
+    @Test("HTTP route opens cache one pinned manifest validation per Active generation")
+    func routeManifestCacheIsGenerationBounded() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Cache")
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        _ = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            serverAddress: "192.0.2.46",
+            httpPort: 8080
+        )
+        let owner = try publicationOwner(fixture.root)
+        let validatedConfiguration = try HTTPServerConfiguration(
+            contentRoot: fixture.root
+        ).validated()
+        #expect(validatedConfiguration.trustedPublisherUserID == owner)
+        let router = try HTTPAssetRouter(
+            contentRoot: fixture.root,
+            trustedPublisherUserID: owner
+        )
+        for _ in 0..<3 {
+            _ = try router.openRoute(uri: "/assets/\(image.id.uuidString)/source.iso")
+        }
+        #expect(router.manifestValidationCount == 1)
+
+        let second = try await publisher.publish(
+            catalog: ImageCatalog(revision: 2, images: [image]),
+            serverAddress: "192.0.2.46",
+            httpPort: 8080
+        )
+        _ = try router.openRoute(uri: "/assets/\(image.id.uuidString)/source.iso")
+        #expect(router.manifestValidationCount == 2)
+        guard chmod(second.generationURL.path, 0o755) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+        #expect(throws: ServiceError.self) {
+            _ = try router.openRoute(uri: "/assets/\(image.id.uuidString)/source.iso")
+        }
+        guard chmod(second.generationURL.path, 0o555) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+        #expect(throws: ServiceError.self) {
+            _ = try HTTPAssetRouter(
+                contentRoot: fixture.root,
+                trustedPublisherUserID: owner == UInt32.max ? owner - 1 : owner + 1
+            )
+        }
+    }
+
+    @Test("validated stale staging is reclaimed without accepting lookalike names")
+    func staleStagingReclamation() throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let store = try BootPublicationStore(libraryRoot: fixture.root)
+        try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
+        let staging = try store.createStagingDirectory(generationID: UUID())
+        try Data("orphan".utf8).write(to: staging.appendingPathComponent("payload"))
+        let oldDate = Date(timeIntervalSinceNow: -2 * 60 * 60)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: staging.path)
+        let lookalike = store.generationsRoot.appendingPathComponent(".staging-not-a-uuid", isDirectory: true)
+        try FileManager.default.createDirectory(at: lookalike, withIntermediateDirectories: false)
+
+        try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+        #expect(FileManager.default.fileExists(atPath: lookalike.path))
+    }
+
+    @Test("schema-v1 live-asset generations are never retained as Previous")
+    func legacyGenerationIsNotRollbackCandidate() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let legacyImage = try fixture.makeReadyImage(name: "Legacy")
+        let currentImage = try fixture.makeReadyImage(name: "Current")
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let legacy = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [legacyImage]),
+            serverAddress: "192.0.2.47",
+            httpPort: 8080
+        )
+        try rewriteAsLegacyGeneration(legacy.generationURL)
+
+        let current = try await publisher.publish(
+            catalog: ImageCatalog(revision: 2, images: [currentImage]),
+            serverAddress: "192.0.2.47",
+            httpPort: 8080
+        )
+        #expect(current.previousGenerationID == nil)
+        #expect(try previousGenerationID(in: fixture.root) == nil)
+        #expect(try generationIDs(in: fixture.root) == [current.generationID])
+        await #expect(throws: ServiceError.self) {
+            try await publisher.rollbackToPreviousGeneration()
+        }
+    }
 }
 
 private struct InjectedPublicationFailure: Error {}
@@ -318,6 +643,14 @@ private final class PublicationFixture: @unchecked Sendable {
     func assetURL(for imageID: UUID, name: String) -> URL {
         root.appendingPathComponent("Assets/\(imageID.uuidString)/\(name)")
     }
+
+    func assetRoot(for imageID: UUID) -> URL {
+        root.appendingPathComponent("Assets/\(imageID.uuidString)", isDirectory: true)
+    }
+
+    func isoURL(for imageID: UUID) -> URL {
+        root.appendingPathComponent("Images/\(imageID.uuidString).iso")
+    }
 }
 
 private func assertSealedGeneration(_ publication: BootPublication) throws {
@@ -338,7 +671,12 @@ private func assertSealedGeneration(_ publication: BootPublication) throws {
         #expect(asset.route.hasPrefix("/assets/"))
         #expect(asset.sha256.count == 64)
         #expect(asset.byteCount > 0)
+        let assetURL = publication.generationURL.appendingPathComponent(asset.relativePath)
+        #expect(try publicationMode(assetURL) == 0o444)
+        #expect(try publicationDigest(assetURL) == asset.sha256)
+        #expect(Int64((try Data(contentsOf: assetURL)).count) == asset.byteCount)
     }
+    #expect(publication.payloadsAreSelfContained)
 }
 
 private func activeGenerationID(in root: URL) throws -> UUID? {
@@ -368,6 +706,48 @@ private func publicationMode(_ url: URL) throws -> mode_t {
         throw POSIXError(.init(rawValue: errno) ?? .EIO)
     }
     return metadata.st_mode & mode_t(0o7777)
+}
+
+private struct PublicationIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+}
+
+private func publicationIdentity(_ url: URL) throws -> PublicationIdentity {
+    var metadata = stat()
+    guard lstat(url.path, &metadata) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+    return PublicationIdentity(device: metadata.st_dev, inode: metadata.st_ino)
+}
+
+private func publicationOwner(_ url: URL) throws -> UInt32 {
+    var metadata = stat()
+    guard lstat(url.path, &metadata) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+    return UInt32(metadata.st_uid)
+}
+
+private func rewriteAsLegacyGeneration(_ generationURL: URL) throws {
+    let manifestURL = generationURL.appendingPathComponent("manifest.json")
+    let digestURL = generationURL.appendingPathComponent("manifest.sha256")
+    guard chmod(generationURL.path, 0o755) == 0,
+          chmod(manifestURL.path, 0o600) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+    var object = try #require(
+        JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
+    )
+    object["schemaVersion"] = 1
+    object.removeValue(forKey: "operationID")
+    object.removeValue(forKey: "catalogSHA256")
+    try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: manifestURL)
+    try FileManager.default.removeItem(at: digestURL)
+    guard chmod(manifestURL.path, 0o444) == 0,
+          chmod(generationURL.path, 0o555) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
 }
 
 private func publicationDigest(_ data: Data) -> String {

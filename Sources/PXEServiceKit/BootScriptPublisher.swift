@@ -6,18 +6,116 @@ import PXECore
 public actor BootScriptPublisher {
     public let libraryRoot: URL
     private let faultInjector: @Sendable (BootPublicationFaultPoint, URL) throws -> Void
+    private let forceSnapshotCopyFallback: Bool
+    private let availableCapacity: @Sendable (URL) throws -> Int64?
 
     public init(libraryRoot: URL) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = { _, _ in }
+        self.forceSnapshotCopyFallback = false
+        self.availableCapacity = Self.volumeAvailableCapacity
     }
 
     init(
         libraryRoot: URL,
-        faultInjector: @escaping @Sendable (BootPublicationFaultPoint, URL) throws -> Void
+        faultInjector: @escaping @Sendable (BootPublicationFaultPoint, URL) throws -> Void,
+        forceSnapshotCopyFallback: Bool = false,
+        availableCapacity: @escaping @Sendable (URL) throws -> Int64? = BootScriptPublisher.volumeAvailableCapacity
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
+        self.forceSnapshotCopyFallback = forceSnapshotCopyFallback
+        self.availableCapacity = availableCapacity
+    }
+
+    /// Conservative capacity needed when APFS cloning is unavailable and all
+    /// immutable payload snapshots must be copied. Callers should hold this in
+    /// addition to their configured free-space reserve through publication.
+    public nonisolated static func worstCaseSnapshotByteCount(for catalog: ImageCatalog) throws -> Int64 {
+        var total: Int64 = 0
+        for image in catalog.images where image.state == .ready {
+            guard image.byteCount > 0 else {
+                throw ServiceError.invalidConfiguration("Boot snapshot capacity contains an invalid ISO size.")
+            }
+            let (sourceTotal, sourceOverflow) = total.addingReportingOverflow(image.byteCount)
+            guard !sourceOverflow else {
+                throw ServiceError.invalidConfiguration("Boot snapshot capacity exceeds the supported range.")
+            }
+            total = sourceTotal
+            for asset in image.extractedAssetIntegrity ?? [] {
+                guard asset.byteCount > 0 else {
+                    throw ServiceError.invalidConfiguration("Boot snapshot capacity contains an invalid asset size.")
+                }
+                let (assetTotal, assetOverflow) = total.addingReportingOverflow(asset.byteCount)
+                guard !assetOverflow else {
+                    throw ServiceError.invalidConfiguration("Boot snapshot capacity exceeds the supported range.")
+                }
+                total = assetTotal
+            }
+        }
+        return total
+    }
+
+    /// Returns the retained Active/Previous IDs only after fully proving that
+    /// every retained route is backed by a sealed schema-v2 generation-owned
+    /// payload. Removal code must treat any thrown error as fail-closed.
+    public func validatedSelfContainedRetainedGenerationIDs() throws -> [UUID] {
+        let store = try BootPublicationStore(libraryRoot: libraryRoot)
+        try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
+        let pointers = try store.pointerState()
+        let identifiers = Set([pointers.active, pointers.previous].compactMap { $0 })
+        for identifier in identifiers {
+            let snapshot = try store.snapshot(for: identifier)
+            try validateGeneration(
+                at: snapshot.generationURL,
+                expectedManifest: snapshot.manifest,
+                catalog: nil,
+                revalidateCatalog: false
+            )
+        }
+        return identifiers.sorted { $0.uuidString < $1.uuidString }
+    }
+
+    /// Read-only cold-start probe. Returns nil only when no Active/Previous
+    /// pointers exist, and otherwise returns the fully validated schema-v2
+    /// Active publication. Invalid or incompatible retained state throws.
+    public func validatedActivePublication() throws -> BootPublication? {
+        let store = try BootPublicationStore(libraryRoot: libraryRoot)
+        let pointers = try store.pointerState()
+        guard let activeID = pointers.active else {
+            guard pointers.previous == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A Previous boot generation exists without an Active generation."
+                )
+            }
+            return nil
+        }
+        let active = try store.snapshot(for: activeID)
+        try validateGeneration(
+            at: active.generationURL,
+            expectedManifest: active.manifest,
+            catalog: nil,
+            revalidateCatalog: false
+        )
+        if let previousID = pointers.previous, previousID != activeID {
+            let previous = try store.snapshot(for: previousID)
+            try validateGeneration(
+                at: previous.generationURL,
+                expectedManifest: previous.manifest,
+                catalog: nil,
+                revalidateCatalog: false
+            )
+        }
+        return BootPublication(
+            generationID: activeID,
+            previousGenerationID: pointers.previous,
+            catalogRevision: active.manifest.catalogRevision,
+            endpoint: active.manifest.endpoint,
+            generationURL: active.generationURL
+        )
     }
 
     /// Builds and validates one complete immutable generation before atomically
@@ -26,7 +124,9 @@ public actor BootScriptPublisher {
     public func publish(
         catalog: ImageCatalog,
         serverAddress: String,
-        httpPort: Int
+        httpPort: Int,
+        operationID: UUID? = nil,
+        minimumFreeSpaceReserve: Int64 = ImportOptions().minimumFreeSpaceReserve
     ) throws -> BootPublication {
         guard catalog.schemaVersion == ImageCatalog.currentSchemaVersion else {
             throw ServiceError.invalidConfiguration("The image catalog schema is unsupported for boot publication.")
@@ -37,7 +137,75 @@ public actor BootScriptPublisher {
         )
         let store = try BootPublicationStore(libraryRoot: libraryRoot)
         try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
         let initialPointers = try store.pointerState()
+        let catalogSHA256 = try catalogDigest(catalog)
+        let activeSnapshot = initialPointers.active.flatMap { try? store.snapshot(for: $0) }
+        let compatiblePriorID: UUID?
+        if let activeSnapshot,
+           (try? validateGeneration(
+                at: activeSnapshot.generationURL,
+                expectedManifest: activeSnapshot.manifest,
+                catalog: nil,
+                revalidateCatalog: false
+           )) != nil {
+            compatiblePriorID = activeSnapshot.manifest.generationID
+        } else {
+            compatiblePriorID = nil
+        }
+
+        if let operationID,
+           let activeSnapshot,
+           activeSnapshot.manifest.operationID == operationID {
+            guard activeSnapshot.manifest.catalogSHA256 == catalogSHA256,
+                  activeSnapshot.manifest.endpoint == endpoint else {
+                throw ServiceError.invalidConfiguration(
+                    "A boot publication operation ID was reused for different catalog content or endpoint."
+                )
+            }
+            try validateGeneration(
+                at: activeSnapshot.generationURL,
+                expectedManifest: activeSnapshot.manifest,
+                catalog: nil,
+                revalidateCatalog: false
+            )
+            let safePreviousID: UUID?
+            if let identifier = initialPointers.previous,
+               let previousSnapshot = try? store.snapshot(for: identifier),
+               (try? validateGeneration(
+                    at: previousSnapshot.generationURL,
+                    expectedManifest: previousSnapshot.manifest,
+                    catalog: nil,
+                    revalidateCatalog: false
+               )) != nil {
+                safePreviousID = identifier
+            } else {
+                safePreviousID = nil
+            }
+            if safePreviousID != initialPointers.previous {
+                try store.replacePointer(named: BootPublicationStore.previousPointerName, with: nil)
+            }
+            var retained = Set([activeSnapshot.manifest.generationID])
+            if let safePreviousID { retained.insert(safePreviousID) }
+            // A prior attempt can durably activate this operation and then
+            // terminate before its best-effort pruning pass. Replaying the
+            // operation is the safe opportunity to finish that bounded
+            // cleanup without rebuilding or re-reading live payload bytes.
+            try? store.cleanupGenerations(keeping: retained)
+            return BootPublication(
+                generationID: activeSnapshot.manifest.generationID,
+                previousGenerationID: safePreviousID,
+                catalogRevision: activeSnapshot.manifest.catalogRevision,
+                endpoint: activeSnapshot.manifest.endpoint,
+                generationURL: activeSnapshot.generationURL
+            )
+        }
+        try ensureSnapshotCapacity(
+            for: catalog,
+            minimumFreeSpaceReserve: minimumFreeSpaceReserve
+        )
         let generationID = UUID()
         let stagingURL = try store.createStagingDirectory(generationID: generationID)
         var stagingExists = true
@@ -49,6 +217,8 @@ public actor BootScriptPublisher {
                 catalog: catalog,
                 endpoint: endpoint,
                 generationID: generationID,
+                operationID: operationID,
+                catalogSHA256: catalogSHA256,
                 stagingURL: stagingURL
             )
             try faultInjector(.afterStaging, stagingURL)
@@ -71,7 +241,7 @@ public actor BootScriptPublisher {
             pointerUpdatesBegan = true
             try store.replacePointer(
                 named: BootPublicationStore.previousPointerName,
-                with: initialPointers.active
+                with: compatiblePriorID
             )
             try faultInjector(.afterPreviousPointer, generationURL)
             try store.replacePointer(
@@ -82,7 +252,7 @@ public actor BootScriptPublisher {
             try faultInjector(.beforeCleanup, generationURL)
 
             var retained = Set([generationID])
-            if let prior = initialPointers.active { retained.insert(prior) }
+            if let prior = compatiblePriorID { retained.insert(prior) }
             // Activation is already durable. Failure to prune an older,
             // unreferenced generation must not make callers believe the
             // publication failed while the new generation is live. A later
@@ -90,7 +260,7 @@ public actor BootScriptPublisher {
             try? store.cleanupGenerations(keeping: retained)
             return BootPublication(
                 generationID: generationID,
-                previousGenerationID: initialPointers.active,
+                previousGenerationID: compatiblePriorID,
                 catalogRevision: catalog.revision,
                 endpoint: endpoint,
                 generationURL: generationURL
@@ -127,13 +297,23 @@ public actor BootScriptPublisher {
     public func rollbackToPreviousGeneration() throws -> BootPublication {
         let store = try BootPublicationStore(libraryRoot: libraryRoot)
         try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        try store.reclaimStaleStagingDirectories(olderThan: 60 * 60)
         let initialPointers = try store.pointerState()
         guard let activeID = initialPointers.active,
               let previousID = initialPointers.previous,
               activeID != previousID else {
             throw ServiceError.invalidConfiguration("No distinct previous boot generation is available for rollback.")
         }
+        let active = try store.snapshot(for: activeID)
         let previous = try store.snapshot(for: previousID)
+        try validateGeneration(
+            at: active.generationURL,
+            expectedManifest: active.manifest,
+            catalog: nil,
+            revalidateCatalog: false
+        )
         try validateGeneration(
             at: previous.generationURL,
             expectedManifest: previous.manifest,
@@ -167,13 +347,14 @@ public actor BootScriptPublisher {
         catalog: ImageCatalog,
         endpoint: PXECore.HTTPServerEndpoint,
         generationID: UUID,
+        operationID: UUID?,
+        catalogSHA256: String,
         stagingURL: URL
     ) throws -> BootGenerationManifest {
         let imageScriptsRoot = stagingURL.appendingPathComponent("Images", isDirectory: true)
-        try FileManager.default.createDirectory(at: imageScriptsRoot, withIntermediateDirectories: false)
-        guard chmod(imageScriptsRoot.path, 0o700) == 0 else {
-            throw posixFailure("set private staging-directory permissions", code: errno)
-        }
+        let payloadRoot = stagingURL.appendingPathComponent("Payloads", isDirectory: true)
+        try createPrivateDirectory(at: imageScriptsRoot)
+        try createPrivateDirectory(at: payloadRoot)
 
         var menuEntries: [PXECore.IPXEMenuEntry] = []
         var scripts: [BootGenerationScript] = []
@@ -194,7 +375,7 @@ public actor BootScriptPublisher {
                       libraryRoot: libraryRoot
                   ) else { continue }
 
-            let imageAssets = try collectAssets(for: image)
+            let imageAssets = try collectAssets(for: image, generationRoot: stagingURL)
             let script = try PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry)
             let filename = "\(image.id.uuidString).ipxe"
             let relativePath = "Images/\(filename)"
@@ -235,9 +416,11 @@ public actor BootScriptPublisher {
         let manifest = BootGenerationManifest(
             schemaVersion: BootGenerationManifest.currentSchemaVersion,
             generationID: generationID,
+            operationID: operationID,
             createdAt: Date(),
             catalogSchemaVersion: catalog.schemaVersion,
             catalogRevision: catalog.revision,
+            catalogSHA256: catalogSHA256,
             endpoint: endpoint,
             imageIDs: imageIDs,
             scripts: scripts,
@@ -245,17 +428,56 @@ public actor BootScriptPublisher {
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        let manifestData = try encoder.encode(manifest)
         try writePrivateFile(
-            try encoder.encode(manifest),
+            manifestData,
             to: stagingURL.appendingPathComponent(BootPublicationStore.manifestFilename)
+        )
+        let manifestDigest = SHA256.hash(data: manifestData)
+            .map { String(format: "%02x", $0) }
+            .joined() + "\n"
+        try writePrivateFile(
+            Data(manifestDigest.utf8),
+            to: stagingURL.appendingPathComponent(BootPublicationStore.manifestDigestFilename)
         )
         return manifest
     }
 
-    private func collectAssets(for image: ManagedBootImage) throws -> [BootGenerationAsset] {
+    private func catalogDigest(_ catalog: ImageCatalog) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(catalog)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func ensureSnapshotCapacity(
+        for catalog: ImageCatalog,
+        minimumFreeSpaceReserve: Int64
+    ) throws {
+        let snapshotBytes = try Self.worstCaseSnapshotByteCount(for: catalog)
+        let (required, overflow) = snapshotBytes.addingReportingOverflow(max(0, minimumFreeSpaceReserve))
+        guard !overflow else {
+            throw ServiceError.invalidConfiguration("Boot publication capacity exceeds the supported range.")
+        }
+        if let available = try availableCapacity(libraryRoot), available < required {
+            throw ServiceError.invalidConfiguration(
+                "Not enough free space to publish immutable boot payloads while preserving the configured reserve."
+            )
+        }
+    }
+
+    private nonisolated static func volumeAvailableCapacity(at root: URL) throws -> Int64? {
+        try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+    }
+
+    private func collectAssets(
+        for image: ManagedBootImage,
+        generationRoot: URL
+    ) throws -> [BootGenerationAsset] {
         var result: [BootGenerationAsset] = []
-        let sourceRelativePath = "Images/\(image.storedFilename)"
-        let sourceURL = libraryRoot.appendingPathComponent(sourceRelativePath)
+        let sourceURL = libraryRoot.appendingPathComponent("Images/\(image.storedFilename)")
         try validateRegularFile(
             sourceURL,
             expectedPermissions: nil,
@@ -268,15 +490,46 @@ public actor BootScriptPublisher {
               image.sourceIntegrity?.sha256 == sourceDigest else {
             throw ServiceError.invalidConfiguration("The source ISO changed while its boot generation was staged.")
         }
+        let sourceSnapshotPath = "Payloads/\(image.id.uuidString)/source.iso"
+        try snapshotFile(
+            sourceURL,
+            relativePath: sourceSnapshotPath,
+            generationRoot: generationRoot,
+            expectedByteCount: image.byteCount,
+            expectedSHA256: sourceDigest
+        )
         result.append(BootGenerationAsset(
             route: "/assets/\(image.id.uuidString)/source.iso",
-            relativePath: sourceRelativePath,
+            relativePath: sourceSnapshotPath,
             byteCount: image.byteCount,
             sha256: sourceDigest
         ))
 
         let assetRoot = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)", isDirectory: true)
         try validateAssetDirectory(assetRoot)
+        var recorded: [String: ExtractedAssetIntegrityRecord] = [:]
+        for integrity in image.extractedAssetIntegrity ?? [] {
+            guard recorded.updateValue(integrity, forKey: integrity.relativePath) == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "Ready-image asset integrity contains duplicate paths."
+                )
+            }
+        }
+        let requiredPaths = Set(image.classification.requiredRelativePaths)
+        guard Set(recorded.keys) == requiredPaths else {
+            throw ServiceError.invalidConfiguration(
+                "Ready-image asset integrity must exactly match the explicit boot-asset allowlist."
+            )
+        }
+        var allowedDirectories = Set<String>()
+        for requiredPath in requiredPaths {
+            let managed = try PXECore.ManagedRelativePath(requiredPath)
+            var components: [String] = []
+            for component in managed.components.dropLast() {
+                components.append(component)
+                allowedDirectories.insert(components.joined(separator: "/"))
+            }
+        }
         var enumerationError: Error?
         let enumerator = FileManager.default.enumerator(
             at: assetRoot,
@@ -297,7 +550,17 @@ public actor BootScriptPublisher {
             switch metadata.st_mode & S_IFMT {
             case S_IFDIR:
                 try validateAssetDirectory(url)
+                guard allowedDirectories.contains(relativePath) else {
+                    throw ServiceError.invalidConfiguration(
+                        "The extracted asset tree contains an unrecorded directory."
+                    )
+                }
             case S_IFREG:
+                guard requiredPaths.contains(relativePath), let expected = recorded[relativePath] else {
+                    throw ServiceError.invalidConfiguration(
+                        "The extracted asset tree contains an unrecorded file."
+                    )
+                }
                 try validateRegularFile(
                     url,
                     expectedPermissions: nil,
@@ -307,11 +570,25 @@ public actor BootScriptPublisher {
                 guard metadata.st_size > 0 else {
                     throw ServiceError.invalidConfiguration("Published boot assets must not be empty.")
                 }
+                let digest = try bootPublicationSHA256(of: url)
+                guard Int64(metadata.st_size) == expected.byteCount, digest == expected.sha256 else {
+                    throw ServiceError.invalidConfiguration(
+                        "A recorded boot asset changed before generation snapshotting."
+                    )
+                }
+                let snapshotPath = "Payloads/\(image.id.uuidString)/assets/\(relativePath)"
+                try snapshotFile(
+                    url,
+                    relativePath: snapshotPath,
+                    generationRoot: generationRoot,
+                    expectedByteCount: Int64(metadata.st_size),
+                    expectedSHA256: digest
+                )
                 result.append(BootGenerationAsset(
                     route: "/assets/\(image.id.uuidString)/\(relativePath)",
-                    relativePath: "Assets/\(image.id.uuidString)/\(relativePath)",
+                    relativePath: snapshotPath,
                     byteCount: Int64(metadata.st_size),
-                    sha256: try bootPublicationSHA256(of: url)
+                    sha256: digest
                 ))
             default:
                 throw ServiceError.invalidConfiguration(
@@ -321,12 +598,9 @@ public actor BootScriptPublisher {
         }
         if let enumerationError { throw enumerationError }
 
-        let recorded = Dictionary(
-            uniqueKeysWithValues: (image.extractedAssetIntegrity ?? []).map { ($0.relativePath, $0) }
-        )
         for requiredPath in image.classification.requiredRelativePaths {
             guard let asset = result.first(where: {
-                $0.relativePath == "Assets/\(image.id.uuidString)/\(requiredPath)"
+                $0.route == "/assets/\(image.id.uuidString)/\(requiredPath)"
             }), let expected = recorded[requiredPath],
             asset.byteCount == expected.byteCount,
             asset.sha256 == expected.sha256 else {
@@ -336,6 +610,158 @@ public actor BootScriptPublisher {
             }
         }
         return result
+    }
+
+    private func snapshotFile(
+        _ source: URL,
+        relativePath: String,
+        generationRoot: URL,
+        expectedByteCount: Int64,
+        expectedSHA256: String
+    ) throws {
+        let managedPath = try PXECore.ManagedRelativePath(relativePath)
+        let destination = managedPath.components.reduce(generationRoot) {
+            $0.appendingPathComponent($1, isDirectory: false)
+        }
+        try ensurePrivateParentDirectories(for: managedPath, beneath: generationRoot)
+
+        var sourceMetadata = stat()
+        guard lstat(source.path, &sourceMetadata) == 0,
+              sourceMetadata.st_mode & S_IFMT == S_IFREG,
+              sourceMetadata.st_nlink == 1,
+              sourceMetadata.st_size == expectedByteCount else {
+            throw ServiceError.invalidConfiguration("A live boot asset changed before snapshotting.")
+        }
+
+        // Final-component no-follow is paired with prior lstat validation of
+        // every source tree entry. CLONE_NOFOLLOW_ANY would reject otherwise
+        // safe macOS temporary roots because /var itself is a system symlink.
+        let cloneFlags = UInt32(CLONE_NOFOLLOW | CLONE_NOOWNERCOPY)
+        if forceSnapshotCopyFallback || clonefile(source.path, destination.path, cloneFlags) != 0 {
+            let cloneError = errno
+            guard forceSnapshotCopyFallback || [ENOTSUP, EXDEV, EINVAL, ENOSYS].contains(cloneError) else {
+                throw posixFailure("clone a boot payload into its generation", code: cloneError)
+            }
+            try copyFileSafely(
+                source,
+                to: destination,
+                expectedMetadata: sourceMetadata
+            )
+        }
+
+        guard chmod(destination.path, 0o600) == 0 else {
+            throw posixFailure("set private snapshot permissions", code: errno)
+        }
+        var snapshotMetadata = stat()
+        var finalSourceMetadata = stat()
+        guard lstat(destination.path, &snapshotMetadata) == 0,
+              lstat(source.path, &finalSourceMetadata) == 0,
+              snapshotMetadata.st_mode & S_IFMT == S_IFREG,
+              snapshotMetadata.st_uid == geteuid(),
+              snapshotMetadata.st_nlink == 1,
+              snapshotMetadata.st_size == expectedByteCount,
+              !(snapshotMetadata.st_dev == finalSourceMetadata.st_dev &&
+                snapshotMetadata.st_ino == finalSourceMetadata.st_ino),
+              finalSourceMetadata.st_dev == sourceMetadata.st_dev,
+              finalSourceMetadata.st_ino == sourceMetadata.st_ino,
+              finalSourceMetadata.st_size == sourceMetadata.st_size,
+              try bootPublicationSHA256(of: destination) == expectedSHA256 else {
+            throw ServiceError.invalidConfiguration(
+                "A boot payload snapshot failed identity, size, or digest validation."
+            )
+        }
+    }
+
+    private func copyFileSafely(
+        _ source: URL,
+        to destination: URL,
+        expectedMetadata: stat
+    ) throws {
+        let sourceDescriptor = open(source.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard sourceDescriptor >= 0 else {
+            throw posixFailure("open a boot payload for copying", code: errno)
+        }
+        defer { close(sourceDescriptor) }
+        var openedMetadata = stat()
+        guard fstat(sourceDescriptor, &openedMetadata) == 0,
+              openedMetadata.st_mode & S_IFMT == S_IFREG,
+              openedMetadata.st_dev == expectedMetadata.st_dev,
+              openedMetadata.st_ino == expectedMetadata.st_ino,
+              openedMetadata.st_size == expectedMetadata.st_size else {
+            throw ServiceError.invalidConfiguration("A boot payload changed before its safe-copy fallback.")
+        }
+
+        let destinationDescriptor = open(
+            destination.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard destinationDescriptor >= 0 else {
+            throw posixFailure("create a boot payload snapshot", code: errno)
+        }
+        var destinationOpen = true
+        defer { if destinationOpen { close(destinationDescriptor) } }
+        var buffer = [UInt8](repeating: 0, count: 4 * 1_024 * 1_024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { rawBuffer in
+                read(sourceDescriptor, rawBuffer.baseAddress, rawBuffer.count)
+            }
+            if count == 0 { break }
+            guard count > 0 else {
+                if errno == EINTR { continue }
+                throw posixFailure("read a boot payload snapshot source", code: errno)
+            }
+            var written = 0
+            while written < count {
+                let result = buffer.withUnsafeBytes { rawBuffer in
+                    write(
+                        destinationDescriptor,
+                        rawBuffer.baseAddress?.advanced(by: written),
+                        count - written
+                    )
+                }
+                guard result > 0 else {
+                    if result < 0, errno == EINTR { continue }
+                    throw posixFailure("write a boot payload snapshot", code: errno)
+                }
+                written += result
+            }
+        }
+        try synchronizeDescriptor(destinationDescriptor, full: true)
+        guard close(destinationDescriptor) == 0 else {
+            throw posixFailure("close a boot payload snapshot", code: errno)
+        }
+        destinationOpen = false
+    }
+
+    private func ensurePrivateParentDirectories(
+        for path: PXECore.ManagedRelativePath,
+        beneath root: URL
+    ) throws {
+        var current = root
+        for component in path.components.dropLast() {
+            current.appendPathComponent(component, isDirectory: true)
+            var metadata = stat()
+            if lstat(current.path, &metadata) != 0 {
+                guard errno == ENOENT, mkdir(current.path, 0o700) == 0 else {
+                    throw posixFailure("create a boot payload snapshot directory", code: errno)
+                }
+                guard lstat(current.path, &metadata) == 0 else {
+                    throw posixFailure("inspect a boot payload snapshot directory", code: errno)
+                }
+            }
+            guard metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_uid == geteuid(),
+                  metadata.st_mode & mode_t(0o7777) == 0o700 else {
+                throw ServiceError.invalidConfiguration("A boot payload snapshot directory is unsafe.")
+            }
+        }
+    }
+
+    private func createPrivateDirectory(at url: URL) throws {
+        guard mkdir(url.path, 0o700) == 0 else {
+            throw posixFailure("create a private boot-generation directory", code: errno)
+        }
     }
 
     private func writeScript(
@@ -418,10 +844,17 @@ public actor BootScriptPublisher {
         try validateManifestRoutes(decodedManifest)
         try validateGenerationTree(at: generationURL, manifest: decodedManifest)
         try validateScripts(at: generationURL, manifest: decodedManifest)
-        try validateAssets(decodedManifest.assets)
+        try validateAssets(decodedManifest.assets, at: generationURL)
 
         if revalidateCatalog, let catalog {
-            let catalogImages = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
+            var catalogImages: [UUID: ManagedBootImage] = [:]
+            for image in catalog.images {
+                guard catalogImages.updateValue(image, forKey: image.id) == nil else {
+                    throw ServiceError.invalidConfiguration(
+                        "The image catalog contains duplicate image identifiers."
+                    )
+                }
+            }
             for imageID in decodedManifest.imageIDs {
                 guard let image = catalogImages[imageID], image.state == .ready else {
                     throw ServiceError.invalidConfiguration("A staged image is no longer Ready in the catalog.")
@@ -444,9 +877,22 @@ public actor BootScriptPublisher {
     private func validateGenerationTree(at root: URL, manifest: BootGenerationManifest) throws {
         try validateSealedDirectory(root)
         let expectedFiles = Set(
-            manifest.scripts.map(\.relativePath) + [BootPublicationStore.manifestFilename]
+            manifest.scripts.map(\.relativePath)
+                + manifest.assets.map(\.relativePath)
+                + [
+                    BootPublicationStore.manifestFilename,
+                    BootPublicationStore.manifestDigestFilename,
+                ]
         )
-        let expectedDirectories: Set<String> = ["Images"]
+        var expectedDirectories: Set<String> = ["Images", "Payloads"]
+        for relativePath in expectedFiles {
+            let managedPath = try PXECore.ManagedRelativePath(relativePath)
+            var components: [String] = []
+            for component in managedPath.components.dropLast() {
+                components.append(component)
+                expectedDirectories.insert(components.joined(separator: "/"))
+            }
+        }
         var observedFiles = Set<String>()
         var observedDirectories = Set<String>()
         let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
@@ -516,7 +962,9 @@ public actor BootScriptPublisher {
 
     private func validateManifestRoutes(_ manifest: BootGenerationManifest) throws {
         let imageIDs = Set(manifest.imageIDs)
-        guard imageIDs.count == manifest.imageIDs.count else {
+        guard imageIDs.count == manifest.imageIDs.count,
+              manifest.catalogSHA256.count == 64,
+              manifest.catalogSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
             throw ServiceError.invalidConfiguration("A boot generation contains duplicate image identifiers.")
         }
 
@@ -556,13 +1004,13 @@ public actor BootScriptPublisher {
             _ = try PXECore.ManagedRelativePath(asset.relativePath)
             if routedPath.rawValue == "source.iso" {
                 let storedPath = try PXECore.ManagedRelativePath(asset.relativePath)
-                guard storedPath.components.count == 2, storedPath.components.first == "Images" else {
-                    throw ServiceError.invalidConfiguration("A source ISO route has an invalid managed path.")
+                guard storedPath.components == ["Payloads", imageID.uuidString, "source.iso"] else {
+                    throw ServiceError.invalidConfiguration("A source ISO route has an invalid generation path.")
                 }
                 sourceRoutes.insert(asset.route)
             } else {
-                guard asset.relativePath == "Assets/\(imageID.uuidString)/\(routedPath.rawValue)" else {
-                    throw ServiceError.invalidConfiguration("An extracted-asset route has a mismatched managed path.")
+                guard asset.relativePath == "Payloads/\(imageID.uuidString)/assets/\(routedPath.rawValue)" else {
+                    throw ServiceError.invalidConfiguration("An extracted-asset route has a mismatched generation path.")
                 }
             }
         }
@@ -572,8 +1020,8 @@ public actor BootScriptPublisher {
         }
     }
 
-    private func validateAssets(_ assets: [BootGenerationAsset]) throws {
-        let resolver = try SafeAssetResolver(root: libraryRoot)
+    private func validateAssets(_ assets: [BootGenerationAsset], at generationRoot: URL) throws {
+        let resolver = try SafeAssetResolver(root: generationRoot)
         for asset in assets {
             guard asset.route.hasPrefix("/assets/"), asset.sha256.count == 64, asset.byteCount > 0 else {
                 throw ServiceError.invalidConfiguration("The boot-generation asset manifest contains an invalid route.")
@@ -581,7 +1029,7 @@ public actor BootScriptPublisher {
             let url = try resolver.resolve(relativePath: asset.relativePath)
             try validateRegularFile(
                 url,
-                expectedPermissions: nil,
+                expectedPermissions: 0o444,
                 expectedByteCount: asset.byteCount,
                 expectedOwner: geteuid()
             )
