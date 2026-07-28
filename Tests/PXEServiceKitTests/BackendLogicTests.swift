@@ -509,8 +509,25 @@ func daemonIdleCatalogReconciliation() async throws {
         state: .unsupported,
         statusMessage: "No recipe"
     )
-    try await CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
-        .save(ImageCatalog(revision: 7, images: [image]))
+    let store = CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+    let canonical = PXECore.CanonicalImage(
+        id: image.id,
+        contentSHA256: image.sha256,
+        byteCount: image.byteCount,
+        displayName: image.classification.displayName,
+        classification: PXECore.OperatingSystemDescriptor(family: .ubuntu, name: "Ubuntu", release: "24.04.2", architecture: .x86_64),
+        state: PXECore.BootImageStatus(rawValue: image.state.rawValue) ?? .ready,
+        statusMessage: nil,
+        importedAt: image.importedAt,
+        updatedAt: image.importedAt,
+        locations: []
+    )
+    try await store.saveCanonicalImage(canonical)
+    let location = PXECore.ImageLocation(
+        id: UUID(), canonicalImageID: image.id, ownership: .managed, relativePath: "Images/\(image.storedFilename)",
+        bookmarkData: nil, bookmarkSHA256: nil, volumeIdentifierHint: nil, isAvailable: true, verifiedAt: image.importedAt, createdAt: image.importedAt
+    )
+    try await store.addLocation(location)
 
     let runtime = DaemonServiceRuntime(baseRoot: base)
     let request = DaemonXPCRequest(payload: .snapshot(.init()))

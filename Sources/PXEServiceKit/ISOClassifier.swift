@@ -31,7 +31,7 @@ public struct BundledISOClassifier: ISOClassifying {
                 in: root
             )
             guard let paths else { return unsupported(named: "Ubuntu", reason: "Kernel and initrd were not found in a known layout.") }
-            return validateLinuxRecipe(
+            return try await validateLinuxRecipe(
                 linux(.ubuntu, name: "Ubuntu", filename: lowerName, info: diskInfo, paths: paths),
                 mountedAt: root,
                 volumeLabel: diskInfo.isEmpty ? filenameLabel(lowerName) : diskInfo
@@ -48,7 +48,7 @@ public struct BundledISOClassifier: ISOClassifying {
             if paths.first?.hasPrefix("live/") == true {
                 result.recommendation = "Debian Live requires its squashfs payload to be staged with a release-specific fetch argument."
             }
-            return validateLinuxRecipe(
+            return try await validateLinuxRecipe(
                 result,
                 mountedAt: root,
                 volumeLabel: diskInfo.isEmpty ? filenameLabel(lowerName) : diskInfo
@@ -59,7 +59,7 @@ public struct BundledISOClassifier: ISOClassifying {
         if treeInfo.contains("family = fedora") || lowerName.contains("fedora") {
             let paths = ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
             guard allExist(paths, in: root) else { return unsupported(named: "Fedora", reason: "PXE kernel assets are missing.") }
-            var result = validateLinuxRecipe(
+            var result = try await validateLinuxRecipe(
                 linux(.fedora, name: "Fedora", filename: lowerName, info: treeInfo, paths: paths),
                 mountedAt: root,
                 volumeLabel: filenameLabel(lowerName)
@@ -74,7 +74,7 @@ public struct BundledISOClassifier: ISOClassifying {
             guard allExist(paths, in: root) else { return unsupported(named: "Arch Linux", reason: "Arch boot assets are missing.") }
             var result = linux(.archLinux, name: "Arch Linux", filename: lowerName, info: "", paths: paths)
             result.recommendation = "Arch requires its complete archiso payload tree; this importer currently extracts only bootstrap assets."
-            return validateLinuxRecipe(
+            return try await validateLinuxRecipe(
                 result,
                 mountedAt: root,
                 volumeLabel: mountedVolumeLabel(root) ?? filenameLabel(lowerName)
@@ -112,7 +112,7 @@ public struct BundledISOClassifier: ISOClassifying {
         _ detected: ISOClassification,
         mountedAt root: URL,
         volumeLabel: String?
-    ) -> ISOClassification {
+    ) async throws -> ISOClassification {
         var result = detected
         let paths = knownRecipePaths.filter { exists($0, in: root) }
         guard let inspection = try? PXECore.ISOInspection(
@@ -126,8 +126,9 @@ public struct BundledISOClassifier: ISOClassifying {
             return result
         }
         let expectedFamily = coreFamily(result.family)
+        let manifest = try await RecipeManager.shared.manifest()
         guard let match = PXECore.RecipeMatcher.rankedMatches(
-            in: PXECore.BootRecipeManifest.builtIn,
+            in: manifest,
             inspection: inspection
         ).first(where: { $0.recipe.family == expectedFamily }) else {
             result.recommendation = result.recommendation
@@ -158,6 +159,8 @@ public struct BundledISOClassifier: ISOClassifying {
         case .debian: .debian
         case .fedora: .fedora
         case .archLinux: .archLinux
+        case .rhel: .rhel
+        case .suse: .suse
         case .windows10, .windows11: .windows
         case .unknown: .unknown
         }

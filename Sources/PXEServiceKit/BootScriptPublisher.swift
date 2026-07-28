@@ -70,8 +70,9 @@ public actor BootScriptPublisher {
     /// Returns the retained Active/Previous IDs only after fully proving that
     /// every retained route is backed by a sealed schema-v2 generation-owned
     /// payload. Removal code must treat any thrown error as fail-closed.
-    public func validatedSelfContainedRetainedGenerationIDs() throws -> [UUID] {
+    public func validatedSelfContainedRetainedGenerationIDs() async throws -> [UUID] {
         let store = try publicationStore()
+        let recipeManifest = try await RecipeManager.shared.manifest()
         try store.prepareRoots()
         let publicationLock = try store.acquireExclusivePublicationLock()
         defer { _ = publicationLock }
@@ -88,7 +89,8 @@ public actor BootScriptPublisher {
                 at: snapshot.generationURL,
                 expectedManifest: snapshot.manifest,
                 catalog: nil,
-                revalidateCatalog: false
+                revalidateCatalog: false,
+                recipeManifest: recipeManifest
             )
         }
         return identifiers.sorted { $0.uuidString < $1.uuidString }
@@ -97,8 +99,9 @@ public actor BootScriptPublisher {
     /// Cold-start probe. Returns nil only when no Active/Previous pointers
     /// exist. Before validation it repairs the narrow root-mode capability so
     /// a prior interruption cannot leave Previous readable by the data plane.
-    public func validatedActivePublication() throws -> BootPublication? {
+    public func validatedActivePublication() async throws -> BootPublication? {
         let store = try publicationStore()
+        let recipeManifest = try await RecipeManager.shared.manifest()
         var pointers = try store.pointerState()
         guard let activeID = pointers.active else {
             guard pointers.previous == nil else {
@@ -124,7 +127,8 @@ public actor BootScriptPublisher {
             at: active.generationURL,
             expectedManifest: active.manifest,
             catalog: nil,
-            revalidateCatalog: false
+            revalidateCatalog: false,
+            recipeManifest: recipeManifest
         )
         if let previousID = pointers.previous, previousID != activeID {
             let previous = try store.snapshot(for: previousID)
@@ -132,7 +136,8 @@ public actor BootScriptPublisher {
                 at: previous.generationURL,
                 expectedManifest: previous.manifest,
                 catalog: nil,
-                revalidateCatalog: false
+                revalidateCatalog: false,
+                recipeManifest: recipeManifest
             )
         }
         return BootPublication(

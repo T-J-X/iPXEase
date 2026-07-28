@@ -309,6 +309,7 @@ struct StudioSnapshot: Sendable {
     var generatedAt: Date = Date()
     var staleAfter: TimeInterval = 15
     var connectionChangedAt: Date = Date()
+    var statusMessage: String?
 
     var activeSessions: [StudioClientSession] {
         sessions.filter { ![.complete, .failed].contains($0.stage) }
@@ -411,7 +412,8 @@ struct StudioSnapshot: Sendable {
             revision: 0,
             generatedAt: Date(),
             staleAfter: 15,
-            connectionChangedAt: Date()
+            connectionChangedAt: Date(),
+            statusMessage: nil
         )
     }
 

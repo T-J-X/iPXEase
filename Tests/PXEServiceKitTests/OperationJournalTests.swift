@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import PXEServiceKit
+@testable import PXECore
 
 @Suite("Durable library operation journal")
 struct OperationJournalTests {
@@ -9,11 +10,12 @@ struct OperationJournalTests {
         let root = try operationJournalTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let journalURL = root.appendingPathComponent("State/library-operations.json")
+        let store = CatalogStore(catalogURL: journalURL)
         let operationID = UUID()
         let imageID = UUID()
         let startedAt = Date(timeIntervalSince1970: 1_790_000_000)
 
-        let journal = try LibraryOperationJournal(journalURL: journalURL)
+        let journal = try LibraryOperationJournal(catalogStore: store)
         try await journal.begin(LibraryOperationRecord(
             id: operationID,
             kind: .importImage,
@@ -48,7 +50,8 @@ struct OperationJournalTests {
             at: startedAt.addingTimeInterval(1)
         )
 
-        let reopened = try LibraryOperationJournal(journalURL: journalURL)
+        let reopenedStore = CatalogStore(catalogURL: journalURL)
+        let reopened = try LibraryOperationJournal(catalogStore: reopenedStore)
         let completed = try #require(await reopened.record(operationID))
         #expect(completed.stage == .complete)
         #expect(completed.catalogRevision == 7)
@@ -69,9 +72,8 @@ struct OperationJournalTests {
         let root = try operationJournalTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let operationID = UUID()
-        let journal = try LibraryOperationJournal(
-            journalURL: root.appendingPathComponent("State/library-operations.json")
-        )
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("State/library-operations.json"))
+        let journal = try LibraryOperationJournal(catalogStore: store)
         try await journal.begin(LibraryOperationRecord(
             id: operationID,
             kind: .removeImage,
@@ -121,8 +123,9 @@ struct OperationJournalTests {
         let root = try operationJournalTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let journalURL = root.appendingPathComponent("State/library-operations.json")
+        let store = CatalogStore(catalogURL: journalURL)
         let operationID = UUID()
-        let journal = try LibraryOperationJournal(journalURL: journalURL)
+        let journal = try LibraryOperationJournal(catalogStore: store)
         try await journal.begin(LibraryOperationRecord(id: operationID, kind: .importImage, imageID: UUID()))
         await #expect(throws: LibraryOperationJournalError.self) {
             try await journal.transition(operationID, to: .published)
@@ -131,7 +134,7 @@ struct OperationJournalTests {
         try Data("not-json".utf8).write(to: journalURL)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: journalURL.path)
         #expect(throws: (any Error).self) {
-            _ = try LibraryOperationJournal(journalURL: journalURL)
+            _ = try LibraryOperationJournal(catalogStore: CatalogStore(catalogURL: journalURL))
         }
     }
 
@@ -144,7 +147,7 @@ struct OperationJournalTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: state.path)
 
         #expect(throws: LibraryOperationJournalError.self) {
-            _ = try LibraryOperationJournal(journalURL: state.appendingPathComponent("library-operations.json"))
+            _ = try LibraryOperationJournal(catalogStore: CatalogStore(catalogURL: state.appendingPathComponent("library-operations.json")))
         }
     }
 
@@ -187,9 +190,7 @@ struct OperationJournalTests {
         defer { try? FileManager.default.removeItem(at: fixture.parent) }
         let publisher = BootScriptPublisher(libraryRoot: fixture.libraryRoot)
         _ = try await publisher.publish(
-            catalog: try await CatalogStore(
-                catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3")
-            ).load(),
+            catalog: try await ManagedLibrary(root: fixture.libraryRoot, mounter: nil).catalogSnapshot().legacyCatalog(),
             serverAddress: "192.0.2.1",
             httpPort: 8080
         )
@@ -221,12 +222,12 @@ struct OperationJournalTests {
                 payloadsAreSelfContained: false
             )
         })
-        #expect(await library.operationRecord(operationID)?.stage == .publicationPending)
+        #expect(try await library.operationRecord(operationID)?.stage == .publicationPending)
         #expect(FileManager.default.fileExists(atPath: stagedISO.path))
 
         _ = try await library.reconcileOperations(publish: { catalog, record in
             let publication = try await publisher.publish(
-                catalog: catalog,
+                catalog: catalog.legacyCatalog(),
                 serverAddress: "192.0.2.1",
                 httpPort: 8080,
                 operationID: record.id
@@ -237,7 +238,7 @@ struct OperationJournalTests {
                 payloadsAreSelfContained: publication.payloadsAreSelfContained
             )
         })
-        #expect(await library.operationRecord(operationID)?.stage == .complete)
+        #expect(try await library.operationRecord(operationID)?.stage == .complete)
         #expect(!FileManager.default.fileExists(atPath: stagedISO.path))
     }
 
@@ -262,14 +263,14 @@ struct OperationJournalTests {
         )
 
         #expect(try await library.catalogSnapshot().images.isEmpty)
-        let pending = try #require(await library.operationRecord(operationID))
+        let pending = try #require(try await library.operationRecord(operationID))
         #expect(pending.stage == .publicationPending)
         #expect(pending.targets.isEmpty)
 
         _ = try await library.reconcileOperations(publish: { _, _ in
             throw OperationJournalTestError.publisherUnavailable
         })
-        let retry = try #require(await library.operationRecord(operationID))
+        let retry = try #require(try await library.operationRecord(operationID))
         #expect(retry.stage == .publicationPending)
         #expect(retry.lastFailure?.isRetriable == true)
 
@@ -279,7 +280,7 @@ struct OperationJournalTests {
             await counters.recordPublication()
             return LibraryOperationPublicationReceipt(generationID: generationID)
         })
-        let completed = try #require(await library.operationRecord(operationID))
+        let completed = try #require(try await library.operationRecord(operationID))
         #expect(completed.stage == .complete)
         #expect(completed.publicationReceipt?.generationID == generationID)
         #expect(await counters.publicationCount == 1)
@@ -305,9 +306,8 @@ struct OperationJournalTests {
             originalURL: fixture.iso,
             stagedURL: staging
         )
-        let journal = try LibraryOperationJournal(
-            journalURL: fixture.parent.appendingPathComponent("State/library-operations.json")
-        )
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        let journal = try LibraryOperationJournal(catalogStore: store)
         try await journal.begin(LibraryOperationRecord(
             id: operationID,
             kind: .removeImage,
@@ -322,14 +322,14 @@ struct OperationJournalTests {
 
         let restarted = try ManagedLibrary(root: fixture.libraryRoot, mounter: nil)
         _ = try await restarted.reconcileOperations()
-        let failed = try #require(await restarted.operationRecord(operationID))
+        let failed = try #require(try await restarted.operationRecord(operationID))
         #expect(failed.stage == .failed)
         #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
         #expect(!FileManager.default.fileExists(atPath: staging.path))
 
         _ = try await restarted.reconcileOperations()
         #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
-        #expect(await restarted.operationRecord(operationID)?.stage == .failed)
+        #expect(try await restarted.operationRecord(operationID)?.stage == .failed)
     }
 }
 
@@ -373,8 +373,25 @@ private func operationRemovalFixture() async throws -> (
         classification: .unknown,
         state: .unsupported
     )
-    try await CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
-        .save(ImageCatalog(revision: 1, images: [image]))
+    let store = CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+    let canonical = CanonicalImage(
+        id: image.id,
+        contentSHA256: image.sha256,
+        byteCount: image.byteCount,
+        displayName: image.classification.displayName,
+        classification: OperatingSystemDescriptor(family: .ubuntu, name: "Ubuntu", release: "24.04.2", architecture: .x86_64),
+        state: BootImageStatus(rawValue: image.state.rawValue) ?? .ready,
+        statusMessage: nil,
+        importedAt: image.importedAt,
+        updatedAt: image.importedAt,
+        locations: []
+    )
+    try await store.saveCanonicalImage(canonical)
+    let location = ImageLocation(
+        id: UUID(), canonicalImageID: image.id, ownership: .managed, relativePath: "Images/\(image.storedFilename)",
+        bookmarkData: nil, bookmarkSHA256: nil, volumeIdentifierHint: nil, isAvailable: true, verifiedAt: image.importedAt, createdAt: image.importedAt
+    )
+    try await store.addLocation(location)
     return (parent, libraryRoot, image, iso)
 }
 

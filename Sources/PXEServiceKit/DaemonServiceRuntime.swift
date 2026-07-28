@@ -924,11 +924,14 @@ public actor DaemonServiceRuntime {
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
         let catalog: ManagedLibrary.CatalogSnapshot
+        let catalogStore: CatalogStore?
         if let library = try existingManagedLibrary() {
             _ = try await reconcileLibraryOperationsIfRequired(library)
             catalog = try await library.catalogSnapshot()
+            catalogStore = library.catalogStore
         } else {
             catalog = ManagedLibrary.CatalogSnapshot(images: [])
+            catalogStore = nil
         }
         let images = try catalog.legacyCatalog().images.map(mapImage)
         let profiles = images.filter { $0.status == .ready }.map { image in
@@ -941,6 +944,46 @@ public actor DaemonServiceRuntime {
                 allowedFirmware: image.supportedFirmware
             )
         }
+        
+        var sessionsAvailability: PXECore.TelemetryValue<[PXECore.ClientSession]> = .unavailable(
+            observedAt: observedAt,
+            reason: "Client sessions are unavailable (no catalog store loaded)."
+        )
+        var throughputAvailability: PXECore.TelemetryValue<PXECore.ThroughputSnapshot> = .unavailable(
+            observedAt: observedAt,
+            reason: "Transfer rates are unavailable (no catalog store loaded)."
+        )
+        
+        if let store = catalogStore {
+            do {
+                let sessions = try await store.listClientSessions(activeOnly: false)
+                sessionsAvailability = .available(value: sessions, observedAt: observedAt)
+                
+                let recentSamples = try await store.recentTransferSamples(since: observedAt.addingTimeInterval(-2))
+                let bytesPerSecond = recentSamples.reduce(0) { $0 + $1.bytesTransferred }
+                let totalBytesServed = try await store.totalBytesServed()
+                
+                throughputAvailability = .available(
+                    value: PXECore.ThroughputSnapshot(
+                        bytesPerSecond: bytesPerSecond,
+                        totalBytesServed: totalBytesServed,
+                        activeHTTPConnections: recentSamples.filter { $0.role == "http" }.count,
+                        activeTFTPTransfers: recentSamples.filter { $0.role == "tftp" }.count
+                    ),
+                    observedAt: observedAt
+                )
+            } catch {
+                sessionsAvailability = .unavailable(
+                    observedAt: observedAt,
+                    reason: "Failed to query telemetry: \(error.localizedDescription)"
+                )
+                throughputAvailability = .unavailable(
+                    observedAt: observedAt,
+                    reason: "Failed to query telemetry: \(error.localizedDescription)"
+                )
+            }
+        }
+        
         return PXECore.ServiceSnapshot(
             revision: revision,
             state: mapState(backend?.state ?? .idle),
@@ -948,17 +991,11 @@ public actor DaemonServiceRuntime {
             images: images,
             profiles: profiles,
             services: backend?.services ?? stoppedServiceComponents(observedAt: observedAt),
-            sessions: .unavailable(
-                observedAt: observedAt,
-                reason: "Client sessions are unavailable until the authoritative Phase 3 event pipeline is implemented."
-            ),
+            sessions: sessionsAvailability,
             importJobs: importJobOrder.compactMap { importJobs[$0] },
             diagnostics: diagnosticReports,
-            throughput: .unavailable(
-                observedAt: observedAt,
-                reason: "Transfer rates are unavailable until the authoritative Phase 3 event pipeline is implemented."
-            ),
-            activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
+            throughput: throughputAvailability,
+            activeTransferCount: activeTransferTelemetry(backend: backend, throughput: throughputAvailability, observedAt: observedAt),
             statusMessage: backend?.lastError,
             updatedAt: observedAt
         )
@@ -966,8 +1003,12 @@ public actor DaemonServiceRuntime {
 
     private func activeTransferTelemetry(
         backend: BackendServiceSnapshot?,
+        throughput: PXECore.TelemetryValue<PXECore.ThroughputSnapshot>,
         observedAt: Date
     ) -> PXECore.TelemetryValue<Int> {
+        if let val = throughput.value {
+            return .available(value: val.activeHTTPConnections + val.activeTFTPTransfers, observedAt: observedAt)
+        }
         if backend?.state == .idle, backend?.activeSMBShares.isEmpty != false {
             return .available(value: 0, observedAt: observedAt)
         }
@@ -999,6 +1040,8 @@ public actor DaemonServiceRuntime {
         case .debian: .debian
         case .fedora: .fedora
         case .archLinux: .archLinux
+        case .rhel: .rhel
+        case .suse: .suse
         case .windows10, .windows11: .windows
         case .unknown: .unknown
         }
