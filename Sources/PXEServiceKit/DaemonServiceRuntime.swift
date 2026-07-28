@@ -70,6 +70,11 @@ public actor DaemonServiceRuntime {
         case execute(CommandKey, CommandFingerprint)
         case respond(DaemonXPCResponse)
     }
+    private struct PublicationContext: Sendable {
+        let publisher: BootScriptPublisher
+        let serverAddress: String
+        let httpPort: Int
+    }
 
     public let baseRoot: URL
     private let thirdPartyRoot: URL?
@@ -280,22 +285,33 @@ public actor DaemonServiceRuntime {
             trimImportJobs()
             revision &+= 1
             let library = try ensureManagedLibrary()
+            let publicationRequired = try await publicationContext(for: library) != nil
+            if publicationRequired {
+                _ = try await reconcileLibraryOperationsIfRequired(library)
+            }
             let image = try await library.importISO(
                 fromReadOnlyFileHandle: readOnlyFileHandle,
                 originalFilename: payload.originalFilename,
                 options: ImportOptions(preferredDisplayName: payload.preferredDisplayName),
+                operationID: jobID,
+                publicationRequired: publicationRequired,
                 progress: { [weak self] progress in
                     await self?.updateImportJob(jobID, progress: progress)
                 }
             )
-            try await publishCurrentCatalogIfConfigured()
+            if publicationRequired {
+                _ = try? await reconcileLibraryOperationsIfRequired(library)
+            }
+            let operation = await library.operationRecord(jobID)
             if var job = importJobs[jobID] {
                 job.state = .succeeded
                 job.phase = .complete
                 job.progress = 1
                 job.completedAt = Date()
                 job.imageID = image.id
-                job.message = "Import complete"
+                job.message = operation?.stage == .complete
+                    ? "Import complete"
+                    : "Import committed; boot publication or cleanup remains pending and will be retried."
                 importJobs[jobID] = job
             }
             revision &+= 1
@@ -411,7 +427,29 @@ public actor DaemonServiceRuntime {
         let publisher = BootScriptPublisher(libraryRoot: libraryRoot)
         self.publisher = publisher
         let catalog = try await library.catalogSnapshot()
-        try await publisher.publish(catalog: catalog, serverAddress: payload.address, httpPort: payload.httpPort)
+        _ = try await library.reconcileOperations(publish: { catalog, record in
+            try await Self.publishOperation(
+                publisher: publisher,
+                catalog: catalog,
+                operationID: record.id,
+                serverAddress: payload.address,
+                httpPort: payload.httpPort,
+                libraryRoot: libraryRoot
+            )
+        })
+        guard (await library.operationRecords(includeTerminal: false)).isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
+            )
+        }
+        _ = try await Self.publishOperation(
+            publisher: publisher,
+            catalog: catalog,
+            operationID: operationID,
+            serverAddress: payload.address,
+            httpPort: payload.httpPort,
+            libraryRoot: libraryRoot
+        )
         try enforceReadOnlyHTTPContent(at: libraryRoot)
 
         let coreConfiguration = try PXECore.ServerConfiguration(
@@ -538,6 +576,9 @@ public actor DaemonServiceRuntime {
         guard let library = try existingManagedLibrary() else {
             throw ServiceError.invalidConfiguration("The managed library does not exist.")
         }
+        // Removal preflight must report an invalid durable publication state
+        // instead of issuing a confirmation token that execution will reject.
+        _ = try await reconcileLibraryOperationsIfRequired(library)
         return try await library.preflightRemoval(
             request,
             activeWorkCount: await authoritativeActiveWorkCount()
@@ -561,14 +602,31 @@ public actor DaemonServiceRuntime {
         guard let library = try existingManagedLibrary() else {
             throw ServiceError.invalidConfiguration("The managed library does not exist.")
         }
+        let publicationRequired = try await publicationContext(for: library) != nil
+        if publicationRequired {
+            _ = try await reconcileLibraryOperationsIfRequired(library)
+        }
         let result = try await library.executeRemoval(
             confirmationToken: request.confirmationToken,
             operationID: operationID,
-            activeWorkCount: await authoritativeActiveWorkCount()
+            activeWorkCount: await authoritativeActiveWorkCount(),
+            publicationRequired: publicationRequired
         )
-        try await publishCurrentCatalogIfConfigured()
+        if publicationRequired {
+            _ = try? await reconcileLibraryOperationsIfRequired(library)
+        }
+        let operation = await library.operationRecord(operationID)
         revision &+= 1
-        return result
+        return PXECore.ImageRemovalAuditResult(
+            operationID: result.operationID,
+            imageID: result.imageID,
+            removedTargets: result.removedTargets,
+            catalogRevision: operation?.catalogRevision ?? result.catalogRevision,
+            cleanupPending: operation?.stage != .complete,
+            message: operation?.stage == .complete
+                ? "The exact confirmed removal targets were committed and cleanup completed."
+                : "Catalog removal committed; publication or exact-target cleanup remains pending and will be retried."
+        )
     }
 
     private func librarySourceListing(
@@ -708,14 +766,85 @@ public actor DaemonServiceRuntime {
         return library
     }
 
-    private func publishCurrentCatalogIfConfigured() async throws {
-        guard let publisher, let configuration = serviceConfiguration, let library else { return }
-        try await publisher.publish(
-            catalog: try await library.catalogSnapshot(),
-            serverAddress: configuration.serverAddress.rawValue,
-            httpPort: configuration.httpPort
+    @discardableResult
+    private func reconcileLibraryOperationsIfRequired(
+        _ library: ManagedLibrary
+    ) async throws -> [LibraryOperationRecord] {
+        guard let context = try await publicationContext(for: library) else {
+            return await library.operationRecords(includeTerminal: false)
+        }
+        let libraryRoot = library.root
+        let remaining = try await library.reconcileOperations(publish: { catalog, record in
+            try await Self.publishOperation(
+                publisher: context.publisher,
+                catalog: catalog,
+                operationID: record.id,
+                serverAddress: context.serverAddress,
+                httpPort: context.httpPort,
+                libraryRoot: libraryRoot
+            )
+        })
+        return remaining
+    }
+
+    private func publicationContext(for library: ManagedLibrary) async throws -> PublicationContext? {
+        let libraryRoot = library.root
+        let configuredContext: PublicationContext? = {
+            guard let publisher, let configuration = serviceConfiguration else { return nil }
+            return PublicationContext(
+                publisher: publisher,
+                serverAddress: configuration.serverAddress.rawValue,
+                httpPort: configuration.httpPort
+            )
+        }()
+        let durablePublisher = configuredContext?.publisher ?? BootScriptPublisher(libraryRoot: libraryRoot)
+        guard let active = try await durablePublisher.validatedActivePublication() else {
+            return configuredContext
+        }
+        if let configuredContext {
+            let configuredEndpoint = try PXECore.HTTPServerEndpoint(
+                address: PXECore.IPv4Address(configuredContext.serverAddress),
+                port: configuredContext.httpPort
+            )
+            guard active.endpoint == configuredEndpoint else {
+                throw ServiceError.invalidConfiguration(
+                    "The durable Active boot endpoint does not match the running service configuration."
+                )
+            }
+            return configuredContext
+        }
+        return PublicationContext(
+            publisher: durablePublisher,
+            serverAddress: active.endpoint.address.rawValue,
+            httpPort: active.endpoint.port
         )
-        try enforceReadOnlyHTTPContent(at: library.root)
+    }
+
+    private nonisolated static func publishOperation(
+        publisher: BootScriptPublisher,
+        catalog: ImageCatalog,
+        operationID: UUID,
+        serverAddress: String,
+        httpPort: Int,
+        libraryRoot: URL
+    ) async throws -> LibraryOperationPublicationReceipt {
+        let publication = try await publisher.publish(
+            catalog: catalog,
+            serverAddress: serverAddress,
+            httpPort: httpPort,
+            operationID: operationID
+        )
+        guard publication.payloadsAreSelfContained else {
+            throw ServiceError.invalidConfiguration(
+                "The publisher did not prove that retained boot payloads are generation-local."
+            )
+        }
+        try HTTPContentPermissionEnforcer.enforce(at: libraryRoot)
+        return LibraryOperationPublicationReceipt(
+            generationID: publication.generationID,
+            previousGenerationID: publication.previousGenerationID,
+            payloadsAreSelfContained: true
+        )
     }
 
     private func encodedSnapshot(
@@ -732,7 +861,13 @@ public actor DaemonServiceRuntime {
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
-        let catalog = try await existingManagedLibrary()?.catalogSnapshot() ?? ImageCatalog()
+        let catalog: ImageCatalog
+        if let library = try existingManagedLibrary() {
+            _ = try await reconcileLibraryOperationsIfRequired(library)
+            catalog = try await library.catalogSnapshot()
+        } else {
+            catalog = ImageCatalog()
+        }
         let images = try catalog.images.map(mapImage)
         let profiles = images.filter { $0.status == .ready }.map { image in
             PXECore.BootProfile(

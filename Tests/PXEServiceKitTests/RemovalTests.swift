@@ -21,6 +21,13 @@ struct RemovalTests {
             proof: Data("approved".utf8),
             client: client
         )
+        _ = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+            catalog: try await CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3")).load(),
+            serverAddress: "192.0.2.1",
+            httpPort: 8080,
+            operationID: UUID(),
+            minimumFreeSpaceReserve: 0
+        )
         let runtime = DaemonServiceRuntime(baseRoot: baseRoot, managementPolicy: policy)
 
         let dependencyRequest = try removalRequest(
@@ -79,6 +86,15 @@ struct RemovalTests {
         let retryEnvelope = await runtime.handle(executeRequest, client: client)
         #expect(retryEnvelope == committedEnvelope)
         #expect(try retryEnvelope.decodePayload(ImageRemovalResponse.self, for: executeRequest) == committed)
+
+        // A daemon restart loses the response cache and confirmation-token
+        // memory. The command ID must still adopt the durable terminal record.
+        let restartedRuntime = DaemonServiceRuntime(baseRoot: baseRoot, managementPolicy: policy)
+        let restartedEnvelope = await restartedRuntime.handle(executeRequest, client: client)
+        let restarted = try restartedEnvelope.decodePayload(ImageRemovalResponse.self, for: executeRequest)
+        #expect(restarted.operationID == executeRequest.commandID)
+        #expect(restarted.catalogRevision == committed.catalogRevision)
+        #expect(!restarted.cleanupPending)
 
         let refreshRequest = DaemonXPCRequest(kind: .snapshot)
         let refreshEnvelope = await runtime.handle(refreshRequest, client: client)
@@ -274,21 +290,23 @@ struct RemovalTests {
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
     }
 
-    @Test("a catalog commit failure restores staged managed bytes")
-    func restoresFilesWhenCatalogCommitFails() async throws {
+    @Test("a pre-commit fault restores staged managed bytes")
+    func restoresFilesBeforeCatalogCommit() async throws {
         let fixture = try await makeRemovalFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
-        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let library = try ManagedLibrary(
+            root: fixture.root,
+            mounter: nil,
+            faultInjector: { point in
+                if point == .validatedPersisted { throw RemovalFault.injected }
+            }
+        )
         let preflight = try await library.preflightRemoval(
             .init(imageID: fixture.image.id, targets: [.catalogRecord, .managedISOCopy, .extractedAssets]),
             activeWorkCount: 0
         )
-        let database = fixture.root.appendingPathComponent("catalog.sqlite3")
-        let backup = fixture.root.appendingPathComponent("catalog.sqlite3.test-backup")
-        try FileManager.default.moveItem(at: database, to: backup)
-        try FileManager.default.createDirectory(at: database, withIntermediateDirectories: false)
 
-        await #expect(throws: ServiceError.self) {
+        await #expect(throws: RemovalFault.self) {
             try await library.executeRemoval(
                 confirmationToken: try #require(preflight.confirmationToken),
                 operationID: UUID(),
@@ -299,6 +317,10 @@ struct RemovalTests {
         #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
     }
+}
+
+private enum RemovalFault: Error {
+    case injected
 }
 
 private struct RemovalManagementVerifier: ManagementAuthorizationVerifying {
