@@ -14,15 +14,15 @@ public struct ServiceTransferObservation: Codable, Hashable, Sendable {
     public var transport: ServiceComponentKind
     public var sessionID: UUID?
     public var bytesTransferred: Int64
-    public var elapsedNanoseconds: UInt64
-    public var activeTransferCount: Int
+    public var elapsedNanoseconds: UInt64?
+    public var activeTransferCount: Int?
 
     public init(
         transport: ServiceComponentKind,
         sessionID: UUID? = nil,
         bytesTransferred: Int64,
-        elapsedNanoseconds: UInt64,
-        activeTransferCount: Int
+        elapsedNanoseconds: UInt64? = nil,
+        activeTransferCount: Int? = nil
     ) {
         self.transport = transport
         self.sessionID = sessionID
@@ -34,8 +34,10 @@ public struct ServiceTransferObservation: Codable, Hashable, Sendable {
     public func validate() throws {
         guard transport == .http || transport == .tftp,
               bytesTransferred >= 0,
-              elapsedNanoseconds > 0,
-              (0...1_024).contains(activeTransferCount) else {
+              (transport == .http ? elapsedNanoseconds.map({ $0 > 0 }) == true : true),
+              elapsedNanoseconds.map({ $0 > 0 }) ?? true,
+              (transport == .http ? activeTransferCount != nil : true),
+              activeTransferCount.map({ (0...1_024).contains($0) }) ?? true else {
             throw ServiceEventContractError.invalid("The transfer observation is invalid.")
         }
     }

@@ -467,6 +467,7 @@ func daemonReadOnlyDispatch() async throws {
     defer { try? FileManager.default.removeItem(at: parent) }
     let base = parent.appendingPathComponent("not-created", isDirectory: true)
     let runtime = DaemonServiceRuntime(baseRoot: base)
+    await runtime.disableSensitiveReadAuthorizationForTesting()
     let client = DaemonXPCClientIdentity(processIdentifier: 4242, effectiveUserIdentifier: 501)
     let snapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
     let first = await runtime.handle(snapshotRequest, client: client)
@@ -513,6 +514,7 @@ func daemonIdleCatalogReconciliation() async throws {
         .save(ImageCatalog(revision: 7, images: [image]))
 
     let runtime = DaemonServiceRuntime(baseRoot: base)
+    await runtime.disableSensitiveReadAuthorizationForTesting()
     let request = DaemonXPCRequest(payload: .snapshot(.init()))
     let client = DaemonXPCClientIdentity(processIdentifier: 77, effectiveUserIdentifier: 501)
     let response = await runtime.handle(request, client: client)

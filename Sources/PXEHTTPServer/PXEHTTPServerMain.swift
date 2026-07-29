@@ -159,6 +159,17 @@ private final class BoundedHTTPTelemetryOutput: @unchecked Sendable {
     func flush() async {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
+                lock.withLock {
+                    if droppedRecordCount > 0,
+                       let gap = Self.encode(HTTPTransferTelemetryRecord(
+                        phase: .gap,
+                        droppedRecordCount: droppedRecordCount
+                       )) {
+                        pending.append(gap)
+                        droppedRecordCount = 0
+                        isDraining = true
+                    }
+                }
                 drain()
                 continuation.resume()
             }

@@ -422,7 +422,10 @@ public actor DNSMasqSupervisor {
 
     private func consumeOutput(_ data: Data, ingress: BoundedDNSMasqOutputIngress) async {
         let dropped = ingress.takeDroppedChunkCount()
-        if dropped > 0 { droppedOutputChunkCount += dropped }
+        if dropped > 0 {
+            droppedOutputChunkCount += dropped
+            observationHandler?(.gap(droppedOutputCount: dropped))
+        }
         for output in outputFramer.ingest(data, streamLoss: dropped > 0) {
             await appendOutput(output)
         }
@@ -430,7 +433,10 @@ public actor DNSMasqSupervisor {
 
     private func flushOutput(ingress: BoundedDNSMasqOutputIngress) async {
         let dropped = ingress.takeDroppedChunkCount()
-        if dropped > 0 { droppedOutputChunkCount += dropped }
+        if dropped > 0 {
+            droppedOutputChunkCount += dropped
+            observationHandler?(.gap(droppedOutputCount: dropped))
+        }
         for output in outputFramer.finish(streamLoss: dropped > 0) {
             await appendOutput(output)
         }
@@ -451,10 +457,8 @@ public actor DNSMasqSupervisor {
 
     private func appendOutput(_ text: String) async {
         if let observationHandler {
-            for line in text.split(whereSeparator: { $0.isNewline }).prefix(128) {
-                if let observation = observationParser.parse(String(line)) {
-                    observationHandler(observation)
-                }
+            for observation in observationParser.parseBounded(text) {
+                observationHandler(observation)
             }
         }
         let redacted = PrivateBoundedLogSink.redact(text)

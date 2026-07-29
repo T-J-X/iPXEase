@@ -25,7 +25,7 @@ struct StudioDevicesView: View {
             let matchesFilter: Bool
             switch filter {
             case .all: matchesFilter = true
-            case .active: matchesFilter = ![.complete, .failed].contains(session.stage)
+            case .active: matchesFilter = session.isActive
             case .completed: matchesFilter = session.stage == .complete
             case .failed: matchesFilter = session.stage == .failed
             }
@@ -63,9 +63,9 @@ struct StudioDevicesView: View {
                         Label("Server offline", systemImage: "power")
                             .font(StudioTypography.groupTitle)
                             .foregroundStyle(StudioPalette.indigo)
-                        Text(model.snapshot.sessionTelemetryAvailability == .available
-                            ? "The last authoritative session snapshot remains available."
-                            : "Session history is unavailable until the authoritative event pipeline is implemented.")
+                        Text(model.snapshot.sessionTelemetryAvailability == .unavailable
+                            ? (model.snapshot.sessionTelemetryMessage ?? "No authoritative client-session history is available.")
+                            : "The last authoritative session observation remains available as stale history.")
                             .font(StudioTypography.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -127,7 +127,7 @@ struct StudioDevicesView: View {
                     .width(52)
 
                     TableColumn("Result") { session in
-                        Text(resultText(session.stage))
+                        Text(resultText(session))
                             .font(StudioTypography.caption)
                             .foregroundStyle(StudioPalette.sessionColor(session.stage))
                     }
@@ -172,7 +172,8 @@ struct StudioDevicesView: View {
 
     private var emptyStateDetail: String {
         if model.snapshot.sessionTelemetryAvailability == .unavailable {
-            return "Missing session evidence is not a zero count. Client sessions remain unavailable until the daemon event pipeline is implemented."
+            return model.snapshot.sessionTelemetryMessage
+                ?? "Missing session evidence is not presented as a zero count."
         }
         if model.snapshot.sessionTelemetryAvailability == .stale {
             return "The cached session observation is stale. Reconnect to the helper before relying on it."
@@ -201,8 +202,11 @@ struct StudioDevicesView: View {
         }
     }
 
-    private func resultText(_ stage: StudioSessionStage) -> String {
-        switch stage {
+    private func resultText(_ session: StudioClientSession) -> String {
+        if !session.isActive, ![.complete, .failed].contains(session.stage) {
+            return "Ended"
+        }
+        return switch session.stage {
         case .complete: "Succeeded"
         case .failed: "Failed"
         default: "In progress"

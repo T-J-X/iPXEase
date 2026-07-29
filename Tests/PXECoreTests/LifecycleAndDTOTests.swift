@@ -195,5 +195,7 @@ struct ServiceDTOTests {
         #expect(job.bytesCopied == 0)
         #expect(throughput.bytesPerSecond == 0)
         #expect(throughput.activeHTTPConnections == 0)
+        #expect(throughput.activeTFTPTransfers == nil)
+        #expect(ThroughputSnapshot(activeTFTPTransfers: -2).activeTFTPTransfers == 0)
     }
 }

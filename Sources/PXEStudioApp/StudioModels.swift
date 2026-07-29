@@ -143,8 +143,13 @@ struct StudioClientSession: Identifiable, Hashable, Sendable {
     var bytesPerSecond: Double?
     var bytesTransferred: Int64 = 0
     var startedAt: Date
+    var endedAt: Date?
     var lastSeen: Date
     var events: [StudioSessionEvent] = []
+
+    var isActive: Bool {
+        endedAt == nil && ![.complete, .failed].contains(stage)
+    }
 
     var formattedRate: String {
         guard let bytesPerSecond else { return "Unavailable" }
@@ -301,6 +306,9 @@ struct StudioSnapshot: Sendable {
     var sessionTelemetryAvailability: StudioObservationAvailability = .unavailable
     var throughputTelemetryAvailability: StudioObservationAvailability = .unavailable
     var activeTransferTelemetryAvailability: StudioObservationAvailability = .unavailable
+    var sessionTelemetryMessage: String?
+    var throughputTelemetryMessage: String?
+    var activeTransferTelemetryMessage: String?
     var activity: [StudioActivityEvent]
     var diagnostics: [StudioDiagnosticCheck]
     var authoritativeActiveWorkCount: Int?
@@ -311,7 +319,7 @@ struct StudioSnapshot: Sendable {
     var connectionChangedAt: Date = Date()
 
     var activeSessions: [StudioClientSession] {
-        sessions.filter { ![.complete, .failed].contains($0.stage) }
+        sessions.filter(\.isActive)
     }
 
     var activeSessionCount: Int? {

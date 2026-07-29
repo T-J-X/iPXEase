@@ -79,11 +79,12 @@ func singleChildFailureEvidence() async throws {
     try? await coordinator.shutdown()
 }
 
-@Test("daemon snapshot reports service evidence and unavailable pre-event-pipeline telemetry")
+@Test("daemon snapshot reports stopped service evidence without inventing session or rate telemetry")
 func daemonHealthTelemetryContract() async throws {
     let root = try healthTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let runtime = DaemonServiceRuntime(baseRoot: root.appendingPathComponent("not-created"))
+    await runtime.disableSensitiveReadAuthorizationForTesting()
     let request = DaemonXPCRequest(payload: .snapshot(.init()))
     let response = await runtime.handle(
         request,
@@ -101,7 +102,8 @@ func daemonHealthTelemetryContract() async throws {
     #expect(snapshot.sessions.availability == .unavailable)
     #expect(snapshot.sessions.value == nil)
     #expect(snapshot.throughput.availability == .unavailable)
-    #expect(snapshot.activeTransferCount.availability == .unavailable)
+    #expect(snapshot.activeTransferCount.availability == .available)
+    #expect(snapshot.activeTransferCount.value == 0)
 }
 
 @Test("diagnostics publish to the same durable replay stream as snapshot revisions")
@@ -115,6 +117,7 @@ func diagnosticsPublishDurableEvents() async throws {
             ipconfigURL: root.appendingPathComponent("unavailable-ipconfig")
         )
     )
+    await runtime.disableSensitiveReadAuthorizationForTesting()
     let client = DaemonXPCClientIdentity(processIdentifier: 72, effectiveUserIdentifier: 501)
     let diagnosticRequest = DaemonXPCRequest(
         payload: .diagnostics(.init(selectedInterface: nil, address: nil, httpPort: 8_080))
@@ -142,6 +145,7 @@ func diagnosticsPublishDurableEvents() async throws {
     })
 
     let reopened = DaemonServiceRuntime(baseRoot: root)
+    await reopened.disableSensitiveReadAuthorizationForTesting()
     let reopenedRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
     let reopenedResponse = await reopened.handle(reopenedRequest, client: client)
     guard case .success(.serviceEventsListed(let reopenedPage)) = reopenedResponse.result else {

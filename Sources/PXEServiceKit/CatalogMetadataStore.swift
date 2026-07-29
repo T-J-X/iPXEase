@@ -66,7 +66,6 @@ extension CatalogStore {
         }
     }
 
-    private static var maximumMetadataRecordsPerKind: Int64 { 10_000 }
     private static var maximumMetadataMembershipsPerImage: Int { 4_096 }
     private static var maximumMetadataRecords: Int64 { 250_000 }
 
@@ -84,6 +83,21 @@ extension CatalogStore {
             try configureAndMigrate(database, operation: .read)
             try validateMetadataBounds(in: database, operation: .read)
             return try readOperation(id: id, from: database)
+        }
+    }
+
+    public func recentClientSessions(limit: Int) throws -> [PXECore.ClientSession] {
+        let boundedLimit = max(1, min(limit, 256))
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else { return [] }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            try validateMetadataBounds(in: database, operation: .read)
+            return try readSessions(
+                from: database,
+                includeEvents: true,
+                limit: boundedLimit,
+                offset: 0
+            )
         }
     }
 
@@ -437,7 +451,7 @@ extension CatalogStore {
                 throw ServiceError.invalidConfiguration("The session profile does not belong to the selected image.")
             }
         }
-        try enforceInsertCapacity(table: "client_session", id: session.id.uuidString, database: database)
+        try ensureSessionInsertCapacity(id: session.id.uuidString, database: database)
         let sql = """
             INSERT INTO client_session(
                 id, mac_address, ip_address, host_name, architecture, firmware, vendor,
@@ -1265,7 +1279,7 @@ extension CatalogStore {
         ]
         for table in boundedTables {
             let count = try scalarInt64("SELECT count(*) FROM \(table)", on: database, operation: operation)
-            guard count >= 0, count <= Self.maximumMetadataRecordsPerKind else {
+            guard count >= 0, count <= metadataRecordLimit else {
                 throw metadataBoundError("The \(table) record count exceeds its safety limit.", operation: operation)
             }
         }
@@ -1508,8 +1522,35 @@ extension CatalogStore {
         try requireAllowedTable(table)
         guard !(try recordExists(id, table: table, database: database)) else { return }
         let count = try scalarInt64("SELECT count(*) FROM \(table)", on: database, operation: .write)
-        guard count < Self.maximumMetadataRecordsPerKind else {
+        guard count < metadataRecordLimit else {
             throw ServiceError.invalidConfiguration("The \(table) record limit has been reached.")
+        }
+    }
+
+    private func ensureSessionInsertCapacity(id: String, database: OpaquePointer) throws {
+        guard !(try recordExists(id, table: "client_session", database: database)) else { return }
+        let count = try scalarInt64("SELECT count(*) FROM client_session", on: database, operation: .write)
+        guard count >= metadataRecordLimit else { return }
+        let removalCount = count - metadataRecordLimit + 1
+        try execute(
+            """
+            DELETE FROM client_session WHERE id IN (
+                SELECT id FROM client_session
+                WHERE ended_at IS NOT NULL
+                ORDER BY ended_at ASC, started_at ASC, id ASC
+                LIMIT \(removalCount)
+            )
+            """,
+            on: database,
+            operation: .write
+        )
+        let retainedCount = try scalarInt64(
+            "SELECT count(*) FROM client_session",
+            on: database,
+            operation: .write
+        )
+        guard retainedCount < metadataRecordLimit else {
+            throw ServiceError.invalidConfiguration("The client_session record limit has been reached.")
         }
     }
 

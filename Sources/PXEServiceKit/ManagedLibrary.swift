@@ -175,6 +175,10 @@ public actor ManagedLibrary {
         return try await catalogStore.catalogOperation(id: id)
     }
 
+    public func recentClientSessions(limit: Int = 256) async throws -> [PXECore.ClientSession] {
+        try await catalogStore.recentClientSessions(limit: limit)
+    }
+
     private func catalogOperationSummary(
         _ record: LibraryOperationRecord,
         retainedImageIDs: Set<UUID>

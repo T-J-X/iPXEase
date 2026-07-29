@@ -34,6 +34,13 @@ struct ServiceTelemetryTests {
         ))
         #expect(parser.parse("DHCPACK(en7) 999.1.1.1 aa:bb:cc:dd:ee:ff forged") == nil)
         #expect(parser.parse(String(repeating: "x", count: DNSMasqRuntimeObservationParser.maximumLineBytes + 1)) == nil)
+
+        let bounded = parser.parseBounded(
+            Array(repeating: "DHCPDISCOVER(en7) aa:bb:cc:dd:ee:ff", count: 129)
+                .joined(separator: "\n")
+        )
+        #expect(bounded.count == 129)
+        #expect(bounded.last == .gap(droppedOutputCount: 1))
     }
 
     @Test("untrusted hostnames never enter typed observations")
@@ -118,6 +125,226 @@ struct ServiceTelemetryTests {
             try? await supervisor.stop()
             throw error
         }
+    }
+
+    @Test("normalized observations persist one bounded session and exact completed bytes")
+    func authoritativeSessionAccumulator() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-session-telemetry-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bootstrap = tftpRoot.appendingPathComponent("snponly-unsigned.efi")
+        try Data(repeating: 0xA5, count: 512).write(to: bootstrap)
+
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let macAddress = try MACAddress("02:00:00:00:00:37")
+        let ipAddress = try IPv4Address("192.168.50.37")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.offered(
+            macAddress: macAddress,
+            ipAddress: ipAddress
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.tftpCompleted(
+            ipAddress: ipAddress,
+            absolutePath: bootstrap.path
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.http(.init(
+            phase: .completed,
+            remoteAddress: ipAddress.rawValue,
+            resource: .init(kind: .menu),
+            bytesTransferred: 4_096,
+            elapsedNanoseconds: 5_000_000,
+            activeTransferCount: 0
+        )))
+
+        let live = try await runtime.telemetrySnapshotForTesting()
+        #expect(live.sessions.availability == .available)
+        let liveSession = try #require(live.sessions.value?.first)
+        #expect(liveSession.client.macAddress == macAddress)
+        #expect(liveSession.client.ipAddress == ipAddress)
+        #expect(liveSession.stage == .ipxeMenu)
+        #expect(liveSession.bytesTransferred == 4_608)
+        #expect(liveSession.events.isEmpty)
+        #expect(live.throughput.availability == .available)
+        #expect(live.throughput.value?.bytesPerSecond == 819_200)
+        #expect(live.throughput.value?.totalBytesServed == 4_608)
+
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+        let reopened = DaemonServiceRuntime(baseRoot: root)
+        let persisted = try await reopened.telemetrySnapshotForTesting()
+        #expect(persisted.sessions.availability == .stale)
+        let persistedSession = try #require(persisted.sessions.value?.first)
+        #expect(persistedSession.id == liveSession.id)
+        #expect(persistedSession.endedAt != nil)
+        #expect(persistedSession.bytesTransferred == 4_608)
+        #expect(persistedSession.events.isEmpty)
+
+        let client = DaemonXPCClientIdentity(processIdentifier: 81, effectiveUserIdentifier: 501)
+        let sessionRequest = DaemonXPCRequest(payload: .listCatalogMetadata(.init(kind: .sessions)))
+        await reopened.disableSensitiveReadAuthorizationForTesting()
+        let sessionResponse = await reopened.handle(sessionRequest, client: client)
+        guard case .success(.catalogMetadataListed(let sessionPage)) = sessionResponse.result,
+              case .sessions(let summaries) = sessionPage.values else {
+            Issue.record("Expected the durable session-summary page")
+            return
+        }
+        #expect(summaries.first?.id == liveSession.id)
+        #expect(summaries.first?.bytesTransferred == 4_608)
+
+        let eventRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+        let eventResponse = await reopened.handle(eventRequest, client: client)
+        guard case .success(.serviceEventsListed(let eventPage)) = eventResponse.result else {
+            Issue.record("Expected the durable service-event page")
+            return
+        }
+        #expect(eventPage.events.contains { event in
+            guard case .transferObserved(let transfer) = event.payload else { return false }
+            return transfer.transport == .tftp
+                && transfer.bytesTransferred == 512
+                && transfer.elapsedNanoseconds == nil
+                && transfer.activeTransferCount == nil
+        })
+        #expect(eventPage.events.contains { event in
+            guard case .transferObserved(let transfer) = event.payload else { return false }
+            return transfer.transport == .http
+                && transfer.bytesTransferred == 4_096
+                && transfer.elapsedNanoseconds == 5_000_000
+                && transfer.activeTransferCount == 0
+        })
+    }
+
+    @Test("unverifiable TFTP paths create an explicit telemetry gap and never count bytes")
+    func unsafeTFTPCompletionIsRejected() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-unsafe-tftp-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.appendingPathComponent("outside-secret")
+        try Data(repeating: 0x5A, count: 2_048).write(to: outside)
+        let linkedBootstrap = tftpRoot.appendingPathComponent("linked-bootstrap")
+        try FileManager.default.createSymbolicLink(at: linkedBootstrap, withDestinationURL: outside)
+
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let macAddress = try MACAddress("02:00:00:00:00:38")
+        let ipAddress = try IPv4Address("192.168.50.38")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.offered(
+            macAddress: macAddress,
+            ipAddress: ipAddress
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.tftpCompleted(
+            ipAddress: ipAddress,
+            absolutePath: linkedBootstrap.path
+        )))
+
+        let snapshot = try await runtime.telemetrySnapshotForTesting()
+        #expect(snapshot.sessions.availability == .unavailable)
+        #expect(snapshot.throughput.availability == .unavailable)
+        #expect(snapshot.statusMessage?.contains("TFTP completion could not be verified") == true)
+
+        let client = DaemonXPCClientIdentity(processIdentifier: 82, effectiveUserIdentifier: 501)
+        let sessionRequest = DaemonXPCRequest(payload: .listCatalogMetadata(.init(kind: .sessions)))
+        await runtime.disableSensitiveReadAuthorizationForTesting()
+        let sessionResponse = await runtime.handle(sessionRequest, client: client)
+        guard case .success(.catalogMetadataListed(let page)) = sessionResponse.result,
+              case .sessions(let summaries) = page.values else {
+            Issue.record("Expected the durable session-summary page")
+            return
+        }
+        #expect(summaries.first?.bytesTransferred == 0)
+
+        let eventRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+        let eventResponse = await runtime.handle(eventRequest, client: client)
+        guard case .success(.serviceEventsListed(let events)) = eventResponse.result else {
+            Issue.record("Expected the durable service-event page")
+            return
+        }
+        #expect(!events.events.contains { event in
+            guard case .transferObserved(let transfer) = event.payload else { return false }
+            return transfer.transport == .tftp
+        })
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+    }
+
+    @Test("observation ingress is bounded and reports every overwritten record")
+    func boundedObservationIngress() throws {
+        let pair = AsyncStream.makeStream(
+            of: DataPlaneRuntimeObservation.self,
+            bufferingPolicy: .bufferingNewest(BoundedDataPlaneObservationIngress.maximumBufferedObservations)
+        )
+        let ingress = BoundedDataPlaneObservationIngress(continuation: pair.continuation)
+        let observation = DataPlaneRuntimeObservation.dnsmasq(.discovered(
+            macAddress: try MACAddress("02:00:00:00:00:39")
+        ))
+        for _ in 0..<(BoundedDataPlaneObservationIngress.maximumBufferedObservations + 44) {
+            ingress.yield(observation)
+        }
+        #expect(ingress.takeDroppedObservationCount() == 44)
+        #expect(ingress.takeDroppedObservationCount() == 0)
+        ingress.finish()
+    }
+
+    @Test("live session capacity rotates the oldest record and admits new clients")
+    func liveSessionCapacityRotatesOldest() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-session-capacity-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        for index in 0...256 {
+            let mac = String(format: "02:00:00:00:%02x:%02x", index / 256, index % 256)
+            await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(
+                macAddress: try MACAddress(mac)
+            )))
+        }
+
+        let snapshot = try await runtime.telemetrySnapshotForTesting()
+        #expect(snapshot.sessions.availability == .available)
+        #expect(snapshot.sessions.value?.contains(where: {
+            $0.client.macAddress.rawValue == "02:00:00:00:01:00"
+        }) == true)
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+    }
+
+    @Test("durable session retention prunes the oldest ended record")
+    func durableSessionRetentionPrunesEndedRecords() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-session-retention-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(
+            catalogURL: root.appendingPathComponent("catalog.sqlite3"),
+            metadataRecordLimit: 3
+        )
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        var inserted = [ClientSession]()
+        for index in 0..<4 {
+            let session = ClientSession(
+                client: ClientIdentity(macAddress: try MACAddress(
+                    String(format: "02:00:00:00:10:%02x", index)
+                )),
+                startedAt: start.addingTimeInterval(Double(index)),
+                endedAt: start.addingTimeInterval(Double(index) + 0.5),
+                stage: .discovered
+            )
+            inserted.append(session)
+            _ = try await store.applyCatalogMetadataMutation(.upsertSession(session))
+        }
+
+        let page = try await store.catalogMetadataPage(.init(kind: .sessions, limit: 4))
+        guard case .sessions(let sessions) = page.values else {
+            Issue.record("Expected a retained session page")
+            return
+        }
+        #expect(sessions.count == 3)
+        #expect(!sessions.contains(where: { $0.id == inserted[0].id }))
+        #expect(Set(sessions.map(\.id)) == Set(inserted.dropFirst().map(\.id)))
     }
 }
 
