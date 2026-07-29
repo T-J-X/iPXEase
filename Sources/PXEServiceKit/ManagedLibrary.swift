@@ -22,42 +22,10 @@ private struct ImportCapacityReservationError: Error {
     var message: String
 }
 
-extension PXECore.CanonicalImage {
-    public func legacyBootImage() -> ManagedBootImage {
-        let familyStr = self.classification.family.rawValue
-        let family = PXEServiceKit.OperatingSystemFamily(rawValue: familyStr) ?? .unknown
-        let archStr = self.classification.architecture.rawValue
-        let architecture = PXEServiceKit.ImageArchitecture(rawValue: archStr) ?? .unknown
-        let classification = ISOClassification(
-            family: family,
-            displayName: self.classification.name,
-            version: self.classification.release,
-            architecture: architecture
-        )
-        let stateStr = self.state.rawValue
-        let state = PXEServiceKit.ManagedImageState(rawValue: stateStr) ?? .actionRequired
-        return ManagedBootImage(
-            id: self.id,
-            originalFilename: self.displayName,
-            storedFilename: self.locations.first(where: { $0.ownership == PXECore.ImageOwnership.managed })?.relativePath ?? "unknown.iso",
-            byteCount: self.byteCount,
-            sha256: self.contentSHA256,
-            importedAt: self.importedAt,
-            classification: classification,
-            state: state,
-            statusMessage: self.statusMessage,
-            sourceIntegrityState: .unverified,
-            sourceIntegrity: nil,
-            extractedAssetIntegrityState: .unverified,
-            extractedAssetIntegrity: nil
-        )
-    }
-}
-
 public actor ManagedLibrary {
     public typealias ProgressHandler = @Sendable (ImportProgress) async -> Void
     public typealias PublicationHandler = @Sendable (
-        CatalogSnapshot,
+        ImageCatalog,
         LibraryOperationRecord
     ) async throws -> LibraryOperationPublicationReceipt
 
@@ -71,15 +39,7 @@ public actor ManagedLibrary {
     private let mounter: (any DiskImageMounting)?
     private let mountLedger: DiskImageMountLedger
     private let faultInjector: @Sendable (ManagedLibraryFaultPoint) throws -> Void
-    public struct CatalogSnapshot: Sendable, Equatable {
-        public var images: [PXECore.CanonicalImage]
-        
-        public func legacyCatalog() -> ImageCatalog {
-            let shimImages = images.map { $0.legacyBootImage() }
-            return ImageCatalog(revision: 0, images: shimImages)
-        }
-    }
-    private var cachedCatalog: CatalogSnapshot?
+    private var cachedCatalog: ImageCatalog?
     private var startupReconciled = false
     private var catalogMutationInProgress = false
     private struct PendingRemoval {
@@ -120,16 +80,15 @@ public actor ManagedLibrary {
         )
     }
 
-    public func catalogSnapshot() async throws -> CatalogSnapshot {
+    public func catalogSnapshot() async throws -> ImageCatalog {
         if !catalogMutationInProgress { try await reconcileLocalOperationsIfNeeded() }
         if let cachedCatalog { return cachedCatalog }
-        let (images, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-        var catalog = CatalogSnapshot(images: images)
+        var catalog = try await catalogStore.load()
         var changed = false
         let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
         for index in catalog.images.indices where catalog.images[index].state == .ready {
             let assessment = BootReadinessValidator().assess(
-                image: catalog.images[index].legacyBootImage(),
+                image: catalog.images[index],
                 libraryRoot: root,
                 endpoint: endpoint,
                 requireRecordedIntegrity: true
@@ -137,12 +96,16 @@ public actor ManagedLibrary {
             guard !assessment.isReady else { continue }
             catalog.images[index].state = .actionRequired
             catalog.images[index].statusMessage = assessment.message
-            try await catalogStore.saveCanonicalImage(catalog.images[index])
+            if assessment.message?.contains("ISO") == true {
+                catalog.images[index].sourceIntegrityState = .failed
+            } else {
+                catalog.images[index].extractedAssetIntegrityState = .failed
+            }
             changed = true
         }
         if changed {
-            let (freshImages, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-            catalog.images = freshImages
+            catalog.revision &+= 1
+            try await catalogStore.save(catalog)
         }
         cachedCatalog = catalog
         return catalog
@@ -184,8 +147,7 @@ public actor ManagedLibrary {
     public func reconcileOperations(
         publish: PublicationHandler? = nil
     ) async throws -> [LibraryOperationRecord] {
-        let (images, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-        let catalog = CatalogSnapshot(images: images)
+        let catalog = try await catalogStore.load()
         for record in await operationJournal.records(includeTerminal: false) {
             do {
                 try await reconcileOperation(record, catalog: catalog, publish: publish)
@@ -223,14 +185,14 @@ public actor ManagedLibrary {
         operationID: UUID = UUID(),
         publicationRequired: Bool = false,
         progress: ProgressHandler? = nil
-    ) async throws -> PXECore.CanonicalImage {
+    ) async throws -> ManagedBootImage {
         let source = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
         guard source.isFileURL else { throw ServiceError.importFailed("Only local ISO files can be imported.") }
         let values = try source.resourceValues(forKeys: [.isRegularFileKey])
         guard values.isRegularFile == true else { throw ServiceError.importFailed("The selected item is not a regular file.") }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        return try await importLibraryImage(
+        return try await importISO(
             fromReadOnlyFileHandle: input,
             originalFilename: source.lastPathComponent,
             options: options,
@@ -242,14 +204,14 @@ public actor ManagedLibrary {
 
     /// Imports from an already-authorized descriptor. The helper never resolves a client-supplied source path.
     @discardableResult
-    public func importLibraryImage(
+    public func importISO(
         fromReadOnlyFileHandle input: FileHandle,
         originalFilename: String,
         options: ImportOptions = ImportOptions(),
         operationID: UUID = UUID(),
         publicationRequired: Bool = false,
         progress: ProgressHandler? = nil
-    ) async throws -> PXECore.CanonicalImage {
+    ) async throws -> ManagedBootImage {
         try await reconcileLocalOperationsIfNeeded()
         guard !catalogMutationInProgress else {
             throw ServiceError.importFailed("Another library change is already in progress.")
@@ -332,12 +294,13 @@ public actor ManagedLibrary {
             _ = try await operationJournal.transition(operationID, to: .staged)
 
             var catalog = try await catalogSnapshot()
-            if let duplicate = catalog.images.first(where: { $0.contentSHA256 == digest && $0.byteCount == totalBytes }) {
-                throw ServiceError.importFailed("This ISO is already in the library as \(duplicate.classification.name).")
+            if let duplicate = catalog.images.first(where: { $0.sha256 == digest && $0.byteCount == totalBytes }) {
+                throw ServiceError.importFailed("This ISO is already in the library as \(duplicate.classification.displayName).")
             }
             _ = try await operationJournal.setPreparedTargets(
                 operationID,
-                targets: exactTargets
+                targets: exactTargets,
+                expectedCatalogRevision: catalog.revision &+ 1
             )
 
         await progress?(ImportProgress(phase: .inspecting, bytesCopied: totalBytes, totalBytes: totalBytes))
@@ -484,50 +447,10 @@ public actor ManagedLibrary {
         }
 
         await progress?(ImportProgress(phase: .cataloging, bytesCopied: totalBytes, totalBytes: totalBytes))
-        
-        var canonicalImage = PXECore.CanonicalImage(
-            id: image.id,
-            contentSHA256: image.sha256,
-            byteCount: image.byteCount,
-            displayName: image.classification.displayName,
-            classification: PXECore.OperatingSystemDescriptor(
-                family: PXECore.OperatingSystemFamily(rawValue: image.classification.family.rawValue) ?? .unknown,
-                name: image.classification.displayName,
-                release: image.classification.version,
-                architecture: PXECore.MachineArchitecture(rawValue: image.classification.architecture.rawValue) ?? .x86_64
-            ),
-            state: PXECore.BootImageStatus(rawValue: image.state.rawValue) ?? .importing,
-            statusMessage: image.statusMessage,
-            importedAt: image.importedAt,
-            updatedAt: Date(),
-            locations: []
-        )
-        catalogCommitAttempted = true
-        if let existing = try await catalogStore.findCanonicalImage(bySHA256: digest) {
-            canonicalImage = existing
-        } else {
-            try await catalogStore.saveCanonicalImage(canonicalImage)
-        }
-
-        let newLocation = PXECore.ImageLocation(
-            id: UUID(),
-            canonicalImageID: canonicalImage.id,
-            ownership: .managed,
-            relativePath: "Images/\(image.storedFilename)",
-            bookmarkData: nil,
-            bookmarkSHA256: nil,
-            volumeIdentifierHint: nil,
-            isAvailable: true,
-            verifiedAt: Date(),
-            createdAt: Date()
-        )
-        try await catalogStore.addLocation(newLocation)
-        
-        let (freshImages, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-        catalog.images = freshImages
-
+        catalog.revision &+= 1
+        catalog.images.append(image)
         if publicationRequired {
-            let publicationBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(for: catalog.legacyCatalog())
+            let publicationBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(for: catalog)
             try ensureAdditionalCapacity(
                 for: publicationBytes,
                 reserve: options.minimumFreeSpaceReserve,
@@ -547,11 +470,14 @@ public actor ManagedLibrary {
                 reservedCapacityBytes: fullReservation
             )
         }
+        catalogCommitAttempted = true
+        try await catalogStore.save(catalog)
         try faultInjector(.catalogSaved)
         cachedCatalog = catalog
         _ = try await operationJournal.transition(
             operationID,
-            to: .catalogCommitted
+            to: .catalogCommitted,
+            catalogRevision: catalog.revision
         )
         try faultInjector(.catalogCommittedPersisted)
         _ = try await operationJournal.transition(operationID, to: .publicationPending)
@@ -573,13 +499,12 @@ public actor ManagedLibrary {
             _ = try await operationJournal.transition(operationID, to: .complete)
         }
         await progress?(ImportProgress(phase: .complete, bytesCopied: totalBytes, totalBytes: totalBytes))
-        return canonicalImage
+        return image
         } catch {
             if catalogCommitAttempted {
-                let authoritativeCatalog: CatalogSnapshot
+                let authoritativeCatalog: ImageCatalog
                 do {
-                    let (imgs, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-                    authoritativeCatalog = CatalogSnapshot(images: imgs)
+                    authoritativeCatalog = try await catalogStore.load()
                 } catch let reloadError {
                     _ = try? await operationJournal.noteRetry(
                         operationID,
@@ -596,6 +521,7 @@ public actor ManagedLibrary {
                     do {
                         _ = try await ensurePostCommitJournalState(
                             operationID: operationID,
+                            catalogRevision: authoritativeCatalog.revision,
                             error: error
                         )
                     } catch let journalError {
@@ -605,7 +531,7 @@ public actor ManagedLibrary {
                         )
                     }
                     await progress?(ImportProgress(phase: .complete, bytesCopied: totalBytes, totalBytes: totalBytes))
-                    return authoritativeImage // Note: returning CanonicalImage here instead of ManagedBootImage!
+                    return authoritativeImage
                 }
             }
             do {
@@ -663,13 +589,13 @@ public actor ManagedLibrary {
         guard let image = catalog.images.first(where: { $0.id == request.imageID }) else {
             return PXECore.ImageRemovalPreflight(
                 imageID: request.imageID,
+                catalogRevision: catalog.revision,
                 resolvedTargets: [],
                 blockers: blockers + ["The catalog image no longer exists."]
             )
         }
 
-        let storedFilename = image.locations.first(where: { $0.ownership == .managed })?.relativePath ?? "unknown.iso"
-        let isoURL = imagesDirectory.appendingPathComponent(storedFilename).standardizedFileURL
+        let isoURL = imagesDirectory.appendingPathComponent(image.storedFilename).standardizedFileURL
         let assetsURL = assetsDirectory.appendingPathComponent(image.id.uuidString, isDirectory: true).standardizedFileURL
         let isoExists = FileManager.default.fileExists(atPath: isoURL.path)
         let assetsExist = FileManager.default.fileExists(atPath: assetsURL.path)
@@ -719,8 +645,10 @@ public actor ManagedLibrary {
                 blockers.append("Removing the catalog record also requires an explicit decision for extracted assets.")
             }
         }
+
         var preflight = PXECore.ImageRemovalPreflight(
             imageID: request.imageID,
+            catalogRevision: catalog.revision,
             resolvedTargets: resolved,
             blockers: Array(Set(blockers)).sorted()
         )
@@ -762,6 +690,9 @@ public actor ManagedLibrary {
         catalogMutationInProgress = true
         defer { catalogMutationInProgress = false }
         var catalog = try await catalogSnapshot()
+        guard catalog.revision == pending.preflight.catalogRevision else {
+            throw ServiceError.invalidConfiguration("The catalog changed after removal preflight; run it again.")
+        }
         guard let index = catalog.images.firstIndex(where: { $0.id == pending.preflight.imageID }) else {
             throw ServiceError.invalidConfiguration("The catalog image no longer exists.")
         }
@@ -771,9 +702,10 @@ public actor ManagedLibrary {
             id: operationID,
             kind: .removeImage,
             imageID: image.id,
-            sourceFilename: image.displayName,
+            sourceFilename: image.originalFilename,
             publicationRequired: publicationRequired,
             catalogRecordRemovalRequested: pending.targets.contains(.catalogRecord),
+            expectedCatalogRevision: catalog.revision &+ 1,
             requestedAt: now
         ))
         try faultInjector(.requestedPersisted)
@@ -781,12 +713,13 @@ public actor ManagedLibrary {
         do {
             let exactTargets = try prepareRemovalTargets(
                 pending.targets,
-                image: image.legacyBootImage(),
+                image: image,
                 stagingRoot: stagingRoot
             )
             _ = try await operationJournal.setPreparedTargets(
                 operationID,
-                targets: exactTargets
+                targets: exactTargets,
+                expectedCatalogRevision: catalog.revision &+ 1
             )
             try faultInjector(.removalTargetsPrepared)
             try stageRemovalTargets(exactTargets)
@@ -798,43 +731,43 @@ public actor ManagedLibrary {
 
             if pending.targets.contains(.catalogRecord) {
                 catalog.images.remove(at: index)
-                try await catalogStore.deleteCanonicalImage(id: image.id)
             } else {
                 if pending.targets.contains(.managedISOCopy) {
+                    catalog.images[index].sourceIntegrityState = .failed
                     catalog.images[index].state = .actionRequired
                     catalog.images[index].statusMessage = "The managed ISO copy was explicitly deleted."
                 }
                 if pending.targets.contains(.extractedAssets) {
+                    catalog.images[index].extractedAssetIntegrityState = .failed
                     catalog.images[index].state = .actionRequired
                     catalog.images[index].statusMessage = "Extracted boot assets were explicitly deleted."
                 }
-                try await catalogStore.saveCanonicalImage(catalog.images[index])
             }
+            catalog.revision &+= 1
             catalogCommitAttempted = true
+            try await catalogStore.save(catalog)
             try faultInjector(.catalogSaved)
-            let (freshImages, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-            catalog.images = freshImages
             cachedCatalog = catalog
             _ = try await operationJournal.transition(
                 operationID,
-                to: .catalogCommitted
+                to: .catalogCommitted,
+                catalogRevision: catalog.revision
             )
             try faultInjector(.catalogCommittedPersisted)
             _ = try await operationJournal.transition(operationID, to: .publicationPending)
             try faultInjector(.publicationPendingPersisted)
         } catch {
             if catalogCommitAttempted {
-                let authoritativeCatalog: CatalogSnapshot
+                let authoritativeCatalog: ImageCatalog
                 do {
-                    let (imgs, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-                    authoritativeCatalog = CatalogSnapshot(images: imgs)
+                    authoritativeCatalog = try await catalogStore.load()
                 } catch let reloadError {
                     _ = try? await operationJournal.noteRetry(
                         operationID,
-                        message: "Catalog commit outcome is unknown; rollback is fail-stopped: \(reloadError.localizedDescription)"
+                        message: "Catalog removal outcome is unknown; rollback is fail-stopped: \(reloadError.localizedDescription)"
                     )
-                    throw ServiceError.importFailed(
-                        "The catalog commit outcome could not be established. Removal cleanup is paused for startup reconciliation."
+                    throw ServiceError.invalidConfiguration(
+                        "The catalog removal outcome could not be established. Cleanup is paused for startup reconciliation."
                     )
                 }
                 let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
@@ -843,6 +776,7 @@ public actor ManagedLibrary {
                     do {
                         _ = try await ensurePostCommitJournalState(
                             operationID: operationID,
+                            catalogRevision: authoritativeCatalog.revision,
                             error: error
                         )
                     } catch let journalError {
@@ -855,7 +789,7 @@ public actor ManagedLibrary {
                         operationID: operationID,
                         imageID: image.id,
                         removedTargets: pending.preflight.resolvedTargets,
-                        catalogRevision: 0,
+                        catalogRevision: authoritativeCatalog.revision,
                         cleanupPending: true,
                         message: "Catalog removal committed; publication remains pending: \(error.localizedDescription)"
                     )
@@ -902,7 +836,7 @@ public actor ManagedLibrary {
             operationID: operationID,
             imageID: image.id,
             removedTargets: pending.preflight.resolvedTargets,
-            catalogRevision: 0,
+            catalogRevision: catalog.revision,
             cleanupPending: operation.stage != .complete,
             message: operation.stage == .complete
                 ? "The exact confirmed removal targets were committed."
@@ -912,7 +846,7 @@ public actor ManagedLibrary {
 
     private func reconcileOperation(
         _ original: LibraryOperationRecord,
-        catalog: CatalogSnapshot,
+        catalog: ImageCatalog,
         publish: PublicationHandler?
     ) async throws {
         var record = try requireOperationRecord(original.id, await operationJournal.record(original.id))
@@ -936,6 +870,7 @@ public actor ManagedLibrary {
                     record = try await operationJournal.transition(
                         record.id,
                         to: .catalogCommitted,
+                        catalogRevision: record.expectedCatalogRevision ?? catalog.revision,
                         message: "Startup reconciled the durable catalog commit."
                     )
                 }
@@ -1042,20 +977,24 @@ public actor ManagedLibrary {
 
     private func operationCommitIsVisible(
         _ operation: LibraryOperationRecord,
-        in catalog: CatalogSnapshot
+        in catalog: ImageCatalog
     ) -> Bool {
+        if let expected = operation.expectedCatalogRevision, catalog.revision < expected { return false }
         switch operation.kind {
         case .importImage:
             guard let image = catalog.images.first(where: { $0.id == operation.imageID }) else { return false }
             guard let iso = operation.targets.first(where: { $0.role == .managedISO }) else { return true }
-            return image.contentSHA256 == iso.identity.sha256 && image.byteCount == iso.identity.byteCount
+            return image.sha256 == iso.identity.sha256 && image.byteCount == iso.identity.byteCount
         case .removeImage:
             if operation.catalogRecordRemovalRequested {
                 return !catalog.images.contains(where: { $0.id == operation.imageID })
             }
-            guard catalog.images.contains(where: { $0.id == operation.imageID }) else { return false }
-            return !operation.targets.contains(where: { $0.role == .managedISO })
-                && !operation.targets.contains(where: { $0.role == .extractedAssets })
+            guard let image = catalog.images.first(where: { $0.id == operation.imageID }) else { return false }
+            let sourceMatches = !operation.targets.contains(where: { $0.role == .managedISO })
+                || image.sourceIntegrityState == .failed
+            let assetsMatch = !operation.targets.contains(where: { $0.role == .extractedAssets })
+                || image.extractedAssetIntegrityState == .failed
+            return sourceMatches && assetsMatch
         }
     }
 
@@ -1066,15 +1005,14 @@ public actor ManagedLibrary {
     private func replayedImportResult(
         operationID: UUID,
         sourceFilename: String
-    ) async throws -> PXECore.CanonicalImage? {
+    ) async throws -> ManagedBootImage? {
         guard let record = await operationJournal.record(operationID) else { return nil }
         guard record.kind == .importImage, record.sourceFilename == sourceFilename else {
             throw ServiceError.invalidConfiguration(
                 "The command ID is already journaled for a different library operation."
             )
         }
-        let (images, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-        let catalog = CatalogSnapshot(images: images)
+        let catalog = try await catalogStore.load()
         let commitVisible = operationCommitIsVisible(record, in: catalog)
         if record.stage == .failed {
             guard !commitVisible else {
@@ -1108,8 +1046,7 @@ public actor ManagedLibrary {
                 "The command ID is already journaled for a different library operation."
             )
         }
-        let (images, _) = try await catalogStore.listCanonicalImages(limit: 1000)
-        let catalog = CatalogSnapshot(images: images)
+        let catalog = try await catalogStore.load()
         let commitVisible = operationCommitIsVisible(record, in: catalog)
         if record.stage == .failed {
             guard !commitVisible else {
@@ -1351,6 +1288,7 @@ public actor ManagedLibrary {
 
     private func ensurePostCommitJournalState(
         operationID: UUID,
+        catalogRevision: UInt64,
         error: Error
     ) async throws -> LibraryOperationRecord {
         var record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
@@ -1364,7 +1302,7 @@ public actor ManagedLibrary {
             record = try await operationJournal.transition(
                 operationID,
                 to: .catalogCommitted,
-                catalogRevision: 0
+                catalogRevision: catalogRevision
             )
         }
         if record.stage == .catalogCommitted {

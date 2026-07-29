@@ -49,6 +49,7 @@ public struct ImageRemovalPreflightRequest: Codable, Hashable, Sendable {
 
 public struct ImageRemovalPreflight: Codable, Hashable, Sendable {
     public var imageID: UUID
+    public var catalogRevision: UInt64
     public var resolvedTargets: [ResolvedImageRemovalTarget]
     public var blockers: [String]
     public var confirmationToken: UUID?
@@ -56,12 +57,14 @@ public struct ImageRemovalPreflight: Codable, Hashable, Sendable {
 
     public init(
         imageID: UUID,
+        catalogRevision: UInt64,
         resolvedTargets: [ResolvedImageRemovalTarget],
         blockers: [String],
         confirmationToken: UUID? = nil,
         expiresAt: Date? = nil
     ) {
         self.imageID = imageID
+        self.catalogRevision = catalogRevision
         self.resolvedTargets = resolvedTargets
         self.blockers = blockers
         self.confirmationToken = confirmationToken

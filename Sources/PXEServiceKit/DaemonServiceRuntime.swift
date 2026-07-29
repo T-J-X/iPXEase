@@ -295,7 +295,7 @@ public actor DaemonServiceRuntime {
             if publicationRequired {
                 _ = try await reconcileLibraryOperationsIfRequired(library)
             }
-            let image = try await library.importLibraryImage(
+            let image = try await library.importISO(
                 fromReadOnlyFileHandle: readOnlyFileHandle,
                 originalFilename: payload.originalFilename,
                 options: ImportOptions(preferredDisplayName: payload.preferredDisplayName),
@@ -462,7 +462,7 @@ public actor DaemonServiceRuntime {
         _ = try await library.reconcileOperations(publish: { catalog, record in
             try await Self.publishOperation(
                 publisher: publisher,
-                catalog: catalog.legacyCatalog(),
+                catalog: catalog,
                 operationID: record.id,
                 serverAddress: payload.address,
                 httpPort: payload.httpPort,
@@ -476,7 +476,7 @@ public actor DaemonServiceRuntime {
         }
         _ = try await Self.publishOperation(
             publisher: publisher,
-            catalog: catalog.legacyCatalog(),
+            catalog: catalog,
             operationID: operationID,
             serverAddress: payload.address,
             httpPort: payload.httpPort,
@@ -844,7 +844,7 @@ public actor DaemonServiceRuntime {
         let remaining = try await library.reconcileOperations(publish: { catalog, record in
             try await Self.publishOperation(
                 publisher: context.publisher,
-                catalog: catalog.legacyCatalog(),
+                catalog: catalog,
                 operationID: record.id,
                 serverAddress: context.serverAddress,
                 httpPort: context.httpPort,
@@ -923,14 +923,14 @@ public actor DaemonServiceRuntime {
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
-        let catalog: ManagedLibrary.CatalogSnapshot
+        let catalog: ImageCatalog
         if let library = try existingManagedLibrary() {
             _ = try await reconcileLibraryOperationsIfRequired(library)
             catalog = try await library.catalogSnapshot()
         } else {
-            catalog = ManagedLibrary.CatalogSnapshot(images: [])
+            catalog = ImageCatalog()
         }
-        let images = try catalog.legacyCatalog().images.map(mapImage)
+        let images = try catalog.images.map(mapImage)
         let profiles = images.filter { $0.status == .ready }.map { image in
             PXECore.BootProfile(
                 id: image.id,
@@ -942,7 +942,7 @@ public actor DaemonServiceRuntime {
             )
         }
         return PXECore.ServiceSnapshot(
-            revision: revision,
+            revision: revision &+ catalog.revision,
             state: mapState(backend?.state ?? .idle),
             configuration: serviceConfiguration,
             images: images,
