@@ -17,11 +17,17 @@ final class StudioServiceStub: StudioServiceFacade {
     var defaultProfileResults: [Result<StudioSnapshot, any Error>] = []
     var profileEnabledCalls: [(UUID, Bool)] = []
     var defaultProfileCalls: [UUID] = []
+    var importImageHandler: ((URL) async throws -> StudioSnapshot)?
+    var importedURLs: [URL] = []
 
     func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
     func stop() async throws -> StudioSnapshot { initialSnapshot }
     func refreshSnapshot() async throws -> StudioSnapshot { initialSnapshot }
-    func importImage(from _: URL) async throws -> StudioSnapshot { throw StubError.unimplemented }
+    func importImage(from url: URL) async throws -> StudioSnapshot {
+        importedURLs.append(url)
+        guard let importImageHandler else { throw StubError.unimplemented }
+        return try await importImageHandler(url)
+    }
     func removeImage(id _: UUID) async throws -> StudioSnapshot { throw StubError.unimplemented }
     func claimManagementOwner(proof _: Data) async throws {}
 

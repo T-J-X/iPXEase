@@ -37,12 +37,20 @@ struct StudioRootView: View {
 
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    model.isShowingImporter = true
+                    if model.isImporting {
+                        model.cancelImport()
+                    } else {
+                        model.isShowingImporter = true
+                    }
                 } label: {
-                    Label("Import ISO", systemImage: "square.and.arrow.down")
+                    Label(
+                        model.isImporting ? "Cancel Import" : "Import ISO",
+                        systemImage: model.isImporting ? "xmark.circle" : "square.and.arrow.down"
+                    )
                 }
-                .disabled(model.isImporting)
-                .help(model.isImporting ? "Wait for the current import to finish" : "Add an ISO to the managed library")
+                .help(model.isImporting
+                    ? "Cancel the current import and remove its uncommitted managed files"
+                    : "Add an ISO to the managed library")
 
                 StudioServerToggle()
 

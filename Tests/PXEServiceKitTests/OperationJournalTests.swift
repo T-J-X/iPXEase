@@ -187,6 +187,126 @@ struct OperationJournalTests {
         #expect(try await restarted.catalogMetadataSnapshot().operations.first(where: { $0.id == operationID }) == firstSummary)
     }
 
+    @Test("cancelling an import removes pre-commit effects and remains durably cancelled")
+    func cancelledImportRollsBackBeforeCommit() async throws {
+        let parent = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("cancel.iso")
+        try Data(repeating: 0x5a, count: 8 * 1_024 * 1_024).write(to: source)
+        let libraryRoot = parent.appendingPathComponent("Library", isDirectory: true)
+        let operationID = UUID()
+        let pause = ImportCancellationPause()
+        let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+
+        let task = Task {
+            try await library.importISO(
+                from: source,
+                options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0),
+                operationID: operationID,
+                progress: { progress in
+                    guard progress.phase == .copying else { return }
+                    await pause.pauseOnce()
+                }
+            )
+        }
+        await pause.waitUntilPaused()
+        task.cancel()
+        await pause.resume()
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+
+        let cancelled = try #require(await library.operationRecord(operationID))
+        #expect(cancelled.stage == .failed)
+        #expect(cancelled.terminalDisposition == .cancelled)
+        #expect(cancelled.history.map(\.stage) == [.requested, .cleanupPending, .failed])
+        let legacyView = try JSONDecoder().decode(
+            LegacyLibraryOperationRecord.self,
+            from: JSONEncoder().encode(cancelled)
+        )
+        #expect(legacyView.stage == .failed)
+        #expect(try await library.catalogSnapshot().images.isEmpty)
+        let summary = try #require(
+            try await library.catalogMetadataSnapshot().operations.first(where: { $0.id == operationID })
+        )
+        #expect(summary.phase == .cancelled)
+        #expect(summary.failureCode == nil)
+        #expect(!summary.isRetryable)
+        #expect(try FileManager.default.contentsOfDirectory(
+            at: libraryRoot.appendingPathComponent("Images", isDirectory: true),
+            includingPropertiesForKeys: nil
+        ).isEmpty)
+
+        let restarted = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        _ = try await restarted.reconcileOperations()
+        #expect(await restarted.operationRecord(operationID)?.terminalDisposition == .cancelled)
+        #expect(try await restarted.catalogSnapshot().images.isEmpty)
+    }
+
+    @Test("low capacity rejects an import before journalling or writing managed bytes")
+    func lowCapacityFailsBeforeEffects() async throws {
+        let parent = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("low-space.iso")
+        try Data("capacity probe".utf8).write(to: source)
+        let libraryRoot = parent.appendingPathComponent("Library", isDirectory: true)
+        let operationID = UUID()
+        let library = try ManagedLibrary(
+            root: libraryRoot,
+            mounter: nil,
+            availableCapacity: { _ in 1 }
+        )
+
+        await #expect(throws: ServiceError.self) {
+            try await library.importISO(
+                from: source,
+                options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0),
+                operationID: operationID
+            )
+        }
+
+        #expect(await library.operationRecord(operationID) == nil)
+        #expect(try await library.catalogSnapshot().images.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(
+            at: libraryRoot.appendingPathComponent("Images", isDirectory: true),
+            includingPropertiesForKeys: nil
+        ).isEmpty)
+    }
+
+    @Test("an already cancelled import creates no durable operation or managed bytes")
+    func cancellationBeforeAdmissionHasNoEffects() async throws {
+        let parent = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("cancel-before-admission.iso")
+        try Data("cancel before admission".utf8).write(to: source)
+        let libraryRoot = parent.appendingPathComponent("Library", isDirectory: true)
+        let operationID = UUID()
+        let pause = ImportCancellationPause()
+        let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+
+        let task = Task {
+            await pause.pauseOnce()
+            return try await library.importISO(
+                from: source,
+                options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0),
+                operationID: operationID
+            )
+        }
+        await pause.waitUntilPaused()
+        task.cancel()
+        await pause.resume()
+
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        #expect(await library.operationRecord(operationID) == nil)
+        #expect(try await library.catalogSnapshot().images.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(
+            at: libraryRoot.appendingPathComponent("Images", isDirectory: true),
+            includingPropertiesForKeys: nil
+        ).isEmpty)
+    }
+
     @Test("self-contained retained generations permit removal only after durable publication proof")
     func retainedGenerationCleanupRequiresProof() async throws {
         let fixture = try await operationRemovalFixture()
@@ -339,6 +459,10 @@ struct OperationJournalTests {
     }
 }
 
+private struct LegacyLibraryOperationRecord: Decodable {
+    var stage: LibraryOperationStage
+}
+
 private enum OperationJournalTestError: Error {
     case publisherUnavailable
 }
@@ -347,6 +471,28 @@ private actor OperationReconcileCounters {
     private(set) var publicationCount = 0
 
     func recordPublication() { publicationCount += 1 }
+}
+
+private actor ImportCancellationPause {
+    private var didPause = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func pauseOnce() async {
+        guard !didPause else { return }
+        didPause = true
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func waitUntilPaused() async {
+        while !didPause {
+            await Task.yield()
+        }
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 private func operationRemovalFixture() async throws -> (
