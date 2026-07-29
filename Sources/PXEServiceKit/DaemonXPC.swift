@@ -4,6 +4,7 @@ import Security
 
 public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case snapshot
+    case listServiceEvents
     case listLibrarySources
     case listCatalogMetadata
     case mutateCatalogMetadata
@@ -59,6 +60,7 @@ public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
 
 public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.SnapshotRequest)
+    case listServiceEvents(PXECore.ServiceEventListingRequest)
     case listLibrarySources(PXECore.LibrarySourceListingRequest)
     case listCatalogMetadata(PXECore.CatalogMetadataListingRequest)
     case mutateCatalogMetadata(PXECore.CatalogMetadataMutationRequest)
@@ -77,6 +79,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     public var kind: DaemonXPCRequestKind {
         switch self {
         case .snapshot: .snapshot
+        case .listServiceEvents: .listServiceEvents
         case .listLibrarySources: .listLibrarySources
         case .listCatalogMetadata: .listCatalogMetadata
         case .mutateCatalogMetadata: .mutateCatalogMetadata
@@ -105,6 +108,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
 
 public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.ServiceSnapshot)
+    case serviceEventsListed(PXECore.ServiceEventPage)
     case librarySourcesListed(PXECore.LibrarySourceListing)
     case catalogMetadataListed(PXECore.CatalogMetadataPage)
     case catalogMetadataMutated(PXECore.CatalogMetadataMutationReceipt)
@@ -123,6 +127,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     public var kind: DaemonXPCRequestKind {
         switch self {
         case .snapshot: .snapshot
+        case .serviceEventsListed: .listServiceEvents
         case .librarySourcesListed: .listLibrarySources
         case .catalogMetadataListed: .listCatalogMetadata
         case .catalogMetadataMutated: .mutateCatalogMetadata
@@ -197,6 +202,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         }
         guard now <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
         switch payload {
+        case .listServiceEvents(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
         default: break
@@ -290,6 +296,8 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
         if case .success(let payload) = result {
             guard payload.kind == request.kind else { throw DaemonXPCContractError.kindMismatch }
             switch (request.payload, payload) {
+            case (.listServiceEvents(let listingRequest), .serviceEventsListed(let page)):
+                try page.validate(for: listingRequest)
             case (.listCatalogMetadata(let listingRequest), .catalogMetadataListed(let page)):
                 try page.validate(for: listingRequest)
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
@@ -532,7 +540,7 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         guard clientVersion >= BackendCapabilities.protocolVersion else {
             reply(0, Self.transportError(
                 code: "unsupportedVersion",
-                message: "XPC protocol v2 is required."
+                message: "XPC protocol v\(BackendCapabilities.protocolVersion) is required."
             ))
             return
         }
@@ -719,7 +727,7 @@ private extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
         case .stop: .shutdown
-        case .snapshot, .listLibrarySources, .listCatalogMetadata, .heartbeat: .control
+        case .snapshot, .listServiceEvents, .listLibrarySources, .listCatalogMetadata, .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,

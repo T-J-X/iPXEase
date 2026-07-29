@@ -1,7 +1,7 @@
 import Foundation
 
 public struct BackendCapabilities: Codable, Sendable, Equatable {
-    public static let protocolVersion = 4
+    public static let protocolVersion = 5
     public var negotiatedVersion: Int
     public var supportsProxyDHCP: Bool
     public var supportsWindowsSMB: Bool

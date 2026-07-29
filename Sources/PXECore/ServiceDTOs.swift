@@ -290,16 +290,15 @@ public struct DiagnosticResponse: Codable, Hashable, Sendable {
     }
 }
 
-public struct EventSubscriptionRequest: Codable, Hashable, Sendable {
-    public var afterSequence: UInt64
-    public init(afterSequence: UInt64 = 0) { self.afterSequence = afterSequence }
-}
-
 public enum ServiceEventPayload: Codable, Hashable, Sendable {
     case snapshotChanged(revision: UInt64)
     case stateChanged(ServiceState)
     case importJobChanged(ImportJob)
-    case sessionChanged(ClientSession)
+    case operationChanged(CatalogOperation)
+    case sessionChanged(ClientSessionSummary)
+    case sessionEvent(sessionID: UUID, event: ClientSessionEvent)
+    case serviceChanged(ServiceComponentSnapshot)
+    case transferObserved(ServiceTransferObservation)
     case diagnosticCompleted(DiagnosticReport)
     case log(level: DiagnosticSeverity, message: String)
 }

@@ -85,6 +85,7 @@ public actor DaemonServiceRuntime {
     private let initializedAt: Date
 
     private var managementPolicy: ManagementOwnerPolicy?
+    private var serviceEventJournal: ServiceEventJournal?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
     private var publisher: BootScriptPublisher?
@@ -151,6 +152,11 @@ public actor DaemonServiceRuntime {
             switch request.payload {
             case .snapshot:
                 response = .success(for: request, payload: .snapshot(try await snapshot()))
+            case .listServiceEvents(let listingRequest):
+                response = .success(
+                    for: request,
+                    payload: .serviceEventsListed(try await serviceEventPage(listingRequest))
+                )
             case .listLibrarySources(let listingRequest):
                 try await ensureManagementPolicy().authorize(
                     operationID: request.commandID,
@@ -1318,6 +1324,21 @@ public actor DaemonServiceRuntime {
         ))
         managementPolicy = policy
         return policy
+    }
+
+    private func ensureServiceEventJournal() -> ServiceEventJournal {
+        if let serviceEventJournal { return serviceEventJournal }
+        let journal = ServiceEventJournal(
+            databaseURL: baseRoot.appendingPathComponent("State/service-events.sqlite3")
+        )
+        serviceEventJournal = journal
+        return journal
+    }
+
+    private func serviceEventPage(
+        _ request: PXECore.ServiceEventListingRequest
+    ) async throws -> PXECore.ServiceEventPage {
+        try await ensureServiceEventJournal().page(request)
     }
 
     private func acquireMutation(_ phase: MutationPhase, control: Bool = false) async throws {

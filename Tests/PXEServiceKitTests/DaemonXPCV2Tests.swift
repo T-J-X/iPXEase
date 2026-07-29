@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v4 contract")
+@Suite("Daemon XPC v5 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -137,6 +137,97 @@ struct DaemonXPCV2Tests {
         #expect(throws: CatalogMetadataContractError.self) {
             try mismatched.validate(for: request)
         }
+    }
+
+    @Test("service-event replay envelopes are typed, bounded, and cursor validated")
+    func serviceEventReplayContract() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_300)
+        let journalID = UUID()
+        let listingRequest = ServiceEventListingRequest(limit: ServiceEventListingRequest.maximumLimit)
+        let request = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .listServiceEvents(listingRequest)
+        )
+        let events = (1...ServiceEventListingRequest.maximumLimit).map { index in
+            ServiceEvent(
+                sequence: UInt64(index),
+                timestamp: now.addingTimeInterval(Double(index)),
+                payload: .log(level: .information, message: String(repeating: "x", count: 4_096))
+            )
+        }
+        let page = ServiceEventPage(
+            journalID: journalID,
+            events: events,
+            cursor: .init(journalID: journalID, afterSequence: UInt64(events.count)),
+            oldestAvailableSequence: 1,
+            latestSequence: UInt64(events.count),
+            hasMore: false
+        )
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .serviceEventsListed(page),
+            completedAt: now.addingTimeInterval(1)
+        )
+
+        try response.validate(for: request)
+        let encoded = try JSONEncoder().encode(response)
+        #expect(encoded.count < 2 * 1_024 * 1_024)
+        #expect(try JSONDecoder().decode(DaemonXPCResponse.self, from: encoded) == response)
+
+        let oversized = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .listServiceEvents(.init(limit: ServiceEventListingRequest.maximumLimit + 1))
+        )
+        #expect(throws: ServiceEventContractError.self) {
+            try oversized.validate(at: now)
+        }
+
+        var mismatchedPage = page
+        mismatchedPage.cursor.afterSequence -= 1
+        let mismatched = DaemonXPCResponse.success(
+            for: request,
+            payload: .serviceEventsListed(mismatchedPage),
+            completedAt: now.addingTimeInterval(1)
+        )
+        #expect(throws: ServiceEventContractError.self) {
+            try mismatched.validate(for: request)
+        }
+    }
+
+    @Test("runtime replays the same durable service-event stream after restart")
+    func runtimeServiceEventReplayIsDurable() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-runtime-events-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = ServiceEventJournal(
+            databaseURL: root.appendingPathComponent("State/service-events.sqlite3")
+        )
+        let event = try await journal.append(
+            .stateChanged(.running),
+            timestamp: Date(timeIntervalSince1970: 2_000_000_400)
+        )
+        let client = DaemonXPCClientIdentity(processIdentifier: 81, effectiveUserIdentifier: 501)
+        let request = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+        let firstRuntime = DaemonServiceRuntime(baseRoot: root)
+        let first = await firstRuntime.handle(request, client: client)
+        guard case .success(.serviceEventsListed(let firstPage)) = first.result else {
+            Issue.record("Expected a successful service-event page")
+            return
+        }
+        #expect(firstPage.events == [event])
+
+        let secondRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+        let secondRuntime = DaemonServiceRuntime(baseRoot: root)
+        let second = await secondRuntime.handle(secondRequest, client: client)
+        guard case .success(.serviceEventsListed(let secondPage)) = second.result else {
+            Issue.record("Expected a durable service-event page after restart")
+            return
+        }
+        #expect(secondPage == firstPage)
+        try second.validate(for: secondRequest)
     }
 
     @Test("malformed and unknown payload cases fail decoding")
