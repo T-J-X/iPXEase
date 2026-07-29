@@ -97,6 +97,35 @@ public struct ExtractedAssetIntegrityRecord: Codable, Sendable, Equatable {
     }
 }
 
+/// Exact metadata attached only to Windows installation media whose complete
+/// source ISO digest is present in PXE Studio's bundled qualification catalog.
+/// This deliberately avoids treating filenames or a generic WIM layout as an
+/// edition, language, or build claim.
+public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
+    public var qualificationID: String
+    public var build: Int
+    public var servicingBuild: Int
+    public var language: String
+    public var bootIndex: Int
+    public var editions: [String]
+
+    public init(
+        qualificationID: String,
+        build: Int,
+        servicingBuild: Int,
+        language: String,
+        bootIndex: Int,
+        editions: [String]
+    ) {
+        self.qualificationID = qualificationID
+        self.build = build
+        self.servicingBuild = servicingBuild
+        self.language = language
+        self.bootIndex = bootIndex
+        self.editions = editions
+    }
+}
+
 public struct ISOClassification: Codable, Sendable, Equatable {
     public var family: OperatingSystemFamily
     public var displayName: String
@@ -115,6 +144,8 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     public var recipePackID: String?
     public var recipePackVersion: String?
     public var recipePackManifestSHA256: String?
+    /// Nil for Linux, unknown Windows media, and legacy catalog records.
+    public var windowsMedia: WindowsMediaMetadata?
 
     public init(
         family: OperatingSystemFamily,
@@ -128,7 +159,8 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         kernelArguments: [String]? = nil,
         recipePackID: String? = nil,
         recipePackVersion: String? = nil,
-        recipePackManifestSHA256: String? = nil
+        recipePackManifestSHA256: String? = nil,
+        windowsMedia: WindowsMediaMetadata? = nil
     ) {
         self.family = family
         self.displayName = displayName
@@ -142,6 +174,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         self.recipePackID = recipePackID
         self.recipePackVersion = recipePackVersion
         self.recipePackManifestSHA256 = recipePackManifestSHA256
+        self.windowsMedia = windowsMedia
     }
 
     public static let unknown = ISOClassification(

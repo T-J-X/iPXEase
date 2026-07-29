@@ -260,7 +260,10 @@ public actor ManagedLibrary {
 
     private func ensureBuiltInRecipePack() async throws {
         let listing = try await catalogStore.listRecipePacks()
-        guard listing.active == nil else { return }
+        if let active = listing.active {
+            guard active.packID == RecipePackManifest.builtInCore.packID,
+                  active.version < RecipePackManifest.builtInCore.version else { return }
+        }
         let archive = try RecipePackArchive.bundled(.builtInCore)
         var context = recipePackVerificationContext
         context.bundledManifestDigests[RecipePackManifest.builtInCore.packID] = archive.manifestSHA256
@@ -269,12 +272,74 @@ public actor ManagedLibrary {
             trustStore: recipePackTrustStore,
             context: context
         )
-        _ = try await persistRecipePack(
+        let result = try await persistRecipePack(
             verified,
             activateAfterInstall: true,
             expectedRevision: listing.revision,
             commandID: UUID()
         )
+        if !result.demotedImageIDs.isEmpty {
+            cachedCatalog = nil
+            try await revalidateImagesAfterBuiltInRecipePackUpgrade(result.demotedImageIDs)
+        }
+    }
+
+    /// A bundled core-pack upgrade changes the signed manifest digest even when
+    /// an existing recipe remains compatible. Catalog activation deliberately
+    /// demotes every image bound to the old digest. For the app-owned automatic
+    /// upgrade only, recompute the complete ISO and extracted-asset evidence
+    /// before binding compatible images to the new immutable manifest.
+    private func revalidateImagesAfterBuiltInRecipePackUpgrade(_ imageIDs: [UUID]) async throws {
+        guard !imageIDs.isEmpty else { return }
+        let active = try await requireActiveRecipePack()
+        guard active.manifest.packID == RecipePackManifest.builtInCore.packID,
+              active.manifest.version == RecipePackManifest.builtInCore.version else { return }
+        let validator = BootReadinessValidator(
+            manifest: BootRecipeManifest(recipes: active.manifest.recipes),
+            packID: active.manifest.packID,
+            packVersion: active.manifest.version.description,
+            manifestSHA256: active.manifestSHA256,
+            requirePackBinding: true
+        )
+        let endpoint = try PXECore.HTTPServerEndpoint(
+            address: PXECore.IPv4Address("192.0.2.1"),
+            port: 8080
+        )
+        let targets = Set(imageIDs)
+        var catalog = try await catalogStore.load()
+        var changed = false
+        for index in catalog.images.indices where targets.contains(catalog.images[index].id) {
+            let current = catalog.images[index]
+            guard current.state == .actionRequired,
+                  current.statusMessage == "The active recipe pack no longer validates this image.",
+                  current.classification.recipePackID == active.manifest.packID,
+                  let oldVersionText = current.classification.recipePackVersion,
+                  let oldVersion = SemanticVersion(oldVersionText),
+                  oldVersion < active.manifest.version else { continue }
+            var candidate = current
+            candidate.classification.recipePackVersion = active.manifest.version.description
+            candidate.classification.recipePackManifestSHA256 = active.manifestSHA256
+            candidate.classification.recommendation = nil
+            candidate.statusMessage = nil
+            let assessment = validator.assess(
+                image: candidate,
+                libraryRoot: root,
+                endpoint: endpoint,
+                requireRecordedIntegrity: true
+            )
+            guard assessment.isReady else { continue }
+            candidate.state = .ready
+            candidate.sourceIntegrityState = .verified
+            candidate.sourceIntegrity = assessment.sourceIntegrity
+            candidate.extractedAssetIntegrityState = .verified
+            candidate.extractedAssetIntegrity = assessment.assetIntegrity
+            catalog.images[index] = candidate
+            changed = true
+        }
+        guard changed else { return }
+        catalog.revision &+= 1
+        try await catalogStore.save(catalog)
+        cachedCatalog = nil
     }
 
     private func requireActiveRecipePack() async throws -> (manifest: RecipePackManifest, manifestSHA256: String) {
@@ -837,6 +902,22 @@ public actor ManagedLibrary {
                     throw error
                 }
                 classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: mounted.mountPoint)
+                if let qualification = WindowsMediaQualificationCatalog.match(
+                    sha256: digest,
+                    byteCount: totalBytes
+                ) {
+                    try qualification.validateMountedLayout(at: mounted.mountPoint)
+                    if configuredClassifier == nil {
+                        let active = try await requireActiveRecipePack()
+                        classification = qualification.classification(
+                            recipePackID: active.manifest.packID,
+                            recipePackVersion: active.manifest.version.description,
+                            recipePackManifestSHA256: active.manifestSHA256
+                        )
+                    } else {
+                        classification = qualification.classification()
+                    }
+                }
                 if classification.family != .unknown {
                     extractedByteCount = try extractRequiredAssets(
                         classification.requiredRelativePaths,

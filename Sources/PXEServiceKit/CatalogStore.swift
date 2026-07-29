@@ -13,11 +13,12 @@ import SQLite3
 /// reintroducing a second source of truth. Schema 6 adds immutable trusted
 /// recipe-pack versions with one transactional active/previous pair and the
 /// exact signed pack identity used to validate each canonical image. Schema 7
-/// adds verified download providers plus durable resumable job history.
+/// adds verified download providers plus durable resumable job history. Schema 8
+/// persists exact qualified Windows-media metadata in normalized catalog rows.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 7
+    private static let databaseSchemaVersion: Int32 = 8
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -1732,6 +1733,10 @@ public actor CatalogStore {
             try migrateFromVersionSix(database, operation: operation)
             migratedVersion = 7
         }
+        if migratedVersion == 7 {
+            try migrateFromVersionSeven(database, operation: operation)
+            migratedVersion = 8
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -2017,6 +2022,9 @@ public actor CatalogStore {
                 ),
                 recipe_pack_manifest_sha256 TEXT CHECK (
                     recipe_pack_manifest_sha256 IS NULL OR length(recipe_pack_manifest_sha256) = 64
+                ),
+                windows_media_json BLOB CHECK (
+                    windows_media_json IS NULL OR length(windows_media_json) BETWEEN 2 AND 65536
                 )
             ) WITHOUT ROWID
             """,
@@ -2598,6 +2606,33 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionSeven(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        if !(try columnNames("canonical_image", in: database).contains("windows_media_json")) {
+            try execute(
+                """
+                ALTER TABLE canonical_image ADD COLUMN windows_media_json BLOB
+                    CHECK (windows_media_json IS NULL OR length(windows_media_json) BETWEEN 2 AND 65536)
+                """,
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 8 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 8", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -2680,7 +2715,8 @@ public actor CatalogStore {
                    image.source_integrity_byte_count, image.source_integrity_sha256,
                    image.source_integrity_verified_at, image.extracted_integrity_state,
                    image.extracted_integrity_present, image.kernel_arguments_present,
-                   image.recipe_pack_id, image.recipe_pack_version, image.recipe_pack_manifest_sha256
+                   image.recipe_pack_id, image.recipe_pack_version, image.recipe_pack_manifest_sha256,
+                   image.windows_media_json
             FROM canonical_image AS image
             JOIN image_location AS location
               ON location.canonical_image_id = image.id AND location.is_primary = 1
@@ -2769,6 +2805,19 @@ public actor CatalogStore {
             ) else {
                 throw ServiceError.catalogCorrupt("A normalized recipe-pack image binding is invalid.")
             }
+            let windowsMedia: WindowsMediaMetadata?
+            if let data = data(at: 24, from: statement) {
+                do {
+                    windowsMedia = try decoder.decode(WindowsMediaMetadata.self, from: data)
+                } catch {
+                    throw ServiceError.catalogCorrupt("Normalized Windows-media metadata cannot be decoded.")
+                }
+            } else {
+                windowsMedia = nil
+            }
+            guard validWindowsMediaMetadata(windowsMedia, family: family) else {
+                throw ServiceError.catalogCorrupt("Normalized Windows-media metadata is invalid.")
+            }
             let classification = ISOClassification(
                 family: family,
                 displayName: displayName,
@@ -2786,7 +2835,8 @@ public actor CatalogStore {
                 kernelArguments: sqlite3_column_int(statement, 20) == 1 ? kernelArguments : nil,
                 recipePackID: recipePackID,
                 recipePackVersion: recipePackVersion,
-                recipePackManifestSHA256: recipePackManifestSHA256
+                recipePackManifestSHA256: recipePackManifestSHA256,
+                windowsMedia: windowsMedia
             )
             images.append(ManagedBootImage(
                 id: id,
@@ -2930,6 +2980,17 @@ public actor CatalogStore {
             ) else {
                 throw ServiceError.importFailed("The catalog contains an invalid recipe-pack image binding.")
             }
+            guard validWindowsMediaMetadata(
+                image.classification.windowsMedia,
+                family: image.classification.family
+            ) else {
+                throw ServiceError.importFailed("The catalog contains invalid Windows-media metadata.")
+            }
+            if let windowsMedia = image.classification.windowsMedia {
+                guard let encoded = try? encoder.encode(windowsMedia), encoded.count <= 65_536 else {
+                    throw ServiceError.importFailed("The catalog Windows-media metadata exceeds its safety limit.")
+                }
+            }
         }
     }
 
@@ -2951,6 +3012,27 @@ public actor CatalogStore {
               manifestSHA256.utf8.allSatisfy({
                   (48...57).contains($0) || (97...102).contains($0)
               }) else {
+            return false
+        }
+        return true
+    }
+
+    private func validWindowsMediaMetadata(
+        _ metadata: WindowsMediaMetadata?,
+        family: OperatingSystemFamily
+    ) -> Bool {
+        guard let metadata else { return true }
+        guard family == .windows10 || family == .windows11,
+              !metadata.qualificationID.isEmpty,
+              metadata.qualificationID.utf8.count <= 255,
+              metadata.build > 0,
+              metadata.servicingBuild >= 0,
+              !metadata.language.isEmpty,
+              metadata.language.utf8.count <= 32,
+              metadata.bootIndex > 0,
+              !metadata.editions.isEmpty,
+              metadata.editions.count <= 64,
+              metadata.editions.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 255 }) else {
             return false
         }
         return true
@@ -2990,8 +3072,8 @@ public actor CatalogStore {
                 recipe_id, source_integrity_state, source_integrity_byte_count, source_integrity_sha256,
                 source_integrity_verified_at, extracted_integrity_state, extracted_integrity_present,
                 kernel_arguments_present, recipe_pack_id, recipe_pack_version,
-                recipe_pack_manifest_sha256
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                recipe_pack_manifest_sha256, windows_media_json
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 content_sha256 = excluded.content_sha256,
                 original_filename = excluded.original_filename,
@@ -3016,7 +3098,8 @@ public actor CatalogStore {
                 kernel_arguments_present = excluded.kernel_arguments_present,
                 recipe_pack_id = excluded.recipe_pack_id,
                 recipe_pack_version = excluded.recipe_pack_version,
-                recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256
+                recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256,
+                windows_media_json = excluded.windows_media_json
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -3024,6 +3107,7 @@ public actor CatalogStore {
         }
         defer { sqlite3_finalize(statement) }
         let sourceIntegrity = image.sourceIntegrity
+        let windowsMediaJSON = try image.classification.windowsMedia.map { try encoder.encode($0) }
         guard sqlite3_bind_text(statement, 1, image.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_text(statement, 2, image.sha256.lowercased(), -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_text(statement, 3, image.originalFilename, -1, sqliteTransient) == SQLITE_OK,
@@ -3049,6 +3133,7 @@ public actor CatalogStore {
               bind(image.classification.recipePackID, at: 23, to: statement) == SQLITE_OK,
               bind(image.classification.recipePackVersion, at: 24, to: statement) == SQLITE_OK,
               bind(image.classification.recipePackManifestSHA256, at: 25, to: statement) == SQLITE_OK,
+              bind(windowsMediaJSON, at: 26, to: statement) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write a normalized canonical image", operation: .write)
         }
@@ -3447,7 +3532,7 @@ public actor CatalogStore {
                 "status_message", "recommendation", "recipe_id", "source_integrity_state",
                 "source_integrity_byte_count", "source_integrity_sha256", "source_integrity_verified_at",
                 "extracted_integrity_state", "extracted_integrity_present", "kernel_arguments_present",
-                "recipe_pack_id", "recipe_pack_version", "recipe_pack_manifest_sha256",
+                "recipe_pack_id", "recipe_pack_version", "recipe_pack_manifest_sha256", "windows_media_json",
             ],
             "image_location": [
                 "id", "canonical_image_id", "ownership", "stored_filename", "bookmark", "bookmark_sha256",
@@ -3529,7 +3614,7 @@ public actor CatalogStore {
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 6 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 8 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -3553,14 +3638,14 @@ public actor CatalogStore {
               try indexExists("download_job_listing", in: database),
               try indexExists("download_job_state", in: database),
               try indexExists("download_job_event_order", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 7 is missing a required table or index.")
+            throw ServiceError.catalogCorrupt("SQLite schema 8 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 7 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 8 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -3656,7 +3741,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 7 contains inconsistent recipe-pack lifecycle state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 8 contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
               try scalarInt32(
@@ -3705,7 +3790,7 @@ public actor CatalogStore {
                 on: database,
                 operation: .read
               ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 7 contains inconsistent download state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 8 contains inconsistent download state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

@@ -46,7 +46,7 @@ Secure Boot requires verified trust policy for every child payload. A signed iPX
 
 ## Core and derivative policy
 
-Ubuntu/Debian support is preserved and strengthened with release/layout fixtures, complete non-empty asset checks, and installation-source arguments. Fedora remains Action Required until a complete Anaconda tree and `.treeinfo`/stage2 strategy is staged. Arch remains Action Required until the complete archiso payload and release-specific HTTP arguments are staged.
+Ubuntu/Debian support is preserved and strengthened with release/layout fixtures, complete non-empty asset checks, and installation-source arguments. Core pack 1.1 adds one digest-qualified Windows 11 IoT Enterprise LTSC 2024 recipe: exact build/language/edition metadata, BCD/SDI/boot WIM assets, deterministic wimboot destinations, and a session-scoped read-only SMB installation source. No filename or generic Windows layout can match it. Fedora remains Action Required until a complete Anaconda tree and `.treeinfo`/stage2 strategy is staged. Arch remains Action Required until the complete archiso payload and release-specific HTTP arguments are staged.
 
 Named derivatives require separate recipe IDs and representative official-layout fixtures:
 

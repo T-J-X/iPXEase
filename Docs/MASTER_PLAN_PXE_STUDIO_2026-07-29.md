@@ -57,10 +57,10 @@ Phase 1 identity source and tests that the checked-in project had omitted.
 
 ### 2.1 Proven now
 
-- Swift package tests: **165/165 passed**.
-  - `PXECoreTests`: 33
-  - `PXEServiceKitTests`: 118
-  - `PXEStudioAppTests`: 12
+- Swift package tests: **278/278 passed** at the S9 checkpoint.
+  - `PXECoreTests`: 43
+  - `PXEServiceKitTests`: 208
+  - `PXEStudioAppTests`: 25
   - `PXEStudioIntegrationTests`: 2
 - Xcode Debug application: **arm64 build succeeded** with code signing disabled.
 - Production content guard: **passed** against the built app executable.
@@ -71,8 +71,9 @@ Phase 1 identity source and tests that the checked-in project had omitted.
   selects `ProductionStudioService`, including when obsolete demo environment
   variables are supplied.
 - Repository does not currently earn VM, physical-client, Secure Boot,
-  Developer ID, notarization, universal-build, Windows-installation, Nobara, or
-  soak-test claims.
+  Developer ID, notarization, universal-build, completed Windows-installation,
+  Nobara, or soak-test claims. The exact retained LTSC ISO now passes the local
+  import/extraction/publication software gate only.
 
 ### 2.2 Toolchain caveat
 
@@ -214,7 +215,7 @@ Read-only inventory on 2026-07-29:
 | File | Bytes | SHA-256 | Current eligibility |
 |---|---:|---|---|
 | `ubuntu-24.04.4-desktop-amd64.iso` | 6,655,619,072 | `3a4c9877b483ab46d7c3fbe165a0db275e1ae3cfe56a5657e5a47c2f99a99d1e` | Canonical signed checksum verified; exact S7 Ubuntu Ready media; Q0/Q1 entrypoint proof pending |
-| `en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso` | 5,144,817,664 | `4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a` | Real x64 ISO; provenance unverified; Windows E2E disabled |
+| `en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso` | 5,144,817,664 | `4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a` | Exact S9 local qualification candidate; build 26100.1742/en-US/WIM metadata and boot assets verified; publisher provenance and VM/physical Setup evidence pending |
 | `en-us_windows_11_consumer_editions_version_26h1_x64_dvd_5208fe5b.iso` | 6,706,413,568 | `eb248ee4681c83bb382066fac0ba5eeb876cc292c673d34add88cf15c2aca691` | Real x64 ISO; provenance unverified; Windows E2E disabled |
 | `Nobara-43-Official-2026-04-19.iso` | 7,125,409,792 | `806fc42e5247f828ad07571507564f476f375e4dcc75c7d69c7cead816b24f25` | Real x86-64 ISO; Nobara recipe/support absent |
 | `en-us_windows_11_iot_enterprise_version_25h2_x64_dvd_67098cd6.iso` | 7,318,016,000 | `2717211095e362c8005ae1ed36be771f27f2031545b065be1718b6fe717b6b12` | Real x64 ISO; provenance unverified; Windows E2E disabled |
@@ -240,7 +241,7 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S6 | Sources, discovery, categories, tags, bulk actions | `GATE_PASSED_LOCAL` | Preserve revision-bound recursive reconciliation, explicit discovery states, durable taxonomy, and per-target bulk outcomes; see `Docs/validation/S6_LIBRARY_CONTROL_PLANE_2026-07-29.md` |
 | S7 | Trusted recipes and Linux workflows | `GATE_PASSED_LOCAL` | Preserve declarative exact-byte trust, immutable versions, durable provenance, rollback/removal safety, honest Linux tiers, and official Ubuntu evidence; see `Docs/validation/S7_TRUSTED_RECIPE_PACKS_LINUX_2026-07-29.md` |
 | S8 | Official download providers | `GATE_SOFTWARE_PASSED_VISUAL_PENDING` | Preserve exact provider/job provenance, bounded resumable transport, verification-before-import, owner-gated XPC v9, and managed history; live screenshot inspection remains; see `Docs/validation/S8_OFFICIAL_DOWNLOAD_PROVIDERS_2026-07-29.md` |
-| S9 | Windows orchestration | `FOUNDATION_PRESENT` | WinPE injection/session/SMB cleanup and a qualified Windows entrypoint |
+| S9 | Windows orchestration | `IMPLEMENTED_LOCAL` | Preserve exact media qualification, durable metadata, deterministic wimboot/WinPE staging, session-scoped read-only SMB ownership, share-before-unmount cleanup, and app-level Action Required truth; VM/physical Setup evidence remains under Q2; see `Docs/validation/S9_WINDOWS_ORCHESTRATION_2026-07-29.md` |
 | S10 | Secure Boot chain | `FOUNDATION_PRESENT` | Complete chain provenance and firmware-specific retained boot evidence |
 | S11 | Settings, helper lifecycle, update, release plumbing | `FOUNDATION_PRESENT` | Typed settings, helper repair/removal, signed updates, recovery tests |
 | S12 | Native Control Room UI | `FOUNDATION_PRESENT` | Selected real-state design implemented and accessibility/performance gates passed |
@@ -334,9 +335,11 @@ Recipes are declarative data, never executable plugins. Each recipe declares:
 - pack version, activation, rollback, and compatibility rules.
 
 Qualify Ubuntu first. Treat Nobara as its own unsupported derivative until its own
-recipe and evidence exist. Windows stays Action Required until WinPE preparation,
-SMB lifetime, boot entry, cleanup, and real entrypoint evidence pass. Secure Boot
-requires the entire loaded chain, not merely a signed shim.
+recipe and evidence exist. Exact LTSC media now has local WinPE preparation, SMB
+lifetime, boot entry, cleanup, and real-media import evidence. Windows stays
+Action Required in the app until VM and physical Setup entrypoint evidence pass;
+all other Windows digests remain unqualified. Secure Boot requires the entire
+loaded chain, not merely a signed shim.
 
 ### S11 and R0 — lifecycle and release
 

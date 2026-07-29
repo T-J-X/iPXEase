@@ -9,7 +9,7 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 - iPXE and wimboot release bytes and boot-critical files are pinned by SHA-256. They are non-Mach-O boot payloads and are protected by those pins plus the signed outer app bundle seal.
 - HTTP accepts only `GET` and `HEAD`, implements bounded ranges and connection limits, and resolves content beneath one managed root. Absolute paths, traversal, NULs, and escaping symlinks are rejected.
 - Imported media is treated as untrusted input. External tools receive argument arrays and fixed executable paths rather than interpolated shell commands.
-- Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, and are recorded in a ledger so only PXE Studio's shares are reconciled.
+- Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, expire, and are recorded in a ledger so only PXE Studio's shares are reconciled. Windows session cleanup removes the share before detaching its exact read-only ISO mount.
 - Service leases are owner/PID-bound and expire without heartbeats; stop tears down child processes and shares.
 - XPC envelopes are versioned, command-ID-bearing, and capped at 2 MiB. Imports pass a file handle instead of an arbitrary daemon-side source path.
 - The daemon derives the app requirement from its own signing team and installs it with `NSXPCListener.setConnectionCodeSigningRequirement`; the GUI applies the reciprocal helper requirement before activating its connection. A PID-to-`SecCode` check remains defense in depth after the native listener gate.
@@ -30,7 +30,7 @@ Debug and Release UI builds both use the production XPC facade; legacy environme
 
 Imports use a security-scoped read-only ISO handle. The privileged helper validates that descriptor as a regular read-only file and never resolves a GUI-supplied source path.
 
-PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected LAN. Do not use the product on an untrusted network, and do not treat opaque share names as authentication.
+PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected LAN. The Windows workflow deliberately accepts guest-readable SMB for Terry's trusted home-LAN product scope instead of delivering reusable credentials into WinPE. Opaque names reduce accidental discovery but are not authentication. A client on that LAN can read an active installation source until its session expires or the server stops; do not use this mode on an untrusted network.
 
 ## Release security gates
 

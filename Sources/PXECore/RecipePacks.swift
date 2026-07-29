@@ -712,7 +712,7 @@ public enum RecipePackVerifier {
             guard let name = recipe.sourceArgumentName, validArgumentName(name) else {
                 throw RecipePackError.manifestInvalid("Recipe \(recipe.id) requires a safe source argument name.")
             }
-        case .installerNetwork, .incomplete:
+        case .installerNetwork, .sessionReadOnlySMB, .incomplete:
             guard recipe.sourceArgumentName == nil else {
                 throw RecipePackError.manifestInvalid("Recipe \(recipe.id) has an unused source argument name.")
             }
@@ -831,6 +831,17 @@ public extension RecipePackManifest {
     static let builtInCore: RecipePackManifest = {
         let fixtures: [RecipePackFixture] = [
             .init(
+                id: "windows11-ltsc2024-26100.1742-amd64",
+                inspection: try! .init(
+                    volumeLabel: "Windows 11 IoT Enterprise LTSC 2024",
+                    architecture: .x86_64,
+                    release: "26100.1742",
+                    rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"]
+                ),
+                expectedRecipeID: "org.pxestudio.windows11.ltsc2024",
+                expectedReadiness: .ready
+            ),
+            .init(
                 id: "ubuntu-24.04.4-desktop-amd64",
                 inspection: try! .init(
                     volumeLabel: "Ubuntu 24.04.4 LTS amd64",
@@ -924,13 +935,17 @@ public extension RecipePackManifest {
         ]
         return RecipePackManifest(
             packID: "org.pxestudio.core",
-            version: SemanticVersion("1.0.0")!,
+            version: SemanticVersion("1.1.0")!,
             createdAt: Date(timeIntervalSince1970: 1_785_283_200),
             provenance: "Bundled PXECore recipe manifest",
             publisherID: "org.pxestudio",
             minimumAppVersion: SemanticVersion("0.1.0")!,
             trustPolicy: .bundledApplicationSeal,
-            releaseNotes: "Exact Ubuntu 24.04.4 workflow plus explicit detection-only Linux and derivative recipes.",
+            releaseNotes: "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows plus explicit detection-only Linux and derivative recipes.",
+            supersedes: RecipePackVersionReference(
+                packID: "org.pxestudio.core",
+                version: SemanticVersion("1.0.0")!
+            ),
             recipes: BootRecipeManifest.builtIn.recipes,
             fixtures: fixtures
         )

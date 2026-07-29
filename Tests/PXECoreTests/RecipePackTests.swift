@@ -19,7 +19,8 @@ struct RecipePackTests {
 
         #expect(verified.manifest.packID == "org.pxestudio.core")
         #expect(verified.manifest.recipes.filter { $0.readinessTier == .ready }.map(\.id) == [
-            "org.pxestudio.ubuntu.lts"
+            "org.pxestudio.windows11.ltsc2024",
+            "org.pxestudio.ubuntu.lts",
         ])
         for derivative in ["bazzite", "cachyos", "pop-os", "nobara"] {
             let recipe = try #require(verified.manifest.recipes.first { $0.id == "org.pxestudio.\(derivative)" })
@@ -36,6 +37,7 @@ struct RecipePackTests {
         let assetPath = try ManagedRelativePath("configs/ubuntu.cfg")
         var manifest = RecipePackManifest.builtInCore
         manifest.packID = "org.example.recipes"
+        manifest.supersedes = nil
         manifest.publisherID = "org.example"
         manifest.version = try #require(SemanticVersion("1.2.3"))
         manifest.trustPolicy = .pinnedPublisherKey
@@ -64,6 +66,7 @@ struct RecipePackTests {
         let privateKey = Curve25519.Signing.PrivateKey()
         var manifest = RecipePackManifest.builtInCore
         manifest.packID = "org.example.rejections"
+        manifest.supersedes = nil
         manifest.publisherID = "org.example"
         manifest.trustPolicy = .pinnedPublisherKey
         let trust = RecipePackTrustStore(keys: [.init(

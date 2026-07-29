@@ -9,7 +9,7 @@ PXE Studio separates the signed user interface from privileged and network-facin
 3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
-6. A temporary read-only SMB manager can create only application-ledgered shares beneath the managed root. The end-to-end Windows session workflow remains disabled until its hardware feasibility gate passes.
+6. The exact qualified Windows workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
 
 The managed library is the only filesystem tree exposed to clients. The daemon is intended to be the single writer for service configuration and catalog state.
 
@@ -29,7 +29,7 @@ The target production flow is:
 4. Firmware downloads an architecture-appropriate bootstrap over TFTP.
 5. The first iPXE request is detected and chained to `http://<numeric-mac-ip>:8080/boot/menu.ipxe`; option 175 prevents a chainload loop.
 6. A selected image script requests its kernel/initrd or Windows WIM assets over HTTP.
-7. After the Windows feasibility gate, Windows PE will map a session-scoped, read-only SMB source before launching interactive Setup. Current Windows imports are not advertised as Ready.
+7. For the one exact LTSC qualification candidate, Windows PE maps the session-scoped read-only SMB source and launches interactive Setup through deterministic `install.bat` and `winpeshl.ini` files loaded by wimboot. The backend can publish this candidate for controlled qualification; the app does not advertise Windows as verified until the Q2 evidence gate passes.
 
 ## Supported bootstrap modes
 
@@ -41,7 +41,7 @@ ARM64 clients, firmware Wi-Fi PXE, routed/VLAN PXE, and full-DHCP mode are inten
 
 ## Import and storage model
 
-An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
+An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Schema 8 also preserves exact Windows qualification metadata across restart. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
 
 Each image is designed to hold an immutable identifier, retained source ISO, metadata, extracted boot assets, and generated iPXE script. Unsupported media must remain visible but never be advertised as bootable. The current classifier and recipes are an implementation foundation; release support for each named distribution version is gated on actually reaching its installer/live environment.
 

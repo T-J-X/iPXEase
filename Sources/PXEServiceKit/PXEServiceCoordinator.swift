@@ -51,6 +51,7 @@ public actor PXEServiceCoordinator {
     private let dnsmasq: DNSMasqSupervisor
     private let http: ChildProcessSupervisor
     private let smb: TemporarySMBShareManager
+    private let windowsSessions: WindowsInstallSessionManager?
     private let leases: ServiceLeaseManager
     private var state: ServiceRunState = .idle
     private var startedAt: Date?
@@ -64,12 +65,14 @@ public actor PXEServiceCoordinator {
         dnsmasq: DNSMasqSupervisor,
         http: ChildProcessSupervisor,
         smb: TemporarySMBShareManager,
+        windowsSessions: WindowsInstallSessionManager? = nil,
         leaseTimeToLive: TimeInterval = 30
     ) {
         let now = Date()
         self.dnsmasq = dnsmasq
         self.http = http
         self.smb = smb
+        self.windowsSessions = windowsSessions
         self.leases = ServiceLeaseManager(timeToLive: leaseTimeToLive)
         self.components = Dictionary(uniqueKeysWithValues: ServiceComponentKind.allCases.map { kind in
             (kind, ComponentRecord(
@@ -254,7 +257,11 @@ public actor PXEServiceCoordinator {
             }
             return
         }
-        guard state != .idle else { return }
+        if state == .idle {
+            if let windowsSessions { try await windowsSessions.stopAll() }
+            try await smb.removeAllShares()
+            return
+        }
         state = .stopping
         let stoppingAt = Date()
         for kind in ServiceComponentKind.allCases where !preservingFailures.contains(kind) {
@@ -289,6 +296,14 @@ public actor PXEServiceCoordinator {
         } catch {
             failures.append("HTTP: \(error.localizedDescription)")
             markStopFailure([.http], error: error, at: Date())
+        }
+        if let windowsSessions {
+            do {
+                try await windowsSessions.stopAll()
+            } catch {
+                failures.append("Windows sessions: \(error.localizedDescription)")
+                markStopFailure([.smb], error: error, at: Date())
+            }
         }
         do {
             try await smb.removeAllShares()
