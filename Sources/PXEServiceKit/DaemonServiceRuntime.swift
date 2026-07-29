@@ -129,6 +129,11 @@ public actor DaemonServiceRuntime {
     private var pendingCommands: [CommandKey: PendingCommand] = [:]
     private var mutationPhase: MutationPhase?
     private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
+    /// A bounded daemon-side barrier used while the app unregisters or replaces
+    /// the helper. It is established by the same authoritative Stop request
+    /// that proves the data plane is idle, so no new mutation can enter in the
+    /// gap before ServiceManagement removes the launch daemon.
+    private var maintenanceHeldUntil: Date?
     /// Invalidates an in-flight start without making stop wait behind the
     /// ordinary mutation queue.
     private var stopGeneration: UInt64 = 0
@@ -249,6 +254,7 @@ public actor DaemonServiceRuntime {
                 try await stop(
                     operationID: request.commandID,
                     gracePeriod: payload.gracePeriod,
+                    holdForMaintenance: payload.holdForMaintenance,
                     client: client
                 )
                 response = .success(for: request, payload: .serverStopped(try await snapshot()))
@@ -808,6 +814,7 @@ public actor DaemonServiceRuntime {
     private func stop(
         operationID: UUID,
         gracePeriod: TimeInterval,
+        holdForMaintenance: Bool,
         client: DaemonXPCClientIdentity
     ) async throws {
         try await ensureManagementPolicy().authorize(
@@ -816,6 +823,23 @@ public actor DaemonServiceRuntime {
             target: "server",
             client: client
         )
+        var clearMaintenanceOnFailure = false
+        defer {
+            if clearMaintenanceOnFailure {
+                maintenanceHeldUntil = nil
+            }
+        }
+        if holdForMaintenance {
+            // Reserve first, then validate the actor's authoritative work state.
+            // Actor reentrancy cannot admit another mutation after this point.
+            maintenanceHeldUntil = Date().addingTimeInterval(30)
+            clearMaintenanceOnFailure = true
+            guard mutationPhase == nil,
+                  pendingCommands.count == 1,
+                  await authoritativeActiveWorkCount() == 0 else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
+        }
         stopGeneration &+= 1
         guard let coordinator else {
             await finishDataPlaneObservationCapture(
@@ -828,6 +852,7 @@ public actor DaemonServiceRuntime {
             await recordStateTransition(.stopped)
             await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
             await recordRevisionChange()
+            clearMaintenanceOnFailure = false
             return
         }
         await recordStateTransition(.stopping)
@@ -856,6 +881,12 @@ public actor DaemonServiceRuntime {
         revision &+= 1
         await recordBackendObservations(await coordinator.snapshot())
         await recordRevisionChange()
+        if holdForMaintenance {
+            guard await authoritativeActiveWorkCount() == 0 else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
+        }
+        clearMaintenanceOnFailure = false
     }
 
     private func heartbeat(claimedPID: Int32, client: DaemonXPCClientIdentity) async throws {
@@ -1331,8 +1362,9 @@ public actor DaemonServiceRuntime {
     private func authoritativeActiveWorkCount() async -> Int {
         let imports = importJobs.values.filter { $0.state == .running || $0.state == .queued }.count
         guard let backend = await coordinator?.snapshot() else { return imports }
-        // Until HTTP/TFTP per-image telemetry exists, an online data plane is a
-        // conservative active-work blocker for destructive catalog operations.
+        // A running data plane remains a conservative blocker even when current
+        // telemetry has not observed a transfer yet; firmware traffic can begin
+        // between observations.
         let unknownOnlineTransfers = backend.state == .running ? 1 : 0
         return imports + backend.activeSMBShares.count + unknownOnlineTransfers
     }
@@ -2445,6 +2477,19 @@ public actor DaemonServiceRuntime {
     }
 
     private func admit(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> CommandAdmission {
+        if let maintenanceHeldUntil {
+            if maintenanceHeldUntil <= Date() {
+                self.maintenanceHeldUntil = nil
+            } else if request.kind != .snapshot && request.kind != .stop {
+                return .respond(.failure(
+                    for: request,
+                    error: PXECore.ServiceErrorDTO(
+                        code: "maintenanceInProgress",
+                        message: "The privileged helper is reserved for maintenance."
+                    )
+                ))
+            }
+        }
         let key = CommandKey(
             processIdentifier: client.processIdentifier,
             effectiveUserIdentifier: client.effectiveUserIdentifier,

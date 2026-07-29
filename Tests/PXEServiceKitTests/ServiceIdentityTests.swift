@@ -280,18 +280,24 @@ struct PrivateBoundedLogSinkTests {
             logSink: sink
         )
 
-        try await supervisor.start(configuration)
-        for _ in 0..<30 {
-            if !(await supervisor.isRunning) { break }
-            try await Task.sleep(for: .milliseconds(25))
+        do {
+            try await supervisor.start(configuration)
+            let crashDeadline = ContinuousClock.now + .seconds(5)
+            while await supervisor.isRunning, ContinuousClock.now < crashDeadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        } catch let error as ServiceError {
+            guard case .commandFailed(_, 9, let message) = error else { throw error }
+            #expect(message.contains("restart-tail-without-newline"))
         }
         #expect(!(await supervisor.isRunning))
 
         do {
             try await supervisor.start(configuration)
             var output = await supervisor.capturedOutput()
-            for _ in 0..<20 where !output.contains("second-started") {
-                try await Task.sleep(for: .milliseconds(25))
+            let restartDeadline = ContinuousClock.now + .seconds(5)
+            while !output.contains("second-started"), ContinuousClock.now < restartDeadline {
+                try await Task.sleep(for: .milliseconds(50))
                 output = await supervisor.capturedOutput()
             }
             #expect(output.contains("second-started"))

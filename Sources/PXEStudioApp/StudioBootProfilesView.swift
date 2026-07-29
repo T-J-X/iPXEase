@@ -96,6 +96,7 @@ struct StudioBootProfilesView: View {
                         model.destination = .images
                         model.isShowingImporter = true
                     }
+                    .disabled(!model.canBeginPrivilegedOperation)
                 }
             } else {
                 List(selection: selection) {
@@ -134,6 +135,7 @@ struct StudioBootProfilesView: View {
                 } label: {
                     Label("Import ISO", systemImage: "square.and.arrow.down")
                 }
+                .disabled(!model.canBeginPrivilegedOperation)
             }
         }
     }

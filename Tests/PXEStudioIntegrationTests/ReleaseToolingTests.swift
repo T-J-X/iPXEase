@@ -1,0 +1,674 @@
+import Foundation
+import Testing
+
+@Suite("Release lifecycle tooling", .serialized)
+struct ReleaseToolingTests {
+    @Test("release and installer scripts are valid zsh")
+    func scriptsParse() throws {
+        let scripts = [
+            "Scripts/build-app.sh",
+            "Scripts/release-security.sh",
+            "Scripts/notarize.sh",
+            "Scripts/generate-appcast.sh",
+            "Scripts/build-installer.sh",
+            "Scripts/notarize-installer.sh",
+            "Scripts/uninstall.sh",
+            "Scripts/Installer/preinstall",
+            "Scripts/Installer/postinstall",
+        ]
+
+        let result = try run(
+            executable: URL(fileURLWithPath: "/bin/zsh"),
+            arguments: ["-n"] + scripts,
+            environment: [:]
+        )
+
+        #expect(result.status == 0, Comment(rawValue: result.output))
+    }
+
+    @Test("full uninstall is explicit and refuses an active helper")
+    func uninstallSafetyContract() throws {
+        let script = repositoryRoot.appendingPathComponent("Scripts/uninstall.sh")
+        let source = try String(contentsOf: script, encoding: .utf8)
+
+        #expect(source.contains("--purge-managed-library"))
+        #expect(source.contains("launchctl print system/dev.pxestudio.daemon"))
+        #expect(source.contains("dnsmasq-process.json"))
+        #expect(source.contains("http-process.json"))
+        #expect(source.contains("windows-mounts"))
+        #expect(source.contains("Refusing to purge managed data containing a symbolic link"))
+        #expect(source.contains("Refusing to purge managed data containing a mounted filesystem"))
+        #expect(source.contains("for process_uid_selector in -U -u"))
+        #expect(source.contains("pgrep_status != 1"))
+        #expect(source.contains("A live process still uses the _pxestudio numeric identity"))
+        #expect(source.contains("Could not prove that the _pxestudio numeric identity has no live processes"))
+        #expect(source.contains("Removed the locked _pxestudio user and group"))
+        #expect(
+            source.components(separatedBy: "pkgutil --forget \"$component_receipt\"").count == 3
+        )
+
+        let purgePreflight = try #require(
+            source.range(of: "Refusing to purge an unexpected or non-root-owned support path")
+        )
+        let applicationMutation = try #require(
+            source.range(of: "/bin/rm -rf -- \"$app_path\"")
+        )
+        #expect(purgePreflight.lowerBound < applicationMutation.lowerBound)
+        let processIdentityPreflight = try #require(
+            source.range(of: "for process_uid_selector in -U -u")
+        )
+        #expect(processIdentityPreflight.lowerBound < applicationMutation.lowerBound)
+    }
+
+    @Test("app and installer require the same positive integer build version")
+    func releaseBuildNumberContract() throws {
+        let buildApp = try scriptSource("Scripts/build-app.sh")
+        let releaseSecurity = try scriptSource("Scripts/release-security.sh")
+
+        #expect(buildApp.contains(#""$build_number" =~ '^[1-9][0-9]*$'"#))
+        #expect(buildApp.contains("BUILD_NUMBER must be a positive monotonic integer."))
+        #expect(releaseSecurity.contains(#""$payload_build" =~ '^[1-9][0-9]*$'"#))
+    }
+
+    @Test("signed app builds reject a missing update channel before building")
+    func signedBuildRequiresUpdateSecurityMaterial() throws {
+        let script = repositoryRoot.appendingPathComponent("Scripts/build-app.sh")
+        let result = try run(
+            executable: script,
+            arguments: [],
+            environment: [
+                "SIGN_IDENTITY": "Developer ID Application: Release Test",
+                "SPARKLE_FEED_URL": "",
+                "SPARKLE_PUBLIC_ED_KEY": "",
+            ]
+        )
+
+        #expect(result.status == 64)
+        #expect(result.output.contains("require SPARKLE_FEED_URL"))
+    }
+
+    @Test("appcast generation never creates a production private key")
+    func appcastRequiresExistingPrivateKey() throws {
+        let script = repositoryRoot.appendingPathComponent("Scripts/generate-appcast.sh")
+        let result = try run(
+            executable: script,
+            arguments: [],
+            environment: [
+                "TEAM_ID": "ABCDE12345",
+                "DOWNLOAD_URL_PREFIX": "https://updates.example.test/releases",
+                "SPARKLE_PRIVATE_KEY_FILE": "",
+            ]
+        )
+
+        #expect(result.status == 66)
+        #expect(result.output.contains("never creates or exports"))
+    }
+
+    @Test("release promotion binds every artifact to the exact product and team")
+    func releaseIdentityContract() throws {
+        let helper = try scriptSource("Scripts/release-security.sh")
+        let buildApp = try scriptSource("Scripts/build-app.sh")
+        let notarizeApp = try scriptSource("Scripts/notarize.sh")
+        let buildInstaller = try scriptSource("Scripts/build-installer.sh")
+        let postinstall = try scriptSource("Scripts/Installer/postinstall")
+        let notarizeInstaller = try scriptSource("Scripts/notarize-installer.sh")
+        let appcast = try scriptSource("Scripts/generate-appcast.sh")
+
+        #expect(helper.contains("pxe_expected_bundle_identifier=\"dev.pxestudio.app\""))
+        #expect(helper.contains("TeamIdentifier=$team_id"))
+        #expect(helper.contains("-R=\"$designated_requirement\""))
+        #expect(helper.contains("pxe_verify_release_archive"))
+        #expect(helper.contains("pxe_verify_package_contents"))
+        #expect(buildApp.contains("pxe_require_team_id \"$team_id\""))
+        #expect(buildApp.contains("pxe_verify_app_identity \"$archived_app\" \"$team_id\""))
+        #expect(notarizeApp.components(separatedBy: "pxe_verify_app_identity").count == 3)
+        #expect(buildInstaller.contains("pxe_verify_package_contents"))
+        #expect(buildInstaller.contains("pre-notarization.sha256"))
+        #expect(buildInstaller.contains("staged_app=\"$work_root/PXE Studio.app\""))
+        #expect(buildInstaller.contains("--component \"$staged_app\""))
+        #expect(!buildInstaller.contains("--component \"$app_bundle\""))
+        #expect(postinstall.contains("expected_team_identifier=\"__PXE_STUDIO_TEAM_ID__\""))
+        #expect(postinstall.contains("-R=\"$designated_requirement\""))
+        #expect(postinstall.contains("find -P \"$app_path\" ! -user root"))
+        #expect(postinstall.contains("-perm -020 -o -perm -002"))
+        #expect(notarizeInstaller.components(separatedBy: "pxe_verify_package_contents").count == 3)
+        #expect(notarizeInstaller.contains("pre-notarization.sha256"))
+        #expect(notarizeInstaller.contains("package_path=\"${package_path:A}\""))
+        #expect(notarizeInstaller.contains("input_hash_file=\"${input_hash_file:A}\""))
+        #expect(appcast.contains("pxe_verify_release_archive"))
+        #expect(appcast.contains("pxe_stage_immutable_release_archive"))
+        #expect(!appcast.contains("/bin/ln \"$release_archive\""))
+        #expect(helper.contains("pxe_verify_installer_scripts"))
+        #expect(helper.contains("pxe_verify_installer_versions"))
+        #expect(helper.contains("pxe_verify_appcast_signatures"))
+        #expect(helper.contains("namespace-uri()=\"http://www.andymatuschak.org/xml-namespaces/sparkle\""))
+        #expect(appcast.contains("pxe_verify_appcast_signatures"))
+    }
+
+    @Test("release cleanup traps terminate on signals")
+    func releaseCleanupSignalContract() throws {
+        let scripts = [
+            "Scripts/build-app.sh",
+            "Scripts/notarize.sh",
+            "Scripts/build-installer.sh",
+            "Scripts/notarize-installer.sh",
+            "Scripts/generate-appcast.sh",
+        ]
+
+        for script in scripts {
+            let source = try scriptSource(script)
+            #expect(source.contains("trap cleanup EXIT"), Comment(rawValue: script))
+            #expect(source.contains("trap 'exit 129' HUP"), Comment(rawValue: script))
+            #expect(source.contains("trap 'exit 130' INT"), Comment(rawValue: script))
+            #expect(source.contains("trap 'exit 143' TERM"), Comment(rawValue: script))
+            #expect(!source.contains("trap cleanup EXIT HUP INT TERM"), Comment(rawValue: script))
+        }
+    }
+
+    @Test("expanded installer packages require the exact rendered lifecycle scripts")
+    func installerScriptContentContract() throws {
+        let fixtureRoot = try temporaryDirectory(named: "installer-script-contract")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let packagePayload = fixtureRoot.appendingPathComponent("Payload")
+        let packagedScripts = fixtureRoot.appendingPathComponent("Scripts")
+        try FileManager.default.createDirectory(at: packagePayload, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: packagedScripts, withIntermediateDirectories: true)
+        try Data("payload".utf8).write(to: packagePayload.appendingPathComponent("payload.txt"))
+
+        let expectedScripts = repositoryRoot.appendingPathComponent("Scripts/Installer")
+        let packagedPreinstall = packagedScripts.appendingPathComponent("preinstall")
+        let packagedPostinstall = packagedScripts.appendingPathComponent("postinstall")
+        try FileManager.default.copyItem(
+            at: expectedScripts.appendingPathComponent("preinstall"),
+            to: packagedPreinstall
+        )
+        let renderedPostinstall = try String(
+            contentsOf: expectedScripts.appendingPathComponent("postinstall"),
+            encoding: .utf8
+        ).replacingOccurrences(of: "__PXE_STUDIO_TEAM_ID__", with: "ABCDE12345")
+        try renderedPostinstall.write(to: packagedPostinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPreinstall)
+        try setExecutable(packagedPostinstall)
+
+        let exactPackage = fixtureRoot.appendingPathComponent("exact.pkg")
+        let exactExpansion = fixtureRoot.appendingPathComponent("exact-expanded")
+        try buildAndExpandComponentPackage(
+            payload: packagePayload,
+            scripts: packagedScripts,
+            package: exactPackage,
+            expansion: exactExpansion
+        )
+        let exact = try runReleaseSecurity(
+            command: #"source "$1"; pxe_verify_installer_scripts "$2" "$3" "$4""#,
+            arguments: [exactExpansion.path, "ABCDE12345", expectedScripts.path]
+        )
+        #expect(exact.status == 0, Comment(rawValue: exact.output))
+
+        try (renderedPostinstall + "\n# unexpected package mutation\n")
+            .write(to: packagedPostinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPostinstall)
+        let mutatedPackage = fixtureRoot.appendingPathComponent("mutated.pkg")
+        let mutatedExpansion = fixtureRoot.appendingPathComponent("mutated-expanded")
+        try buildAndExpandComponentPackage(
+            payload: packagePayload,
+            scripts: packagedScripts,
+            package: mutatedPackage,
+            expansion: mutatedExpansion
+        )
+        let mutated = try runReleaseSecurity(
+            command: #"source "$1"; pxe_verify_installer_scripts "$2" "$3" "$4""#,
+            arguments: [mutatedExpansion.path, "ABCDE12345", expectedScripts.path]
+        )
+        #expect(mutated.status == 65)
+        #expect(mutated.output.contains("postinstall script does not match"))
+
+        try renderedPostinstall.write(to: packagedPostinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPostinstall)
+        try Data("unexpected".utf8).write(to: packagedScripts.appendingPathComponent("extra-script"))
+        try setExecutable(packagedScripts.appendingPathComponent("extra-script"))
+        let extraPackage = fixtureRoot.appendingPathComponent("extra.pkg")
+        let extraExpansion = fixtureRoot.appendingPathComponent("extra-expanded")
+        try buildAndExpandComponentPackage(
+            payload: packagePayload,
+            scripts: packagedScripts,
+            package: extraPackage,
+            expansion: extraExpansion
+        )
+        let extra = try runReleaseSecurity(
+            command: #"source "$1"; pxe_verify_installer_scripts "$2" "$3" "$4""#,
+            arguments: [extraExpansion.path, "ABCDE12345", expectedScripts.path]
+        )
+        #expect(extra.status == 65)
+        #expect(extra.output.contains("unexpected lifecycle script content"))
+    }
+
+    @Test("installer payload BOM permits only the app and pkgbuild AppleDouble metadata")
+    func installerPayloadBOMContract() throws {
+        let fixtureRoot = try temporaryDirectory(named: "installer-bom-contract")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let validPayload = fixtureRoot.appendingPathComponent("valid-payload")
+        let invalidPayload = fixtureRoot.appendingPathComponent("invalid-payload")
+        let validBOM = fixtureRoot.appendingPathComponent("valid.bom")
+        let invalidBOM = fixtureRoot.appendingPathComponent("invalid.bom")
+
+        for payload in [validPayload, invalidPayload] {
+            let appContents = payload.appendingPathComponent("PXE Studio.app/Contents")
+            try FileManager.default.createDirectory(at: appContents, withIntermediateDirectories: true)
+            try Data("payload".utf8).write(to: appContents.appendingPathComponent("Info.plist"))
+            try Data("apple-double".utf8).write(
+                to: payload.appendingPathComponent("._PXE Studio.app")
+            )
+        }
+        try FileManager.default.createDirectory(
+            at: invalidPayload.appendingPathComponent("outside-directory"),
+            withIntermediateDirectories: false
+        )
+        for (payload, bom) in [(validPayload, validBOM), (invalidPayload, invalidBOM)] {
+            let result = try run(
+                executable: URL(fileURLWithPath: "/usr/bin/mkbom"),
+                arguments: [payload.path, bom.path],
+                environment: [:]
+            )
+            #expect(result.status == 0, Comment(rawValue: result.output))
+        }
+
+        let command = #"source "$1"; pxe_verify_payload_bom "$2""#
+        let valid = try runReleaseSecurity(command: command, arguments: [validBOM.path])
+        #expect(valid.status == 0, Comment(rawValue: valid.output))
+        let invalid = try runReleaseSecurity(command: command, arguments: [invalidBOM.path])
+        #expect(invalid.status == 65)
+        #expect(invalid.output.contains("payload outside PXE Studio.app"))
+    }
+
+    @Test("release archive staging makes a digest-bound private copy")
+    func releaseArchiveStagingIsolation() throws {
+        let fixtureRoot = try temporaryDirectory(named: "release-archive-staging")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let source = fixtureRoot.appendingPathComponent("source.zip")
+        let staged = fixtureRoot.appendingPathComponent("private/staged.zip")
+        try FileManager.default.createDirectory(
+            at: staged.deletingLastPathComponent(),
+            withIntermediateDirectories: false
+        )
+        let trusted = Data("trusted-release-bytes".utf8)
+        try trusted.write(to: source)
+        let digest = try sha256(source)
+
+        let result = try runReleaseSecurity(
+            command: #"source "$1"; pxe_stage_immutable_release_archive "$2" "$3" "$4""#,
+            arguments: [source.path, staged.path, digest]
+        )
+        #expect(result.status == 0, Comment(rawValue: result.output))
+
+        try Data("replaced-source-bytes".utf8).write(to: source)
+        #expect(try Data(contentsOf: staged) == trusted)
+        let attributes = try FileManager.default.attributesOfItem(atPath: staged.path)
+        #expect((attributes[.referenceCount] as? NSNumber)?.intValue == 1)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o400)
+    }
+
+    @Test("installer metadata is bound to the payload build")
+    func installerVersionBinding() throws {
+        let fixtureRoot = try temporaryDirectory(named: "installer-version-binding")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let distribution = fixtureRoot.appendingPathComponent("Distribution")
+        let packageInfo = fixtureRoot.appendingPathComponent("PackageInfo")
+        let payload = fixtureRoot.appendingPathComponent("Payload/PXE Studio.app")
+        try FileManager.default.createDirectory(
+            at: payload.appendingPathComponent("Contents"),
+            withIntermediateDirectories: true
+        )
+        try """
+        <?xml version="1.0" encoding="utf-8"?>
+        <installer-gui-script><product id="dev.pxestudio.installer" version="42"/></installer-gui-script>
+        """.write(to: distribution, atomically: true, encoding: .utf8)
+        try """
+        <?xml version="1.0" encoding="utf-8"?>
+        <pkg-info identifier="dev.pxestudio.app.component" version="42"/>
+        """.write(to: packageInfo, atomically: true, encoding: .utf8)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "dev.pxestudio.app",
+            "CFBundleShortVersionString": "1.2.3",
+            "CFBundleVersion": "42",
+        ]
+        let plistData = try PropertyListSerialization.data(
+            fromPropertyList: plist,
+            format: .xml,
+            options: 0
+        )
+        try plistData.write(to: payload.appendingPathComponent("Contents/Info.plist"))
+
+        let command = #"source "$1"; pxe_verify_installer_versions "$2" "$3" "$4""#
+        let accepted = try runReleaseSecurity(
+            command: command,
+            arguments: [distribution.path, packageInfo.path, payload.path]
+        )
+        #expect(accepted.status == 0, Comment(rawValue: accepted.output))
+
+        try """
+        <?xml version="1.0" encoding="utf-8"?>
+        <pkg-info identifier="dev.pxestudio.app.component" version="41"/>
+        """.write(to: packageInfo, atomically: true, encoding: .utf8)
+        let rejected = try runReleaseSecurity(
+            command: command,
+            arguments: [distribution.path, packageInfo.path, payload.path]
+        )
+        #expect(rejected.status == 65)
+        #expect(rejected.output.contains("do not identify the same PXE Studio build"))
+    }
+
+    @Test("package signature inspection failures are rejected explicitly")
+    func packageSignatureInspectionFailure() throws {
+        let fixtureRoot = try temporaryDirectory(named: "package-signature-failure")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let invalidPackage = fixtureRoot.appendingPathComponent("invalid.pkg")
+        try Data("not a package".utf8).write(to: invalidPackage)
+
+        let result = try runReleaseSecurity(
+            command: #"source "$1"; pxe_verify_package_signature "$2" "$3""#,
+            arguments: [invalidPackage.path, "ABCDE12345"]
+        )
+        #expect(result.status == 65)
+        #expect(result.output.contains("signature inspection failed"))
+    }
+
+    @Test("appcast validation rejects unsigned and wrong-namespace enclosures")
+    func appcastSignatureCompleteness() throws {
+        let fixtureRoot = try temporaryDirectory(named: "appcast-signatures")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let validAppcast = fixtureRoot.appendingPathComponent("valid.xml")
+        let mixedAppcast = fixtureRoot.appendingPathComponent("mixed.xml")
+        let wrongNamespaceAppcast = fixtureRoot.appendingPathComponent("wrong-namespace.xml")
+        let prefix = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+             xmlns:other="https://example.test/not-sparkle">
+          <channel>
+        """
+        let suffix = """
+          </channel>
+        </rss>
+        """
+        try (prefix + """
+          <item><enclosure url="https://example.test/1.zip" sparkle:edSignature="signature-one"/></item>
+          <item><enclosure url="https://example.test/2.zip" sparkle:edSignature="signature-two"/></item>
+        """ + suffix).write(to: validAppcast, atomically: true, encoding: .utf8)
+        try (prefix + """
+          <item><enclosure url="https://example.test/1.zip" sparkle:edSignature="signature-one"/></item>
+          <item><enclosure url="https://example.test/2.zip"/></item>
+        """ + suffix).write(to: mixedAppcast, atomically: true, encoding: .utf8)
+        try (prefix + """
+          <item><enclosure url="https://example.test/1.zip" sparkle:edSignature="signature-one"/></item>
+          <item><enclosure url="https://example.test/2.zip" other:edSignature="not-a-sparkle-signature"/></item>
+        """ + suffix).write(to: wrongNamespaceAppcast, atomically: true, encoding: .utf8)
+
+        let command = #"source "$1"; pxe_verify_appcast_signatures "$2" "$3""#
+        let valid = try runReleaseSecurity(
+            command: command,
+            arguments: [validAppcast.path, "2"]
+        )
+        #expect(valid.status == 0, Comment(rawValue: valid.output))
+        for invalidFixture in [mixedAppcast, wrongNamespaceAppcast] {
+            let invalid = try runReleaseSecurity(
+                command: command,
+                arguments: [invalidFixture.path, "2"]
+            )
+            #expect(invalid.status == 65)
+            #expect(invalid.output.contains("every release archive"))
+        }
+    }
+
+    @Test("release ZIP validation rejects traversal and case-colliding entries")
+    func releaseArchiveStructureContract() throws {
+        let fixtureRoot = try temporaryDirectory(named: "release-archive-structure")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let validArchive = fixtureRoot.appendingPathComponent("valid.zip")
+        let traversalArchive = fixtureRoot.appendingPathComponent("traversal.zip")
+        let collisionArchive = fixtureRoot.appendingPathComponent("collision.zip")
+        try writeStoredZip(
+            entries: [
+                ("PXE Studio.app/Contents/Info.plist", Data("plist".utf8)),
+                ("PXE Studio.app/Contents/MacOS/PXE Studio", Data("binary".utf8)),
+            ],
+            to: validArchive
+        )
+        try writeStoredZip(
+            entries: [
+                ("PXE Studio.app/Contents/../escape", Data("escape".utf8)),
+            ],
+            to: traversalArchive
+        )
+        try writeStoredZip(
+            entries: [
+                ("PXE Studio.app/Contents/Resource", Data("one".utf8)),
+                ("PXE Studio.app/Contents/resource", Data("two".utf8)),
+            ],
+            to: collisionArchive
+        )
+
+        let command = #"source "$1"; pxe_verify_release_archive_structure "$2""#
+        let valid = try runReleaseSecurity(command: command, arguments: [validArchive.path])
+        #expect(valid.status == 0, Comment(rawValue: valid.output))
+
+        let traversal = try runReleaseSecurity(command: command, arguments: [traversalArchive.path])
+        #expect(traversal.status == 65)
+        #expect(traversal.output.contains("unsafe path"))
+
+        let collision = try runReleaseSecurity(command: command, arguments: [collisionArchive.path])
+        #expect(collision.status == 65)
+        #expect(collision.output.contains("case-colliding path"))
+    }
+
+    @Test("signed release entrypoints reject an unpinned team before artifact use")
+    func releaseEntryPointsRequireTeamIdentity() throws {
+        let script = repositoryRoot.appendingPathComponent("Scripts/build-installer.sh")
+        let result = try run(
+            executable: script,
+            arguments: [],
+            environment: [
+                "TEAM_ID": "",
+                "INSTALLER_SIGN_IDENTITY": "Developer ID Installer: Release Test",
+            ]
+        )
+
+        #expect(result.status == 64)
+        #expect(result.output.contains("TEAM_ID must be the exact"))
+    }
+
+    @Test("the installer provisions a unique locked service identity")
+    func installerIdentityContract() throws {
+        let script = repositoryRoot.appendingPathComponent("Scripts/Installer/preinstall")
+        let source = try String(contentsOf: script, encoding: .utf8)
+
+        #expect(source.contains("for candidate in {499..200}"))
+        #expect(source.contains("NFSHomeDirectory \"/var/empty\""))
+        #expect(source.contains("UserShell \"/usr/bin/false\""))
+        #expect(source.contains("IsHidden \"1\""))
+        #expect(source.contains("The _pxestudio numeric identity is not unique"))
+        #expect(source.contains("has supplementary groups"))
+    }
+
+    private var repositoryRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private func scriptSource(_ relativePath: String) throws -> String {
+        try String(
+            contentsOf: repositoryRoot.appendingPathComponent(relativePath),
+            encoding: .utf8
+        )
+    }
+
+    private func temporaryDirectory(named name: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEStudio-\(name)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        return directory
+    }
+
+    private func setExecutable(_ file: URL) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: NSNumber(value: Int16(0o755))],
+            ofItemAtPath: file.path
+        )
+    }
+
+    private func sha256(_ file: URL) throws -> String {
+        let result = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/shasum"),
+            arguments: ["-a", "256", file.path],
+            environment: [:]
+        )
+        guard result.status == 0, let digest = result.output.split(separator: " ").first else {
+            throw ReleaseToolingFixtureError.commandFailed(result.output)
+        }
+        return String(digest)
+    }
+
+    private func runReleaseSecurity(
+        command: String,
+        arguments: [String]
+    ) throws -> (status: Int32, output: String) {
+        let helper = repositoryRoot.appendingPathComponent("Scripts/release-security.sh")
+        return try run(
+            executable: URL(fileURLWithPath: "/bin/zsh"),
+            arguments: ["-c", command, "pxe-release-test", helper.path] + arguments,
+            environment: [:]
+        )
+    }
+
+    private func buildAndExpandComponentPackage(
+        payload: URL,
+        scripts: URL,
+        package: URL,
+        expansion: URL
+    ) throws {
+        let build = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/pkgbuild"),
+            arguments: [
+                "--root", payload.path,
+                "--install-location", "/Applications/PXE Studio.app",
+                "--identifier", "dev.pxestudio.test.component",
+                "--version", "1",
+                "--scripts", scripts.path,
+                package.path,
+            ],
+            environment: [:]
+        )
+        guard build.status == 0 else {
+            throw ReleaseToolingFixtureError.commandFailed(build.output)
+        }
+        let expand = try run(
+            executable: URL(fileURLWithPath: "/usr/sbin/pkgutil"),
+            arguments: ["--expand-full", package.path, expansion.path],
+            environment: [:]
+        )
+        guard expand.status == 0 else {
+            throw ReleaseToolingFixtureError.commandFailed(expand.output)
+        }
+    }
+
+    private func writeStoredZip(entries: [(name: String, contents: Data)], to outputURL: URL) throws {
+        var archive = Data()
+        var centralDirectory = Data()
+
+        for entry in entries {
+            let name = Data(entry.name.utf8)
+            let contents = entry.contents
+            let checksum = crc32(contents)
+            let localOffset = UInt32(archive.count)
+
+            archive.appendLittleEndian(UInt32(0x04034b50))
+            archive.appendLittleEndian(UInt16(20))
+            archive.appendLittleEndian(UInt16(0))
+            archive.appendLittleEndian(UInt16(0))
+            archive.appendLittleEndian(UInt16(0))
+            archive.appendLittleEndian(UInt16(0))
+            archive.appendLittleEndian(checksum)
+            archive.appendLittleEndian(UInt32(contents.count))
+            archive.appendLittleEndian(UInt32(contents.count))
+            archive.appendLittleEndian(UInt16(name.count))
+            archive.appendLittleEndian(UInt16(0))
+            archive.append(name)
+            archive.append(contents)
+
+            centralDirectory.appendLittleEndian(UInt32(0x02014b50))
+            centralDirectory.appendLittleEndian(UInt16(20))
+            centralDirectory.appendLittleEndian(UInt16(20))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(checksum)
+            centralDirectory.appendLittleEndian(UInt32(contents.count))
+            centralDirectory.appendLittleEndian(UInt32(contents.count))
+            centralDirectory.appendLittleEndian(UInt16(name.count))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt16(0))
+            centralDirectory.appendLittleEndian(UInt32(0))
+            centralDirectory.appendLittleEndian(localOffset)
+            centralDirectory.append(name)
+        }
+
+        let centralOffset = UInt32(archive.count)
+        archive.append(centralDirectory)
+        archive.appendLittleEndian(UInt32(0x06054b50))
+        archive.appendLittleEndian(UInt16(0))
+        archive.appendLittleEndian(UInt16(0))
+        archive.appendLittleEndian(UInt16(entries.count))
+        archive.appendLittleEndian(UInt16(entries.count))
+        archive.appendLittleEndian(UInt32(centralDirectory.count))
+        archive.appendLittleEndian(centralOffset)
+        archive.appendLittleEndian(UInt16(0))
+        try archive.write(to: outputURL, options: .atomic)
+    }
+
+    private func crc32(_ data: Data) -> UInt32 {
+        var result = UInt32.max
+        for byte in data {
+            result ^= UInt32(byte)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(result & 1))
+                result = (result >> 1) ^ (0xEDB88320 & mask)
+            }
+        }
+        return ~result
+    }
+
+    private func run(
+        executable: URL,
+        arguments: [String],
+        environment: [String: String]
+    ) throws -> (status: Int32, output: String) {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.currentDirectoryURL = repositoryRoot
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, override in override }
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        process.waitUntilExit()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+}
+
+private enum ReleaseToolingFixtureError: Error {
+    case commandFailed(String)
+}
+
+private extension Data {
+    mutating func appendLittleEndian<T: FixedWidthInteger>(_ value: T) {
+        var littleEndian = value.littleEndian
+        Swift.withUnsafeBytes(of: &littleEndian) { bytes in
+            append(contentsOf: bytes)
+        }
+    }
+}

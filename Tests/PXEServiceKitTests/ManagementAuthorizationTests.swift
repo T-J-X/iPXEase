@@ -358,6 +358,43 @@ struct ManagementAuthorizationTests {
         #expect(receipt.recordIdentifier == tag.id.uuidString)
     }
 
+    @Test("helper maintenance stop atomically blocks later privileged work")
+    func helperMaintenanceReservationBlocksNewWork() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 613, effectiveUserIdentifier: 501)
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: owner
+        )
+
+        let maintenance = DaemonXPCRequest(payload: .stop(.init(
+            reason: "helperMaintenance",
+            gracePeriod: 1,
+            holdForMaintenance: true
+        )))
+        let maintenanceResponse = await runtime.handle(maintenance, client: owner)
+        #expect(maintenanceResponse.failure == nil)
+
+        let mutation = DaemonXPCRequest(payload: .mutateCatalogMetadata(.init(
+            mutation: .upsertTag(ImageTag(name: "must-not-enter"))
+        )))
+        let rejected = await runtime.handle(mutation, client: owner)
+        #expect(rejected.failure?.code == "maintenanceInProgress")
+
+        let snapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
+        let snapshotResponse = await runtime.handle(snapshotRequest, client: owner)
+        #expect(snapshotResponse.failure == nil)
+    }
+
     @Test("daemon owner claim gates start before interface or listener work")
     func daemonMutationGate() async throws {
         let root = try temporaryPolicyDirectory()

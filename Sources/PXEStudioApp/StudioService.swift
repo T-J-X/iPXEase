@@ -10,6 +10,7 @@ protocol StudioServiceFacade: AnyObject {
     var supportsProfileEditing: Bool { get }
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
     func stop() async throws -> StudioSnapshot
+    func prepareForHelperMaintenance() async throws -> StudioSnapshot
     func refreshSnapshot() async throws -> StudioSnapshot
     func importImage(from url: URL) async throws -> StudioSnapshot
     func removeImage(id: UUID) async throws -> StudioSnapshot
@@ -122,6 +123,17 @@ final class ProductionStudioService: StudioServiceFacade {
         let response = try await client.send(payload: .stop(DaemonStopPayload(
             reason: "applicationQuit",
             gracePeriod: 10
+        )))
+        snapshot = try await decodeSnapshot(response)
+        return snapshot
+    }
+
+    func prepareForHelperMaintenance() async throws -> StudioSnapshot {
+        try await connect()
+        let response = try await client.send(payload: .stop(DaemonStopPayload(
+            reason: "helperMaintenance",
+            gracePeriod: 10,
+            holdForMaintenance: true
         )))
         snapshot = try await decodeSnapshot(response)
         return snapshot

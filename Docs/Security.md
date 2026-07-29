@@ -17,14 +17,22 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 - Registering the root helper requires macOS administrator approval, and starting PXE listeners remains a separate explicit user action. Neither app launch nor reboot starts the data plane.
 - The GUI sandbox has only read-only user-selected file access plus the exact Mach-service exception; it has no direct client/server networking or Downloads write entitlement.
 - dnsmasq output is line-framed, redacted, and captured in bounded memory for diagnostics; a bounded owner-only `Logs/dnsmasq.log` sink retains the same redacted stream and never uses the public system log.
-- Signed archive packaging signs copied Mach-O helpers and dnsmasq before sealing the app, then runs strict deep verification. Notarization refuses non-Developer-ID signatures.
+- Signed archive packaging requires an explicit 10-character Apple team, signs copied Mach-O helpers and dnsmasq before sealing the app, then verifies the exact `dev.pxestudio.app` bundle, team, and designated requirement. Notarization repeats those checks before submission and after stapling.
+- A signed installer creates or verifies the hidden, non-login `_pxestudio` user and group from an unused local system ID, rejects partial/colliding identities, privately snapshots the input app, pins the installer/component/app identities and payload/package build versions to the same team/build, and verifies exact product identity plus root-owned non-writable installation in postinstall.
+- Manual Sparkle updates require an HTTPS feed, a 32-byte Ed25519 public key, a strictly newer numeric build, and authoritative Offline/zero-work state. Release archives are copied into digest-bound, non-hard-linked private staging, then structurally extracted and checked for exact product/team/signature/ticket identity before private-key use; every appcast enclosure must carry a nonempty Ed25519 signature. Automatic checks and automatic installation remain disabled.
+- Helper registration repair/removal and an active Sparkle update session exclude new process-local privileged mutations. The confirmed Stop barrier remains mandatory before application replacement or termination.
+- Management mutations are gated by a durable singleton owner with a stable local account identity and fresh Authorization Services proof for establishment, transfer, or reset. The daemon derives the caller from authenticated XPC rather than trusting GUI-supplied identity.
 - Runtime notices and exact upstream license texts are embedded beside the third-party payload.
 
 ## Important limitations
 
 Native XPC signing requirements are the primary peer-authentication boundary. The secondary PID-to-`SecCode` validation is deliberately not treated as sufficient on its own because PIDs can be reused. The signed release still needs adversarial connection and process-lifetime testing.
 
-Code-signing validation authenticates the PXE Studio executable, not the intent or administrative authority of the person running it. A release must add and validate an Authorization Services management right (or an equivalent per-user administrative authorization boundary) before root service or library mutations are accepted.
+Code-signing validation authenticates the PXE Studio executable, not the intent
+or administrative authority of the person running it. PXE Studio therefore also
+uses a durable management-owner policy and fresh Authorization Services proof;
+signed multi-account acceptance still has to validate that boundary on installed
+release artifacts.
 
 Debug and Release UI builds both use the production XPC facade; legacy environment variables cannot select a local fixture service. The production transport is wired to a stateful daemon runtime and coordinator, but it still needs adversarial and signed end-to-end validation before the app is a release-safe PXE controller.
 
@@ -37,13 +45,14 @@ Secure Boot is a complete-chain and firmware-specific property, not a property o
 ## Release security gates
 
 - Complete bounded event subscriptions, revision-conflict handling, and idempotency persistence across daemon restarts; the current request/reply transport and in-memory command cache are not the final release design.
-- Require a fresh, daemon-validated administrative authorization right for root mutations; do not rely on the signed client requirement as user authorization.
+- Validate the implemented stable-account management-owner and fresh administrator-authorization policy with two local accounts on the signed installed build.
 - Add authoritative HTTP/TFTP connection and byte telemetry to the daemon snapshot. Import jobs and SMB shares are counted now, and Stop/Quit confirmation is conservative when client telemetry is unavailable.
 - Verify the helper's designated requirement and client rejection after install, update, downgrade attempt, app replacement, and certificate/team mismatch.
 - Prove dnsmasq binds only the chosen wired interface and never allocates a lease under packet capture.
 - Fuzz DHCP inputs, XPC envelopes, recipe metadata, HTTP methods/ranges, traversal encodings, symlink races, ISO filesystems, and SMB ledger recovery.
 - Confirm listener and share cleanup on stop, quit, crash, force-quit, lease expiry, update, uninstall, reboot, sleep/wake, and IPv4 changes.
+- Confirm the uninstall purge refuses a real/effective `_pxestudio` UID process and that no service-identity reuse occurs after crash recovery.
 - Review the app sandbox, temporary Mach-service exception, helper entitlements, Hardened Runtime, library validation, update feed, and Sparkle EdDSA key with release signing enabled.
-- Keep Sparkle automatic checks disabled until a production HTTPS appcast and public EdDSA key are configured.
+- Keep Sparkle automatic checks and automatic installation disabled; validate the production HTTPS appcast, Ed25519 archive signatures, downgrade rejection, interruption recovery, and rollback artifacts.
 - Publish complete corresponding source/build materials for GPL payloads with every binary distribution.
 - Pass the exact VM/physical Secure Boot chain and complete Windows-install acceptance matrix before advertising those modes as supported. A Secure Boot result must retain firmware trust state, every loaded payload, the intended entrypoint, network evidence, and cleanup.

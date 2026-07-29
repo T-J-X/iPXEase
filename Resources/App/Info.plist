@@ -22,6 +22,10 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>PXEStudioReleaseChannel</key>
     <string>$(PXE_STUDIO_RELEASE_CHANNEL)</string>
+    <key>SUFeedURL</key>
+    <string>$(PXE_STUDIO_SPARKLE_FEED_URL)</string>
+    <key>SUPublicEDKey</key>
+    <string>$(PXE_STUDIO_SPARKLE_PUBLIC_ED_KEY)</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>

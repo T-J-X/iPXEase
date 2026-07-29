@@ -43,6 +43,26 @@ enum StudioDestination: String, CaseIterable, Identifiable {
     }
 }
 
+enum StudioHelperOperationState: Equatable {
+    case idle
+    case registering
+    case awaitingApproval
+    case repairing
+    case removing
+    case failed(String)
+}
+
+private enum StudioHelperMaintenanceError: LocalizedError {
+    case activeWork
+
+    var errorDescription: String? {
+        switch self {
+        case .activeWork:
+            "The privileged helper still owns active PXE services or work. Stop them before changing its registration."
+        }
+    }
+}
+
 extension UTType {
     static var pxeISOImage: UTType { UTType(filenameExtension: "iso") ?? .diskImage }
     static var pxeRecipePack: UTType { UTType(filenameExtension: "pxerecipepack") ?? .json }
@@ -52,12 +72,16 @@ extension UTType {
 @Observable
 final class StudioAppModel {
     private let service: any StudioServiceFacade
-    private let helperRegistration = HelperServiceRegistration()
+    private let helperRegistration: any HelperServiceManaging
+    private let updater: any StudioUpdating
+    private let preferencesStore: any StudioPreferencesStoring
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var isReconcilingSnapshot = false
+    @ObservationIgnored private var updateAdmissionExpiresAt: Date?
+    private static let updateAdmissionLifetime: TimeInterval = 30
 
     private static let helperDiagnosticID = "helper"
     private static let routerDiagnosticID = "router-dhcp"
@@ -76,17 +100,32 @@ final class StudioAppModel {
     var selectedProfileID: UUID?
     var isInspectorPresented: Bool {
         didSet {
-            UserDefaults.standard.set(isInspectorPresented, forKey: "PXEStudio.isInspectorPresented")
+            persistPreferences()
         }
     }
-    var isPerformingCommand = false
-    var isImporting = false
+    var isPerformingCommand = false {
+        didSet {
+            if isPerformingCommand { invalidateUpdateAdmission() }
+        }
+    }
+    var isImporting = false {
+        didSet {
+            if isImporting { invalidateUpdateAdmission() }
+        }
+    }
     var isShowingImporter = false
     var isShowingOnboarding = false
     var isScanningLibrarySource = false
     var presentedError: String?
     var lastCommandLabel: String?
     var helperStatus: HelperRegistrationStatus = .notFound
+    var helperOperationState: StudioHelperOperationState = .idle {
+        didSet {
+            if isMaintainingHelper { invalidateUpdateAdmission() }
+        }
+    }
+    var updateState: StudioUpdateState
+    var isAuthorizingUpdateCheck = false
     var librarySources: [StudioLibrarySource] = []
     var discoveredLibraryImages: [StudioDiscoveredLibraryImage] = []
     var librarySourceFailure: StudioLibrarySourceFailure?
@@ -108,41 +147,82 @@ final class StudioAppModel {
 
     var availableInterfaces: [StudioNetworkInterface]
     var interfaceName: String {
-        didSet { if interfaceName != oldValue { invalidateConfigurationDiagnostics() } }
+        didSet {
+            if interfaceName != oldValue {
+                invalidateConfigurationDiagnostics()
+                persistPreferences()
+            }
+        }
     }
     var serverAddress: String {
         didSet { if serverAddress != oldValue { invalidateConfigurationDiagnostics() } }
     }
-    var httpPort = 8080 {
-        didSet { if httpPort != oldValue { invalidateConfigurationDiagnostics() } }
+    var httpPort: Int {
+        didSet {
+            if httpPort != oldValue {
+                invalidateConfigurationDiagnostics()
+                persistPreferences()
+            }
+        }
     }
     var proxyModeOnly = true
-    var showMenuBarItem = true
+    var showMenuBarItem: Bool {
+        didSet {
+            if showMenuBarItem != oldValue { persistPreferences() }
+        }
+    }
     var libraryLocation = "/Library/Application Support/PXE Studio/Library"
 
-    init(service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault()) {
+    init(
+        service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault(),
+        helperRegistration: any HelperServiceManaging = HelperServiceRegistration(),
+        updater: any StudioUpdating = StudioUpdateController(),
+        preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore()
+    ) {
+        let preferences = preferencesStore.load()
         let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
-        let selectedInterface = interfaces.first
+        let selectedInterface = interfaces.first {
+            $0.name == preferences.preferredInterfaceName
+        } ?? interfaces.first
         let initialSnapshot = service.initialSnapshot
         let initialInterfaceName = selectedInterface?.name ?? ""
         let initialServerAddress = selectedInterface?.address ?? ""
         availableInterfaces = interfaces
         interfaceName = initialInterfaceName
         serverAddress = initialServerAddress
+        httpPort = preferences.httpPort
+        showMenuBarItem = preferences.showMenuBarItem
         self.service = service
+        self.helperRegistration = helperRegistration
+        self.updater = updater
+        self.preferencesStore = preferencesStore
+        updateState = updater.state
         snapshot = initialSnapshot
-        let inspectorPreference = UserDefaults.standard.object(forKey: "PXEStudio.isInspectorPresented") as? Bool
-        isInspectorPresented = inspectorPreference ?? true
+        isInspectorPresented = preferences.inspectorVisible
         selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
         selectedSessionID = initialSnapshot.sessions.first?.id
         selectedProfileID = initialSnapshot.profiles.first?.id
         helperStatus = helperRegistration.status
+        updater.stateDidChange = { [weak self] state in
+            guard let self else { return }
+            updateState = state
+            if !state.holdsLifecycleMaintenance {
+                invalidateUpdateAdmission()
+            }
+        }
+        updater.admissionProvider = { [weak self] in
+            self?.hasValidUpdateAdmission == true
+        }
+        updater.installationPreparation = { [weak self] in
+            guard let self else { throw StudioHelperMaintenanceError.activeWork }
+            try await self.preparePrivilegedServiceForMaintenance()
+        }
     }
 
     var serviceModeDescription: String { service.modeDescription }
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
-    var canEditProfiles: Bool { service.supportsProfileEditing }
-    var canReorderProfiles: Bool { service.supportsProfileEditing }
+    var canEditProfiles: Bool { service.supportsProfileEditing && canBeginPrivilegedOperation }
+    var canReorderProfiles: Bool { service.supportsProfileEditing && canBeginPrivilegedOperation }
     var isOnline: Bool { snapshot.phase == .online }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
@@ -150,6 +230,8 @@ final class StudioAppModel {
         if isImporting { return "Wait for the current image import to finish" }
         if isPerformingCommand { return lastCommandLabel ?? "PXE Studio is completing a server command" }
         if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
         if interfaceName.isEmpty || serverAddress.isEmpty { return "Connect and select an active wired IPv4 interface" }
         if service.requiresEnabledHelper && helperStatus != .enabled {
             return "Register and approve the privileged helper before starting services"
@@ -159,6 +241,7 @@ final class StudioAppModel {
     var canToggleServer: Bool {
         guard !isPerformingCommand, !isImporting else { return false }
         if shouldOfferServerStop { return true }
+        guard canBeginPrivilegedOperation else { return false }
         return !interfaceName.isEmpty
             && !serverAddress.isEmpty
             && (!service.requiresEnabledHelper || helperStatus == .enabled)
@@ -183,7 +266,9 @@ final class StudioAppModel {
                 || (lhs.sourceName == rhs.sourceName && lhs.discoveredAt > rhs.discoveredAt)
         }
     }
-    var canRunManualScan: Bool { usesPrivilegedService ? hasManagementOwner : true }
+    var canRunManualScan: Bool {
+        canBeginPrivilegedOperation && (usesPrivilegedService ? hasManagementOwner : true)
+    }
     var activeWorkCount: Int? {
         guard let authoritative = snapshot.authoritativeActiveWorkCount else { return nil }
         return max(authoritative, snapshot.activeSessionCount ?? 0) + (isImporting ? 1 : 0)
@@ -215,13 +300,100 @@ final class StudioAppModel {
         }
     }
 
-    var canRegisterHelper: Bool { helperStatus == .notRegistered }
-    var canUnregisterHelper: Bool {
-        helperStatus == .enabled
-            && snapshot.phase == .offline
+    var canRegisterHelper: Bool {
+        helperStatus == .notRegistered
+            && !isMaintainingHelper
+            && !updateState.holdsLifecycleMaintenance
+    }
+    var isMaintainingHelper: Bool {
+        switch helperOperationState {
+        case .registering, .repairing, .removing:
+            true
+        case .idle, .awaitingApproval, .failed:
+            false
+        }
+    }
+    var helperOperationTitle: String? {
+        switch helperOperationState {
+        case .idle:
+            nil
+        case .registering:
+            "Registering helper…"
+        case .awaitingApproval:
+            "Approval required in System Settings"
+        case .repairing:
+            "Repairing helper registration…"
+        case .removing:
+            "Removing helper…"
+        case .failed(let message):
+            message
+        }
+    }
+    private var canChangeHelperRegistration: Bool {
+        helperStatus == .enabled && canPerformIdleMaintenance
+    }
+    var canRepairHelper: Bool { canChangeHelperRegistration }
+    var canUnregisterHelper: Bool { canChangeHelperRegistration }
+    var updateConfiguration: StudioUpdateConfiguration { updater.configuration }
+    private var canPerformIdleMaintenance: Bool {
+        snapshot.phase == .offline
             && activeWorkCount == 0
             && !isImporting
             && !isPerformingCommand
+            && !isMaintainingHelper
+            && !updateState.holdsLifecycleMaintenance
+    }
+    var canBeginPrivilegedOperation: Bool {
+        !isMaintainingHelper && !updateState.holdsLifecycleMaintenance
+    }
+    var canPrepareForUpdate: Bool { canPerformIdleMaintenance }
+    var canCheckForUpdates: Bool {
+        updateConfiguration.isConfigured
+            && canPrepareForUpdate
+            && updater.canCheckForUpdates
+            && !isAuthorizingUpdateCheck
+    }
+    var canRetryUpdateInstallation: Bool { updater.canRetryDeferredInstallation }
+    var updateCheckHelp: String {
+        if let issue = updateConfiguration.issue { return issue }
+        if !canPrepareForUpdate {
+            return "Stop PXE services and wait for all active work before checking for updates."
+        }
+        if isAuthorizingUpdateCheck { return "PXE Studio is confirming that the privileged service is idle." }
+        if updateState == .checking { return "PXE Studio is checking the configured appcast." }
+        return "Check the configured HTTPS appcast for a newer release with an Ed25519-signed archive."
+    }
+
+    func checkForUpdates() {
+        guard canCheckForUpdates else {
+            presentedError = updateCheckHelp
+            return
+        }
+        isAuthorizingUpdateCheck = true
+        Task {
+            defer { isAuthorizingUpdateCheck = false }
+            do {
+                let authoritative = try await service.refreshSnapshot()
+                snapshot = authoritative
+                guard authoritative.phase == .offline,
+                      authoritative.authoritativeActiveWorkCount == 0,
+                      !isImporting,
+                      !isPerformingCommand,
+                      !isMaintainingHelper else {
+                    throw StudioHelperMaintenanceError.activeWork
+                }
+                updateAdmissionExpiresAt = Date().addingTimeInterval(Self.updateAdmissionLifetime)
+                updater.checkForUpdates()
+            } catch {
+                invalidateUpdateAdmission()
+                presentedError = "PXE Studio could not safely begin an update check: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func retryUpdateInstallation() {
+        guard updater.canRetryDeferredInstallation else { return }
+        updater.retryDeferredInstallation()
     }
 
     func toggleServer() {
@@ -276,7 +448,7 @@ final class StudioAppModel {
     }
 
     func importImage(at url: URL) {
-        guard !isImporting else { return }
+        guard !isImporting, admitPrivilegedOperation("import an image") else { return }
         isImporting = true
         destination = .images
         let hasScopedAccess = url.startAccessingSecurityScopedResource()
@@ -309,7 +481,8 @@ final class StudioAppModel {
     }
 
     func prepareImageRemoval(for imageID: UUID) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("prepare image removal") else { return }
         selectedImageIDs = [imageID]
         imageRemovalPreflight = nil
         isPerformingCommand = true
@@ -333,7 +506,8 @@ final class StudioAppModel {
             presentedError = "Image removal was blocked: \(preflight.blockers.joined(separator: ", "))"
             return
         }
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("remove an image") else { return }
         isPerformingCommand = true
         Task {
             defer {
@@ -412,7 +586,8 @@ final class StudioAppModel {
         artifact: DownloadProviderArtifact,
         automaticallyImport: Bool
     ) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("queue a download") else { return }
         isPerformingCommand = true
         lastCommandLabel = automaticallyImport ? "Queueing verified download and import…" : "Queueing verified download…"
         Task {
@@ -442,7 +617,8 @@ final class StudioAppModel {
         action: DownloadJobControlAction,
         keepReusablePartial: Bool = false
     ) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("change a download") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Updating download…"
         Task {
@@ -466,7 +642,8 @@ final class StudioAppModel {
     }
 
     func installRecipePack(from url: URL, activateAfterInstall: Bool = true) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("install a recipe pack") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Verifying recipe pack…"
         Task {
@@ -532,7 +709,8 @@ final class StudioAppModel {
         action: String,
         operation: @escaping @MainActor () async throws -> RecipePackMutationResult
     ) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation(action) else { return }
         isPerformingCommand = true
         lastCommandLabel = action.prefix(1).uppercased() + action.dropFirst() + "…"
         Task {
@@ -575,7 +753,9 @@ final class StudioAppModel {
     }
 
     func claimManagementOwner() {
-        guard usesPrivilegedService, !isClaimingManagementOwner else { return }
+        guard usesPrivilegedService,
+              !isClaimingManagementOwner,
+              admitPrivilegedOperation("claim the management owner") else { return }
         if helperStatus != .enabled {
             presentedError = "Register and approve the privileged helper before claiming the management owner."
             return
@@ -599,7 +779,8 @@ final class StudioAppModel {
     }
 
     func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("save a library source") else { return }
         guard let bookmark = try? folderURL.bookmarkData(
             options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
             includingResourceValuesForKeys: [.volumeIdentifierKey],
@@ -623,6 +804,7 @@ final class StudioAppModel {
 
     func removeLibrarySource(_ sourceID: UUID) {
         guard !isPerformingCommand,
+              admitPrivilegedOperation("remove a library source"),
               let source = librarySources.first(where: { $0.id == sourceID }) else { return }
         isPerformingCommand = true
         Task {
@@ -661,6 +843,7 @@ final class StudioAppModel {
         mutation: (inout StudioLibrarySource) -> Void
     ) {
         guard !isPerformingCommand,
+              admitPrivilegedOperation("update a library source"),
               var source = librarySources.first(where: { $0.id == sourceID }) else { return }
         mutation(&source)
         isPerformingCommand = true
@@ -679,6 +862,7 @@ final class StudioAppModel {
             presentedError = "Claim a management owner before scanning library sources."
             return
         }
+        guard admitPrivilegedOperation("scan a library source") else { return }
         guard let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
         isScanningLibrarySource = true
         isPerformingCommand = true
@@ -703,7 +887,8 @@ final class StudioAppModel {
 
     func runDiagnostics() {
         if !isOnline { refreshNetworkInterfaces() }
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("run privileged diagnostics") else { return }
         let configuration = currentConfiguration
         isPerformingCommand = true
         Task {
@@ -759,7 +944,8 @@ final class StudioAppModel {
     }
 
     func saveImageCategory(_ category: PXECore.ImageCategory) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("save an image category") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Saving image category…"
         Task {
@@ -776,7 +962,8 @@ final class StudioAppModel {
     }
 
     func deleteImageCategory(_ id: UUID) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("remove an image category") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Removing image category…"
         Task {
@@ -793,7 +980,8 @@ final class StudioAppModel {
     }
 
     func saveImageTag(_ tag: PXECore.ImageTag) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("save an image tag") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Saving image tag…"
         Task {
@@ -810,7 +998,8 @@ final class StudioAppModel {
     }
 
     func deleteImageTag(_ id: UUID) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("remove an image tag") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Removing image tag…"
         Task {
@@ -827,7 +1016,8 @@ final class StudioAppModel {
     }
 
     func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              admitPrivilegedOperation("organize image metadata") else { return }
         isPerformingCommand = true
         lastCommandLabel = "Organizing selected images…"
         bulkImageMetadataResult = nil
@@ -1175,6 +1365,7 @@ final class StudioAppModel {
                     if refreshed.serverAddress != "Not configured" { serverAddress = refreshed.serverAddress }
                 }
                 snapshot = refreshed
+                hasManagementOwner = true
                 heartbeatFailureCount = 0
             } catch {
                 // Registration can be enabled while launchd is still activating the
@@ -1209,15 +1400,15 @@ final class StudioAppModel {
     }
 
     func requestHelperRegistration() {
+        guard canRegisterHelper else { return }
+        helperOperationState = .registering
         do {
-            try helperRegistration.register()
-            refreshHelperStatus()
-            if helperStatus == .requiresApproval {
-                SMAppService.openSystemSettingsLoginItems()
-            }
+            try registerHelperAndResolveApproval()
         } catch {
             refreshHelperStatus()
-            presentedError = error.localizedDescription
+            let message = error.localizedDescription
+            helperOperationState = .failed(message)
+            presentedError = message
         }
     }
 
@@ -1226,24 +1417,139 @@ final class StudioAppModel {
     }
 
     func unregisterHelper() {
+        guard !isMaintainingHelper else { return }
         guard canUnregisterHelper else {
             presentedError = "Confirm the helper reports Offline and wait for all active work to finish before removing it."
             return
         }
+        helperOperationState = .removing
         Task {
             do {
-                let authoritative = try await service.refreshSnapshot()
-                snapshot = authoritative
-                guard authoritative.phase == .offline,
-                      authoritative.authoritativeActiveWorkCount == 0 else {
-                    presentedError = "The privileged helper still owns active PXE services or work. Stop them before removing it."
-                    return
-                }
+                try await verifyHelperMaintenanceAdmission()
                 try await helperRegistration.unregister()
                 refreshHelperStatus()
+                helperOperationState = .idle
             } catch {
-                presentedError = error.localizedDescription
+                let message = error.localizedDescription
+                helperOperationState = .failed(message)
+                presentedError = message
             }
+        }
+    }
+
+    func repairHelper() {
+        guard !isMaintainingHelper else { return }
+        guard canRepairHelper else {
+            presentedError = "Confirm the helper reports Offline and wait for all active work to finish before repairing it."
+            return
+        }
+        helperOperationState = .repairing
+        Task {
+            do {
+                try await verifyHelperMaintenanceAdmission()
+                try await helperRegistration.unregister()
+                refreshHelperStatus()
+                try registerHelperAndResolveApproval()
+            } catch {
+                refreshHelperStatus()
+                let message = error.localizedDescription
+                helperOperationState = .failed(message)
+                presentedError = message
+            }
+        }
+    }
+
+    private func verifyHelperMaintenanceAdmission() async throws {
+        let authoritative = try await service.prepareForHelperMaintenance()
+        snapshot = authoritative
+        guard authoritative.phase == .offline,
+              authoritative.authoritativeActiveWorkCount == 0 else {
+            throw StudioHelperMaintenanceError.activeWork
+        }
+    }
+
+    private func registerHelperAndResolveApproval() throws {
+        try helperRegistration.register()
+        refreshHelperStatus()
+        if helperStatus == .requiresApproval {
+            helperOperationState = .awaitingApproval
+            SMAppService.openSystemSettingsLoginItems()
+        } else {
+            helperOperationState = .idle
+        }
+    }
+
+    private var hasValidUpdateAdmission: Bool {
+        guard let updateAdmissionExpiresAt,
+              updateAdmissionExpiresAt >= Date(),
+              snapshot.phase == .offline,
+              activeWorkCount == 0,
+              !isImporting,
+              !isPerformingCommand,
+              !isMaintainingHelper else {
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    private func admitPrivilegedOperation(_ action: String) -> Bool {
+        if isMaintainingHelper {
+            presentedError = "Wait for privileged-helper maintenance to finish before you \(action)."
+            return false
+        }
+        if updateState.holdsLifecycleMaintenance {
+            presentedError = "Finish or dismiss the current software update before you \(action)."
+            return false
+        }
+        return true
+    }
+
+    private func invalidateUpdateAdmission() {
+        updateAdmissionExpiresAt = nil
+    }
+
+    private func confirmPrivilegedServiceStopped() async throws {
+        guard usesPrivilegedService else { return }
+
+        if helperStatus != .enabled {
+            guard snapshot.phase == .offline, !activeWorkMayExist else {
+                throw StudioHelperMaintenanceError.activeWork
+            }
+            return
+        }
+
+        let authoritative = try await service.refreshSnapshot()
+        snapshot = authoritative
+        let activeSessionCount = authoritative.activeSessionCount ?? 0
+        if authoritative.phase != .offline
+            || authoritative.authoritativeActiveWorkCount != 0
+            || activeSessionCount != 0 {
+            snapshot = try await service.stop()
+        }
+
+        guard snapshot.phase == .offline,
+              snapshot.authoritativeActiveWorkCount == 0,
+              (snapshot.activeSessionCount ?? 0) == 0 else {
+            throw StudioHelperMaintenanceError.activeWork
+        }
+    }
+
+    private func preparePrivilegedServiceForMaintenance() async throws {
+        guard usesPrivilegedService else { return }
+
+        if helperStatus != .enabled {
+            guard snapshot.phase == .offline, !activeWorkMayExist else {
+                throw StudioHelperMaintenanceError.activeWork
+            }
+            return
+        }
+
+        snapshot = try await service.prepareForHelperMaintenance()
+        guard snapshot.phase == .offline,
+              snapshot.authoritativeActiveWorkCount == 0,
+              (snapshot.activeSessionCount ?? 0) == 0 else {
+            throw StudioHelperMaintenanceError.activeWork
         }
     }
 
@@ -1321,6 +1627,17 @@ final class StudioAppModel {
         }
     }
 
+    private func persistPreferences() {
+        preferencesStore.save(
+            StudioPreferences(
+                showMenuBarItem: showMenuBarItem,
+                preferredInterfaceName: interfaceName,
+                httpPort: httpPort,
+                inspectorVisible: isInspectorPresented
+            )
+        )
+    }
+
     private static func isHelperDiagnostic(_ id: String, _ title: String) -> Bool {
         normalizedDiagnosticID(id) == helperDiagnosticID
             || title.localizedCaseInsensitiveContains("privileged helper")
@@ -1333,14 +1650,12 @@ final class StudioAppModel {
 
     @discardableResult
     func stopForApplicationTermination() async -> Bool {
-        if snapshot.phase != .offline {
-            do {
-                snapshot = try await service.stop()
-            } catch {
-                snapshot.phase = .degraded
-                presentedError = "PXE Studio could not confirm that its privileged services stopped: \(error.localizedDescription). Keep the app open and retry; the service lease will otherwise fail closed."
-                return false
-            }
+        do {
+            try await confirmPrivilegedServiceStopped()
+        } catch {
+            snapshot.phase = .degraded
+            presentedError = "PXE Studio could not confirm that its privileged services stopped: \(error.localizedDescription). Keep the app open and retry; the service lease will otherwise fail closed."
+            return false
         }
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -1375,6 +1690,16 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
 
+        if model.isPerformingCommand || model.isMaintainingHelper || model.isAuthorizingUpdateCheck {
+            let alert = NSAlert()
+            alert.messageText = "PXE Studio is completing protected work"
+            alert.informativeText = "Wait for the current command, helper maintenance, or update authorization to finish before quitting."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Keep PXE Studio Open")
+            alert.runModal()
+            return .terminateCancel
+        }
+
         if model.snapshot.phase != .offline {
             let alert = NSAlert()
             alert.messageText = model.activeWorkMayExist ? "Stop active or unobserved PXE work and quit?" : "Stop the PXE server and quit?"
@@ -1387,11 +1712,6 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             if alert.runModal() != .alertFirstButtonReturn {
                 return .terminateCancel
             }
-        }
-
-        guard model.snapshot.phase != .offline else {
-            model.prepareForApplicationTermination()
-            return .terminateNow
         }
 
         terminationInProgress = true
