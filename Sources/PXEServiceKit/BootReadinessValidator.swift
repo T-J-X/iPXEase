@@ -23,7 +23,25 @@ public struct BootReadinessAssessment: Sendable, Equatable {
 }
 
 public struct BootReadinessValidator: Sendable {
-    public init() {}
+    private let manifest: PXECore.BootRecipeManifest
+    private let packID: String?
+    private let packVersion: String?
+    private let manifestSHA256: String?
+    private let requirePackBinding: Bool
+
+    public init(
+        manifest: PXECore.BootRecipeManifest = .builtIn,
+        packID: String? = nil,
+        packVersion: String? = nil,
+        manifestSHA256: String? = nil,
+        requirePackBinding: Bool = false
+    ) {
+        self.manifest = manifest
+        self.packID = packID
+        self.packVersion = packVersion
+        self.manifestSHA256 = manifestSHA256
+        self.requirePackBinding = requirePackBinding
+    }
 
     /// Computes fresh integrity evidence. When `requireRecordedIntegrity` is true,
     /// every computed value must also match the catalog record. This is used before
@@ -46,10 +64,19 @@ public struct BootReadinessValidator: Sendable {
         guard image.classification.family != .unknown,
               image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID,
-              let recipe = PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID }),
+              let recipe = manifest.recipes.first(where: { $0.id == recipeID }),
+              recipe.readinessTier == .ready,
+              recipe.installationSourceStrategy != .incomplete,
               image.classification.kernelArguments == recipe.kernelArguments,
               !image.classification.requiredRelativePaths.isEmpty else {
             return failed("A validated recipe, release, and complete boot layout are required.")
+        }
+        if requirePackBinding {
+            guard image.classification.recipePackID == packID,
+                  image.classification.recipePackVersion == packVersion,
+                  image.classification.recipePackManifestSHA256 == manifestSHA256 else {
+                return failed("The image was not validated against the active recipe-pack version.")
+            }
         }
         guard recipe.strategy == .linuxKernel else {
             return failed("This recipe's complete boot source strategy is not enabled.")
@@ -118,7 +145,8 @@ public struct BootReadinessValidator: Sendable {
             guard let entry = try BootImageScriptFactory.makeBootEntry(
                 image,
                 endpoint: endpoint,
-                libraryRoot: libraryRoot
+                libraryRoot: libraryRoot,
+                recipe: recipe
             ) else {
                 return failed("The validated recipe could not produce a complete boot entry.")
             }
@@ -224,11 +252,17 @@ enum BootImageScriptFactory {
         libraryRoot: URL,
         id: String? = nil,
         title: String? = nil,
-        kernelArguments: [String]? = nil
+        kernelArguments: [String]? = nil,
+        recipe suppliedRecipe: PXECore.BootRecipe? = nil
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
-              let recipeID = image.classification.recipeID,
-              let recipe = PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID }),
+              let recipeID = image.classification.recipeID else { return nil }
+        let recipe = suppliedRecipe
+            ?? PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID })
+        guard let recipe,
+              recipe.id == recipeID,
+              recipe.readinessTier == .ready,
+              recipe.strategy == .linuxKernel,
               image.classification.kernelArguments == recipe.kernelArguments else { return nil }
         let assetPrefix = "assets/\(image.id.uuidString)/"
         let paths = image.classification.requiredRelativePaths
@@ -238,14 +272,14 @@ enum BootImageScriptFactory {
                   let initrd = paths.first(where: { $0.lowercased().contains("initrd") }) else { return nil }
             let sourceISO = endpoint.url(for: try PXECore.ManagedRelativePath("assets/\(image.id.uuidString)/source.iso"))
             var arguments = kernelArguments ?? recipe.kernelArguments
-            switch image.classification.family {
-            case .ubuntu: arguments.append("url=\(sourceISO)")
-            case .fedora:
-                let treeInfo = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)/tree/.treeinfo")
-                guard FileManager.default.isReadableFile(atPath: treeInfo.path) else { return nil }
-                arguments.append("inst.stage2=\(endpoint.origin)/assets/\(image.id.uuidString)/tree/")
-            case .archLinux: arguments.append("archiso_http_srv=\(endpoint.origin)/assets/\(image.id.uuidString)")
-            default: break
+            switch recipe.installationSourceStrategy {
+            case .generationHTTPISO:
+                guard let argumentName = recipe.sourceArgumentName else { return nil }
+                arguments.append("\(argumentName)=\(sourceISO)")
+            case .installerNetwork:
+                break
+            case .incomplete:
+                return nil
             }
             return try PXECore.IPXEBootEntry(
                 id: id ?? "image-\(image.id.uuidString.lowercased())",

@@ -45,6 +45,7 @@ enum StudioDestination: String, CaseIterable, Identifiable {
 
 extension UTType {
     static var pxeISOImage: UTType { UTType(filenameExtension: "iso") ?? .diskImage }
+    static var pxeRecipePack: UTType { UTType(filenameExtension: "pxerecipepack") ?? .json }
 }
 
 @MainActor
@@ -92,6 +93,9 @@ final class StudioAppModel {
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
     var isRefreshingLibrarySources = false
+    var recipePackListing = PXECore.RecipePackListing()
+    var isRefreshingRecipePacks = false
+    var recipePackFailure: String?
     var isClaimingManagementOwner = false
     var hasManagementOwner = false
 
@@ -362,6 +366,116 @@ final class StudioAppModel {
 
     func refreshLibrarySources() {
         Task { await refreshLibrarySources() }
+    }
+
+    func refreshRecipePacks() async {
+        guard !isRefreshingRecipePacks else { return }
+        isRefreshingRecipePacks = true
+        defer { isRefreshingRecipePacks = false }
+        do {
+            recipePackListing = try await service.listRecipePacks()
+            recipePackFailure = nil
+        } catch {
+            recipePackFailure = mapServiceError(error, action: "load recipe packs")
+        }
+    }
+
+    func refreshRecipePacks() {
+        Task { await refreshRecipePacks() }
+    }
+
+    func installRecipePack(from url: URL, activateAfterInstall: Bool = true) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Verifying recipe pack…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                guard values.isRegularFile == true,
+                      let byteCount = values.fileSize,
+                      byteCount > 0,
+                      byteCount < 2 * 1_024 * 1_024 else {
+                    throw RecipePackError.archiveTooLarge
+                }
+                let archive = try JSONDecoder().decode(
+                    RecipePackArchive.self,
+                    from: Data(contentsOf: url, options: [.mappedIfSafe])
+                )
+                let result = try await service.installRecipePack(.init(
+                    archive: archive,
+                    activateAfterInstall: activateAfterInstall,
+                    expectedRevision: recipePackListing.revision
+                ))
+                applyRecipePackMutation(result)
+            } catch {
+                presentedError = mapServiceError(error, action: "install the recipe pack")
+            }
+        }
+    }
+
+    func activateRecipePack(_ record: RecipePackRecord) {
+        performRecipePackMutation(action: "activate the recipe pack") {
+            try await self.service.activateRecipePack(.init(
+                packID: record.packID,
+                version: record.version,
+                expectedRevision: self.recipePackListing.revision
+            ))
+        }
+    }
+
+    func rollbackRecipePack() {
+        performRecipePackMutation(action: "roll back the recipe pack") {
+            try await self.service.rollbackRecipePack(.init(
+                expectedRevision: self.recipePackListing.revision
+            ))
+        }
+    }
+
+    func removeRecipePack(_ record: RecipePackRecord) {
+        performRecipePackMutation(action: "remove the recipe pack") {
+            try await self.service.removeRecipePack(.init(
+                packID: record.packID,
+                version: record.version,
+                expectedRevision: self.recipePackListing.revision
+            ))
+        }
+    }
+
+    private func performRecipePackMutation(
+        action: String,
+        operation: @escaping @MainActor () async throws -> RecipePackMutationResult
+    ) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = action.prefix(1).uppercased() + action.dropFirst() + "…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                applyRecipePackMutation(try await operation())
+            } catch {
+                presentedError = mapServiceError(error, action: action)
+            }
+        }
+    }
+
+    private func applyRecipePackMutation(_ result: RecipePackMutationResult) {
+        recipePackListing = result.listing
+        if !result.demotedImageIDs.isEmpty {
+            Task {
+                if let refreshed = try? await service.refreshSnapshot() {
+                    snapshot = refreshed
+                }
+            }
+        }
     }
 
     func refreshLibraryTaxonomy() async {
@@ -778,6 +892,9 @@ final class StudioAppModel {
     }
 
     private func mapServiceError(_ error: Error, action: String) -> String {
+        if let recipePackError = error as? RecipePackError {
+            return recipePackError.description
+        }
         if let serviceError = error as? ServiceError {
             switch serviceError {
             case .managementAuthorizationRequired:

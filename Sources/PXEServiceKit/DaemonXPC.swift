@@ -6,6 +6,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case snapshot
     case listServiceEvents
     case listLibrarySources
+    case listRecipePacks
     case listCatalogMetadata
     case mutateCatalogMetadata
     case bulkMutateImageMetadata
@@ -19,6 +20,10 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case upsertLibrarySource
     case removeLibrarySource
     case commitLibrarySourceScan
+    case installRecipePack
+    case activateRecipePack
+    case rollbackRecipePack
+    case removeRecipePack
     case diagnostics
 }
 
@@ -63,6 +68,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.SnapshotRequest)
     case listServiceEvents(PXECore.ServiceEventListingRequest)
     case listLibrarySources(PXECore.LibrarySourceListingRequest)
+    case listRecipePacks(PXECore.RecipePackListingRequest)
     case listCatalogMetadata(PXECore.CatalogMetadataListingRequest)
     case mutateCatalogMetadata(PXECore.CatalogMetadataMutationRequest)
     case bulkMutateImageMetadata(PXECore.ImageMetadataBulkRequest)
@@ -76,6 +82,10 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case upsertLibrarySource(PXECore.LibrarySourceUpsertRequest)
     case removeLibrarySource(PXECore.LibrarySourceRemovalRequest)
     case commitLibrarySourceScan(PXECore.LibrarySourceScanCommitRequest)
+    case installRecipePack(PXECore.RecipePackInstallRequest)
+    case activateRecipePack(PXECore.RecipePackActivationRequest)
+    case rollbackRecipePack(PXECore.RecipePackRollbackRequest)
+    case removeRecipePack(PXECore.RecipePackRemovalRequest)
     case diagnostics(DaemonDiagnosticPayload)
 
     public var kind: DaemonXPCRequestKind {
@@ -83,6 +93,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .snapshot: .snapshot
         case .listServiceEvents: .listServiceEvents
         case .listLibrarySources: .listLibrarySources
+        case .listRecipePacks: .listRecipePacks
         case .listCatalogMetadata: .listCatalogMetadata
         case .mutateCatalogMetadata: .mutateCatalogMetadata
         case .bulkMutateImageMetadata: .bulkMutateImageMetadata
@@ -96,6 +107,10 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .upsertLibrarySource: .upsertLibrarySource
         case .removeLibrarySource: .removeLibrarySource
         case .commitLibrarySourceScan: .commitLibrarySourceScan
+        case .installRecipePack: .installRecipePack
+        case .activateRecipePack: .activateRecipePack
+        case .rollbackRecipePack: .rollbackRecipePack
+        case .removeRecipePack: .removeRecipePack
         case .diagnostics: .diagnostics
         }
     }
@@ -103,6 +118,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     fileprivate var defaultTimeout: TimeInterval {
         switch self {
         case .importImage: 7_200
+        case .installRecipePack: 120
         case .diagnostics: 120
         default: 30
         }
@@ -113,6 +129,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.ServiceSnapshot)
     case serviceEventsListed(PXECore.ServiceEventPage)
     case librarySourcesListed(PXECore.LibrarySourceListing)
+    case recipePacksListed(PXECore.RecipePackListing)
     case catalogMetadataListed(PXECore.CatalogMetadataPage)
     case catalogMetadataMutated(PXECore.CatalogMetadataMutationReceipt)
     case imageMetadataBulkMutated(PXECore.ImageMetadataBulkResult)
@@ -126,6 +143,10 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case librarySourceUpserted(PXECore.LibrarySourceListing)
     case librarySourceRemoved(PXECore.LibrarySourceListing)
     case librarySourceScanCommitted(PXECore.LibrarySourceListing)
+    case recipePackInstalled(PXECore.RecipePackMutationResult)
+    case recipePackActivated(PXECore.RecipePackMutationResult)
+    case recipePackRolledBack(PXECore.RecipePackMutationResult)
+    case recipePackRemoved(PXECore.RecipePackMutationResult)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
 
     public var kind: DaemonXPCRequestKind {
@@ -133,6 +154,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .snapshot: .snapshot
         case .serviceEventsListed: .listServiceEvents
         case .librarySourcesListed: .listLibrarySources
+        case .recipePacksListed: .listRecipePacks
         case .catalogMetadataListed: .listCatalogMetadata
         case .catalogMetadataMutated: .mutateCatalogMetadata
         case .imageMetadataBulkMutated: .bulkMutateImageMetadata
@@ -146,6 +168,10 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .librarySourceUpserted: .upsertLibrarySource
         case .librarySourceRemoved: .removeLibrarySource
         case .librarySourceScanCommitted: .commitLibrarySourceScan
+        case .recipePackInstalled: .installRecipePack
+        case .recipePackActivated: .activateRecipePack
+        case .recipePackRolledBack: .rollbackRecipePack
+        case .recipePackRemoved: .removeRecipePack
         case .diagnosticsCompleted: .diagnostics
         }
     }
@@ -155,6 +181,10 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .imageRemovalPrepared(let response): response.commandID
         case .imageRemoved(let response): response.commandID
         case .imageMetadataBulkMutated(let response): response.commandID
+        case .recipePackInstalled(let response),
+             .recipePackActivated(let response),
+             .recipePackRolledBack(let response),
+             .recipePackRemoved(let response): response.commandID
         default: nil
         }
     }
@@ -218,6 +248,10 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
                 throw PXECore.LibrarySourceContractError.invalid("The source removal revision is invalid.")
             }
         case .commitLibrarySourceScan(let request): try request.result.validateForPersistence()
+        case .installRecipePack(let request): try request.validate()
+        case .activateRecipePack(let request): try request.validate()
+        case .rollbackRecipePack(let request): try request.validate()
+        case .removeRecipePack(let request): try request.validate()
         default: break
         }
     }
@@ -317,6 +351,13 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try receipt.validate(for: mutationRequest.mutation)
             case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):
                 try result.validate(for: bulkRequest)
+            case (.listRecipePacks, .recipePacksListed(let listing)):
+                try listing.validate()
+            case (.installRecipePack, .recipePackInstalled(let result)),
+                 (.activateRecipePack, .recipePackActivated(let result)),
+                 (.rollbackRecipePack, .recipePackRolledBack(let result)),
+                 (.removeRecipePack, .recipePackRemoved(let result)):
+                try result.validate(commandID: request.commandID)
             default:
                 break
             }
@@ -742,12 +783,14 @@ private extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
         case .stop: .shutdown
-        case .snapshot, .listServiceEvents, .listLibrarySources, .listCatalogMetadata, .heartbeat: .control
+        case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks,
+             .listCatalogMetadata, .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
              .mutateCatalogMetadata, .bulkMutateImageMetadata,
-             .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan: .mutation
+             .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
+             .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack: .mutation
         }
     }
 }

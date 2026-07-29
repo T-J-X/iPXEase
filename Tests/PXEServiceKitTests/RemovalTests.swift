@@ -81,7 +81,9 @@ struct RemovalTests {
         }
         #expect(committed.commandID == executeRequest.commandID)
         #expect(committed.operationID == executeRequest.commandID)
-        #expect(committed.catalogRevision == 11)
+        // Schema 6 seeds and activates the verified core recipe pack before
+        // deletion, so both that projection and the removal advance catalog truth.
+        #expect(committed.catalogRevision == 12)
         #expect(committed.auditResult.imageID == fixture.image.id)
         #expect(committed.auditResult.removedTargets.count == 3)
         #expect(!committed.cleanupPending)
@@ -432,7 +434,7 @@ private func makeRemovalFixture() async throws -> (
         classification: ISOClassification(
             family: .ubuntu,
             displayName: "Ubuntu",
-            version: "24.04.2",
+            version: "24.04.4",
             architecture: .x86_64,
             supportedFirmware: [.bios, .uefiX64],
             requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],

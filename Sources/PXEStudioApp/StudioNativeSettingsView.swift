@@ -1,4 +1,5 @@
 import AppKit
+import PXECore
 import SwiftUI
 
 struct StudioSettingsView: View {
@@ -255,11 +256,93 @@ struct StudioSettingsView: View {
     }
 
     private var recipeSettings: some View {
-        futureContractSettings(
-            title: "Recipe packs are bundled and read-only",
-            detail: "The current service exposes validated bundled recipes only. Remote packs, refresh schedules, trust roots, and enable/disable controls require future signed backend contracts.",
-            symbol: "shippingbox"
-        )
+        Form {
+            Section("Installed packs") {
+                if model.isRefreshingRecipePacks, model.recipePackListing.records.isEmpty {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Loading verified recipe packs…").foregroundStyle(.secondary)
+                    }
+                } else if model.recipePackListing.records.isEmpty {
+                    ContentUnavailableView(
+                        "No recipe packs available",
+                        systemImage: "shippingbox",
+                        description: Text(model.recipePackFailure ?? "Enable the helper and establish the management owner, then refresh.")
+                    )
+                } else {
+                    ForEach(model.recipePackListing.records) { record in
+                        recipePackRow(record)
+                    }
+                }
+            }
+
+            Section("Management") {
+                HStack {
+                    Button("Install Signed Pack…") { chooseRecipePack() }
+                        .disabled(model.isPerformingCommand || model.helperStatus != .enabled)
+                    Button("Refresh") { model.refreshRecipePacks() }
+                        .disabled(model.isRefreshingRecipePacks || model.isPerformingCommand)
+                    if model.recipePackListing.previous != nil {
+                        Button("Roll Back", role: .destructive) { model.rollbackRecipePack() }
+                            .disabled(model.isPerformingCommand)
+                    }
+                    Spacer()
+                    Text("Revision \(model.recipePackListing.revision)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text("PXE Studio accepts only bounded declarative packs whose canonical manifest, publisher signature, compatibility range, fixtures, and support-asset hashes all verify. Activating a pack republishes boot scripts and demotes images that no longer satisfy an exact Ready recipe.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { model.refreshRecipePacks() }
+    }
+
+    @ViewBuilder
+    private func recipePackRow(_ record: PXECore.RecipePackRecord) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                    Text(record.packID).font(StudioTypography.sectionTitle)
+                    Text("Version \(record.version.description) · \(record.publisherID)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(record.state.rawValue.capitalized)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(record.state == .active ? .green : .secondary)
+            }
+
+            Text(record.releaseNotes)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            HStack {
+                Label("\(record.recipeCount) recipes", systemImage: "list.bullet.rectangle")
+                Label(record.trustPolicy == .pinnedPublisherKey ? "Pinned Ed25519" : "Application sealed", systemImage: "checkmark.seal.fill")
+                if record.supportAssetCount > 0 {
+                    Label(
+                        ByteCountFormatter.string(fromByteCount: record.supportAssetBytes, countStyle: .file),
+                        systemImage: "doc.zipper"
+                    )
+                }
+                Spacer()
+                if record.state == .installed {
+                    Button("Activate") { model.activateRecipePack(record) }
+                        .disabled(model.isPerformingCommand)
+                    Button("Remove", role: .destructive) { model.removeRecipePack(record) }
+                        .disabled(model.isPerformingCommand)
+                } else if record.state == .previous {
+                    Button("Roll Back") { model.rollbackRecipePack() }
+                        .disabled(model.isPerformingCommand)
+                }
+            }
+            .font(.caption)
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
     }
 
     private var securitySettings: some View {
@@ -429,6 +512,22 @@ struct StudioSettingsView: View {
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let folderURL = panel.url else { return }
             model.upsertLibrarySource(from: folderURL, replacing: sourceID)
+        }
+    }
+
+    private func chooseRecipePack() {
+        guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Install signed recipe pack"
+        panel.message = "Choose a bounded .pxerecipepack archive. It will be verified before installation."
+        panel.allowedContentTypes = [.pxeRecipePack]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            model.installRecipePack(from: url)
         }
     }
 }

@@ -274,13 +274,13 @@ func ISOClassification() async throws {
     let initrd = root.appendingPathComponent("casper/initrd")
     try FileManager.default.createDirectory(at: diskInfo.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data("Ubuntu 24.04.2 LTS".utf8).write(to: diskInfo)
+    try Data("Ubuntu 24.04.4 LTS".utf8).write(to: diskInfo)
     try Data("kernel".utf8).write(to: kernel)
     try Data("initrd".utf8).write(to: initrd)
 
     let classification = try await BundledISOClassifier().classify(sourceFilename: "ubuntu.iso", mountedAt: root)
     #expect(classification.family == .ubuntu)
-    #expect(classification.version == "24.04.2")
+    #expect(classification.version == "24.04.4")
     #expect(classification.requiredRelativePaths == ["casper/vmlinuz", "casper/initrd"])
     #expect(classification.recipeID == "org.pxestudio.ubuntu.lts")
     #expect(classification.kernelArguments == ["ip=dhcp", "boot=casper"])
@@ -368,7 +368,7 @@ func publishedUbuntuRoutes() async throws {
     try Data("initrd".utf8).write(to: initrd)
     let image = ManagedBootImage(
         id: imageID,
-        originalFilename: "ubuntu-24.04.2.iso",
+        originalFilename: "ubuntu-24.04.4.iso",
         storedFilename: "\(imageID.uuidString).iso",
         byteCount: 3,
         sha256: testSHA256(Data("iso".utf8)),
@@ -376,7 +376,7 @@ func publishedUbuntuRoutes() async throws {
         classification: ISOClassification(
             family: .ubuntu,
             displayName: "Ubuntu",
-            version: "24.04.2",
+            version: "24.04.4",
             architecture: .x86_64,
             supportedFirmware: [.bios, .uefiX64],
             requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],

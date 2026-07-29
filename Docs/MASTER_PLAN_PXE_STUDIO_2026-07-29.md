@@ -213,6 +213,7 @@ Read-only inventory on 2026-07-29:
 
 | File | Bytes | SHA-256 | Current eligibility |
 |---|---:|---|---|
+| `ubuntu-24.04.4-desktop-amd64.iso` | 6,655,619,072 | `3a4c9877b483ab46d7c3fbe165a0db275e1ae3cfe56a5657e5a47c2f99a99d1e` | Canonical signed checksum verified; exact S7 Ubuntu Ready media; Q0/Q1 entrypoint proof pending |
 | `en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso` | 5,144,817,664 | `4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a` | Real x64 ISO; provenance unverified; Windows E2E disabled |
 | `en-us_windows_11_consumer_editions_version_26h1_x64_dvd_5208fe5b.iso` | 6,706,413,568 | `eb248ee4681c83bb382066fac0ba5eeb876cc292c673d34add88cf15c2aca691` | Real x64 ISO; provenance unverified; Windows E2E disabled |
 | `Nobara-43-Official-2026-04-19.iso` | 7,125,409,792 | `806fc42e5247f828ad07571507564f476f375e4dcc75c7d69c7cead816b24f25` | Real x86-64 ISO; Nobara recipe/support absent |
@@ -220,10 +221,9 @@ Read-only inventory on 2026-07-29:
 | `en-us_windows_11_business_editions_version_25h2_updated_july_2026_x64_dvd_7af2de2f.iso` | 8,725,317,632 | `340003e37027e373915b521de464f9bab579a341d7eeb058d41dab4390fe3716` | Real x64 ISO; provenance unverified; Windows E2E disabled |
 | `en-us_windows_11_consumer_editions_version_25h2_updated_july_2026_x64_dvd_ef10fcb2.iso` | 8,846,768,128 | `e24c57d27f3983910e367a3558f1b7165e3d3d61a8cdba44ec6d8f78822b84f3` | Real x64 ISO; provenance unverified; Windows E2E disabled |
 
-Next qualification media: official Ubuntu 24.04.4 Desktop AMD64 plus its
-`SHA256SUMS` and `SHA256SUMS.gpg`. Follow Canonical's
-[download](https://ubuntu.com/download/alternative-downloads) and
-[verification](https://ubuntu.com/tutorials/how-to-verify-ubuntu) procedures.
+Ubuntu 24.04.4 Desktop AMD64, `SHA256SUMS`, and `SHA256SUMS.gpg` are now
+verified and retained as S7 evidence without committing the ISO. The next media
+step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 
 ---
 
@@ -238,7 +238,7 @@ Next qualification media: official Ubuntu 24.04.4 Desktop AMD64 plus its
 | S4 | Import, validation, and atomic publication | `GATE_PASSED_LOCAL` | Preserve pre-commit cancellation rollback, capacity admission, restart recovery, backward-decodable journal records, and generation-atomic publication; see `Docs/validation/S4_IMPORT_ATOMIC_PUBLICATION_2026-07-29.md` |
 | S5 | Persistent boot profiles | `GATE_PASSED_LOCAL` | Preserve revision-bound CRUD/reordering, exactly one durable default, typed firmware/arguments, profile-authored atomic publication, and app/daemon round trips; see `Docs/validation/S5_PERSISTENT_BOOT_PROFILES_2026-07-29.md` |
 | S6 | Sources, discovery, categories, tags, bulk actions | `GATE_PASSED_LOCAL` | Preserve revision-bound recursive reconciliation, explicit discovery states, durable taxonomy, and per-target bulk outcomes; see `Docs/validation/S6_LIBRARY_CONTROL_PLANE_2026-07-29.md` |
-| S7 | Trusted recipes and Linux workflows | `FOUNDATION_PRESENT` | Signed/hash-pinned declarative packs, rollback, exact release evidence |
+| S7 | Trusted recipes and Linux workflows | `GATE_PASSED_LOCAL` | Preserve declarative exact-byte trust, immutable versions, durable provenance, rollback/removal safety, honest Linux tiers, and official Ubuntu evidence; see `Docs/validation/S7_TRUSTED_RECIPE_PACKS_LINUX_2026-07-29.md` |
 | S8 | Official download providers | `FOUNDATION_PRESENT` | Provider trust, mirror resolution, resume/retry, hash/signature, import history |
 | S9 | Windows orchestration | `FOUNDATION_PRESENT` | WinPE injection/session/SMB cleanup and a qualified Windows entrypoint |
 | S10 | Secure Boot chain | `FOUNDATION_PRESENT` | Complete chain provenance and firmware-specific retained boot evidence |

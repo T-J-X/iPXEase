@@ -9,8 +9,21 @@ public actor BootScriptPublisher {
     private let faultInjector: @Sendable (BootPublicationFaultPoint, URL) throws -> Void
     private let forceSnapshotCopyFallback: Bool
     private let availableCapacity: @Sendable (URL) throws -> Int64?
+    private let recipeManifest: PXECore.BootRecipeManifest
+    private let recipePackID: String?
+    private let recipePackVersion: String?
+    private let recipePackManifestSHA256: String?
+    private let requireRecipePackBinding: Bool
 
-    public init(libraryRoot: URL, trustedReaderGroupID: UInt32? = nil) {
+    public init(
+        libraryRoot: URL,
+        trustedReaderGroupID: UInt32? = nil,
+        recipeManifest: PXECore.BootRecipeManifest = .builtIn,
+        recipePackID: String? = nil,
+        recipePackVersion: String? = nil,
+        recipePackManifestSHA256: String? = nil,
+        requireRecipePackBinding: Bool = false
+    ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         if let trustedReaderGroupID {
             self.trustedReaderGroupID = trustedReaderGroupID
@@ -23,6 +36,11 @@ public actor BootScriptPublisher {
         self.faultInjector = { _, _ in }
         self.forceSnapshotCopyFallback = false
         self.availableCapacity = Self.volumeAvailableCapacity
+        self.recipeManifest = recipeManifest
+        self.recipePackID = recipePackID
+        self.recipePackVersion = recipePackVersion
+        self.recipePackManifestSHA256 = recipePackManifestSHA256
+        self.requireRecipePackBinding = requireRecipePackBinding
     }
 
     init(
@@ -30,13 +48,38 @@ public actor BootScriptPublisher {
         faultInjector: @escaping @Sendable (BootPublicationFaultPoint, URL) throws -> Void,
         forceSnapshotCopyFallback: Bool = false,
         availableCapacity: @escaping @Sendable (URL) throws -> Int64? = BootScriptPublisher.volumeAvailableCapacity,
-        trustedReaderGroupID: gid_t = getegid()
+        trustedReaderGroupID: gid_t = getegid(),
+        recipeManifest: PXECore.BootRecipeManifest = .builtIn,
+        recipePackID: String? = nil,
+        recipePackVersion: String? = nil,
+        recipePackManifestSHA256: String? = nil,
+        requireRecipePackBinding: Bool = false
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
         self.forceSnapshotCopyFallback = forceSnapshotCopyFallback
         self.availableCapacity = availableCapacity
         self.trustedReaderGroupID = trustedReaderGroupID
+        self.recipeManifest = recipeManifest
+        self.recipePackID = recipePackID
+        self.recipePackVersion = recipePackVersion
+        self.recipePackManifestSHA256 = recipePackManifestSHA256
+        self.requireRecipePackBinding = requireRecipePackBinding
+    }
+
+    private nonisolated func readinessValidator() -> BootReadinessValidator {
+        BootReadinessValidator(
+            manifest: recipeManifest,
+            packID: recipePackID,
+            packVersion: recipePackVersion,
+            manifestSHA256: recipePackManifestSHA256,
+            requirePackBinding: requireRecipePackBinding
+        )
+    }
+
+    private nonisolated func recipe(for image: ManagedBootImage) -> PXECore.BootRecipe? {
+        guard let recipeID = image.classification.recipeID else { return nil }
+        return recipeManifest.recipes.first { $0.id == recipeID }
     }
 
     /// Conservative capacity needed when APFS cloning is unavailable and all
@@ -435,7 +478,7 @@ public actor BootScriptPublisher {
                 guard let image = imageByID[profile.imageID] else {
                     throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
                 }
-                let readiness = BootReadinessValidator().assess(
+                let readiness = readinessValidator().assess(
                     image: image,
                     libraryRoot: libraryRoot,
                     endpoint: endpoint,
@@ -449,7 +492,8 @@ public actor BootScriptPublisher {
                           libraryRoot: libraryRoot,
                           id: entryID,
                           title: profile.name,
-                          kernelArguments: profile.kernelArguments
+                          kernelArguments: profile.kernelArguments,
+                          recipe: recipe(for: image)
                       ) else {
                     throw ServiceError.invalidConfiguration(
                         "Boot profile \(profile.name) does not resolve to a publishable Ready image."
@@ -481,7 +525,7 @@ public actor BootScriptPublisher {
             }
         } else {
             for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
-            let readiness = BootReadinessValidator().assess(
+            let readiness = readinessValidator().assess(
                 image: image,
                 libraryRoot: libraryRoot,
                 endpoint: endpoint,
@@ -491,7 +535,8 @@ public actor BootScriptPublisher {
                   let bootEntry = try BootImageScriptFactory.makeBootEntry(
                       image,
                       endpoint: endpoint,
-                      libraryRoot: libraryRoot
+                      libraryRoot: libraryRoot,
+                      recipe: recipe(for: image)
                   ) else { continue }
 
             let imageAssets = try collectAssets(for: image, generationRoot: stagingURL)
@@ -1045,7 +1090,7 @@ public actor BootScriptPublisher {
                 guard let image = catalogImages[imageID], image.state == .ready else {
                     throw ServiceError.invalidConfiguration("A staged image is no longer Ready in the catalog.")
                 }
-                let readiness = BootReadinessValidator().assess(
+                let readiness = readinessValidator().assess(
                     image: image,
                     libraryRoot: libraryRoot,
                     endpoint: decodedManifest.endpoint,

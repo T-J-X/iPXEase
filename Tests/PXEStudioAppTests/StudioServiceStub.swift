@@ -13,6 +13,12 @@ final class StudioServiceStub: StudioServiceFacade {
     var requiresEnabledHelper = true
     var supportsProfileEditing = false
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
+    var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
+    var recipePackInstallCalls: [RecipePackInstallRequest] = []
+    var recipePackActivationCalls: [RecipePackActivationRequest] = []
+    var recipePackRollbackCalls: [RecipePackRollbackRequest] = []
+    var recipePackRemovalCalls: [RecipePackRemovalRequest] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
     var bulkMetadataResults: [Result<PXECore.ImageMetadataBulkResult, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
@@ -45,6 +51,35 @@ final class StudioServiceStub: StudioServiceFacade {
             return StudioLibrarySourceListing(sources: [], discoveredImages: [])
         }
         return try librarySourceListingResults.removeFirst().get()
+    }
+
+    func listRecipePacks() async throws -> RecipePackListing {
+        guard !recipePackListingResults.isEmpty else { return .init() }
+        return try recipePackListingResults.removeFirst().get()
+    }
+
+    func installRecipePack(_ request: RecipePackInstallRequest) async throws -> RecipePackMutationResult {
+        recipePackInstallCalls.append(request)
+        guard !recipePackMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try recipePackMutationResults.removeFirst().get()
+    }
+
+    func activateRecipePack(_ request: RecipePackActivationRequest) async throws -> RecipePackMutationResult {
+        recipePackActivationCalls.append(request)
+        guard !recipePackMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try recipePackMutationResults.removeFirst().get()
+    }
+
+    func rollbackRecipePack(_ request: RecipePackRollbackRequest) async throws -> RecipePackMutationResult {
+        recipePackRollbackCalls.append(request)
+        guard !recipePackMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try recipePackMutationResults.removeFirst().get()
+    }
+
+    func removeRecipePack(_ request: RecipePackRemovalRequest) async throws -> RecipePackMutationResult {
+        recipePackRemovalCalls.append(request)
+        guard !recipePackMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try recipePackMutationResults.removeFirst().get()
     }
 
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {

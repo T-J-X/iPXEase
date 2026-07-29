@@ -6,6 +6,39 @@ public enum RecipeBootStrategy: String, Codable, CaseIterable, Hashable, Sendabl
     case customIPXE
 }
 
+public enum RecipeReadinessTier: String, Codable, CaseIterable, Hashable, Sendable {
+    case ready
+    case experimental
+    case actionRequired
+    case unsupported
+}
+
+public enum RecipeInstallationSourceStrategy: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Serve the immutable source ISO from the active generation and append a
+    /// recipe-owned URL argument (for example Ubuntu casper's `url=`).
+    case generationHTTPISO
+    /// The extracted installer kernel/initrd owns its subsequent network source
+    /// selection. This does not imply that a live filesystem is complete.
+    case installerNetwork
+    /// A complete source strategy is intentionally not yet implemented.
+    case incomplete
+}
+
+public enum RecipePathCasePolicy: String, Codable, CaseIterable, Hashable, Sendable {
+    case exact
+    case insensitive
+}
+
+public struct RecipeExtractionPolicy: Codable, Hashable, Sendable {
+    public var maximumAssetCount: Int
+    public var maximumTotalBytes: Int64
+
+    public init(maximumAssetCount: Int = 16, maximumTotalBytes: Int64 = 512 * 1_024 * 1_024) {
+        self.maximumAssetCount = maximumAssetCount
+        self.maximumTotalBytes = maximumTotalBytes
+    }
+}
+
 public struct RecipeAssetRule: Codable, Hashable, Sendable {
     public var role: String
     public var kind: BootAssetKind
@@ -56,6 +89,13 @@ public struct BootRecipe: Codable, Hashable, Sendable, Identifiable {
     public var detection: RecipeDetectionRule
     public var assets: [RecipeAssetRule]
     public var kernelArguments: [String]
+    public var readinessTier: RecipeReadinessTier
+    public var installationSourceStrategy: RecipeInstallationSourceStrategy
+    public var sourceArgumentName: String?
+    public var pathCasePolicy: RecipePathCasePolicy
+    public var extractionPolicy: RecipeExtractionPolicy
+    public var fixtureIDs: [String]
+    public var limitations: [String]
     public var priority: Int
     public var notes: String?
 
@@ -71,6 +111,13 @@ public struct BootRecipe: Codable, Hashable, Sendable, Identifiable {
         detection: RecipeDetectionRule,
         assets: [RecipeAssetRule],
         kernelArguments: [String] = [],
+        readinessTier: RecipeReadinessTier = .actionRequired,
+        installationSourceStrategy: RecipeInstallationSourceStrategy = .incomplete,
+        sourceArgumentName: String? = nil,
+        pathCasePolicy: RecipePathCasePolicy = .insensitive,
+        extractionPolicy: RecipeExtractionPolicy = .init(),
+        fixtureIDs: [String] = [],
+        limitations: [String] = [],
         priority: Int = 0,
         notes: String? = nil
     ) {
@@ -85,8 +132,73 @@ public struct BootRecipe: Codable, Hashable, Sendable, Identifiable {
         self.detection = detection
         self.assets = assets
         self.kernelArguments = kernelArguments
+        self.readinessTier = readinessTier
+        self.installationSourceStrategy = installationSourceStrategy
+        self.sourceArgumentName = sourceArgumentName
+        self.pathCasePolicy = pathCasePolicy
+        self.extractionPolicy = extractionPolicy
+        self.fixtureIDs = fixtureIDs
+        self.limitations = limitations
         self.priority = priority
         self.notes = notes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, family, architectures, supportedFirmware, secureBootPolicy
+        case validatedReleasePatterns, strategy, detection, assets, kernelArguments
+        case readinessTier, installationSourceStrategy, sourceArgumentName, pathCasePolicy
+        case extractionPolicy, fixtureIDs, limitations, priority, notes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        displayName = try values.decode(String.self, forKey: .displayName)
+        family = try values.decode(OperatingSystemFamily.self, forKey: .family)
+        architectures = try values.decodeIfPresent([MachineArchitecture].self, forKey: .architectures) ?? [.x86_64]
+        supportedFirmware = try values.decodeIfPresent([FirmwareMode].self, forKey: .supportedFirmware) ?? FirmwareMode.allCases
+        secureBootPolicy = try values.decode(SecureBootPolicy.self, forKey: .secureBootPolicy)
+        validatedReleasePatterns = try values.decodeIfPresent([String].self, forKey: .validatedReleasePatterns) ?? []
+        strategy = try values.decode(RecipeBootStrategy.self, forKey: .strategy)
+        detection = try values.decode(RecipeDetectionRule.self, forKey: .detection)
+        assets = try values.decodeIfPresent([RecipeAssetRule].self, forKey: .assets) ?? []
+        kernelArguments = try values.decodeIfPresent([String].self, forKey: .kernelArguments) ?? []
+        readinessTier = try values.decodeIfPresent(RecipeReadinessTier.self, forKey: .readinessTier) ?? .actionRequired
+        installationSourceStrategy = try values.decodeIfPresent(
+            RecipeInstallationSourceStrategy.self,
+            forKey: .installationSourceStrategy
+        ) ?? .incomplete
+        sourceArgumentName = try values.decodeIfPresent(String.self, forKey: .sourceArgumentName)
+        pathCasePolicy = try values.decodeIfPresent(RecipePathCasePolicy.self, forKey: .pathCasePolicy) ?? .insensitive
+        extractionPolicy = try values.decodeIfPresent(RecipeExtractionPolicy.self, forKey: .extractionPolicy) ?? .init()
+        fixtureIDs = try values.decodeIfPresent([String].self, forKey: .fixtureIDs) ?? []
+        limitations = try values.decodeIfPresent([String].self, forKey: .limitations) ?? []
+        priority = try values.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+        notes = try values.decodeIfPresent(String.self, forKey: .notes)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(displayName, forKey: .displayName)
+        try values.encode(family, forKey: .family)
+        try values.encode(architectures, forKey: .architectures)
+        try values.encode(supportedFirmware, forKey: .supportedFirmware)
+        try values.encode(secureBootPolicy, forKey: .secureBootPolicy)
+        try values.encode(validatedReleasePatterns, forKey: .validatedReleasePatterns)
+        try values.encode(strategy, forKey: .strategy)
+        try values.encode(detection, forKey: .detection)
+        try values.encode(assets, forKey: .assets)
+        try values.encode(kernelArguments, forKey: .kernelArguments)
+        try values.encode(readinessTier, forKey: .readinessTier)
+        try values.encode(installationSourceStrategy, forKey: .installationSourceStrategy)
+        try values.encodeIfPresent(sourceArgumentName, forKey: .sourceArgumentName)
+        try values.encode(pathCasePolicy, forKey: .pathCasePolicy)
+        try values.encode(extractionPolicy, forKey: .extractionPolicy)
+        try values.encode(fixtureIDs, forKey: .fixtureIDs)
+        try values.encode(limitations, forKey: .limitations)
+        try values.encode(priority, forKey: .priority)
+        try values.encodeIfPresent(notes, forKey: .notes)
     }
 }
 
@@ -352,10 +464,10 @@ public extension BootRecipeManifest {
     static let builtIn = BootRecipeManifest(recipes: [
         BootRecipe(
             id: "org.pxestudio.ubuntu.lts",
-            displayName: "Ubuntu LTS Desktop and Server",
+            displayName: "Ubuntu 24.04.4 LTS Desktop and Live Server",
             family: .ubuntu,
             secureBootPolicy: .unsupported,
-            validatedReleasePatterns: ["24.04*", "26.04*"],
+            validatedReleasePatterns: ["24.04.4"],
             strategy: .linuxKernel,
             detection: RecipeDetectionRule(
                 volumeLabelPatterns: ["*ubuntu*"],
@@ -367,8 +479,13 @@ public extension BootRecipeManifest {
                 RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["casper/initrd", "casper/initrd.lz", "casper/initrd.gz"]),
             ],
             kernelArguments: ["ip=dhcp", "boot=casper"],
+            readinessTier: .ready,
+            installationSourceStrategy: .generationHTTPISO,
+            sourceArgumentName: "url",
+            fixtureIDs: ["ubuntu-24.04.4-desktop-amd64", "ubuntu-24.04.4-live-server-amd64"],
+            limitations: ["Secure Boot requires separate complete child-payload evidence."],
             priority: 100,
-            notes: "Validated for current and previous Ubuntu LTS desktop and live-server media."
+            notes: "The exact 24.04.4 release/layout is the first VM and physical qualification target."
         ),
         BootRecipe(
             id: "org.pxestudio.debian.stable",
@@ -386,8 +503,12 @@ public extension BootRecipeManifest {
                 RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["install.amd/initrd.gz", "live/initrd*"]),
             ],
             kernelArguments: ["ip=dhcp"],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["debian-13-netinst-amd64", "debian-13-live-amd64"],
+            limitations: ["The live/root filesystem source strategy is not yet complete."],
             priority: 90,
-            notes: "Supports Debian stable netinst (install.amd) and amd64 live layouts."
+            notes: "Detection and asset extraction are retained without claiming an installer entrypoint."
         ),
         BootRecipe(
             id: "org.pxestudio.fedora",
@@ -405,8 +526,12 @@ public extension BootRecipeManifest {
                 RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["images/pxeboot/initrd.img"]),
             ],
             kernelArguments: ["ip=dhcp"],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["fedora-44-workstation-x86_64", "fedora-44-server-x86_64"],
+            limitations: ["A complete Anaconda tree and verified inst.stage2 source are required."],
             priority: 90,
-            notes: "The shared images/pxeboot layout covers Workstation and Server media."
+            notes: "The shared images/pxeboot layout is detection evidence only."
         ),
         BootRecipe(
             id: "org.pxestudio.archlinux",
@@ -424,7 +549,95 @@ public extension BootRecipeManifest {
                 RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["arch/boot/x86_64/initramfs-linux.img"]),
             ],
             kernelArguments: ["ip=dhcp"],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["arch-2026.07.01-x86_64"],
+            limitations: ["The complete archiso payload and release-specific HTTP source are required."],
             priority: 90
+        ),
+        BootRecipe(
+            id: "org.pxestudio.bazzite",
+            displayName: "Bazzite (detection only)",
+            family: .custom,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: [],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*bazzite*"],
+                requiredPathPatterns: ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["images/pxeboot/vmlinuz"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["images/pxeboot/initrd.img"]),
+            ],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["bazzite-detection-x86_64"],
+            limitations: ["Exact Atomic image, ostree/live source, firmware, and payload-trust evidence are required."],
+            priority: 140
+        ),
+        BootRecipe(
+            id: "org.pxestudio.cachyos",
+            displayName: "CachyOS (detection only)",
+            family: .custom,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: [],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*cachyos*"],
+                requiredPathPatterns: ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["arch/boot/x86_64/vmlinuz-linux"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["arch/boot/x86_64/initramfs-linux.img"]),
+            ],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["cachyos-detection-x86_64"],
+            limitations: ["Exact derivative layout, microcode ordering, complete payload source, and release evidence are required."],
+            priority: 140
+        ),
+        BootRecipe(
+            id: "org.pxestudio.pop-os",
+            displayName: "Pop!_OS (detection only)",
+            family: .custom,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: [],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*pop*os*"],
+                requiredPathPatterns: ["casper/vmlinuz", "casper/initrd*"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["casper/vmlinuz"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["casper/initrd*"])
+            ],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["pop-os-detection-x86_64"],
+            limitations: ["Exact Intel/NVIDIA variant, casper/rootfs source, firmware, and trust evidence are required."],
+            priority: 140
+        ),
+        BootRecipe(
+            id: "org.pxestudio.nobara",
+            displayName: "Nobara (detection only)",
+            family: .custom,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: [],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*nobara*"],
+                requiredPathPatterns: ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["images/pxeboot/vmlinuz"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["images/pxeboot/initrd.img"])
+            ],
+            readinessTier: .actionRequired,
+            installationSourceStrategy: .incomplete,
+            fixtureIDs: ["nobara-detection-x86_64"],
+            limitations: ["Exact edition/release detection, Anaconda/live payload source, firmware, and trust evidence are required."],
+            priority: 140
         ),
     ])
 }
