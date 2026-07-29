@@ -403,6 +403,47 @@ struct ManagementAuthorizationTests {
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("TFTP").path))
     }
 
+    @Test("sensitive telemetry reads require the stable management owner")
+    func sensitiveTelemetryReadGate() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 82, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 83, effectiveUserIdentifier: 502)
+
+        let ownerlessSnapshot = await runtime.handle(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            client: owner
+        )
+        #expect(ownerlessSnapshot.failure?.code == "authorizationRequired")
+
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: owner
+        )
+        let ownerSnapshot = await runtime.handle(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            client: owner
+        )
+        #expect(ownerSnapshot.failure == nil)
+
+        for payload in [
+            DaemonXPCRequestPayload.snapshot(.init()),
+            .listServiceEvents(.init()),
+            .listCatalogMetadata(.init(kind: .sessions)),
+        ] {
+            let response = await runtime.handle(DaemonXPCRequest(payload: payload), client: other)
+            #expect(response.failure?.code == "managementOwnerMismatch")
+        }
+    }
+
     @Test("library source XPC contracts protect opaque bookmark grants with owner policy")
     func librarySourceMutationGate() async throws {
         let root = try temporaryPolicyDirectory()

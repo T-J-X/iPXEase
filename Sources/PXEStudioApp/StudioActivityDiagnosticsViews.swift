@@ -70,7 +70,7 @@ struct StudioActivityView: View {
                     Spacer()
 
                     StudioStatusPill(
-                        text: isPaused ? "Paused" : "Snapshot",
+                        text: isPaused ? "Paused" : "Durable replay",
                         symbol: isPaused ? "pause.circle.fill" : "list.bullet.rectangle",
                         color: isPaused ? StudioPalette.amber : StudioPalette.cyan
                     )

@@ -1,7 +1,39 @@
 import Foundation
 import PXECore
 
+enum DataPlaneRuntimeObservation: Sendable, Equatable {
+    case dnsmasq(DNSMasqRuntimeObservation)
+    case http(HTTPTransferTelemetryRecord)
+}
+
+final class BoundedDataPlaneObservationIngress: @unchecked Sendable {
+    static let maximumBufferedObservations = 256
+    private let continuation: AsyncStream<DataPlaneRuntimeObservation>.Continuation
+    private let lock = NSLock()
+    private var droppedObservationCount = 0
+
+    init(continuation: AsyncStream<DataPlaneRuntimeObservation>.Continuation) {
+        self.continuation = continuation
+    }
+
+    func yield(_ observation: DataPlaneRuntimeObservation) {
+        if case .dropped = continuation.yield(observation) {
+            lock.withLock { droppedObservationCount += 1 }
+        }
+    }
+
+    func takeDroppedObservationCount() -> Int {
+        lock.withLock {
+            defer { droppedObservationCount = 0 }
+            return droppedObservationCount
+        }
+    }
+
+    func finish() { continuation.finish() }
+}
+
 public enum DNSMasqRuntimeObservation: Sendable, Equatable {
+    case gap(droppedOutputCount: Int)
     case discovered(macAddress: PXECore.MACAddress)
     case offered(macAddress: PXECore.MACAddress, ipAddress: PXECore.IPv4Address)
     case acknowledged(
@@ -16,6 +48,16 @@ public struct DNSMasqRuntimeObservationParser: Sendable {
     public static let maximumLineBytes = 8 * 1_024
 
     public init() {}
+
+    public func parseBounded(_ output: String, maximumLineCount: Int = 128) -> [DNSMasqRuntimeObservation] {
+        let lines = output.split(whereSeparator: { $0.isNewline })
+        let limit = max(1, maximumLineCount)
+        var observations = lines.prefix(limit).compactMap { parse(String($0)) }
+        if lines.count > limit {
+            observations.append(.gap(droppedOutputCount: lines.count - limit))
+        }
+        return observations
+    }
 
     public func parse(_ line: String) -> DNSMasqRuntimeObservation? {
         guard !line.isEmpty, line.utf8.count <= Self.maximumLineBytes else { return nil }

@@ -212,6 +212,7 @@ struct DaemonXPCV2Tests {
         let client = DaemonXPCClientIdentity(processIdentifier: 81, effectiveUserIdentifier: 501)
         let request = DaemonXPCRequest(payload: .listServiceEvents(.init()))
         let firstRuntime = DaemonServiceRuntime(baseRoot: root)
+        await firstRuntime.disableSensitiveReadAuthorizationForTesting()
         let first = await firstRuntime.handle(request, client: client)
         guard case .success(.serviceEventsListed(let firstPage)) = first.result else {
             Issue.record("Expected a successful service-event page")
@@ -221,6 +222,7 @@ struct DaemonXPCV2Tests {
 
         let secondRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
         let secondRuntime = DaemonServiceRuntime(baseRoot: root)
+        await secondRuntime.disableSensitiveReadAuthorizationForTesting()
         let second = await secondRuntime.handle(secondRequest, client: client)
         guard case .success(.serviceEventsListed(let secondPage)) = second.result else {
             Issue.record("Expected a durable service-event page after restart")

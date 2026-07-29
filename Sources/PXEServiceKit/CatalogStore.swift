@@ -24,11 +24,13 @@ public actor CatalogStore {
     private let decoder: JSONDecoder
     private let failMigrationToVersion: Int32?
     private let failCatalogReadAfterRows: Int?
+    let metadataRecordLimit: Int64
 
     public init(catalogURL: URL) {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = nil
         self.failCatalogReadAfterRows = nil
+        self.metadataRecordLimit = 10_000
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
@@ -42,6 +44,7 @@ public actor CatalogStore {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = failMigrationToVersion
         self.failCatalogReadAfterRows = nil
+        self.metadataRecordLimit = 10_000
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
@@ -55,6 +58,21 @@ public actor CatalogStore {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = nil
         self.failCatalogReadAfterRows = failCatalogReadAfterRows
+        self.metadataRecordLimit = 10_000
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        self.encoder = encoder
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self.decoder = decoder
+    }
+
+    init(catalogURL: URL, metadataRecordLimit: Int64) {
+        self.catalogURL = catalogURL
+        self.failMigrationToVersion = nil
+        self.failCatalogReadAfterRows = nil
+        self.metadataRecordLimit = max(1, metadataRecordLimit)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601

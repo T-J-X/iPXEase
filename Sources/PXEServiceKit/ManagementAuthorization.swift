@@ -428,6 +428,21 @@ public actor ManagementOwnerPolicy {
         try await store.loadOwner()
     }
 
+    /// Authorizes sensitive read-only control-plane data without generating a
+    /// privileged-mutation audit row for every UI refresh.
+    public func authorizeSensitiveRead(client: DaemonXPCClientIdentity) async throws {
+        guard let owner = try await store.loadOwner() else {
+            throw ServiceError.managementAuthorizationRequired
+        }
+        let callerAccountIdentifier = try accountResolver.accountIdentifier(
+            for: client.effectiveUserIdentifier
+        )
+        guard let approvedAccountIdentifier = owner.accountIdentifier,
+              approvedAccountIdentifier == callerAccountIdentifier else {
+            throw ServiceError.managementOwnerMismatch
+        }
+    }
+
     @discardableResult
     public func claimInitialOwner(
         operationID: UUID,

@@ -93,12 +93,14 @@ struct StudioOverviewView: View {
         switch model.snapshot.sessionTelemetryAvailability {
         case .available: return model.isOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
         case .stale: return "Last session observation is stale"
-        case .unavailable: return "Phase 3 session pipeline unavailable"
+        case .unavailable: return "Client-session evidence unavailable"
         }
     }
 
     private var activeWorkDetail: String {
-        guard let activeWorkCount = model.activeWorkCount else { return "Active operations unavailable" }
+        guard let activeWorkCount = model.activeWorkCount else {
+            return model.snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
+        }
         return activeWorkCount == 1 ? "1 active operation" : "\(activeWorkCount) active operations"
     }
 
@@ -253,7 +255,8 @@ struct StudioOverviewView: View {
                     .accessibilityLabel("Network throughput chart")
                     .accessibilityValue(currentThroughput)
                 } else {
-                    Text("Transfer-rate telemetry is unavailable until the authoritative Phase 3 event pipeline is implemented.")
+                    Text(model.snapshot.throughputTelemetryMessage
+                        ?? "No authoritative transfer-rate observation is available.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 130, alignment: .center)
@@ -270,7 +273,8 @@ struct StudioOverviewView: View {
                     StudioEmptyState(
                         symbol: "questionmark.circle",
                         title: "Session telemetry unavailable",
-                        detail: "No client count is shown because the daemon does not yet have an authoritative session event pipeline."
+                        detail: model.snapshot.sessionTelemetryMessage
+                            ?? "No authoritative client-session observation is available."
                     )
                     .frame(minHeight: 130)
                 } else if model.snapshot.sessionTelemetryAvailability == .stale {
@@ -325,7 +329,8 @@ struct StudioOverviewView: View {
                 }
                 let completed = model.snapshot.sessions.filter { $0.stage == .complete || $0.stage == .failed }
                 if model.snapshot.sessionTelemetryAvailability == .unavailable {
-                    Text("Boot history is unavailable until the authoritative session event pipeline is implemented.")
+                    Text(model.snapshot.sessionTelemetryMessage
+                        ?? "No authoritative client-session history is available.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
                 } else if model.snapshot.sessionTelemetryAvailability == .stale {

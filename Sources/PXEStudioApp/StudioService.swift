@@ -54,11 +54,26 @@ enum StudioServiceEnvironment {
 /// user action and an enabled SMAppService registration.
 @MainActor
 final class ProductionStudioService: StudioServiceFacade {
+    private struct SessionRateObservation {
+        var bytesPerSecond: Double
+        var observedAt: Date
+    }
+
+    private static let maximumProjectedEvents = 4_096
+    private static let maximumActivityEvents = 512
+    private static let maximumSessionEvents = 128
     private let registration = HelperServiceRegistration()
     private var client = ServiceXPCClient()
     private var isConnected = false
     private var snapshot = StudioSnapshot.empty
     private var imageRemovalCommandIDs: [UUID: UUID] = [:]
+    private var serviceEventCursor: PXECore.ServiceEventCursor?
+    private var serviceEventSequences: Set<UInt64> = []
+    private var projectedServiceEvents: [PXECore.ServiceEvent] = []
+    private var projectedActivityEvents: [StudioActivityEvent] = []
+    private var sessionEventsBySessionID: [UUID: [PXECore.ClientSessionEvent]] = [:]
+    private var sessionRatesBySessionID: [UUID: SessionRateObservation] = [:]
+    private var diagnosticReportsByKind: [PXECore.DiagnosticKind: PXECore.DiagnosticReport] = [:]
 
     var modeDescription: String {
         switch registration.status {
@@ -379,6 +394,298 @@ final class ProductionStudioService: StudioServiceFacade {
         isConnected = false
     }
 
+    private func refreshServiceEvents() async throws {
+        try await synchronizeServiceEvents { [self] request in
+            let response = try await client.send(payload: .listServiceEvents(request))
+            guard case .serviceEventsListed(let page) = response else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return page
+        }
+    }
+
+    func synchronizeServiceEvents(
+        fetchPage: @MainActor (PXECore.ServiceEventListingRequest) async throws -> PXECore.ServiceEventPage
+    ) async throws {
+        var pageCount = 0
+        while true {
+            guard pageCount < 128 else {
+                throw PXECore.ServiceEventContractError.invalid(
+                    "The bounded service-event replay did not terminate."
+                )
+            }
+            pageCount += 1
+            let request = PXECore.ServiceEventListingRequest(cursor: serviceEventCursor)
+            let page = try await fetchPage(request)
+            try page.validate(for: request)
+
+            if page.discontinuity != .none {
+                resetServiceEventProjection()
+            }
+            for event in page.events where serviceEventSequences.insert(event.sequence).inserted {
+                ingestServiceEvent(event)
+            }
+            let previousSequence = serviceEventCursor?.afterSequence
+            serviceEventCursor = page.cursor
+            if !page.hasMore { return }
+            guard !page.events.isEmpty,
+                  page.cursor.afterSequence > (previousSequence ?? 0) else {
+                throw PXECore.ServiceEventContractError.invalid(
+                    "The service-event replay cursor did not advance."
+                )
+            }
+        }
+    }
+
+    private func resetServiceEventProjection() {
+        serviceEventCursor = nil
+        serviceEventSequences.removeAll(keepingCapacity: true)
+        projectedServiceEvents.removeAll(keepingCapacity: true)
+        projectedActivityEvents.removeAll(keepingCapacity: true)
+        sessionEventsBySessionID.removeAll(keepingCapacity: true)
+        sessionRatesBySessionID.removeAll(keepingCapacity: true)
+        diagnosticReportsByKind.removeAll(keepingCapacity: true)
+        snapshot.activity = []
+    }
+
+    private func ingestServiceEvent(_ event: PXECore.ServiceEvent) {
+        projectedServiceEvents.append(event)
+        if projectedServiceEvents.count > Self.maximumProjectedEvents {
+            let removalCount = projectedServiceEvents.count - Self.maximumProjectedEvents
+            let removedEvents = Array(projectedServiceEvents.prefix(removalCount))
+            let removedSequences = removedEvents.map(\.sequence)
+            projectedServiceEvents.removeFirst(removalCount)
+            serviceEventSequences.subtract(removedSequences)
+            rebuildSessionProjection(affectedBy: removedEvents)
+        }
+
+        if let activity = adaptActivityEvent(event) {
+            projectedActivityEvents.insert(activity, at: 0)
+            if projectedActivityEvents.count > Self.maximumActivityEvents {
+                projectedActivityEvents.removeLast(
+                    projectedActivityEvents.count - Self.maximumActivityEvents
+                )
+            }
+        }
+
+        switch event.payload {
+        case .sessionEvent(let sessionID, let sessionEvent):
+            var events = sessionEventsBySessionID[sessionID] ?? []
+            if !events.contains(where: { $0.id == sessionEvent.id || $0.sequence == sessionEvent.sequence }) {
+                events.append(sessionEvent)
+                events.sort { $0.sequence < $1.sequence }
+                if events.count > Self.maximumSessionEvents {
+                    events.removeFirst(events.count - Self.maximumSessionEvents)
+                }
+                sessionEventsBySessionID[sessionID] = events
+            }
+        case .transferObserved(let transfer):
+            guard transfer.transport == .http,
+                  let sessionID = transfer.sessionID,
+                  let elapsedNanoseconds = transfer.elapsedNanoseconds,
+                  elapsedNanoseconds > 0 else { break }
+            sessionRatesBySessionID[sessionID] = SessionRateObservation(
+                bytesPerSecond: (Double(transfer.bytesTransferred) * 1_000_000_000)
+                    / Double(elapsedNanoseconds),
+                observedAt: event.timestamp
+            )
+        case .diagnosticCompleted(let report):
+            if diagnosticReportsByKind[report.kind].map({ $0.generatedAt <= report.generatedAt }) ?? true {
+                diagnosticReportsByKind[report.kind] = report
+            }
+        default:
+            break
+        }
+    }
+
+    private func rebuildSessionProjection(affectedBy removedEvents: [PXECore.ServiceEvent]) {
+        let affectedSessionIDs = Set(removedEvents.compactMap { event -> UUID? in
+            switch event.payload {
+            case .sessionEvent(let sessionID, _): sessionID
+            case .transferObserved(let transfer): transfer.sessionID
+            default: nil
+            }
+        })
+        guard !affectedSessionIDs.isEmpty else { return }
+
+        for sessionID in affectedSessionIDs {
+            let events = projectedServiceEvents.compactMap { event -> PXECore.ClientSessionEvent? in
+                guard case .sessionEvent(let candidateID, let sessionEvent) = event.payload,
+                      candidateID == sessionID else { return nil }
+                return sessionEvent
+            }.suffix(Self.maximumSessionEvents)
+            if events.isEmpty {
+                sessionEventsBySessionID.removeValue(forKey: sessionID)
+            } else {
+                sessionEventsBySessionID[sessionID] = Array(events)
+            }
+
+            let rate = projectedServiceEvents.reversed().compactMap { event -> SessionRateObservation? in
+                guard case .transferObserved(let transfer) = event.payload,
+                      transfer.transport == .http,
+                      transfer.sessionID == sessionID,
+                      let elapsedNanoseconds = transfer.elapsedNanoseconds,
+                      elapsedNanoseconds > 0 else { return nil }
+                return SessionRateObservation(
+                    bytesPerSecond: (Double(transfer.bytesTransferred) * 1_000_000_000)
+                        / Double(elapsedNanoseconds),
+                    observedAt: event.timestamp
+                )
+            }.first
+            if let rate {
+                sessionRatesBySessionID[sessionID] = rate
+            } else {
+                sessionRatesBySessionID.removeValue(forKey: sessionID)
+            }
+        }
+    }
+
+    var serviceEventProjectionIndexCountsForTesting: (sessionEvents: Int, sessionRates: Int) {
+        (sessionEventsBySessionID.count, sessionRatesBySessionID.count)
+    }
+
+    func ingestServiceEventForTesting(_ event: PXECore.ServiceEvent) {
+        ingestServiceEvent(event)
+    }
+
+    private func adaptActivityEvent(_ event: PXECore.ServiceEvent) -> StudioActivityEvent? {
+        let level: StudioActivityLevel
+        let title: String
+        let detail: String
+        let symbol: String
+        switch event.payload {
+        case .snapshotChanged, .sessionChanged:
+            return nil
+        case .stateChanged(let state):
+            switch state {
+            case .stopped:
+                (level, title, detail, symbol) = (.success, "PXE server stopped", "All managed listeners are stopped.", "stop.circle.fill")
+            case .starting:
+                (level, title, detail, symbol) = (.info, "PXE server starting", "The daemon is starting managed network services.", "play.circle")
+            case .running:
+                (level, title, detail, symbol) = (.success, "PXE server online", "Managed network services are running.", "checkmark.circle.fill")
+            case .stopping:
+                (level, title, detail, symbol) = (.info, "PXE server stopping", "The daemon is closing managed network services.", "stop.circle")
+            case .degraded:
+                (level, title, detail, symbol) = (.warning, "PXE server degraded", "One or more authoritative service observations are degraded.", "exclamationmark.triangle.fill")
+            case .failed:
+                (level, title, detail, symbol) = (.error, "PXE server failed", "The daemon reported a failed service state.", "xmark.octagon.fill")
+            }
+        case .importJobChanged(let job):
+            switch job.state {
+            case .queued, .running:
+                level = .info
+                title = "Image import in progress"
+                symbol = "arrow.down.doc"
+            case .succeeded:
+                level = .success
+                title = "Image import completed"
+                symbol = "checkmark.circle.fill"
+            case .failed:
+                level = .error
+                title = "Image import failed"
+                symbol = "xmark.octagon.fill"
+            case .cancelled:
+                level = .warning
+                title = "Image import cancelled"
+                symbol = "nosign"
+            }
+            detail = job.errorDescription ?? job.message
+                ?? "Import phase: \(job.phase.rawValue)."
+        case .operationChanged(let operation):
+            let operationName: String = switch operation.kind {
+            case .importImage: "Image import"
+            case .removeImage: "Image removal"
+            case .scanSource: "Library scan"
+            case .downloadMedia: "Media download"
+            case .verifyCompatibility: "Compatibility verification"
+            }
+            switch operation.phase {
+            case .complete:
+                level = .success
+                symbol = "checkmark.circle.fill"
+            case .failed:
+                level = .error
+                symbol = "xmark.octagon.fill"
+            case .cancelled, .awaitingAction:
+                level = .warning
+                symbol = "exclamationmark.triangle.fill"
+            case .queued, .running:
+                level = .info
+                symbol = "clock.fill"
+            }
+            title = "\(operationName): \(operation.phase.rawValue)"
+            detail = operation.message ?? "The durable operation phase changed."
+        case .sessionEvent(_, let sessionEvent):
+            level = sessionEvent.stage == .failed ? .error
+                : sessionEvent.stage == .completed ? .success : .info
+            title = "Client session: \(sessionEvent.stage.rawValue)"
+            detail = sessionEvent.message
+            symbol = sessionEvent.stage == .failed ? "xmark.octagon.fill"
+                : sessionEvent.stage == .completed ? "checkmark.circle.fill" : "laptopcomputer"
+        case .serviceChanged(let service):
+            level = service.lifecycle == .failed ? .error
+                : service.lifecycle == .running ? .success : .info
+            title = "\(service.kind.rawValue): \(service.lifecycle.rawValue)"
+            detail = service.lastError
+                ?? service.healthEvidence.last?.summary
+                ?? "The authoritative service observation changed."
+            symbol = service.lifecycle == .failed ? "xmark.octagon.fill" : "gearshape.2.fill"
+        case .transferObserved(let transfer):
+            level = .info
+            title = "\(transfer.transport == .http ? "HTTP" : "TFTP") transfer observed"
+            let byteCount = ByteCountFormatter.string(
+                fromByteCount: transfer.bytesTransferred,
+                countStyle: .file
+            )
+            if let elapsedNanoseconds = transfer.elapsedNanoseconds {
+                let rate = (Double(transfer.bytesTransferred) * 1_000_000_000)
+                    / Double(elapsedNanoseconds)
+                let boundedRate = Int64(min(rate.rounded(.down), Double(Int64.max)))
+                detail = "\(byteCount) measured at \(ByteCountFormatter.string(fromByteCount: boundedRate, countStyle: .file))/s."
+            } else {
+                detail = "\(byteCount) completed; this transport did not expose an elapsed duration."
+            }
+            symbol = "arrow.down.circle.fill"
+        case .diagnosticCompleted(let report):
+            switch report.status {
+            case .passed:
+                level = .success
+                symbol = "checkmark.circle.fill"
+            case .warning, .unavailable:
+                level = .warning
+                symbol = "exclamationmark.triangle.fill"
+            case .failed:
+                level = .error
+                symbol = "xmark.octagon.fill"
+            }
+            title = "Diagnostics: \(report.status.rawValue)"
+            detail = report.summary
+        case .log(let diagnosticLevel, let message):
+            switch diagnosticLevel {
+            case .information:
+                level = .info
+                symbol = "info.circle.fill"
+            case .warning:
+                level = .warning
+                symbol = "exclamationmark.triangle.fill"
+            case .error, .critical:
+                level = .error
+                symbol = "xmark.octagon.fill"
+            }
+            title = "Service \(diagnosticLevel.rawValue)"
+            detail = message
+        }
+        return StudioActivityEvent(
+            id: UUID(),
+            date: event.timestamp,
+            level: level,
+            title: title,
+            detail: detail,
+            symbol: symbol
+        )
+    }
+
     private func sendWithReconnectRetry(_ request: DaemonXPCRequest) async throws -> DaemonXPCResponse {
         do {
             return try await client.send(request)
@@ -394,7 +701,46 @@ final class ProductionStudioService: StudioServiceFacade {
     private func decodeSnapshot(_ response: DaemonXPCResponsePayload) async throws -> StudioSnapshot {
         var backend = try decodeCoreSnapshot(response)
         backend.profiles = try await catalogProfiles()
+        try await refreshServiceEvents()
+        backend = applyServiceEventProjection(to: backend)
         return adapt(backend)
+    }
+
+    func applyServiceEventProjection(
+        to backend: PXECore.ServiceSnapshot
+    ) -> PXECore.ServiceSnapshot {
+        var backend = backend
+        backend.sessions = hydrateSessionEvents(in: backend.sessions)
+        if !diagnosticReportsByKind.isEmpty {
+            backend.diagnostics = diagnosticReportsByKind.values.sorted {
+                $0.generatedAt > $1.generatedAt
+            }
+        }
+        return backend
+    }
+
+    private func hydrateSessionEvents(
+        in telemetry: PXECore.TelemetryValue<[PXECore.ClientSession]>
+    ) -> PXECore.TelemetryValue<[PXECore.ClientSession]> {
+        func hydrate(_ sessions: [PXECore.ClientSession]) -> [PXECore.ClientSession] {
+            sessions.map { session in
+                var session = session
+                let replayed = sessionEventsBySessionID[session.id] ?? []
+                var mergedByID: [UUID: PXECore.ClientSessionEvent] = [:]
+                for event in session.events + replayed { mergedByID[event.id] = event }
+                let merged = mergedByID.values.sorted { $0.sequence < $1.sequence }
+                session.events = Array(merged.suffix(Self.maximumSessionEvents))
+                return session
+            }
+        }
+        switch telemetry {
+        case .available(let sessions, let observedAt):
+            return .available(value: hydrate(sessions), observedAt: observedAt)
+        case .stale(let sessions, let observedAt):
+            return .stale(value: hydrate(sessions), observedAt: observedAt)
+        case .unavailable(let observedAt, let reason):
+            return .unavailable(observedAt: observedAt, reason: reason)
+        }
     }
 
     private func decodeCoreSnapshot(_ response: DaemonXPCResponsePayload) throws -> PXECore.ServiceSnapshot {
@@ -429,7 +775,14 @@ final class ProductionStudioService: StudioServiceFacade {
     func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
         let images = backend.images.map(adaptImage)
         let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
-        let sessions = (backend.sessions.value ?? []).map { adaptSession($0, imageNames: imageNames) }
+        let sessions = (backend.sessions.value ?? []).map {
+            adaptSession(
+                $0,
+                imageNames: imageNames,
+                now: now,
+                staleAfter: backend.staleAfter
+            )
+        }
         let throughput: [StudioThroughputPoint]
         switch backend.throughput {
         case .available(let value, let observedAt):
@@ -452,6 +805,10 @@ final class ProductionStudioService: StudioServiceFacade {
             throughput = []
         }
         let componentByKind = Dictionary(uniqueKeysWithValues: backend.services.map { ($0.kind, $0) })
+        var seenActivityIDs: Set<UUID> = []
+        let activity = (projectedActivityEvents + snapshot.activity).filter {
+            seenActivityIDs.insert($0.id).inserted
+        }.prefix(Self.maximumActivityEvents)
 
         var adapted = StudioSnapshot(
             connectionState: .available,
@@ -483,7 +840,10 @@ final class ProductionStudioService: StudioServiceFacade {
             sessionTelemetryAvailability: adaptAvailability(backend.sessions.availability),
             throughputTelemetryAvailability: adaptAvailability(backend.throughput.availability),
             activeTransferTelemetryAvailability: adaptAvailability(backend.activeTransferCount.availability),
-            activity: snapshot.activity,
+            sessionTelemetryMessage: backend.sessions.unavailableReason,
+            throughputTelemetryMessage: backend.throughput.unavailableReason,
+            activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
+            activity: Array(activity),
             diagnostics: adaptDiagnostics(backend.diagnostics),
             authoritativeActiveWorkCount: backend.activeTransferCount.value,
             libraryBytes: images.reduce(0) { $0 + $1.sizeBytes },
@@ -588,9 +948,23 @@ final class ProductionStudioService: StudioServiceFacade {
 
     private func adaptSession(
         _ session: PXECore.ClientSession,
-        imageNames: [UUID: String]
+        imageNames: [UUID: String],
+        now: Date,
+        staleAfter: TimeInterval
     ) -> StudioClientSession {
-        StudioClientSession(
+        let rateObservation = sessionRatesBySessionID[session.id]
+        let bytesPerSecond: Double? = if session.endedAt == nil,
+                                         let rateObservation,
+                                         now.timeIntervalSince(rateObservation.observedAt) >= 0,
+                                         now.timeIntervalSince(rateObservation.observedAt) <= staleAfter {
+            rateObservation.bytesPerSecond
+        } else {
+            nil
+        }
+        let lastSeen = session.events.max(by: { $0.sequence < $1.sequence })?.timestamp
+            ?? session.endedAt
+            ?? session.startedAt
+        return StudioClientSession(
             id: session.id,
             deviceName: session.client.hostName ?? session.client.vendor ?? "PXE client",
             manufacturer: session.client.vendor ?? "Unknown vendor",
@@ -601,10 +975,11 @@ final class ProductionStudioService: StudioServiceFacade {
             imageName: session.imageID.flatMap { imageNames[$0] } ?? "Boot menu",
             stage: adaptStage(session.stage),
             progress: session.stage == .completed ? 1 : 0,
-            bytesPerSecond: nil,
+            bytesPerSecond: bytesPerSecond,
             bytesTransferred: session.bytesTransferred,
             startedAt: session.startedAt,
-            lastSeen: session.events.last?.timestamp ?? session.startedAt,
+            endedAt: session.endedAt,
+            lastSeen: lastSeen,
             events: session.events.sorted { $0.sequence < $1.sequence }.map {
                 StudioSessionEvent(
                     id: $0.id,

@@ -48,6 +48,9 @@ public actor DaemonServiceRuntime {
     private static let maximumPendingGeneralPerClient = 6
     private static let maximumDuplicateWaiters = 4
     private static let maximumMutationWaiters = 8
+    private static let maximumRecentSessions = 256
+    private static let maximumSessionEvents = 128
+    private static let sessionInactivityInterval: TimeInterval = 30 * 60
     private struct CommandKey: Hashable {
         let processIdentifier: Int32
         let effectiveUserIdentifier: UInt32
@@ -85,10 +88,28 @@ public actor DaemonServiceRuntime {
     private let initializedAt: Date
 
     private var managementPolicy: ManagementOwnerPolicy?
+    private var enforceSensitiveReadAuthorization = true
     private var serviceEventJournal: ServiceEventJournal?
     private var eventPipelineFailure: String?
     private var lastPublishedServiceState: PXECore.ServiceState?
     private var lastPublishedServiceComponents: [PXECore.ServiceComponentKind: PXECore.ServiceComponentSnapshot] = [:]
+    private var telemetryIngress: BoundedDataPlaneObservationIngress?
+    private var telemetryDrainTask: Task<Void, Never>?
+    private var telemetryMonitoringStartedAt: Date?
+    private var telemetryLastObservedAt: Date?
+    private var telemetryDiscontinuity: String?
+    private var telemetrySessionsHydrated = false
+    private var telemetrySessions: [UUID: PXECore.ClientSession] = [:]
+    private var telemetrySessionOrder: [UUID] = []
+    private var telemetrySessionByMAC: [PXECore.MACAddress: UUID] = [:]
+    private var telemetrySessionByIP: [PXECore.IPv4Address: UUID] = [:]
+    private var telemetrySessionLastActivity: [UUID: Date] = [:]
+    private var throughputSnapshotValue = PXECore.ThroughputSnapshot()
+    private var throughputLastObservedAt: Date?
+    private var throughputRateObservedAt: Date?
+    private var hasTimedThroughputObservation = false
+    private var activeHTTPTransferCount = 0
+    private var telemetryTFTPRoot: URL?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
     private var publisher: BootScriptPublisher?
@@ -154,8 +175,10 @@ public actor DaemonServiceRuntime {
             try request.validate()
             switch request.payload {
             case .snapshot:
+                try await authorizeSensitiveRead(client: client)
                 response = .success(for: request, payload: .snapshot(try await snapshot()))
             case .listServiceEvents(let listingRequest):
+                try await authorizeSensitiveRead(client: client)
                 response = .success(
                     for: request,
                     payload: .serviceEventsListed(try await serviceEventPage(listingRequest))
@@ -172,6 +195,9 @@ public actor DaemonServiceRuntime {
                     payload: .librarySourcesListed(try await librarySourceListing(listingRequest))
                 )
             case .listCatalogMetadata(let listingRequest):
+                if listingRequest.kind == .sessions || listingRequest.kind == .sessionEvents {
+                    try await authorizeSensitiveRead(client: client)
+                }
                 response = .success(
                     for: request,
                     payload: .catalogMetadataListed(try await catalogMetadataListing(listingRequest))
@@ -251,6 +277,7 @@ public actor DaemonServiceRuntime {
                     ))
                 )
             case .diagnostics(let payload):
+                try await authorizeSensitiveRead(client: client)
                 try await runDiagnostics(payload)
                 response = .success(for: request, payload: .diagnosticsCompleted(try await snapshot()))
             case .importImage:
@@ -402,6 +429,10 @@ public actor DaemonServiceRuntime {
                 await recordBackendObservations(await coordinator.snapshot())
                 throw error
             }
+            await finishDataPlaneObservationCapture(
+                endingSessions: true,
+                reason: "PXE service observation ended during daemon shutdown."
+            )
             await recordBackendObservations(await coordinator.snapshot())
             self.coordinator = nil
             lease = nil
@@ -549,11 +580,16 @@ public actor DaemonServiceRuntime {
         let dnsmasqLogSink = try PrivateBoundedLogSink(
             fileURL: filesystem.layout.logsRoot.appendingPathComponent("dnsmasq.log")
         )
+        let observationIngress = try await beginDataPlaneObservationCapture(
+            library: library,
+            tftpRoot: tftpRoot
+        )
         let dnsmasq = DNSMasqSupervisor(
             executableURL: components.dnsmasq,
             configurationURL: stateRoot.appendingPathComponent("dnsmasq.conf"),
             ownershipLedgerURL: stateRoot.appendingPathComponent("dnsmasq-process.json"),
-            logSink: dnsmasqLogSink
+            logSink: dnsmasqLogSink,
+            observationHandler: { observationIngress.yield(.dnsmasq($0)) }
         )
         let smb = try TemporarySMBShareManager(
             allowedRoot: libraryRoot,
@@ -562,7 +598,9 @@ public actor DaemonServiceRuntime {
         try await smb.cleanUpOrphans()
         let coordinator = PXEServiceCoordinator(
             dnsmasq: dnsmasq,
-            http: ChildProcessSupervisor(),
+            http: ChildProcessSupervisor(
+                telemetryHandler: { observationIngress.yield(.http($0)) }
+            ),
             smb: smb,
             leaseTimeToLive: coreConfiguration.leaseTimeoutSeconds
         )
@@ -616,6 +654,10 @@ public actor DaemonServiceRuntime {
                         )
                     }
                 }
+                await finishDataPlaneObservationCapture(
+                    endingSessions: true,
+                    reason: "PXE service observation ended after startup failed."
+                )
                 owner = previousOwner
                 coordinator = nil
                 serviceConfiguration = nil
@@ -640,6 +682,10 @@ public actor DaemonServiceRuntime {
         )
         stopGeneration &+= 1
         guard let coordinator else {
+            await finishDataPlaneObservationCapture(
+                endingSessions: true,
+                reason: "PXE service observation stopped."
+            )
             self.lease = nil
             self.owner = nil
             revision &+= 1
@@ -666,6 +712,10 @@ public actor DaemonServiceRuntime {
         self.lease = nil
         self.owner = nil
         cleanupBlocked = false
+        await finishDataPlaneObservationCapture(
+            endingSessions: true,
+            reason: "PXE service observation stopped."
+        )
         revision &+= 1
         await recordBackendObservations(await coordinator.snapshot())
         await recordRevisionChange()
@@ -1075,6 +1125,661 @@ public actor DaemonServiceRuntime {
         )
     }
 
+    private func beginDataPlaneObservationCapture(
+        library: ManagedLibrary,
+        tftpRoot: URL
+    ) async throws -> BoundedDataPlaneObservationIngress {
+        if telemetryIngress != nil || telemetryDrainTask != nil {
+            await finishDataPlaneObservationCapture(
+                endingSessions: true,
+                reason: "PXE service observation restarted."
+            )
+        }
+        try await hydrateTelemetrySessionsIfNeeded(library: library)
+        telemetryDiscontinuity = nil
+        await endActiveTelemetrySessions(
+            reason: "The previous PXE service observation ended before this daemon started."
+        )
+
+        let startedAt = Date()
+        telemetryMonitoringStartedAt = startedAt
+        telemetryLastObservedAt = startedAt
+        telemetryTFTPRoot = tftpRoot.standardizedFileURL
+        throughputSnapshotValue = PXECore.ThroughputSnapshot()
+        throughputLastObservedAt = nil
+        throughputRateObservedAt = nil
+        hasTimedThroughputObservation = false
+        activeHTTPTransferCount = 0
+
+        let streamPair = AsyncStream.makeStream(
+            of: DataPlaneRuntimeObservation.self,
+            bufferingPolicy: .bufferingNewest(BoundedDataPlaneObservationIngress.maximumBufferedObservations)
+        )
+        let ingress = BoundedDataPlaneObservationIngress(continuation: streamPair.continuation)
+        let runtime = self
+        let drainTask = Task.detached {
+            for await observation in streamPair.stream {
+                if ingress.takeDroppedObservationCount() > 0 {
+                    await runtime.noteTelemetryDiscontinuity(
+                        "Data-plane observations were dropped; live session and transfer telemetry is incomplete."
+                    )
+                }
+                await runtime.consumeDataPlaneObservation(observation)
+            }
+            if ingress.takeDroppedObservationCount() > 0 {
+                await runtime.noteTelemetryDiscontinuity(
+                    "Data-plane observations were dropped; live session and transfer telemetry is incomplete."
+                )
+            }
+        }
+        telemetryIngress = ingress
+        telemetryDrainTask = drainTask
+        return ingress
+    }
+
+    private func finishDataPlaneObservationCapture(
+        endingSessions: Bool,
+        reason: String
+    ) async {
+        let ingress = telemetryIngress
+        let drainTask = telemetryDrainTask
+        telemetryIngress = nil
+        telemetryDrainTask = nil
+        ingress?.finish()
+        await drainTask?.value
+        if ingress?.takeDroppedObservationCount() ?? 0 > 0 {
+            await noteTelemetryDiscontinuity(
+                "Data-plane observations were dropped; live session and transfer telemetry is incomplete."
+            )
+        }
+        if endingSessions {
+            await endActiveTelemetrySessions(reason: reason)
+        }
+        if telemetryMonitoringStartedAt != nil {
+            telemetryLastObservedAt = Date()
+        }
+        telemetryMonitoringStartedAt = nil
+        telemetryTFTPRoot = nil
+        activeHTTPTransferCount = 0
+        throughputSnapshotValue.activeHTTPConnections = 0
+    }
+
+    private func hydrateTelemetrySessionsIfNeeded(library: ManagedLibrary) async throws {
+        guard !telemetrySessionsHydrated else { return }
+        let sessions = try await library.recentClientSessions(limit: Self.maximumRecentSessions)
+        telemetrySessions.removeAll(keepingCapacity: true)
+        telemetrySessionOrder.removeAll(keepingCapacity: true)
+        telemetrySessionByMAC.removeAll(keepingCapacity: true)
+        telemetrySessionByIP.removeAll(keepingCapacity: true)
+        telemetrySessionLastActivity.removeAll(keepingCapacity: true)
+
+        for var session in sessions {
+            if session.events.count > Self.maximumSessionEvents {
+                session.events = Array(session.events.suffix(Self.maximumSessionEvents))
+            }
+            telemetrySessions[session.id] = session
+            telemetrySessionOrder.append(session.id)
+            let lastActivity = session.endedAt
+                ?? session.events.max(by: { $0.sequence < $1.sequence })?.timestamp
+                ?? session.startedAt
+            telemetrySessionLastActivity[session.id] = lastActivity
+            if session.endedAt == nil {
+                if telemetrySessionByMAC[session.client.macAddress] == nil {
+                    telemetrySessionByMAC[session.client.macAddress] = session.id
+                }
+                if let ipAddress = session.client.ipAddress,
+                   telemetrySessionByIP[ipAddress] == nil {
+                    telemetrySessionByIP[ipAddress] = session.id
+                }
+            }
+        }
+        telemetrySessionsHydrated = true
+    }
+
+    private func consumeDataPlaneObservation(_ observation: DataPlaneRuntimeObservation) async {
+        guard telemetryMonitoringStartedAt != nil else { return }
+        let observedAt = Date()
+        telemetryLastObservedAt = observedAt
+        await expireInactiveTelemetrySessions(at: observedAt)
+
+        switch observation {
+        case .dnsmasq(let observation):
+            await consumeDNSMasqObservation(observation, observedAt: observedAt)
+        case .http(let record):
+            do {
+                try record.validate()
+            } catch {
+                await noteTelemetryDiscontinuity(
+                    "The HTTP worker emitted an invalid telemetry record; live telemetry is incomplete."
+                )
+                return
+            }
+            await consumeHTTPObservation(record, observedAt: observedAt)
+        }
+    }
+
+    private func consumeDNSMasqObservation(
+        _ observation: DNSMasqRuntimeObservation,
+        observedAt: Date
+    ) async {
+        switch observation {
+        case .gap:
+            await noteTelemetryDiscontinuity(
+                "dnsmasq output was dropped before it could be normalized; live telemetry is incomplete."
+            )
+        case .discovered(let macAddress):
+            _ = await ensureTelemetrySession(macAddress: macAddress, observedAt: observedAt)
+        case .offered(let macAddress, let ipAddress):
+            guard let sessionID = await ensureTelemetrySession(
+                macAddress: macAddress,
+                observedAt: observedAt
+            ) else { return }
+            _ = await updateTelemetrySession(
+                id: sessionID,
+                observedAt: observedAt,
+                proposedStage: .proxyDHCPOffered,
+                ipAddress: ipAddress,
+                message: "Proxy DHCP offered a boot endpoint."
+            )
+        case .acknowledged(let macAddress, let ipAddress, let hostName):
+            guard let sessionID = await ensureTelemetrySession(
+                macAddress: macAddress,
+                observedAt: observedAt
+            ) else { return }
+            _ = await updateTelemetrySession(
+                id: sessionID,
+                observedAt: observedAt,
+                proposedStage: .proxyDHCPOffered,
+                ipAddress: ipAddress,
+                hostName: hostName,
+                message: "Proxy DHCP acknowledged the client."
+            )
+        case .tftpCompleted(let ipAddress, let absolutePath):
+            guard let tftpRoot = telemetryTFTPRoot,
+                  let byteCount = Self.verifiedTFTPByteCount(
+                    absolutePath: absolutePath,
+                    root: tftpRoot
+                  ) else {
+                await noteTelemetryDiscontinuity(
+                    "A TFTP completion could not be verified inside the managed bootstrap root."
+                )
+                return
+            }
+            let sessionID = telemetrySessionByIP[ipAddress]
+            if let sessionID {
+                _ = await updateTelemetrySession(
+                    id: sessionID,
+                    observedAt: observedAt,
+                    proposedStage: .tftpBootstrap,
+                    addedBytes: byteCount,
+                    message: "TFTP bootstrap transfer completed."
+                )
+            }
+            throughputSnapshotValue.totalBytesServed = Self.addingWithoutOverflow(
+                throughputSnapshotValue.totalBytesServed,
+                byteCount
+            )
+            throughputLastObservedAt = observedAt
+            revision &+= 1
+            _ = await recordServiceEvent(
+                .transferObserved(.init(
+                    transport: .tftp,
+                    sessionID: sessionID,
+                    bytesTransferred: byteCount,
+                    elapsedNanoseconds: nil,
+                    activeTransferCount: nil
+                )),
+                timestamp: observedAt
+            )
+            await recordRevisionChange()
+        }
+    }
+
+    private func consumeHTTPObservation(
+        _ record: HTTPTransferTelemetryRecord,
+        observedAt: Date
+    ) async {
+        if record.phase == .gap {
+            await noteTelemetryDiscontinuity(
+                "The HTTP worker dropped transfer records; live telemetry is incomplete."
+            )
+            return
+        }
+
+        activeHTTPTransferCount = record.activeTransferCount
+        throughputSnapshotValue.activeHTTPConnections = record.activeTransferCount
+        throughputLastObservedAt = observedAt
+        let ipAddress = record.remoteAddress.flatMap { try? PXECore.IPv4Address($0) }
+        let sessionID = ipAddress.flatMap { telemetrySessionByIP[$0] }
+        let sessionStage: PXECore.ClientSessionStage? = switch record.resource?.kind {
+        case .menu, .imageScript: .ipxeMenu
+        case .asset: .transferringAssets
+        case nil: nil
+        }
+        let message: String = switch record.phase {
+        case .started: "HTTP boot-resource transfer started."
+        case .completed: "HTTP boot-resource transfer completed."
+        case .failed: "HTTP boot-resource transfer failed."
+        case .gap: "HTTP transfer telemetry is incomplete."
+        }
+
+        if let sessionID {
+            _ = await updateTelemetrySession(
+                id: sessionID,
+                observedAt: observedAt,
+                proposedStage: sessionStage,
+                imageID: record.resource?.imageID,
+                addedBytes: record.phase == .completed ? record.bytesTransferred : 0,
+                message: message,
+                alwaysAppendEvent: record.phase == .failed
+            )
+        }
+
+        switch record.phase {
+        case .started:
+            revision &+= 1
+            await recordRevisionChange()
+        case .completed:
+            throughputSnapshotValue.totalBytesServed = Self.addingWithoutOverflow(
+                throughputSnapshotValue.totalBytesServed,
+                record.bytesTransferred
+            )
+            throughputSnapshotValue.bytesPerSecond = Self.bytesPerSecond(
+                byteCount: record.bytesTransferred,
+                elapsedNanoseconds: record.elapsedNanoseconds
+            )
+            throughputRateObservedAt = observedAt
+            hasTimedThroughputObservation = true
+            revision &+= 1
+            _ = await recordServiceEvent(
+                .transferObserved(.init(
+                    transport: .http,
+                    sessionID: sessionID,
+                    bytesTransferred: record.bytesTransferred,
+                    elapsedNanoseconds: record.elapsedNanoseconds,
+                    activeTransferCount: record.activeTransferCount
+                )),
+                timestamp: observedAt
+            )
+            await recordRevisionChange()
+        case .failed:
+            revision &+= 1
+            _ = await recordServiceEvent(
+                .transferObserved(.init(
+                    transport: .http,
+                    sessionID: sessionID,
+                    bytesTransferred: 0,
+                    elapsedNanoseconds: record.elapsedNanoseconds,
+                    activeTransferCount: record.activeTransferCount
+                )),
+                timestamp: observedAt
+            )
+            await recordRevisionChange()
+        case .gap:
+            break
+        }
+    }
+
+    private func ensureTelemetrySession(
+        macAddress: PXECore.MACAddress,
+        observedAt: Date
+    ) async -> UUID? {
+        if let sessionID = telemetrySessionByMAC[macAddress],
+           telemetrySessions[sessionID]?.endedAt == nil {
+            telemetrySessionLastActivity[sessionID] = observedAt
+            return sessionID
+        }
+
+        if telemetrySessions.count >= Self.maximumRecentSessions {
+            let removableID: UUID
+            if let endedID = telemetrySessionOrder.reversed().first(where: {
+                telemetrySessions[$0]?.endedAt != nil
+            }) {
+                removableID = endedID
+            } else {
+                guard let oldestID = telemetrySessionOrder.last,
+                      var oldest = telemetrySessions[oldestID] else { return nil }
+                let endedAt = max(
+                    observedAt,
+                    oldest.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? oldest.startedAt
+                )
+                let sequence = (oldest.events.map(\.sequence).max() ?? 0) &+ 1
+                oldest.endedAt = endedAt
+                let event = PXECore.ClientSessionEvent(
+                    sequence: sequence,
+                    timestamp: endedAt,
+                    stage: oldest.stage,
+                    message: "Client-session tracking rotated the oldest active record at capacity."
+                )
+                if oldest.events.count >= Self.maximumSessionEvents {
+                    oldest.events.removeFirst(oldest.events.count - Self.maximumSessionEvents + 1)
+                }
+                oldest.events.append(event)
+                guard await persistTelemetrySession(oldest, newEvent: event, observedAt: endedAt) else {
+                    return nil
+                }
+                removableID = oldestID
+            }
+            telemetrySessions.removeValue(forKey: removableID)
+            telemetrySessionLastActivity.removeValue(forKey: removableID)
+            telemetrySessionOrder.removeAll { $0 == removableID }
+        }
+
+        let event = PXECore.ClientSessionEvent(
+            sequence: 1,
+            timestamp: observedAt,
+            stage: .discovered,
+            message: "Client discovered by proxy DHCP."
+        )
+        let session = PXECore.ClientSession(
+            client: PXECore.ClientIdentity(macAddress: macAddress),
+            startedAt: observedAt,
+            stage: .discovered,
+            events: [event]
+        )
+        guard await persistTelemetrySession(session, newEvent: event, observedAt: observedAt) else {
+            return nil
+        }
+        return session.id
+    }
+
+    @discardableResult
+    private func updateTelemetrySession(
+        id: UUID,
+        observedAt: Date,
+        proposedStage: PXECore.ClientSessionStage? = nil,
+        ipAddress: PXECore.IPv4Address? = nil,
+        hostName: String? = nil,
+        imageID: UUID? = nil,
+        addedBytes: Int64 = 0,
+        message: String,
+        alwaysAppendEvent: Bool = false
+    ) async -> Bool {
+        guard var next = telemetrySessions[id], next.endedAt == nil else { return false }
+        var changed = false
+        if let proposedStage,
+           Self.sessionStageRank(proposedStage) > Self.sessionStageRank(next.stage) {
+            next.stage = proposedStage
+            changed = true
+        }
+        if let ipAddress, next.client.ipAddress != ipAddress {
+            next.client.ipAddress = ipAddress
+            changed = true
+        }
+        if let hostName, next.client.hostName != hostName {
+            next.client.hostName = hostName
+            changed = true
+        }
+        if let imageID, next.imageID != imageID {
+            next.imageID = imageID
+            changed = true
+        }
+        if addedBytes > 0 {
+            next.bytesTransferred = Self.addingWithoutOverflow(next.bytesTransferred, addedBytes)
+            changed = true
+        }
+        guard changed || alwaysAppendEvent else {
+            telemetrySessionLastActivity[id] = observedAt
+            return true
+        }
+        let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
+        guard !nextSequence.overflow else {
+            await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
+            return false
+        }
+        let timestamp = max(
+            observedAt,
+            next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
+        )
+        let event = PXECore.ClientSessionEvent(
+            sequence: nextSequence.partialValue,
+            timestamp: timestamp,
+            stage: next.stage,
+            message: message
+        )
+        if next.events.count >= Self.maximumSessionEvents {
+            next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
+        }
+        next.events.append(event)
+        return await persistTelemetrySession(next, newEvent: event, observedAt: timestamp)
+    }
+
+    private func endActiveTelemetrySessions(reason: String) async {
+        let activeIDs = telemetrySessionOrder.filter { telemetrySessions[$0]?.endedAt == nil }
+        for id in activeIDs {
+            guard var next = telemetrySessions[id], next.endedAt == nil else { continue }
+            let endedAt = max(
+                Date(),
+                next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
+            )
+            let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
+            guard !nextSequence.overflow else {
+                await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
+                continue
+            }
+            next.endedAt = endedAt
+            let event = PXECore.ClientSessionEvent(
+                sequence: nextSequence.partialValue,
+                timestamp: endedAt,
+                stage: next.stage,
+                message: reason
+            )
+            if next.events.count >= Self.maximumSessionEvents {
+                next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
+            }
+            next.events.append(event)
+            _ = await persistTelemetrySession(next, newEvent: event, observedAt: endedAt)
+        }
+    }
+
+    private func expireInactiveTelemetrySessions(at observedAt: Date) async {
+        let expiredIDs = telemetrySessionOrder.filter { id in
+            guard telemetrySessions[id]?.endedAt == nil,
+                  let lastActivity = telemetrySessionLastActivity[id] else { return false }
+            return observedAt.timeIntervalSince(lastActivity) >= Self.sessionInactivityInterval
+        }
+        for id in expiredIDs {
+            guard var next = telemetrySessions[id], next.endedAt == nil else { continue }
+            let endedAt = max(
+                observedAt,
+                next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
+            )
+            let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
+            guard !nextSequence.overflow else {
+                await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
+                continue
+            }
+            next.endedAt = endedAt
+            let event = PXECore.ClientSessionEvent(
+                sequence: nextSequence.partialValue,
+                timestamp: endedAt,
+                stage: next.stage,
+                message: "Client-session observation expired after inactivity."
+            )
+            if next.events.count >= Self.maximumSessionEvents {
+                next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
+            }
+            next.events.append(event)
+            _ = await persistTelemetrySession(next, newEvent: event, observedAt: endedAt)
+        }
+    }
+
+    private func persistTelemetrySession(
+        _ session: PXECore.ClientSession,
+        newEvent: PXECore.ClientSessionEvent?,
+        observedAt: Date
+    ) async -> Bool {
+        guard let library else {
+            await noteTelemetryDiscontinuity("The durable client-session catalog is unavailable.")
+            return false
+        }
+        do {
+            try session.validateForPersistence()
+            let receipt = try await library.applyCatalogMetadataMutation(.upsertSession(session))
+            try receipt.validate(for: .upsertSession(session))
+
+            let previous = telemetrySessions[session.id]
+            telemetrySessions[session.id] = session
+            telemetrySessionLastActivity[session.id] = observedAt
+            telemetrySessionOrder.removeAll { $0 == session.id }
+            telemetrySessionOrder.insert(session.id, at: 0)
+            if let previousIP = previous?.client.ipAddress,
+               previousIP != session.client.ipAddress,
+               telemetrySessionByIP[previousIP] == session.id {
+                telemetrySessionByIP.removeValue(forKey: previousIP)
+            }
+            if session.endedAt == nil {
+                telemetrySessionByMAC[session.client.macAddress] = session.id
+                if let ipAddress = session.client.ipAddress {
+                    telemetrySessionByIP[ipAddress] = session.id
+                }
+            } else {
+                if telemetrySessionByMAC[session.client.macAddress] == session.id {
+                    telemetrySessionByMAC.removeValue(forKey: session.client.macAddress)
+                }
+                if let ipAddress = session.client.ipAddress,
+                   telemetrySessionByIP[ipAddress] == session.id {
+                    telemetrySessionByIP.removeValue(forKey: ipAddress)
+                }
+            }
+
+            _ = await recordServiceEvent(
+                .sessionChanged(PXECore.ClientSessionSummary(session: session)),
+                timestamp: observedAt
+            )
+            if let newEvent {
+                _ = await recordServiceEvent(
+                    .sessionEvent(sessionID: session.id, event: newEvent),
+                    timestamp: newEvent.timestamp
+                )
+            }
+            _ = await recordServiceEvent(.snapshotChanged(revision: revision &+ receipt.revision))
+            return true
+        } catch {
+            await noteTelemetryDiscontinuity(
+                "The durable client-session catalog rejected an observation; live telemetry is incomplete."
+            )
+            return false
+        }
+    }
+
+    private func noteTelemetryDiscontinuity(_ reason: String) async {
+        let firstObservation = telemetryDiscontinuity == nil
+        telemetryDiscontinuity = reason
+        telemetryLastObservedAt = Date()
+        activeHTTPTransferCount = 0
+        throughputSnapshotValue.activeHTTPConnections = 0
+        guard firstObservation else { return }
+        revision &+= 1
+        _ = await recordServiceEvent(.log(level: .warning, message: reason))
+        await recordRevisionChange()
+    }
+
+    private func sessionTelemetry(observedAt: Date) -> PXECore.TelemetryValue<[PXECore.ClientSession]> {
+        let value = telemetrySessionOrder.prefix(32).compactMap { id -> PXECore.ClientSession? in
+            guard var session = telemetrySessions[id] else { return nil }
+            session.events = []
+            return session
+        }
+        let lastObservedAt = telemetryLastObservedAt
+            ?? telemetryMonitoringStartedAt
+            ?? value.first?.endedAt
+            ?? value.first?.startedAt
+            ?? observedAt
+        if let telemetryDiscontinuity {
+            return .unavailable(observedAt: lastObservedAt, reason: telemetryDiscontinuity)
+        }
+        if telemetryMonitoringStartedAt != nil {
+            return .available(value: value, observedAt: lastObservedAt)
+        }
+        if telemetryLastObservedAt != nil || !value.isEmpty {
+            return .stale(value: value, observedAt: lastObservedAt)
+        }
+        return .unavailable(
+            observedAt: observedAt,
+            reason: "No authoritative client-session observations have been recorded."
+        )
+    }
+
+    private func throughputTelemetry(observedAt: Date) -> PXECore.TelemetryValue<PXECore.ThroughputSnapshot> {
+        let lastObservedAt = throughputRateObservedAt ?? throughputLastObservedAt ?? observedAt
+        if let telemetryDiscontinuity {
+            return .unavailable(observedAt: lastObservedAt, reason: telemetryDiscontinuity)
+        }
+        guard hasTimedThroughputObservation, throughputRateObservedAt != nil else {
+            return .unavailable(
+                observedAt: lastObservedAt,
+                reason: "No completed transfer with an authoritative elapsed time has been observed."
+            )
+        }
+        let isFresh = telemetryMonitoringStartedAt != nil
+            && observedAt.timeIntervalSince(lastObservedAt) <= 15
+        return isFresh
+            ? .available(value: throughputSnapshotValue, observedAt: lastObservedAt)
+            : .stale(value: throughputSnapshotValue, observedAt: lastObservedAt)
+    }
+
+    private nonisolated static func sessionStageRank(_ stage: PXECore.ClientSessionStage) -> Int {
+        switch stage {
+        case .discovered: 0
+        case .proxyDHCPOffered: 1
+        case .tftpBootstrap: 2
+        case .ipxeMenu: 3
+        case .transferringAssets: 4
+        case .installerStarted: 5
+        case .completed: 6
+        case .failed: 7
+        }
+    }
+
+    private nonisolated static func addingWithoutOverflow(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+        let result = lhs.addingReportingOverflow(rhs)
+        return result.overflow ? Int64.max : result.partialValue
+    }
+
+    private nonisolated static func bytesPerSecond(
+        byteCount: Int64,
+        elapsedNanoseconds: UInt64
+    ) -> Int64 {
+        guard byteCount > 0, elapsedNanoseconds > 0 else { return 0 }
+        let rate = (Double(byteCount) * 1_000_000_000) / Double(elapsedNanoseconds)
+        guard rate.isFinite else { return Int64.max }
+        return Int64(min(rate.rounded(.down), Double(Int64.max)))
+    }
+
+    private nonisolated static func verifiedTFTPByteCount(
+        absolutePath: String,
+        root: URL
+    ) -> Int64? {
+        guard absolutePath.hasPrefix("/"), !absolutePath.contains("\0") else { return nil }
+        let standardizedRoot = root.standardizedFileURL
+        let proposedURL = URL(fileURLWithPath: absolutePath).standardizedFileURL
+        guard proposedURL.deletingLastPathComponent().path == standardizedRoot.path else { return nil }
+        let filename = proposedURL.lastPathComponent
+        guard !filename.isEmpty, filename != ".", filename != "..", !filename.contains("/") else {
+            return nil
+        }
+        let rootDescriptor = Darwin.open(
+            standardizedRoot.path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard rootDescriptor >= 0 else { return nil }
+        defer { Darwin.close(rootDescriptor) }
+        let descriptor = Darwin.openat(
+            rootDescriptor,
+            filename,
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard descriptor >= 0 else { return nil }
+        defer { Darwin.close(descriptor) }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              (metadata.st_mode & S_IFMT) == S_IFREG,
+              metadata.st_nlink == 1,
+              metadata.st_size >= 0 else { return nil }
+        return Int64(metadata.st_size)
+    }
+
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
@@ -1082,6 +1787,8 @@ public actor DaemonServiceRuntime {
         let profiles: [PXECore.BootProfile]
         if let library = try existingManagedLibrary() {
             _ = try await reconcileLibraryOperationsIfRequired(library)
+            try await hydrateTelemetrySessionsIfNeeded(library: library)
+            await expireInactiveTelemetrySessions(at: observedAt)
             let page = try await library.catalogMetadataPage(.init(kind: .profiles))
             guard case .profiles(let values) = page.values else {
                 throw ServiceError.catalogCorrupt("The catalog returned the wrong metadata page kind.")
@@ -1100,16 +1807,10 @@ public actor DaemonServiceRuntime {
             images: images,
             profiles: profiles,
             services: backend?.services ?? stoppedServiceComponents(observedAt: observedAt),
-            sessions: .unavailable(
-                observedAt: observedAt,
-                reason: "Client sessions are unavailable until the authoritative Phase 3 event pipeline is implemented."
-            ),
+            sessions: sessionTelemetry(observedAt: observedAt),
             importJobs: importJobOrder.compactMap { importJobs[$0] },
             diagnostics: diagnosticReports,
-            throughput: .unavailable(
-                observedAt: observedAt,
-                reason: "Transfer rates are unavailable until the authoritative Phase 3 event pipeline is implemented."
-            ),
+            throughput: throughputTelemetry(observedAt: observedAt),
             activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
             statusMessage: combinedStatusMessage(backendError: backend?.lastError),
             updatedAt: observedAt
@@ -1117,7 +1818,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func combinedStatusMessage(backendError: String?) -> String? {
-        let messages = [backendError, eventPipelineFailure].compactMap { value -> String? in
+        let messages = [backendError, eventPipelineFailure, telemetryDiscontinuity].compactMap { value -> String? in
             guard let value, !value.isEmpty else { return nil }
             return value
         }
@@ -1129,12 +1830,14 @@ public actor DaemonServiceRuntime {
         backend: BackendServiceSnapshot?,
         observedAt: Date
     ) -> PXECore.TelemetryValue<Int> {
-        if backend?.state == .idle, backend?.activeSMBShares.isEmpty != false {
+        if telemetryMonitoringStartedAt == nil,
+           (backend == nil || backend?.state == .idle),
+           backend?.activeSMBShares.isEmpty != false {
             return .available(value: 0, observedAt: observedAt)
         }
         return .unavailable(
             observedAt: observedAt,
-            reason: "Active transfer counts are unavailable while the Phase 3 event pipeline is not implemented."
+            reason: "dnsmasq does not expose an authoritative in-flight TFTP transfer count."
         )
     }
 
@@ -1402,6 +2105,15 @@ public actor DaemonServiceRuntime {
         return policy
     }
 
+    private func authorizeSensitiveRead(client: DaemonXPCClientIdentity) async throws {
+        guard enforceSensitiveReadAuthorization else { return }
+        try await ensureManagementPolicy().authorizeSensitiveRead(client: client)
+    }
+
+    func disableSensitiveReadAuthorizationForTesting() {
+        enforceSensitiveReadAuthorization = false
+    }
+
     private func ensureServiceEventJournal() -> ServiceEventJournal {
         if let serviceEventJournal { return serviceEventJournal }
         let journal = ServiceEventJournal(
@@ -1548,6 +2260,28 @@ public actor DaemonServiceRuntime {
 
     func endHeldMutationForTesting() {
         releaseMutation()
+    }
+
+    func beginDataPlaneObservationCaptureForTesting(
+        tftpRoot: URL
+    ) async throws -> BoundedDataPlaneObservationIngress {
+        let library = try ensureManagedLibrary()
+        return try await beginDataPlaneObservationCapture(library: library, tftpRoot: tftpRoot)
+    }
+
+    func consumeDataPlaneObservationForTesting(_ observation: DataPlaneRuntimeObservation) async {
+        await consumeDataPlaneObservation(observation)
+    }
+
+    func finishDataPlaneObservationCaptureForTesting() async {
+        await finishDataPlaneObservationCapture(
+            endingSessions: true,
+            reason: "PXE service observation stopped in a deterministic test."
+        )
+    }
+
+    func telemetrySnapshotForTesting() async throws -> PXECore.ServiceSnapshot {
+        try await snapshot()
     }
 #endif
 

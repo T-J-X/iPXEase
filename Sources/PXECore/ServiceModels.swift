@@ -317,18 +317,18 @@ public struct ThroughputSnapshot: Codable, Hashable, Sendable {
     public var bytesPerSecond: Int64
     public var totalBytesServed: Int64
     public var activeHTTPConnections: Int
-    public var activeTFTPTransfers: Int
+    public var activeTFTPTransfers: Int?
 
     public init(
         bytesPerSecond: Int64 = 0,
         totalBytesServed: Int64 = 0,
         activeHTTPConnections: Int = 0,
-        activeTFTPTransfers: Int = 0
+        activeTFTPTransfers: Int? = nil
     ) {
         self.bytesPerSecond = max(bytesPerSecond, 0)
         self.totalBytesServed = max(totalBytesServed, 0)
         self.activeHTTPConnections = max(activeHTTPConnections, 0)
-        self.activeTFTPTransfers = max(activeTFTPTransfers, 0)
+        self.activeTFTPTransfers = activeTFTPTransfers.map { max($0, 0) }
     }
 }
 
