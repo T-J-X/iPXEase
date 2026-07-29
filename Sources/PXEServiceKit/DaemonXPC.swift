@@ -8,6 +8,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case listLibrarySources
     case listCatalogMetadata
     case mutateCatalogMetadata
+    case bulkMutateImageMetadata
     case claimManagementOwner
     case start
     case stop
@@ -64,6 +65,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case listLibrarySources(PXECore.LibrarySourceListingRequest)
     case listCatalogMetadata(PXECore.CatalogMetadataListingRequest)
     case mutateCatalogMetadata(PXECore.CatalogMetadataMutationRequest)
+    case bulkMutateImageMetadata(PXECore.ImageMetadataBulkRequest)
     case claimManagementOwner(PXECore.ManagementOwnerClaim)
     case start(DaemonStartPayload)
     case stop(DaemonStopPayload)
@@ -83,6 +85,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .listLibrarySources: .listLibrarySources
         case .listCatalogMetadata: .listCatalogMetadata
         case .mutateCatalogMetadata: .mutateCatalogMetadata
+        case .bulkMutateImageMetadata: .bulkMutateImageMetadata
         case .claimManagementOwner: .claimManagementOwner
         case .start: .start
         case .stop: .stop
@@ -112,6 +115,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case librarySourcesListed(PXECore.LibrarySourceListing)
     case catalogMetadataListed(PXECore.CatalogMetadataPage)
     case catalogMetadataMutated(PXECore.CatalogMetadataMutationReceipt)
+    case imageMetadataBulkMutated(PXECore.ImageMetadataBulkResult)
     case managementOwnerClaimed(PXECore.ServiceSnapshot)
     case serverStarted(PXECore.ServiceSnapshot)
     case serverStopped(PXECore.ServiceSnapshot)
@@ -131,6 +135,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .librarySourcesListed: .listLibrarySources
         case .catalogMetadataListed: .listCatalogMetadata
         case .catalogMetadataMutated: .mutateCatalogMetadata
+        case .imageMetadataBulkMutated: .bulkMutateImageMetadata
         case .managementOwnerClaimed: .claimManagementOwner
         case .serverStarted: .start
         case .serverStopped: .stop
@@ -149,6 +154,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         switch self {
         case .imageRemovalPrepared(let response): response.commandID
         case .imageRemoved(let response): response.commandID
+        case .imageMetadataBulkMutated(let response): response.commandID
         default: nil
         }
     }
@@ -205,6 +211,13 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .listServiceEvents(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
+        case .bulkMutateImageMetadata(let request): try request.validate()
+        case .upsertLibrarySource(let request): try request.source.validateForPersistence()
+        case .removeLibrarySource(let request):
+            guard (1...UInt64(Int64.max)).contains(request.expectedRevision) else {
+                throw PXECore.LibrarySourceContractError.invalid("The source removal revision is invalid.")
+            }
+        case .commitLibrarySourceScan(let request): try request.result.validateForPersistence()
         default: break
         }
     }
@@ -302,6 +315,8 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try page.validate(for: listingRequest)
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
                 try receipt.validate(for: mutationRequest.mutation)
+            case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):
+                try result.validate(for: bulkRequest)
             default:
                 break
             }
@@ -731,7 +746,7 @@ private extension DaemonXPCRequestKind {
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
-             .mutateCatalogMetadata,
+             .mutateCatalogMetadata, .bulkMutateImageMetadata,
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan: .mutation
         }
     }

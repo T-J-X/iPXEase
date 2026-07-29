@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v6 contract")
+@Suite("Daemon XPC v7 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -105,6 +105,44 @@ struct DaemonXPCV2Tests {
             #expect(decoded == request)
             try decoded.validate(at: timestamp)
         }
+    }
+
+    @Test("bulk metadata request and ordered per-target result preserve the command identity")
+    func bulkMetadataRoundTrip() throws {
+        let first = UUID()
+        let second = UUID()
+        let request = DaemonXPCRequest(payload: .bulkMutateImageMetadata(.init(
+            imageIDs: [first, second],
+            categoryMode: .add,
+            categoryIDs: [UUID()],
+            tagMode: .replace,
+            tagIDs: []
+        )))
+        let decoded = try JSONDecoder().decode(
+            DaemonXPCRequest.self,
+            from: JSONEncoder().encode(request)
+        )
+        #expect(decoded == request)
+        try decoded.validate()
+
+        guard case .bulkMutateImageMetadata(let bulkRequest) = request.payload else {
+            Issue.record("Expected a bulk metadata request")
+            return
+        }
+        let result = PXECore.ImageMetadataBulkResult(
+            commandID: request.commandID,
+            catalogRevision: 12,
+            outcomes: [
+                .init(imageID: first, status: .succeeded, categoryCount: 1),
+                .init(imageID: second, status: .failed, message: "Image unavailable"),
+            ]
+        )
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .imageMetadataBulkMutated(result)
+        )
+        try response.validate(for: request)
+        try result.validate(for: bulkRequest)
     }
 
     @Test("maximum valid metadata pages remain below the XPC envelope cap")

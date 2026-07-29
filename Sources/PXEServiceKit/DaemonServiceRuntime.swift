@@ -209,6 +209,13 @@ public actor DaemonServiceRuntime {
                     client: client
                 )
                 response = .success(for: request, payload: .catalogMetadataMutated(listing))
+            case .bulkMutateImageMetadata(let payload):
+                let result = try await bulkMutateImageMetadata(
+                    payload,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(for: request, payload: .imageMetadataBulkMutated(result))
             case .claimManagementOwner(let claim):
                 _ = try await ensureManagementPolicy().claimInitialOwner(
                     operationID: request.commandID,
@@ -263,7 +270,12 @@ public actor DaemonServiceRuntime {
                     payload: .librarySourceUpserted(try await librarySourceListing(.init()))
                 )
             case .removeLibrarySource(let payload):
-                try await removeLibrarySource(payload.sourceID, operationID: request.commandID, client: client)
+                try await removeLibrarySource(
+                    payload.sourceID,
+                    expectedRevision: payload.expectedRevision,
+                    operationID: request.commandID,
+                    client: client
+                )
                 response = .success(
                     for: request,
                     payload: .librarySourceRemoved(try await librarySourceListing(.init()))
@@ -910,6 +922,29 @@ public actor DaemonServiceRuntime {
         }
     }
 
+    private func bulkMutateImageMetadata(
+        _ request: PXECore.ImageMetadataBulkRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageMetadataBulkResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "image-metadata-bulk:\(request.imageIDs.count)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let result = try await ensureManagedLibrary().applyImageMetadataBulk(
+            request,
+            commandID: operationID
+        )
+        _ = await recordServiceEvent(.snapshotChanged(revision: result.catalogRevision))
+        return result
+    }
+
     private nonisolated static func isClientWritableCatalogMutation(
         _ mutation: PXECore.CatalogMetadataMutation
     ) -> Bool {
@@ -956,6 +991,7 @@ public actor DaemonServiceRuntime {
 
     private func removeLibrarySource(
         _ sourceID: UUID,
+        expectedRevision: UInt64,
         operationID: UUID,
         client: DaemonXPCClientIdentity
     ) async throws {
@@ -969,7 +1005,7 @@ public actor DaemonServiceRuntime {
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         guard let library = try existingManagedLibrary() else { return }
-        _ = try await library.removeLibrarySource(id: sourceID)
+        _ = try await library.removeLibrarySource(id: sourceID, expectedRevision: expectedRevision)
         revision &+= 1
         await recordRevisionChange()
     }

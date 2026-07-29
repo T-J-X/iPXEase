@@ -150,12 +150,19 @@ public actor ManagedLibrary {
     }
 
     @discardableResult
-    public func removeLibrarySource(id: UUID) async throws -> Bool {
-        try await catalogStore.removeLibrarySource(id: id)
+    public func removeLibrarySource(id: UUID, expectedRevision: UInt64) async throws -> Bool {
+        try await catalogStore.removeLibrarySource(id: id, expectedRevision: expectedRevision)
     }
 
     public func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws {
         try await catalogStore.commitLibrarySourceScan(result)
+    }
+
+    public func applyImageMetadataBulk(
+        _ request: PXECore.ImageMetadataBulkRequest,
+        commandID: UUID
+    ) async throws -> PXECore.ImageMetadataBulkResult {
+        try await catalogStore.applyImageMetadataBulk(request, commandID: commandID)
     }
 
     public func catalogMetadataSnapshot() async throws -> PXECore.CatalogMetadataSnapshot {

@@ -543,7 +543,7 @@ struct ManagementAuthorizationTests {
         #expect(response.failure?.message.contains("catalog changed") == true)
     }
 
-    @Test("catalog metadata XPC mutations are owner-gated, durable, and reflected in snapshots")
+    @Test("catalog metadata XPC mutations and bulk outcomes are owner-gated, durable, and restart-safe")
     func catalogMetadataMutationGateAndRestartRoundTrip() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -635,6 +635,43 @@ struct ManagementAuthorizationTests {
         #expect(mutated.action == .upsert)
         profile.revision += 1
 
+        let category = ImageCategory(name: "Gaming", createdAt: importedAt, updatedAt: importedAt)
+        let tag = ImageTag(name: "Lab", createdAt: importedAt, updatedAt: importedAt)
+        for mutation in [
+            CatalogMetadataMutation.upsertCategory(category),
+            .upsertTag(tag),
+        ] {
+            let response = await runtime.handle(
+                DaemonXPCRequest(payload: .mutateCatalogMetadata(.init(mutation: mutation))),
+                client: owner
+            )
+            #expect(response.failure == nil)
+        }
+
+        let bulkRequest = DaemonXPCRequest(payload: .bulkMutateImageMetadata(.init(
+            imageIDs: [imageID],
+            categoryMode: .add,
+            categoryIDs: [category.id],
+            tagMode: .replace,
+            tagIDs: [tag.id]
+        )))
+        let rejectedBulk = await runtime.handle(bulkRequest, client: .init(
+            processIdentifier: 93,
+            effectiveUserIdentifier: 502
+        ))
+        #expect(rejectedBulk.failure?.code == "managementOwnerMismatch")
+
+        let acceptedBulk = await runtime.handle(bulkRequest, client: owner)
+        guard case .success(.imageMetadataBulkMutated(let bulkResult)) = acceptedBulk.result else {
+            Issue.record("Expected a typed image-metadata bulk response")
+            return
+        }
+        #expect(bulkResult.commandID == bulkRequest.commandID)
+        #expect(bulkResult.outcomes.map(\.status) == [.succeeded])
+        #expect(bulkResult.outcomes.first?.categoryCount == 1)
+        #expect(bulkResult.outcomes.first?.tagCount == 1)
+        #expect(await runtime.handle(bulkRequest, client: owner) == acceptedBulk)
+
         let snapshotResponse = await runtime.handle(
             DaemonXPCRequest(payload: .snapshot(.init())),
             client: owner
@@ -665,6 +702,26 @@ struct ManagementAuthorizationTests {
         }
         #expect(reopened.profiles == [profile])
         #expect(reopened.revision >= serviceSnapshot.revision)
+
+        let categoryMembershipResponse = await reopenedRuntime.handle(
+            DaemonXPCRequest(payload: .listCatalogMetadata(.init(kind: .categoryMemberships))),
+            client: owner
+        )
+        let tagMembershipResponse = await reopenedRuntime.handle(
+            DaemonXPCRequest(payload: .listCatalogMetadata(.init(kind: .tagMemberships))),
+            client: owner
+        )
+        guard case .success(.catalogMetadataListed(let categoryPage)) = categoryMembershipResponse.result,
+              case .categoryMemberships(let categoryMemberships) = categoryPage.values,
+              case .success(.catalogMetadataListed(let tagPage)) = tagMembershipResponse.result,
+              case .tagMemberships(let tagMemberships) = tagPage.values else {
+            Issue.record("Expected durable image metadata memberships after restart")
+            return
+        }
+        #expect(categoryMemberships.map(\.imageID) == [imageID])
+        #expect(categoryMemberships.map(\.categoryID) == [category.id])
+        #expect(tagMemberships.map(\.imageID) == [imageID])
+        #expect(tagMemberships.map(\.tagID) == [tag.id])
     }
 }
 

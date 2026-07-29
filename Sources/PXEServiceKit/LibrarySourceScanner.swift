@@ -126,6 +126,7 @@ public struct LibrarySourceScanner: Sendable {
         } catch let accessError as LibrarySourceAccessError {
             return failedResult(
                 sourceID: source.id,
+                expectedSourceRevision: source.revision,
                 jobID: jobID,
                 startedAt: startedAt,
                 availability: accessError.availability,
@@ -144,6 +145,7 @@ public struct LibrarySourceScanner: Sendable {
         } catch {
             return failedResult(
                 sourceID: source.id,
+                expectedSourceRevision: source.revision,
                 jobID: jobID,
                 startedAt: startedAt,
                 availability: .unavailable,
@@ -154,6 +156,7 @@ public struct LibrarySourceScanner: Sendable {
         guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else {
             return failedResult(
                 sourceID: source.id,
+                expectedSourceRevision: source.revision,
                 jobID: jobID,
                 startedAt: startedAt,
                 availability: .unavailable,
@@ -163,7 +166,8 @@ public struct LibrarySourceScanner: Sendable {
         }
 
         let keys: [URLResourceKey] = [
-            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .isPackageKey,
+            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey,
+            .isHiddenKey, .isPackageKey,
             .fileSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey, .volumeIdentifierKey,
         ]
         var enumerationFailure: String?
@@ -178,6 +182,7 @@ public struct LibrarySourceScanner: Sendable {
         ) else {
             return failedResult(
                 sourceID: source.id,
+                expectedSourceRevision: source.revision,
                 jobID: jobID,
                 startedAt: startedAt,
                 availability: .unavailable,
@@ -195,6 +200,7 @@ public struct LibrarySourceScanner: Sendable {
             guard visited <= Self.maximumVisitedEntries else {
                 return failedResult(
                     sourceID: source.id,
+                    expectedSourceRevision: source.revision,
                     jobID: jobID,
                     startedAt: startedAt,
                     availability: .failed,
@@ -212,20 +218,28 @@ public struct LibrarySourceScanner: Sendable {
                 continue
             }
             if values.isDirectory == true {
-                enumerator.skipDescendants()
+                if !source.isRecursive || values.isSymbolicLink == true || values.isPackage == true {
+                    enumerator.skipDescendants()
+                }
                 skipped += 1
                 continue
             }
-            guard candidate.deletingLastPathComponent().standardizedFileURL == root,
+            let candidateComponents = candidate.standardizedFileURL.pathComponents
+            let rootComponents = root.pathComponents
+            guard candidateComponents.count > rootComponents.count,
+                  candidateComponents.prefix(rootComponents.count).elementsEqual(rootComponents),
                   values.isRegularFile == true,
                   values.isSymbolicLink != true,
+                  values.isAliasFile != true,
                   values.isHidden != true,
                   values.isPackage != true else {
                 skipped += 1
                 continue
             }
+            let relativePath = candidateComponents.dropFirst(rootComponents.count).joined(separator: "/")
             let filename = candidate.lastPathComponent
-            guard filename.lowercased().hasSuffix(".iso"),
+            guard (try? ManagedRelativePath(relativePath)) != nil,
+                  filename.lowercased().hasSuffix(".iso"),
                   matchesAny(filename, patterns: source.includePatterns),
                   !matchesAny(filename, patterns: source.excludePatterns),
                   let fileSize = values.fileSize, fileSize > 0,
@@ -236,6 +250,7 @@ public struct LibrarySourceScanner: Sendable {
             guard images.count < LibrarySourceScanResult.maximumImages else {
                 return failedResult(
                     sourceID: source.id,
+                    expectedSourceRevision: source.revision,
                     jobID: jobID,
                     startedAt: startedAt,
                     availability: .failed,
@@ -246,9 +261,9 @@ public struct LibrarySourceScanner: Sendable {
                 )
             }
             images.append(DiscoveredLibraryImage(
-                id: stableID(sourceID: source.id, relativePath: filename),
+                id: stableID(sourceID: source.id, relativePath: relativePath),
                 sourceID: source.id,
-                relativePath: filename,
+                relativePath: relativePath,
                 filename: filename,
                 byteCount: Int64(fileSize),
                 modificationDate: modificationDate,
@@ -261,6 +276,7 @@ public struct LibrarySourceScanner: Sendable {
         if let enumerationFailure {
             return failedResult(
                 sourceID: source.id,
+                expectedSourceRevision: source.revision,
                 jobID: jobID,
                 startedAt: startedAt,
                 availability: .unavailable,
@@ -271,12 +287,13 @@ public struct LibrarySourceScanner: Sendable {
             )
         }
         images.sort {
-            let comparison = $0.filename.localizedCaseInsensitiveCompare($1.filename)
+            let comparison = $0.relativePath.localizedCaseInsensitiveCompare($1.relativePath)
             return comparison == .orderedSame ? $0.id.uuidString < $1.id.uuidString : comparison == .orderedAscending
         }
         let result = LibrarySourceScanResult(
             jobID: jobID,
             sourceID: source.id,
+            expectedSourceRevision: source.revision,
             startedAt: startedAt,
             completedAt: now(),
             outcome: .completed,
@@ -291,6 +308,7 @@ public struct LibrarySourceScanner: Sendable {
 
     private func failedResult(
         sourceID: UUID,
+        expectedSourceRevision: UInt64,
         jobID: UUID,
         startedAt: Date,
         availability: LibrarySourceAvailability,
@@ -303,6 +321,7 @@ public struct LibrarySourceScanner: Sendable {
         LibrarySourceScanResult(
             jobID: jobID,
             sourceID: sourceID,
+            expectedSourceRevision: expectedSourceRevision,
             startedAt: startedAt,
             completedAt: max(now(), startedAt),
             outcome: .failed,

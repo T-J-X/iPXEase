@@ -17,6 +17,14 @@ public enum LibrarySourceScanOutcome: String, Codable, CaseIterable, Hashable, S
     case failed
 }
 
+public enum DiscoveredLibraryImageAvailability: String, Codable, CaseIterable, Hashable, Sendable {
+    case available
+    case offline
+    case missing
+    case changed
+    case permissionBlocked
+}
+
 public enum LibrarySourceContractError: Error, LocalizedError, Sendable, Equatable {
     case invalid(String)
 
@@ -51,6 +59,7 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
     public var errorMessage: String?
     public var volumeIdentifierHint: String?
     public var bookmarkIsStale: Bool
+    public var revision: UInt64
 
     public init(
         id: UUID = UUID(),
@@ -70,7 +79,8 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         errorCode: String? = nil,
         errorMessage: String? = nil,
         volumeIdentifierHint: String? = nil,
-        bookmarkIsStale: Bool = false
+        bookmarkIsStale: Bool = false,
+        revision: UInt64 = 1
     ) {
         self.id = id
         self.name = name
@@ -90,6 +100,7 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         self.errorMessage = errorMessage
         self.volumeIdentifierHint = volumeIdentifierHint
         self.bookmarkIsStale = bookmarkIsStale
+        self.revision = revision
     }
 
     public func validateForPersistence() throws {
@@ -101,9 +112,6 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
             throw LibrarySourceContractError.invalid("The source bookmark digest does not match its opaque bytes.")
         }
         try Self.validateText(folderDisplayHint, field: "folder display hint", maximumBytes: 512, required: true)
-        guard !isRecursive else {
-            throw LibrarySourceContractError.invalid("Recursive source scans are not enabled in this release.")
-        }
         try Self.validatePatterns(includePatterns, field: "include")
         try Self.validatePatterns(excludePatterns, field: "exclude")
         guard !includePatterns.isEmpty else {
@@ -122,6 +130,9 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
                 maximumBytes: 512,
                 required: false
             )
+        }
+        guard (1...UInt64(Int64.max)).contains(revision) else {
+            throw LibrarySourceContractError.invalid("The source revision is invalid.")
         }
     }
 
@@ -169,6 +180,9 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
     public var fileResourceIdentifier: Data?
     public var volumeIdentifier: Data?
     public var discoveredAt: Date
+    public var availability: DiscoveredLibraryImageAvailability
+    public var lastSeenAt: Date
+    public var missingSince: Date?
 
     public init(
         id: UUID,
@@ -179,7 +193,10 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
         modificationDate: Date,
         fileResourceIdentifier: Data? = nil,
         volumeIdentifier: Data? = nil,
-        discoveredAt: Date = Date()
+        discoveredAt: Date = Date(),
+        availability: DiscoveredLibraryImageAvailability = .available,
+        lastSeenAt: Date? = nil,
+        missingSince: Date? = nil
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -190,21 +207,27 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
         self.fileResourceIdentifier = fileResourceIdentifier
         self.volumeIdentifier = volumeIdentifier
         self.discoveredAt = discoveredAt
+        self.availability = availability
+        self.lastSeenAt = lastSeenAt ?? discoveredAt
+        self.missingSince = missingSince
     }
 
     public func validateForPersistence() throws {
-        guard !relativePath.isEmpty, relativePath == filename,
-              relativePath.utf8.count <= 255,
-              !relativePath.contains("/"), !relativePath.contains("\\"),
-              relativePath != ".", relativePath != "..",
-              !relativePath.hasPrefix("."),
+        guard !relativePath.isEmpty, relativePath.utf8.count <= 255,
               relativePath.lowercased().hasSuffix(".iso"),
+              (try? ManagedRelativePath(relativePath))?.lastComponent == filename,
+              filename.utf8.count <= 255,
               byteCount > 0 else {
             throw LibrarySourceContractError.invalid("Discovered image metadata is unsafe or invalid.")
         }
         guard (fileResourceIdentifier?.count ?? 0) <= 4_096,
               (volumeIdentifier?.count ?? 0) <= 4_096 else {
             throw LibrarySourceContractError.invalid("A discovered filesystem identifier exceeds 4 KiB.")
+        }
+        guard lastSeenAt >= discoveredAt,
+              missingSince.map({ $0 >= lastSeenAt }) ?? true,
+              (availability == .missing) == (missingSince != nil) else {
+            throw LibrarySourceContractError.invalid("Discovered image availability metadata is inconsistent.")
         }
     }
 }
@@ -214,6 +237,7 @@ public struct LibrarySourceScanResult: Codable, Hashable, Sendable {
 
     public var jobID: UUID
     public var sourceID: UUID
+    public var expectedSourceRevision: UInt64
     public var startedAt: Date
     public var completedAt: Date
     public var outcome: LibrarySourceScanOutcome
@@ -228,6 +252,7 @@ public struct LibrarySourceScanResult: Codable, Hashable, Sendable {
     public init(
         jobID: UUID = UUID(),
         sourceID: UUID,
+        expectedSourceRevision: UInt64 = 1,
         startedAt: Date,
         completedAt: Date = Date(),
         outcome: LibrarySourceScanOutcome,
@@ -241,6 +266,7 @@ public struct LibrarySourceScanResult: Codable, Hashable, Sendable {
     ) {
         self.jobID = jobID
         self.sourceID = sourceID
+        self.expectedSourceRevision = expectedSourceRevision
         self.startedAt = startedAt
         self.completedAt = completedAt
         self.outcome = outcome
@@ -255,6 +281,7 @@ public struct LibrarySourceScanResult: Codable, Hashable, Sendable {
 
     public func validateForPersistence() throws {
         guard completedAt >= startedAt, images.count <= Self.maximumImages,
+              (1...UInt64(Int64.max)).contains(expectedSourceRevision),
               visitedEntryCount >= 0, skippedEntryCount >= 0 else {
             throw LibrarySourceContractError.invalid("The source scan result is invalid or exceeds its bound.")
         }
@@ -284,7 +311,12 @@ public struct LibrarySourceUpsertRequest: Codable, Hashable, Sendable {
 
 public struct LibrarySourceRemovalRequest: Codable, Hashable, Sendable {
     public var sourceID: UUID
-    public init(sourceID: UUID) { self.sourceID = sourceID }
+    public var expectedRevision: UInt64
+
+    public init(sourceID: UUID, expectedRevision: UInt64 = 1) {
+        self.sourceID = sourceID
+        self.expectedRevision = expectedRevision
+    }
 }
 
 public struct LibrarySourceScanCommitRequest: Codable, Hashable, Sendable {
@@ -309,5 +341,108 @@ public struct LibrarySourceListing: Codable, Hashable, Sendable {
     public init(sources: [LibrarySource], images: [DiscoveredLibraryImage]) {
         self.sources = sources
         self.images = images
+    }
+}
+
+public enum ImageMetadataBulkMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case add
+    case remove
+    case replace
+}
+
+public struct ImageMetadataBulkRequest: Codable, Hashable, Sendable {
+    public static let maximumTargets = 512
+    public static let maximumMemberships = 4_096
+
+    public var imageIDs: [UUID]
+    public var categoryMode: ImageMetadataBulkMode?
+    public var categoryIDs: [UUID]?
+    public var tagMode: ImageMetadataBulkMode?
+    public var tagIDs: [UUID]?
+
+    public init(
+        imageIDs: [UUID],
+        categoryMode: ImageMetadataBulkMode? = nil,
+        categoryIDs: [UUID]? = nil,
+        tagMode: ImageMetadataBulkMode? = nil,
+        tagIDs: [UUID]? = nil
+    ) {
+        self.imageIDs = imageIDs
+        self.categoryMode = categoryMode
+        self.categoryIDs = categoryIDs
+        self.tagMode = tagMode
+        self.tagIDs = tagIDs
+    }
+
+    public func validate() throws {
+        guard !imageIDs.isEmpty,
+              imageIDs.count <= Self.maximumTargets,
+              Set(imageIDs).count == imageIDs.count,
+              (categoryMode == nil) == (categoryIDs == nil),
+              (tagMode == nil) == (tagIDs == nil),
+              categoryMode != nil || tagMode != nil else {
+            throw LibrarySourceContractError.invalid("The bulk image metadata request is incomplete or duplicated.")
+        }
+        for ids in [categoryIDs, tagIDs].compactMap({ $0 }) {
+            guard ids.count <= Self.maximumMemberships, Set(ids).count == ids.count else {
+                throw LibrarySourceContractError.invalid("Bulk image metadata memberships are duplicated or exceed their bound.")
+            }
+        }
+    }
+}
+
+public enum ImageMetadataBulkTargetStatus: String, Codable, Hashable, Sendable {
+    case succeeded
+    case failed
+}
+
+public struct ImageMetadataBulkTargetResult: Codable, Hashable, Sendable, Identifiable {
+    public var id: UUID { imageID }
+    public var imageID: UUID
+    public var status: ImageMetadataBulkTargetStatus
+    public var categoryCount: Int
+    public var tagCount: Int
+    public var message: String?
+
+    public init(
+        imageID: UUID,
+        status: ImageMetadataBulkTargetStatus,
+        categoryCount: Int = 0,
+        tagCount: Int = 0,
+        message: String? = nil
+    ) {
+        self.imageID = imageID
+        self.status = status
+        self.categoryCount = categoryCount
+        self.tagCount = tagCount
+        self.message = message
+    }
+}
+
+public struct ImageMetadataBulkResult: Codable, Hashable, Sendable {
+    public var commandID: UUID
+    public var catalogRevision: UInt64
+    public var outcomes: [ImageMetadataBulkTargetResult]
+
+    public init(
+        commandID: UUID,
+        catalogRevision: UInt64,
+        outcomes: [ImageMetadataBulkTargetResult]
+    ) {
+        self.commandID = commandID
+        self.catalogRevision = catalogRevision
+        self.outcomes = outcomes
+    }
+
+    public func validate(for request: ImageMetadataBulkRequest) throws {
+        try request.validate()
+        guard outcomes.map(\.imageID) == request.imageIDs,
+              outcomes.allSatisfy({
+                  $0.categoryCount >= 0 && $0.categoryCount <= ImageMetadataBulkRequest.maximumMemberships
+                      && $0.tagCount >= 0 && $0.tagCount <= ImageMetadataBulkRequest.maximumMemberships
+                      && ($0.message?.utf8.count ?? 0) <= 1_024
+              }) else {
+            throw LibrarySourceContractError.invalid("The bulk image metadata result does not match its request.")
+        }
     }
 }

@@ -27,15 +27,24 @@ struct LibrarySourceTests {
             visitedEntryCount: 3,
             skippedEntryCount: 1
         ))
-        #expect(try await store.listDiscoveredLibraryImages(sourceID: source.id) == [second, first])
+        let firstListing = try await store.listDiscoveredLibraryImages(sourceID: source.id)
+        #expect(firstListing.map(\.id) == [second.id, first.id])
+        #expect(firstListing.allSatisfy { $0.availability == .available })
         let scanned = try #require(try await store.listLibrarySources().first)
         #expect(scanned.lastScanAttemptedAt == started)
         #expect(scanned.lastScanSucceededAt == started.addingTimeInterval(2))
         #expect(scanned.availability == .available)
+        var staleEdit = source
+        staleEdit.name = "Stale rename"
+        await #expect(throws: ServiceError.self) {
+            try await store.upsertLibrarySource(staleEdit)
+        }
+        #expect(try await store.listLibrarySources().first?.name == source.name)
 
         let failureStarted = started.addingTimeInterval(10)
         try await store.commitLibrarySourceScan(LibrarySourceScanResult(
             sourceID: source.id,
+            expectedSourceRevision: 2,
             startedAt: failureStarted,
             completedAt: failureStarted.addingTimeInterval(1),
             outcome: .failed,
@@ -48,13 +57,17 @@ struct LibrarySourceTests {
         #expect(unavailable.lastScanAttemptedAt == failureStarted)
         #expect(unavailable.lastScanSucceededAt == started.addingTimeInterval(2))
         #expect(unavailable.availability == .volumeMissing)
+        #expect(unavailable.revision == 3)
+        let retainedOffline = try await store.listDiscoveredLibraryImages(sourceID: source.id)
+        #expect(retainedOffline.count == 2)
+        #expect(retainedOffline.allSatisfy { $0.availability == .offline })
 
-        #expect(try await store.removeLibrarySource(id: source.id))
+        #expect(try await store.removeLibrarySource(id: source.id, expectedRevision: unavailable.revision))
         #expect(try await store.listLibrarySources().isEmpty)
         #expect(try await store.listDiscoveredLibraryImages().isEmpty)
     }
 
-    @Test("manual scanning is non-recursive, filtered, and ignores unsafe candidates")
+    @Test("manual scanning supports bounded recursion, filtering, and ignores unsafe candidates")
     func boundedManualScan() async throws {
         let root = try makeSourceTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -89,9 +102,91 @@ struct LibrarySourceTests {
         #expect(!result.images[0].relativePath.contains("/"))
         #expect(counter.closeCount == 1)
 
+        source.isRecursive = true
         let repeated = try await scanner.scan(source)
-        #expect(repeated.images.map(\.id) == result.images.map(\.id))
+        #expect(repeated.images.map(\.relativePath) == ["Nested/nested.iso", "Ubuntu.iso"])
+        #expect(repeated.images.first(where: { $0.relativePath == "Ubuntu.iso" })?.id == result.images.first?.id)
         #expect(counter.closeCount == 2)
+    }
+
+    @Test("successful scans reconcile changed and missing rows and reject stale scan commits")
+    func sourceReconciliationStates() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let source = sourceFixture(name: "Reconcile")
+        try await store.upsertLibrarySource(source)
+        let firstSeen = Date(timeIntervalSince1970: 1_820_000_000)
+        let retainedID = UUID()
+        let missingID = UUID()
+        let retained = discoveredFixture(
+            id: retainedID,
+            sourceID: source.id,
+            filename: "Ubuntu.iso",
+            byteCount: 1_024,
+            modificationDate: firstSeen
+        )
+        let missing = discoveredFixture(
+            id: missingID,
+            sourceID: source.id,
+            filename: "Debian.iso",
+            byteCount: 2_048,
+            modificationDate: firstSeen
+        )
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 1,
+            startedAt: firstSeen,
+            completedAt: firstSeen,
+            outcome: .completed,
+            availability: .available,
+            images: [retained, missing]
+        ))
+
+        let secondSeen = firstSeen.addingTimeInterval(60)
+        let changed = discoveredFixture(
+            id: retainedID,
+            sourceID: source.id,
+            filename: "Ubuntu.iso",
+            byteCount: 4_096,
+            modificationDate: secondSeen
+        )
+        let added = discoveredFixture(
+            sourceID: source.id,
+            filename: "Fedora.iso",
+            byteCount: 8_192,
+            modificationDate: secondSeen
+        )
+        let secondResult = LibrarySourceScanResult(
+            sourceID: source.id,
+            expectedSourceRevision: 2,
+            startedAt: secondSeen,
+            completedAt: secondSeen,
+            outcome: .completed,
+            availability: .available,
+            images: [changed, added]
+        )
+        try await store.commitLibrarySourceScan(secondResult)
+        let reconciled = try await store.listDiscoveredLibraryImages(sourceID: source.id)
+        #expect(reconciled.count == 3)
+        #expect(reconciled.first(where: { $0.id == retainedID })?.availability == .changed)
+        #expect(reconciled.first(where: { $0.id == missingID })?.availability == .missing)
+        #expect(reconciled.first(where: { $0.id == missingID })?.missingSince == secondSeen)
+        #expect(reconciled.first(where: { $0.id == added.id })?.availability == .available)
+
+        await #expect(throws: ServiceError.self) {
+            try await store.commitLibrarySourceScan(secondResult)
+        }
+        #expect(try await store.listDiscoveredLibraryImages(sourceID: source.id) == reconciled)
+
+        var thirdResult = secondResult
+        thirdResult.expectedSourceRevision = 3
+        thirdResult.startedAt = secondSeen.addingTimeInterval(60)
+        thirdResult.completedAt = thirdResult.startedAt
+        try await store.commitLibrarySourceScan(thirdResult)
+        let stabilized = try await store.listDiscoveredLibraryImages(sourceID: source.id)
+        #expect(stabilized.first(where: { $0.id == retainedID })?.availability == .available)
+        #expect(stabilized.first(where: { $0.id == missingID })?.availability == .missing)
     }
 
     @Test("stale bookmarks become explicit failed availability without enumeration")
@@ -153,14 +248,20 @@ private func sourceFixture(name: String) -> LibrarySource {
     )
 }
 
-private func discoveredFixture(sourceID: UUID, filename: String, byteCount: Int64) -> DiscoveredLibraryImage {
+private func discoveredFixture(
+    id: UUID = UUID(),
+    sourceID: UUID,
+    filename: String,
+    byteCount: Int64,
+    modificationDate: Date = Date(timeIntervalSince1970: 1_750_000_000)
+) -> DiscoveredLibraryImage {
     DiscoveredLibraryImage(
-        id: UUID(),
+        id: id,
         sourceID: sourceID,
         relativePath: filename,
         filename: filename,
         byteCount: byteCount,
-        modificationDate: Date(timeIntervalSince1970: 1_750_000_000),
+        modificationDate: modificationDate,
         discoveredAt: Date(timeIntervalSince1970: 1_750_000_010)
     )
 }

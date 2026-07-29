@@ -20,8 +20,8 @@ struct LibrarySourceModelTests {
         #expect(decoded.source.bookmarkSHA256 == LibrarySource.digest(source.bookmarkData))
     }
 
-    @Test("source validation rejects digest substitution, recursion, and path patterns")
-    func sourceValidation() {
+    @Test("source validation accepts bounded recursion and rejects digest substitution and unsafe patterns")
+    func sourceValidation() throws {
         var source = LibrarySource(
             name: "Install media",
             bookmarkData: Data("bookmark".utf8),
@@ -32,11 +32,53 @@ struct LibrarySourceModelTests {
 
         source.bookmarkSHA256 = LibrarySource.digest(source.bookmarkData)
         source.isRecursive = true
-        #expect(throws: LibrarySourceContractError.self) { try source.validateForPersistence() }
+        try source.validateForPersistence()
 
         source.isRecursive = false
         source.includePatterns = ["../*.iso"]
         #expect(throws: LibrarySourceContractError.self) { try source.validateForPersistence() }
+    }
+
+    @Test("nested discovery paths and bulk per-target results are bounded and exact")
+    func recursivePathAndBulkContracts() throws {
+        let sourceID = UUID()
+        let discovered = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: sourceID,
+            relativePath: "Linux/Ubuntu/desktop.iso",
+            filename: "desktop.iso",
+            byteCount: 42,
+            modificationDate: Date()
+        )
+        try discovered.validateForPersistence()
+
+        var unsafe = discovered
+        unsafe.relativePath = "Linux/../desktop.iso"
+        #expect(throws: LibrarySourceContractError.self) { try unsafe.validateForPersistence() }
+
+        let first = UUID()
+        let second = UUID()
+        let request = ImageMetadataBulkRequest(
+            imageIDs: [first, second],
+            categoryMode: .add,
+            categoryIDs: [UUID()],
+            tagMode: .replace,
+            tagIDs: []
+        )
+        try request.validate()
+        let result = ImageMetadataBulkResult(
+            commandID: UUID(),
+            catalogRevision: 9,
+            outcomes: [
+                .init(imageID: first, status: .succeeded, categoryCount: 1),
+                .init(imageID: second, status: .failed, message: "Image unavailable"),
+            ]
+        )
+        try result.validate(for: request)
+
+        var reordered = result
+        reordered.outcomes.reverse()
+        #expect(throws: LibrarySourceContractError.self) { try reordered.validate(for: request) }
     }
 
     @Test("scan results reject duplicate relative metadata and failed-result payloads")

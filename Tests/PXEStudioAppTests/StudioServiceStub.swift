@@ -13,6 +13,8 @@ final class StudioServiceStub: StudioServiceFacade {
     var requiresEnabledHelper = true
     var supportsProfileEditing = false
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
+    var bulkMetadataResults: [Result<PXECore.ImageMetadataBulkResult, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
     var defaultProfileResults: [Result<StudioSnapshot, any Error>] = []
     var upsertProfileResults: [Result<StudioSnapshot, any Error>] = []
@@ -23,6 +25,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var upsertProfileCalls: [PXECore.BootProfile] = []
     var removeProfileCalls: [PXECore.BootProfileDeletion] = []
     var reorderProfileCalls: [PXECore.BootProfileOrder] = []
+    var bulkMetadataCalls: [PXECore.ImageMetadataBulkRequest] = []
     var importImageHandler: ((URL) async throws -> StudioSnapshot)?
     var importedURLs: [URL] = []
 
@@ -44,6 +47,11 @@ final class StudioServiceStub: StudioServiceFacade {
         return try librarySourceListingResults.removeFirst().get()
     }
 
+    func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {
+        guard !libraryTaxonomyResults.isEmpty else { return .empty }
+        return try libraryTaxonomyResults.removeFirst().get()
+    }
+
     func preflightImageRemoval(imageID _: UUID) async throws -> StudioImageRemovalPreflight {
         throw StubError.unimplemented
     }
@@ -56,12 +64,40 @@ final class StudioServiceStub: StudioServiceFacade {
         throw StubError.unimplemented
     }
 
-    func removeLibrarySource(_: UUID) async throws -> StudioLibrarySourceListing {
+    func removeLibrarySource(_: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
         throw StubError.unimplemented
     }
 
     func commitLibrarySourceScan(_: LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
         throw StubError.unimplemented
+    }
+
+    func upsertImageCategory(_: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {
+        guard !libraryTaxonomyResults.isEmpty else { return .empty }
+        return try libraryTaxonomyResults.removeFirst().get()
+    }
+
+    func removeImageCategory(_: UUID) async throws -> StudioLibraryTaxonomy {
+        guard !libraryTaxonomyResults.isEmpty else { return .empty }
+        return try libraryTaxonomyResults.removeFirst().get()
+    }
+
+    func upsertImageTag(_: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy {
+        guard !libraryTaxonomyResults.isEmpty else { return .empty }
+        return try libraryTaxonomyResults.removeFirst().get()
+    }
+
+    func removeImageTag(_: UUID) async throws -> StudioLibraryTaxonomy {
+        guard !libraryTaxonomyResults.isEmpty else { return .empty }
+        return try libraryTaxonomyResults.removeFirst().get()
+    }
+
+    func applyImageMetadataBulk(
+        _ request: PXECore.ImageMetadataBulkRequest
+    ) async throws -> PXECore.ImageMetadataBulkResult {
+        bulkMetadataCalls.append(request)
+        guard !bulkMetadataResults.isEmpty else { throw StubError.unimplemented }
+        return try bulkMetadataResults.removeFirst().get()
     }
 
     func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot {

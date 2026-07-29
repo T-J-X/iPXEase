@@ -487,6 +487,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
     var errorMessage: String?
     var volumeIdentifierHint: String?
     var bookmarkIsStale: Bool
+    var revision: UInt64
 
     var isHealthy: Bool {
         availability == .available
@@ -511,6 +512,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         errorMessage = source.errorMessage
         volumeIdentifierHint = source.volumeIdentifierHint
         bookmarkIsStale = source.bookmarkIsStale
+        revision = source.revision
     }
 
     init(
@@ -531,7 +533,8 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         errorCode: String? = nil,
         errorMessage: String? = nil,
         volumeIdentifierHint: String? = nil,
-        bookmarkIsStale: Bool = false
+        bookmarkIsStale: Bool = false,
+        revision: UInt64 = 1
     ) {
         self.id = id
         self.name = name
@@ -551,6 +554,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         self.errorMessage = errorMessage
         self.volumeIdentifierHint = volumeIdentifierHint
         self.bookmarkIsStale = bookmarkIsStale
+        self.revision = revision
     }
 
     func asCore() -> PXECore.LibrarySource {
@@ -572,7 +576,8 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
             errorCode: errorCode,
             errorMessage: errorMessage,
             volumeIdentifierHint: volumeIdentifierHint,
-            bookmarkIsStale: bookmarkIsStale
+            bookmarkIsStale: bookmarkIsStale,
+            revision: revision
         )
     }
 
@@ -590,6 +595,9 @@ struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
     var byteCount: Int64
     var modificationDate: Date
     var discoveredAt: Date
+    var availability: PXECore.DiscoveredLibraryImageAvailability
+    var lastSeenAt: Date
+    var missingSince: Date?
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
@@ -604,12 +612,29 @@ struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
         byteCount = core.byteCount
         modificationDate = core.modificationDate
         discoveredAt = core.discoveredAt
+        availability = core.availability
+        lastSeenAt = core.lastSeenAt
+        missingSince = core.missingSince
     }
 }
 
 struct StudioLibrarySourceListing: Sendable {
     var sources: [StudioLibrarySource]
     var discoveredImages: [StudioDiscoveredLibraryImage]
+}
+
+struct StudioLibraryTaxonomy: Sendable {
+    var categories: [PXECore.ImageCategory]
+    var tags: [PXECore.ImageTag]
+    var categoryMemberships: [PXECore.ImageCategoryMembership]
+    var tagMemberships: [PXECore.ImageTagMembership]
+
+    static let empty = StudioLibraryTaxonomy(
+        categories: [],
+        tags: [],
+        categoryMemberships: [],
+        tagMemberships: []
+    )
 }
 
 enum StudioLibrarySourceFailurePhase: String, Sendable {

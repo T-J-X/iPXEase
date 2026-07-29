@@ -86,6 +86,10 @@ final class StudioAppModel {
     var discoveredLibraryImages: [StudioDiscoveredLibraryImage] = []
     var librarySourceFailure: StudioLibrarySourceFailure?
     var librarySourcesAreStale = false
+    var libraryTaxonomy = StudioLibraryTaxonomy.empty
+    var isRefreshingLibraryTaxonomy = false
+    var isShowingBulkOrganizer = false
+    var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
     var isRefreshingLibrarySources = false
     var isClaimingManagementOwner = false
@@ -360,6 +364,21 @@ final class StudioAppModel {
         Task { await refreshLibrarySources() }
     }
 
+    func refreshLibraryTaxonomy() async {
+        guard !isRefreshingLibraryTaxonomy else { return }
+        isRefreshingLibraryTaxonomy = true
+        defer { isRefreshingLibraryTaxonomy = false }
+        do {
+            libraryTaxonomy = try await service.listLibraryTaxonomy()
+        } catch {
+            presentedError = mapServiceError(error, action: "load library categories and tags")
+        }
+    }
+
+    func refreshLibraryTaxonomy() {
+        Task { await refreshLibraryTaxonomy() }
+    }
+
     func claimManagementOwner() {
         guard usesPrivilegedService, !isClaimingManagementOwner else { return }
         if helperStatus != .enabled {
@@ -408,15 +427,54 @@ final class StudioAppModel {
     }
 
     func removeLibrarySource(_ sourceID: UUID) {
-        guard !isPerformingCommand else { return }
+        guard !isPerformingCommand,
+              let source = librarySources.first(where: { $0.id == sourceID }) else { return }
         isPerformingCommand = true
         Task {
             defer { isPerformingCommand = false }
             do {
-                let listing = try await service.removeLibrarySource(sourceID)
+                let listing = try await service.removeLibrarySource(source)
                 applyLibrarySourceListing(listing)
             } catch {
                 recordLibrarySourceFailure(error, phase: .removing, sourceID: sourceID)
+            }
+        }
+    }
+
+    func setLibrarySourceEnabled(_ sourceID: UUID, enabled: Bool) {
+        updateLibrarySource(sourceID) { source in
+            source.isEnabled = enabled
+            source.availability = .unknown
+            source.errorCode = nil
+            source.errorMessage = nil
+            source.updatedAt = .now
+        }
+    }
+
+    func setLibrarySourceRecursive(_ sourceID: UUID, recursive: Bool) {
+        updateLibrarySource(sourceID) { source in
+            source.isRecursive = recursive
+            source.availability = .unknown
+            source.errorCode = nil
+            source.errorMessage = nil
+            source.updatedAt = .now
+        }
+    }
+
+    private func updateLibrarySource(
+        _ sourceID: UUID,
+        mutation: (inout StudioLibrarySource) -> Void
+    ) {
+        guard !isPerformingCommand,
+              var source = librarySources.first(where: { $0.id == sourceID }) else { return }
+        mutation(&source)
+        isPerformingCommand = true
+        Task {
+            defer { isPerformingCommand = false }
+            do {
+                applyLibrarySourceListing(try await service.upsertLibrarySource(source))
+            } catch {
+                recordLibrarySourceFailure(error, phase: .saving, sourceID: sourceID)
             }
         }
     }
@@ -485,15 +543,16 @@ final class StudioAppModel {
             bookmarkData: bookmark,
             bookmarkSHA256: PXECore.LibrarySource.digest(bookmark),
             folderDisplayHint: sourceName,
-            isRecursive: false,
-            includePatterns: ["*.iso"],
-            excludePatterns: [],
+            isRecursive: prior?.isRecursive ?? false,
+            includePatterns: prior?.includePatterns ?? ["*.iso"],
+            excludePatterns: prior?.excludePatterns ?? [],
             createdAt: prior?.createdAt ?? Date(),
             updatedAt: Date(),
-            availability: prior?.availability ?? .unknown,
-            errorCode: prior?.errorCode,
-            errorMessage: prior?.errorMessage,
-            volumeIdentifierHint: values?.volumeIdentifier.map { String(describing: $0) }
+            lastScanAttemptedAt: prior?.lastScanAttemptedAt,
+            lastScanSucceededAt: prior?.lastScanSucceededAt,
+            availability: .unknown,
+            volumeIdentifierHint: values?.volumeIdentifier.map { String(describing: $0) },
+            revision: prior?.revision ?? 1
         )
     }
 
@@ -502,6 +561,103 @@ final class StudioAppModel {
         discoveredLibraryImages = listing.discoveredImages
         librarySourceFailure = nil
         librarySourcesAreStale = false
+    }
+
+    func saveImageCategory(_ category: PXECore.ImageCategory) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Saving image category…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                libraryTaxonomy = try await service.upsertImageCategory(category)
+            } catch {
+                presentedError = mapServiceError(error, action: "save the image category")
+            }
+        }
+    }
+
+    func deleteImageCategory(_ id: UUID) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Removing image category…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                libraryTaxonomy = try await service.removeImageCategory(id)
+            } catch {
+                presentedError = mapServiceError(error, action: "remove the image category")
+            }
+        }
+    }
+
+    func saveImageTag(_ tag: PXECore.ImageTag) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Saving image tag…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                libraryTaxonomy = try await service.upsertImageTag(tag)
+            } catch {
+                presentedError = mapServiceError(error, action: "save the image tag")
+            }
+        }
+    }
+
+    func deleteImageTag(_ id: UUID) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Removing image tag…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                libraryTaxonomy = try await service.removeImageTag(id)
+            } catch {
+                presentedError = mapServiceError(error, action: "remove the image tag")
+            }
+        }
+    }
+
+    func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Organizing selected images…"
+        bulkImageMetadataResult = nil
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                bulkImageMetadataResult = try await service.applyImageMetadataBulk(request)
+                libraryTaxonomy = try await service.listLibraryTaxonomy()
+                let visibleIDs = Set(snapshot.images.map(\.id))
+                selectedImageIDs.formIntersection(visibleIDs)
+            } catch {
+                presentedError = mapServiceError(error, action: "organize selected images")
+            }
+        }
+    }
+
+    func categoryIDs(for imageID: UUID) -> Set<UUID> {
+        Set(libraryTaxonomy.categoryMemberships.lazy.filter { $0.imageID == imageID }.map(\.categoryID))
+    }
+
+    func tagIDs(for imageID: UUID) -> Set<UUID> {
+        Set(libraryTaxonomy.tagMemberships.lazy.filter { $0.imageID == imageID }.map(\.tagID))
     }
 
     private func recordLibrarySourceFailure(
