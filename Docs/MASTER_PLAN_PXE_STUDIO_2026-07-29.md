@@ -65,6 +65,8 @@ Phase 1 identity source and tests that the checked-in project had omitted.
 - Xcode Debug application: **arm64 build succeeded** with code signing disabled.
 - Production content guard: **passed** against the built app executable.
 - XcodeGen repeatability: a second generation produced the same project hash.
+- Full command/result detail is retained in
+  [`validation/RECOVERY_BASELINE_2026-07-29.md`](validation/RECOVERY_BASELINE_2026-07-29.md).
 - Application composition: `StudioServiceEnvironment.makeDefault(...)` always
   selects `ProductionStudioService`, including when obsolete demo environment
   variables are supplied.
@@ -89,7 +91,7 @@ Swift tests:
 ```sh
 SDKROOT=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk \
 DYLD_FRAMEWORK_PATH="$PWD/.build/out/Products/Debug:/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks" \
-DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/lib \
+DYLD_LIBRARY_PATH="/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib:/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/lib" \
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift test --parallel
 ```
 
