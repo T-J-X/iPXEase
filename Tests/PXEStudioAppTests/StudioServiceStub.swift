@@ -38,10 +38,32 @@ final class StudioServiceStub: StudioServiceFacade {
     var bulkMetadataCalls: [PXECore.ImageMetadataBulkRequest] = []
     var importImageHandler: ((URL) async throws -> StudioSnapshot)?
     var importedURLs: [URL] = []
+    var refreshSnapshotCalls = 0
+    var refreshSnapshotResults: [Result<StudioSnapshot, any Error>] = []
+    var stopResults: [Result<StudioSnapshot, any Error>] = []
+    var stopCalls = 0
+    var helperMaintenanceResults: [Result<StudioSnapshot, any Error>] = []
+    var helperMaintenanceCalls = 0
+    var prepareForTerminationCalls = 0
 
     func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
-    func stop() async throws -> StudioSnapshot { initialSnapshot }
-    func refreshSnapshot() async throws -> StudioSnapshot { initialSnapshot }
+    func stop() async throws -> StudioSnapshot {
+        stopCalls += 1
+        guard !stopResults.isEmpty else { return initialSnapshot }
+        return try stopResults.removeFirst().get()
+    }
+    func prepareForHelperMaintenance() async throws -> StudioSnapshot {
+        helperMaintenanceCalls += 1
+        guard !helperMaintenanceResults.isEmpty else { return initialSnapshot }
+        return try helperMaintenanceResults.removeFirst().get()
+    }
+    func refreshSnapshot() async throws -> StudioSnapshot {
+        refreshSnapshotCalls += 1
+        if !refreshSnapshotResults.isEmpty {
+            return try refreshSnapshotResults.removeFirst().get()
+        }
+        return initialSnapshot
+    }
     func importImage(from url: URL) async throws -> StudioSnapshot {
         importedURLs.append(url)
         guard let importImageHandler else { throw StubError.unimplemented }
@@ -188,5 +210,7 @@ final class StudioServiceStub: StudioServiceFacade {
 
     func runDiagnostics(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
     func heartbeat() async throws -> StudioSnapshot { initialSnapshot }
-    func prepareForApplicationTermination() {}
+    func prepareForApplicationTermination() {
+        prepareForTerminationCalls += 1
+    }
 }

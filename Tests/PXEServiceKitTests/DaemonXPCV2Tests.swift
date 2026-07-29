@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v9 contract")
+@Suite("Daemon XPC v10 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -672,7 +672,10 @@ struct DaemonXPCV2Tests {
 
         #expect(!fullyDrained)
         #expect(registry.activeTaskCount == 0)
-        #expect(elapsed < .seconds(1))
+        // The implementation deadline is 50 ms. Keep a generous wall-clock
+        // ceiling because this suite intentionally saturates the cooperative
+        // executor when all service tests run in parallel.
+        #expect(elapsed < .seconds(3))
         #expect(task.isCancelled)
 
         // Let the synthetic non-cooperative task finish so the test itself

@@ -53,22 +53,83 @@ make app
 Create a Developer ID archive:
 
 ```sh
-SIGN_IDENTITY='Developer ID Application: Example (TEAMID)' \
-TEAM_ID='TEAMID' \
+SIGN_IDENTITY='Developer ID Application: Example (ABCDE12345)' \
+TEAM_ID='ABCDE12345' \
 MARKETING_VERSION='0.1.0' \
 BUILD_NUMBER='1' \
+SPARKLE_FEED_URL='https://updates.example.com/pxe-studio/appcast.xml' \
+SPARKLE_PUBLIC_ED_KEY='BASE64_ED25519_PUBLIC_KEY' \
 ./Scripts/build-app.sh
 ```
 
 The current app is published at `dist/PXE Studio.app`; every `.xcarchive` is retained under `dist/archives/`. An existing app is moved to `dist/backups/` instead of being deleted.
+Signed builds fail closed unless the HTTPS appcast and 32-byte Base64 Sparkle
+Ed25519 public key are both supplied. The release process must publish build
+numbers monotonically; the app also rejects any update whose numeric build is
+not strictly newer than the installed build.
 
 After creating a keychain profile with `xcrun notarytool store-credentials`, notarize a Developer ID build with:
 
 ```sh
-NOTARY_PROFILE='pxe-studio-notary' make notarize
+TEAM_ID='ABCDE12345' \
+NOTARY_PROFILE='pxe-studio-notary' \
+make notarize
 ```
 
-The notarization script rejects unsigned, ad-hoc, and Apple Development builds, then submits, staples, validates, and asks Gatekeeper to assess the app.
+The notarization script requires the exact Apple team, rejects unsigned, ad-hoc,
+Apple Development, wrong-team, and wrong-bundle inputs, independently verifies
+the pinned corresponding-source inputs, preserves Apple's JSON result, repeats
+the exact designated-requirement check after stapling, asks Gatekeeper to assess
+the app, and creates a post-staple ZIP plus SHA-256 and identity evidence under
+`dist/releases/`.
+
+Create the signed installer that provisions the locked `_pxestudio` service
+identity on a clean Mac, then notarize it:
+
+```sh
+TEAM_ID='ABCDE12345' \
+INSTALLER_SIGN_IDENTITY='Developer ID Installer: Example (ABCDE12345)' \
+make installer
+TEAM_ID='ABCDE12345' \
+NOTARY_PROFILE='pxe-studio-notary' \
+make notarize-installer
+```
+
+The installer refuses partial, colliding, non-unique, login-capable, or
+supplementary-group service identities. Build and notarization verify the exact
+package, component, lifecycle scripts, app bundle, payload/package build
+version, designated requirement, and Developer team. The app is copied into a
+private staging directory before versions are read or packaging begins. Root
+postinstall independently verifies the installed app's path, ownership, mode,
+bundle, team, designated requirement, and Gatekeeper acceptance. Helper
+registration remains a separate explicit action in Settings, and registration
+never starts the PXE data plane.
+
+Generate a Sparkle appcast with Ed25519-signed archives only after the
+post-staple release ZIP exists:
+
+```sh
+DOWNLOAD_URL_PREFIX='https://updates.example.com/pxe-studio/releases/' \
+SPARKLE_PRIVATE_KEY_FILE='/secure/path/sparkle-private-key' \
+TEAM_ID='ABCDE12345' \
+make appcast
+```
+
+The appcast script never creates or exports a production private key. Before
+that key is used, every retained archive is digest-bound into a private,
+non-hard-linked staging file and must contain one stapled, Gatekeeper-accepted
+PXE Studio app with the exact team/designated requirement and retained identity
+evidence; afterward, every top-level enclosure must have one nonempty Ed25519
+signature. Manual checks remain disabled in builds without a valid feed and
+public key; automatic checks and automatic installation remain off.
+
+For removal, first Stop services and use Settings → Security → Remove Privileged
+Helper. Then run `sudo make uninstall` to retain the managed library for
+reinstall, or explicitly run
+`sudo ./Scripts/uninstall.sh --purge-managed-library` for a full purge. The purge
+refuses active helpers, processes, mounts, shares, unsafe links, or an identity
+that no longer matches the locked contract. A full purge also refuses to delete
+the service identity while any process still has its real or effective UID.
 
 ## Runtime component integrity
 

@@ -1,0 +1,145 @@
+#!/bin/zsh
+set -euo pipefail
+
+service_name="_pxestudio"
+created_user=false
+created_group=false
+
+if (( EUID != 0 )); then
+  echo "PXE Studio service identity installation must run as root." >&2
+  exit 77
+fi
+
+record_exists() {
+  /usr/bin/dscl . -read "$1" >/dev/null 2>&1
+}
+
+record_value() {
+  /usr/bin/dscl . -read "$1" "$2" 2>/dev/null |
+    /usr/bin/awk -F ': ' -v key="$2" '$1 == key { print $2; exit }'
+}
+
+matching_record_names() {
+  /usr/bin/dscl . -search "$1" "$2" "$3" 2>/dev/null |
+    /usr/bin/awk '{ print $1 }'
+}
+
+verify_identity() {
+  local user_record="/Users/$service_name"
+  local group_record="/Groups/$service_name"
+  local uid gid user_gid home shell hidden password user_matches group_matches groups group_members
+
+  uid="$(record_value "$user_record" UniqueID)"
+  gid="$(record_value "$group_record" PrimaryGroupID)"
+  user_gid="$(record_value "$user_record" PrimaryGroupID)"
+  home="$(record_value "$user_record" NFSHomeDirectory)"
+  shell="$(record_value "$user_record" UserShell)"
+  hidden="$(record_value "$user_record" IsHidden)"
+  password="$(record_value "$user_record" Password)"
+
+  if [[ ! "$uid" =~ '^[0-9]+$' || ! "$gid" =~ '^[0-9]+$' || "$uid" == 0 || "$gid" == 0 ||
+        "$uid" != "$gid" || "$user_gid" != "$gid" ||
+        "$home" != "/var/empty" || "$shell" != "/usr/bin/false" ||
+        "$hidden" != "1" || "$password" != "*" ]]; then
+    echo "The existing _pxestudio service identity does not match the locked installation contract." >&2
+    return 1
+  fi
+
+  user_matches="$(matching_record_names /Users UniqueID "$uid")"
+  group_matches="$(matching_record_names /Groups PrimaryGroupID "$gid")"
+  if [[ "$user_matches" != "$service_name" || "$group_matches" != "$service_name" ]]; then
+    echo "The _pxestudio numeric identity is not unique." >&2
+    return 1
+  fi
+
+  groups="$(/usr/bin/id -G "$service_name" 2>/dev/null | /usr/bin/xargs)"
+  if [[ "$groups" != "$gid" ]]; then
+    echo "The _pxestudio service account has supplementary groups." >&2
+    return 1
+  fi
+
+  group_members="$(record_value "$group_record" GroupMembership)"
+  if [[ -n "$group_members" && "$group_members" != "$service_name" ]]; then
+    echo "The _pxestudio group grants access to another account." >&2
+    return 1
+  fi
+}
+
+cleanup_failed_creation() {
+  local status=$?
+  trap - EXIT HUP INT TERM
+  if (( status != 0 )); then
+    if [[ "$created_user" == true ]]; then
+      /usr/bin/dscl . -delete "/Users/$service_name" >/dev/null 2>&1 || true
+    fi
+    if [[ "$created_group" == true ]]; then
+      /usr/bin/dscl . -delete "/Groups/$service_name" >/dev/null 2>&1 || true
+    fi
+    /usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true
+  fi
+  exit "$status"
+}
+trap cleanup_failed_creation EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+user_exists=false
+group_exists=false
+record_exists "/Users/$service_name" && user_exists=true
+record_exists "/Groups/$service_name" && group_exists=true
+
+if [[ "$user_exists" == true || "$group_exists" == true ]]; then
+  if [[ "$user_exists" != "$group_exists" ]]; then
+    echo "PXE Studio found a partial _pxestudio identity and will not overwrite it." >&2
+    echo "Remove or repair the conflicting record explicitly, then run the signed installer again." >&2
+    exit 65
+  fi
+  verify_identity
+  exit 0
+fi
+
+numeric_id=""
+typeset -A occupied_ids
+while IFS= read -r occupied_id; do
+  [[ "$occupied_id" =~ '^[0-9]+$' ]] && occupied_ids[$occupied_id]=1
+done < <(
+  {
+    /usr/bin/dscl . -list /Users UniqueID 2>/dev/null
+    /usr/bin/dscl . -list /Groups PrimaryGroupID 2>/dev/null
+  } | /usr/bin/awk '{ print $NF }'
+)
+for candidate in {499..200}; do
+  if [[ -z "${occupied_ids[$candidate]-}" ]]; then
+    numeric_id="$candidate"
+    break
+  fi
+done
+if [[ -z "$numeric_id" ]]; then
+  echo "No unused local service identity exists in PXE Studio's supported 200–499 range." >&2
+  exit 65
+fi
+
+/usr/bin/dscl . -create "/Groups/$service_name"
+created_group=true
+/usr/bin/dscl . -create "/Groups/$service_name" RealName "PXE Studio Service"
+/usr/bin/dscl . -create "/Groups/$service_name" PrimaryGroupID "$numeric_id"
+/usr/bin/dscl . -create "/Groups/$service_name" Password "*"
+
+/usr/bin/dscl . -create "/Users/$service_name"
+created_user=true
+/usr/bin/dscl . -create "/Users/$service_name" RealName "PXE Studio Service"
+/usr/bin/dscl . -create "/Users/$service_name" UniqueID "$numeric_id"
+/usr/bin/dscl . -create "/Users/$service_name" PrimaryGroupID "$numeric_id"
+/usr/bin/dscl . -create "/Users/$service_name" NFSHomeDirectory "/var/empty"
+/usr/bin/dscl . -create "/Users/$service_name" UserShell "/usr/bin/false"
+/usr/bin/dscl . -create "/Users/$service_name" IsHidden "1"
+/usr/bin/dscl . -create "/Users/$service_name" Password "*"
+/usr/bin/dscl . -delete "/Users/$service_name" AuthenticationAuthority >/dev/null 2>&1 || true
+
+/usr/bin/dscacheutil -flushcache
+verify_identity
+created_user=false
+created_group=false
+
+echo "PXE Studio service identity is installed and locked."

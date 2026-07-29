@@ -51,6 +51,7 @@ struct StudioRootView: View {
                 .help(model.isImporting
                     ? "Cancel the current import and remove its uncommitted managed files"
                     : "Add an ISO to the managed library")
+                .disabled(!model.isImporting && !model.canBeginPrivilegedOperation)
 
                 StudioServerToggle()
 

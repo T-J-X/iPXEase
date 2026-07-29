@@ -10,6 +10,7 @@ struct StudioSettingsView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var selection: SettingsSection = .general
+    @State private var isConfirmingHelperRemoval = false
     private let buildInfo = StudioBuildInfo()
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
@@ -532,12 +533,12 @@ struct StudioSettingsView: View {
                 Spacer()
                 if record.state == .installed {
                     Button("Activate") { model.activateRecipePack(record) }
-                        .disabled(model.isPerformingCommand)
+                        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
                     Button("Remove", role: .destructive) { model.removeRecipePack(record) }
-                        .disabled(model.isPerformingCommand)
+                        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
                 } else if record.state == .previous {
                     Button("Roll Back") { model.rollbackRecipePack() }
-                        .disabled(model.isPerformingCommand)
+                        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
                 }
             }
             .font(.caption)
@@ -555,9 +556,24 @@ struct StudioSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if model.helperStatus == .enabled {
-                    Button("Remove Privileged Helper", role: .destructive) { model.unregisterHelper() }
+                    HStack {
+                        Button("Repair Registration") { model.repairHelper() }
+                            .disabled(!model.canRepairHelper)
+                            .help(model.canRepairHelper ? "Re-register the stopped helper" : "Stop services and wait for all active work before repair")
+                        Button("Remove Privileged Helper", role: .destructive) {
+                            isConfirmingHelperRemoval = true
+                        }
                         .disabled(!model.canUnregisterHelper)
                         .help(model.canUnregisterHelper ? "Unregister the stopped helper" : "Stop services and wait for all active work before removal")
+                    }
+                }
+                if let operationTitle = model.helperOperationTitle {
+                    Label(
+                        operationTitle,
+                        systemImage: model.isMaintainingHelper ? "progress.indicator" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(model.helperOperationState == .awaitingApproval ? .orange : .secondary)
                 }
             }
             Section("Management owner") {
@@ -573,7 +589,7 @@ struct StudioSettingsView: View {
                 Button(model.hasManagementOwner ? "Reclaim management owner" : "Claim management owner") {
                     model.claimManagementOwner()
                 }
-                .disabled(!model.usesPrivilegedService || model.helperStatus != .enabled || model.isClaimingManagementOwner || model.isPerformingCommand)
+                .disabled(!model.usesPrivilegedService || model.helperStatus != .enabled || model.isClaimingManagementOwner || model.isPerformingCommand || !model.canBeginPrivilegedOperation)
                 .help(model.helperStatus != .enabled ? "Enable and approve the privileged helper first." : "Establish local machine ownership for destructive operations.")
             }
             Section("Network safety") {
@@ -583,18 +599,45 @@ struct StudioSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog(
+            "Remove the privileged helper?",
+            isPresented: $isConfirmingHelperRemoval,
+            titleVisibility: .visible
+        ) {
+            Button("Remove Helper", role: .destructive) { model.unregisterHelper() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("PXE Studio will unregister the stopped helper. Your managed library and imported images are retained.")
+        }
     }
 
     private var updateSettings: some View {
         Form {
             Section("Secure updates") {
-                LabeledContent("Update checks", value: "Not configured")
+                LabeledContent("Update checks", value: model.updateState.title)
                 LabeledContent("Release channel", value: buildInfo.releaseChannel)
                 LabeledContent("Current version", value: buildInfo.version)
                 LabeledContent("Build", value: buildInfo.build)
+                if let feedHost = model.updateConfiguration.feedHost {
+                    LabeledContent("HTTPS feed", value: feedHost)
+                }
+                Button("Check for Updates…") { model.checkForUpdates() }
+                    .disabled(!model.canCheckForUpdates)
+                    .help(model.updateCheckHelp)
+                if model.canRetryUpdateInstallation {
+                    Button("Retry Safe Installation") { model.retryUpdateInstallation() }
+                        .help("Confirm the privileged service is stopped, then resume the paused installation.")
+                }
+                if let detail = model.updateState.detail {
+                    Label(detail, systemImage: "exclamationmark.shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section {
-                Text("Update checks remain disabled until a production HTTPS appcast and EdDSA public key are configured. Active services must stop before the app and helper are replaced.")
+                Text(model.updateConfiguration.isConfigured
+                    ? "Sparkle verifies each archive's Ed25519 signature from the HTTPS appcast. PXE services and active work must stop before a check can proceed."
+                    : "Update checks remain disabled until a production HTTPS appcast and Ed25519 public key are configured. Active services must stop before the app and helper are replaced.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

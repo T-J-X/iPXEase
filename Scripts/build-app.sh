@@ -6,6 +6,12 @@ set -euo pipefail
 # copying resources, and producing an archive with the expected macOS layout.
 
 project_root="${0:A:h:h}"
+release_security="$project_root/Scripts/release-security.sh"
+if [[ ! -f "$release_security" ]]; then
+  echo "Release identity helper is missing: $release_security" >&2
+  exit 66
+fi
+source "$release_security"
 output_root="${OUTPUT_ROOT:-$project_root/dist}"
 configuration="${CONFIGURATION:-Release}"
 architectures="${ARCHS:-arm64 x86_64}"
@@ -14,6 +20,8 @@ build_number="${BUILD_NUMBER:-1}"
 release_channel="${RELEASE_CHANNEL:-Stable}"
 sign_identity="${SIGN_IDENTITY:-}"
 team_id="${TEAM_ID:-}"
+sparkle_feed_url="${SPARKLE_FEED_URL:-}"
+sparkle_public_key="${SPARKLE_PUBLIC_ED_KEY:-}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 
 require_command() {
@@ -98,6 +106,24 @@ verify_embedded_runtime_hashes() {
   done
 }
 
+validate_update_configuration() {
+  local decoded_size
+  if [[ "$sparkle_feed_url" != https://* ||
+        "$sparkle_feed_url" == *[\@\?\#]* ||
+        "$sparkle_feed_url" == *[[:space:]]* ]]; then
+    echo "SPARKLE_FEED_URL must be an HTTPS URL without credentials, query parameters, a fragment, or whitespace." >&2
+    exit 64
+  fi
+  if ! decoded_size="$(printf '%s' "$sparkle_public_key" | /usr/bin/base64 -D 2>/dev/null | /usr/bin/wc -c | /usr/bin/tr -d ' ')"; then
+    echo "SPARKLE_PUBLIC_ED_KEY is not valid base64." >&2
+    exit 64
+  fi
+  if [[ "$decoded_size" != 32 ]]; then
+    echo "SPARKLE_PUBLIC_ED_KEY must decode to exactly 32 bytes." >&2
+    exit 64
+  fi
+}
+
 require_command xcodegen
 require_command xcodebuild
 require_command codesign
@@ -108,6 +134,25 @@ require_file "$project_root/Resources/Helper/PXEStudioDaemon.entitlements"
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
 require_file "$project_root/Resources/App/ThirdParty/manifest.json"
 require_file "$project_root/THIRD_PARTY_NOTICES.md"
+
+if [[ ! "$build_number" =~ '^[1-9][0-9]*$' ]]; then
+  echo "BUILD_NUMBER must be a positive monotonic integer." >&2
+  exit 64
+fi
+if [[ -n "$sign_identity" && (-z "$sparkle_feed_url" || -z "$sparkle_public_key") ]]; then
+  echo "Signed release builds require SPARKLE_FEED_URL and SPARKLE_PUBLIC_ED_KEY." >&2
+  exit 64
+fi
+if [[ -n "$sign_identity" ]]; then
+  pxe_require_team_id "$team_id"
+fi
+if [[ -n "$sparkle_feed_url" || -n "$sparkle_public_key" ]]; then
+  if [[ -z "$sparkle_feed_url" || -z "$sparkle_public_key" ]]; then
+    echo "SPARKLE_FEED_URL and SPARKLE_PUBLIC_ED_KEY must be supplied together." >&2
+    exit 64
+  fi
+  validate_update_configuration
+fi
 
 /bin/mkdir -p "$output_root" "$output_root/archives" "$output_root/backups"
 staging_root="$(/usr/bin/mktemp -d "$output_root/.pxestudio-build.XXXXXX")"
@@ -123,7 +168,10 @@ cleanup() {
       ;;
   esac
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 temporary_archive="$staging_root/PXEStudio.xcarchive"
 derived_data="$staging_root/DerivedData"
@@ -145,6 +193,8 @@ build_settings=(
   "MARKETING_VERSION=$marketing_version"
   "CURRENT_PROJECT_VERSION=$build_number"
   "PXE_STUDIO_RELEASE_CHANNEL=$release_channel"
+  "PXE_STUDIO_SPARKLE_FEED_URL=$sparkle_feed_url"
+  "PXE_STUDIO_SPARKLE_PUBLIC_ED_KEY=$sparkle_public_key"
 )
 
 if [[ -n "$sign_identity" ]]; then
@@ -197,8 +247,18 @@ verify_architectures "$archived_app/Contents/MacOS/PXE Studio"
 verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
 verify_architectures "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+verify_architectures "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+verify_architectures "$archived_app/Contents/Frameworks/PXECore.framework/Versions/A/PXECore"
+verify_architectures "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions/A/PXEServiceKit"
 verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+
+archived_feed_url="$(/usr/bin/plutil -extract SUFeedURL raw -o - "$archived_app/Contents/Info.plist")"
+archived_public_key="$(/usr/bin/plutil -extract SUPublicEDKey raw -o - "$archived_app/Contents/Info.plist")"
+if [[ "$archived_feed_url" != "$sparkle_feed_url" || "$archived_public_key" != "$sparkle_public_key" ]]; then
+  echo "The archived update configuration does not match the requested release settings." >&2
+  exit 65
+fi
 
 if [[ -n "$sign_identity" ]]; then
   required_licenses=(
@@ -248,7 +308,7 @@ if [[ -n "$sign_identity" ]]; then
     --entitlements "$project_root/Resources/App/PXEStudio.entitlements" \
     --sign "$sign_identity" \
     "$archived_app"
-  /usr/bin/codesign --verify --deep --strict --verbose=2 "$archived_app"
+  pxe_verify_app_identity "$archived_app" "$team_id" false "" false
   verify_embedded_runtime_hashes "$archived_app"
 
   require_file "$project_root/Scripts/fetch-source-offer.sh"

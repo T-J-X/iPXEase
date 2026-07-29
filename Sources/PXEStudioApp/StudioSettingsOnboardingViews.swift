@@ -313,10 +313,12 @@ struct StudioHelperApprovalControl: View {
                 StudioStatusPill(text: "Enabled", symbol: "checkmark.shield.fill", color: StudioPalette.mint)
             case .requiresApproval:
                 Button("Open System Settings") { model.openHelperApprovalSettings() }
+                    .disabled(model.isMaintainingHelper)
             case .notRegistered:
                 Button("Register Helper") { model.requestHelperRegistration() }
+                    .disabled(!model.canRegisterHelper)
             case .notFound:
-                Text("Developer build")
+                Text("Missing")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

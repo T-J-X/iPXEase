@@ -8,9 +8,17 @@ public enum HelperRegistrationStatus: String, Sendable {
     case notFound
 }
 
+@MainActor
+public protocol HelperServiceManaging: AnyObject {
+    var status: HelperRegistrationStatus { get }
+
+    func register() throws
+    func unregister() async throws
+}
+
 /// App-side ServiceManagement hook. Calling the initializer or reading status has no side effects.
 @MainActor
-public final class HelperServiceRegistration {
+public final class HelperServiceRegistration: HelperServiceManaging {
     public let plistName: String
     private let service: SMAppService
 

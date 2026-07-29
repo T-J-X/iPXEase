@@ -1,4 +1,4 @@
-.PHONY: resolve build test check project app notarize boot-assets dnsmasq licenses source-offer clean
+.PHONY: resolve build test check project app notarize installer notarize-installer appcast uninstall boot-assets dnsmasq licenses source-offer clean
 
 resolve:
 	swift package resolve
@@ -17,6 +17,18 @@ app:
 
 notarize:
 	./Scripts/notarize.sh
+
+installer:
+	./Scripts/build-installer.sh
+
+notarize-installer:
+	./Scripts/notarize-installer.sh
+
+appcast:
+	./Scripts/generate-appcast.sh
+
+uninstall:
+	./Scripts/uninstall.sh
 
 boot-assets:
 	./Scripts/fetch-boot-assets.sh

@@ -25,6 +25,11 @@ struct PXEStudioApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Import ISO…") { model.isShowingImporter = true }
                     .keyboardShortcut("o", modifiers: .command)
+                    .disabled(!model.canBeginPrivilegedOperation)
+            }
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { model.checkForUpdates() }
+                    .disabled(!model.canCheckForUpdates)
             }
             CommandMenu("Server") {
                 Button(model.serverToggleTitle) {
@@ -40,7 +45,7 @@ struct PXEStudioApp: App {
                     model.runDiagnostics()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(model.isPerformingCommand)
+                .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
             }
 
             CommandMenu("Navigate") {

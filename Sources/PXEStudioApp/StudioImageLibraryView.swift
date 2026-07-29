@@ -223,6 +223,7 @@ struct StudioImageLibraryView: View {
                         detail: "Drop a supported Linux or Windows ISO here. PXE Studio inspects it before advertising anything.",
                         actionTitle: "Import ISO"
                     ) { model.isShowingImporter = true }
+                    .disabled(!model.canBeginPrivilegedOperation)
                 }
                 .padding(StudioSpacing.xLarge)
             } else if filteredImages.isEmpty {
@@ -349,6 +350,7 @@ struct StudioImageLibraryView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.indigo)
+                .disabled(!model.canBeginPrivilegedOperation)
             }
         }
     }
@@ -363,7 +365,7 @@ struct StudioImageLibraryView: View {
                 Label("Organize", systemImage: "tag")
             }
             .buttonStyle(.bordered)
-            .disabled(model.isPerformingCommand)
+            .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
             .help("Apply categories or tags to the selected images")
         }
     }
@@ -476,6 +478,7 @@ struct StudioImageLibraryView: View {
                     model.bulkImageMetadataResult = nil
                     model.isShowingBulkOrganizer = true
                 }
+                .disabled(!model.canBeginPrivilegedOperation)
             }
         }
     }
@@ -491,11 +494,12 @@ struct StudioImageLibraryView: View {
             model.bulkImageMetadataResult = nil
             model.isShowingBulkOrganizer = true
         }
+        .disabled(!model.canBeginPrivilegedOperation)
         Divider()
         Button("Remove Image", systemImage: "trash", role: .destructive) {
             model.prepareImageRemoval(for: image.id)
         }
-        .disabled(model.isPerformingCommand || image.readiness == .importing)
+        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation || image.readiness == .importing)
     }
 
     private var discoveredImageSection: some View {
@@ -746,7 +750,7 @@ struct StudioImageInspector: View {
 
                 Divider()
                 Button("Remove Image", role: .destructive) { model.prepareImageRemoval(for: image.id) }
-                    .disabled(model.isPerformingCommand || image.readiness == .importing)
+                    .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation || image.readiness == .importing)
                     .help(image.readiness == .importing ? "Wait for import and verification to finish" : "Remove managed media and extracted boot assets")
             }
             .padding(StudioSpacing.xLarge)
@@ -780,7 +784,7 @@ struct StudioImageSelectionInspector: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.indigo)
-                .disabled(model.isPerformingCommand)
+                .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
 
                 StudioNotice(
                     title: "Per-image outcomes",

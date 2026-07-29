@@ -243,13 +243,13 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S8 | Official download providers | `GATE_SOFTWARE_PASSED_VISUAL_PENDING` | Preserve exact provider/job provenance, bounded resumable transport, verification-before-import, owner-gated XPC v9, and managed history; live screenshot inspection remains; see `Docs/validation/S8_OFFICIAL_DOWNLOAD_PROVIDERS_2026-07-29.md` |
 | S9 | Windows orchestration | `IMPLEMENTED_LOCAL` | Preserve exact media qualification, durable metadata, deterministic wimboot/WinPE staging, session-scoped read-only SMB ownership, share-before-unmount cleanup, and app-level Action Required truth; VM/physical Setup evidence remains under Q2; see `Docs/validation/S9_WINDOWS_ORCHESTRATION_2026-07-29.md` |
 | S10 | Secure Boot chain | `EXTERNAL_BLOCKED` | Preserve exact iPXE/Ubuntu chain provenance and fail-closed activation; a CA-2011-compatible or newer trusted first stage plus complete Q2-SB evidence is external; see `Docs/validation/S10_SECURE_BOOT_CHAIN_2026-07-29.md` |
-| S11 | Settings, helper lifecycle, update, release plumbing | `FOUNDATION_PRESENT` | Typed settings, helper repair/removal, signed updates, recovery tests |
+| S11 | Settings, helper lifecycle, update, release plumbing | `IMPLEMENTED_LOCAL` | Typed settings, daemon-reserved helper repair/removal, manual signed-update policy, exact release tooling, and 324 passing tests; signed/clean-Mac acceptance remains R0; see `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md` |
 | S12 | Native Control Room UI | `FOUNDATION_PRESENT` | Selected real-state design implemented and accessibility/performance gates passed |
 | S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests |
 | Q0 | VM IPv4 feasibility | not started | SeaBIOS and OVMF paths to verified Ubuntu entrypoint with PCAP/evidence |
 | Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
 | Q2 | Compatibility qualification | not started | Evidence matrix per exact OS/release/firmware/recipe/build |
-| R0 | Personal alpha and release candidate | not started | Signed/notarized candidate, install/update/removal, soak, recovery |
+| R0 | Personal alpha and release candidate | `EXTERNAL_BLOCKED` | Local S11 plumbing is implemented; Developer ID/notary credentials, production feed/artifacts, clean-Mac install/update/removal, universal signed build, soak, and recovery evidence remain external |
 | X0 | Competitive expansion | required after R0 for the all-phases Goal Mode run | Close every scoped track under the repeated capability/evidence contract |
 
 “Started” means precursor code exists. It does not mean a phase gate passed.
@@ -347,7 +347,14 @@ a compatible first stage and complete Q2-SB network/entrypoint evidence exist.
 
 ### S11 and R0 — lifecycle and release
 
-Before any release claim:
+S11's local implementation is complete: versioned preferences, manual
+Ed25519-authenticated Sparkle updates, authoritative termination, an atomic
+daemon maintenance reservation for helper replacement, and exact
+app/archive/package/appcast identity tooling are covered by 324 passing tests
+and an unsigned arm64 app build. See
+`Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md`.
+
+R0 remains `EXTERNAL_BLOCKED`. Before any release claim:
 
 - install/approve/repair/remove the helper on a clean compatible Mac;
 - prove no privileged listener before Start and complete cleanup after Stop/Quit;

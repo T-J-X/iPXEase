@@ -55,10 +55,16 @@ public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
 public struct DaemonStopPayload: Codable, Sendable, Equatable {
     public var reason: String
     public var gracePeriod: TimeInterval
+    public var holdForMaintenance: Bool
 
-    public init(reason: String, gracePeriod: TimeInterval = 10) {
+    public init(
+        reason: String,
+        gracePeriod: TimeInterval = 10,
+        holdForMaintenance: Bool = false
+    ) {
         self.reason = reason
         self.gracePeriod = max(gracePeriod, 0)
+        self.holdForMaintenance = holdForMaintenance
     }
 }
 
