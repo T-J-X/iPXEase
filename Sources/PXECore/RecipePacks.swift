@@ -817,9 +817,7 @@ public enum RecipePackVerifier {
     }
 
     private static func validArgument(_ value: String) -> Bool {
-        !value.isEmpty && value.utf8.count <= 512 &&
-            !value.contains("\0") && !value.contains("\r") && !value.contains("\n") &&
-            !value.contains(" ") && !value.contains("\t")
+        value.utf8.count <= 512 && IPXEScriptRenderer.isSafeKernelArgument(value)
     }
 
     private static func validArgumentName(_ value: String) -> Bool {

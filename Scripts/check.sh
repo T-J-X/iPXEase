@@ -96,7 +96,7 @@ done
 # plutil's lint mode is XML/binary-plist-only, but conversion parses and fully
 # validates the JSON manifest without rewriting it.
 /usr/bin/plutil -convert binary1 -o /dev/null "$manifest"
-[[ "$(manifest_value schemaVersion)" == "1" ]]
+[[ "$(manifest_value schemaVersion)" == "2" ]]
 [[ "$(/usr/bin/plutil -extract Label raw -o - "$project_root/Resources/Helper/dev.pxestudio.daemon.plist")" == "dev.pxestudio.daemon" ]]
 [[ "$(/usr/bin/plutil -extract BundleProgram raw -o - "$project_root/Resources/Helper/dev.pxestudio.daemon.plist")" == "Contents/Library/LaunchServices/PXEStudioDaemon" ]]
 mach_services="$(/usr/bin/plutil -extract MachServices xml1 -o - "$project_root/Resources/Helper/dev.pxestudio.daemon.plist")"

@@ -756,6 +756,11 @@ public extension BootProfile {
         }
         for argument in kernelArguments {
             try CatalogMetadataValidation.text(argument, field: "boot profile kernel argument", maximumBytes: 1_024)
+            guard IPXEScriptRenderer.isSafeKernelArgument(argument) else {
+                throw CatalogMetadataContractError.invalid(
+                    "A boot profile kernel argument must be one printable iPXE token."
+                )
+            }
         }
         try CatalogMetadataValidation.optionalText(customScript, field: "boot profile custom script", maximumBytes: 65_536, multiline: true)
         try CatalogMetadataValidation.timestampPair(createdAt: createdAt, updatedAt: updatedAt, field: "boot profile")

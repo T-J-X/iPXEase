@@ -42,7 +42,7 @@ If activation or revalidation fails, select the previous verified compatible pac
 - **Action Required:** media is detected but complete payload/staging/source requirements are absent.
 - **Unsupported:** detection is insufficient, architecture/firmware is incompatible, or policy explicitly rejects the media.
 
-Secure Boot requires verified trust policy for every child payload. A signed iPXE shim does not make an imported kernel/initrd/WIM trusted.
+Secure Boot requires verified trust policy for every child payload. A signed iPXE shim does not make an imported kernel/initrd/WIM trusted. Each qualification binds exact bootstrap and media qualification IDs, file hashes, Authenticode digests where present, signer/issuer metadata, firmware-trust limitations, and an activation state. Unsigned payloads such as Ubuntu's initrd must be labelled as server-integrity-bound rather than signed. Activation requires retained Q2 evidence for the exact firmware database, entire loaded chain, and intended entrypoint.
 
 ## Core and derivative policy
 

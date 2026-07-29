@@ -11,6 +11,84 @@ public struct BundledRuntimeComponents: Sendable, Equatable {
     public let secureBootSNP: URL
     public let secureBootFull: URL
     public let wimboot: URL
+    public let secureBootProvenance: SecureBootBootstrapProvenance
+}
+
+public enum SecureBootActivationState: String, Codable, Sendable, Equatable {
+    /// The bytes and signing chain are known, but PXE Studio has not retained
+    /// compatible firmware plus complete payload evidence for this exact chain.
+    case actionRequired
+    case qualified
+}
+
+public struct SecureBootSignedPayloadProvenance: Codable, Sendable, Equatable {
+    public var artifactKey: String
+    public var fileSHA256: String
+    public var authenticodeDigestSHA256: String
+    public var signerSubject: String
+    public var signerIssuer: String
+    public var signerNotAfter: String
+    public var signedAt: String
+}
+
+/// Audited provenance for the exact signed bootstrap bytes shipped in the app.
+/// This is deliberately distinct from a support claim: the current Microsoft
+/// UEFI CA 2011 first stage remains Action Required until Q2 proves the target
+/// firmware trust database and every subsequently loaded payload.
+public struct SecureBootBootstrapProvenance: Codable, Sendable, Equatable {
+    public var qualificationID: String
+    public var activationState: SecureBootActivationState
+    public var networkBootstrapFilename: String
+    public var fallbackChildFilename: String
+    public var firmwareTrustAnchor: String
+    public var firmwareTrustAnchorNotAfter: String
+    public var firstStage: SecureBootSignedPayloadProvenance
+    public var secondStage: SecureBootSignedPayloadProvenance
+    public var wimboot: SecureBootSignedPayloadProvenance
+    public var limitations: [String]
+
+    public var isActivationEligible: Bool { activationState == .qualified }
+
+    public static let bundledIPXE200 = SecureBootBootstrapProvenance(
+        qualificationID: "ipxe-2.0.0-x86_64-sb-ca2011",
+        activationState: .actionRequired,
+        networkBootstrapFilename: "shimx64.efi",
+        fallbackChildFilename: "ipxe.efi",
+        firmwareTrustAnchor: "Microsoft Corporation UEFI CA 2011",
+        firmwareTrustAnchorNotAfter: "2026-06-27T21:32:45Z",
+        firstStage: SecureBootSignedPayloadProvenance(
+            artifactKey: "secureBootShim",
+            fileSHA256: "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885",
+            authenticodeDigestSHA256: "bff12745e039fb28e7dff8b4888a6d48aa7b635fc031b5af3dc6b2c242805894",
+            signerSubject: "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+            signerIssuer: "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+            signerNotAfter: "2026-05-15T18:47:47Z",
+            signedAt: "2025-11-11T18:09:18Z"
+        ),
+        secondStage: SecureBootSignedPayloadProvenance(
+            artifactKey: "secureBootSNP",
+            fileSHA256: "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a",
+            authenticodeDigestSHA256: "fd4537cd2b5bcec57f3b09489d73b0ce790b31ce08682e1367a6bc79b7359ded",
+            signerSubject: "CN=iPXE Secure Boot Automatic Code Signing G1A",
+            signerIssuer: "CN=iPXE Secure Boot Intermediate G1A",
+            signerNotAfter: "2027-01-01T15:39:26Z",
+            signedAt: "2026-03-06T16:10:05Z"
+        ),
+        wimboot: SecureBootSignedPayloadProvenance(
+            artifactKey: "wimboot",
+            fileSHA256: "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
+            authenticodeDigestSHA256: "d2af9436c5160c4284e626fe357bf95edc567d4222f510aca9c3be1aedaeae76",
+            signerSubject: "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+            signerIssuer: "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+            signerNotAfter: "2026-05-15T18:47:47Z",
+            signedAt: "2025-11-25T18:58:35Z"
+        ),
+        limitations: [
+            "The first-stage firmware trust anchor is Microsoft Corporation UEFI CA 2011, which expired on 2026-06-27.",
+            "Firmware db/dbx compatibility and the complete OS payload chain require retained Q2 evidence.",
+            "TFTP and HTTP payload transport is intended only for the selected trusted home LAN."
+        ]
+    )
 }
 
 public struct ThirdPartyManifest: Codable, Sendable {
@@ -25,10 +103,13 @@ public struct ThirdPartyManifest: Codable, Sendable {
     }
     public struct IPXE: Codable, Sendable {
         public var version: String
+        public var releaseURL: String
+        public var releaseSHA256: String
         public var artifacts: [String: HashedPath]
     }
     public struct Wimboot: Codable, Sendable {
         public var version: String
+        public var releaseURL: String
         public var binaryPath: String
         public var releaseSHA256: String
     }
@@ -36,6 +117,7 @@ public struct ThirdPartyManifest: Codable, Sendable {
         public var dnsmasq: DNSMasq
         public var ipxe: IPXE
         public var wimboot: Wimboot
+        public var secureBoot: SecureBootBootstrapProvenance
     }
 
     public var schemaVersion: Int
@@ -69,8 +151,22 @@ public actor BundledComponentLocator {
     public func locateAndValidate() async throws -> BundledRuntimeComponents {
         let manifestURL = thirdPartyRoot.appendingPathComponent("manifest.json")
         let manifest = try JSONDecoder().decode(ThirdPartyManifest.self, from: Data(contentsOf: manifestURL))
-        guard manifest.schemaVersion == 1, manifest.components.dnsmasq.version == "2.93" else {
+        guard manifest.schemaVersion == 2,
+              manifest.components.dnsmasq.version == "2.93",
+              manifest.components.ipxe.version == "2.0.0",
+              manifest.components.ipxe.releaseURL == "https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz",
+              manifest.components.ipxe.releaseSHA256 == "01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1",
+              manifest.components.wimboot.version == "2.9.0",
+              manifest.components.wimboot.releaseURL == "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot",
+              manifest.components.secureBoot == .bundledIPXE200 else {
             throw ServiceError.invalidConfiguration("The bundled component manifest is unsupported.")
+        }
+        guard manifest.components.ipxe.artifacts[manifest.components.secureBoot.firstStage.artifactKey]?.sha256
+                == manifest.components.secureBoot.firstStage.fileSHA256,
+              manifest.components.ipxe.artifacts[manifest.components.secureBoot.secondStage.artifactKey]?.sha256
+                == manifest.components.secureBoot.secondStage.fileSHA256,
+              manifest.components.wimboot.releaseSHA256 == manifest.components.secureBoot.wimboot.fileSHA256 else {
+            throw ServiceError.invalidConfiguration("The Secure Boot provenance does not bind the staged payload digests.")
         }
         let dnsmasq = try await validatedURL(
             relativePath: manifest.components.dnsmasq.binaryPath,
@@ -94,7 +190,8 @@ public actor BundledComponentLocator {
             secureBootShim: secureBootShim,
             secureBootSNP: secureBootSNP,
             secureBootFull: secureBootFull,
-            wimboot: wimboot
+            wimboot: wimboot,
+            secureBootProvenance: manifest.components.secureBoot
         )
     }
 

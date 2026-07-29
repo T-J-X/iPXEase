@@ -439,9 +439,40 @@ func secureBootStagingNames() async throws {
     defer { try? FileManager.default.removeItem(at: tftp) }
     try await locator.stageBootstraps(in: tftp)
 
+    #expect(components.secureBootProvenance == .bundledIPXE200)
+    #expect(!components.secureBootProvenance.isActivationEligible)
+    #expect(components.secureBootProvenance.firmwareTrustAnchor == "Microsoft Corporation UEFI CA 2011")
+    #expect(components.secureBootProvenance.networkBootstrapFilename == "shimx64.efi")
+    #expect(components.secureBootProvenance.fallbackChildFilename == "ipxe.efi")
+    #expect(try Data(contentsOf: tftp.appendingPathComponent("shimx64.efi")) == Data(contentsOf: components.secureBootShim))
     #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe.efi")) == Data(contentsOf: components.secureBootSNP))
     #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe-unsigned.efi")) == Data(contentsOf: components.uefiFull))
     #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe.efi")) != Data(contentsOf: components.uefiFull))
+}
+
+@Test("Secure Boot provenance cannot be promoted by editing the bundled manifest")
+func secureBootProvenanceFailsClosed() async throws {
+    let repositoryRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let sourceManifestURL = repositoryRoot.appendingPathComponent(
+        "Resources/App/ThirdParty/manifest.json"
+    )
+    let fixture = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: fixture) }
+    let manifestURL = fixture.appendingPathComponent("manifest.json")
+    var manifest = try JSONDecoder().decode(
+        ThirdPartyManifest.self,
+        from: Data(contentsOf: sourceManifestURL)
+    )
+    manifest.components.secureBoot.activationState = .qualified
+    try JSONEncoder().encode(manifest).write(to: manifestURL)
+
+    let locator = try BundledComponentLocator(thirdPartyRoot: fixture)
+    await #expect(throws: ServiceError.self) {
+        _ = try await locator.locateAndValidate()
+    }
 }
 
 @Test("router DHCP diagnostic requires cached server_identifier evidence")

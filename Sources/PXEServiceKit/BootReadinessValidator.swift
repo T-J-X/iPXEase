@@ -56,7 +56,9 @@ public struct BootReadinessValidator: Sendable {
         requireRecordedIntegrity: Bool
     ) -> BootReadinessAssessment {
         guard !image.classification.supportedFirmware.contains(.secureBootX64) else {
-            return failed("Secure Boot remains Action Required until the complete payload chain passes trust and release-matrix qualification.")
+            return failed(
+                "Secure Boot remains Action Required: the bundled iPXE 2.0.0 first stage is rooted in Microsoft UEFI CA 2011, and compatible firmware db/dbx plus the complete loaded payload chain still require retained Q2 evidence."
+            )
         }
         guard image.classification.family != .unknown,
               image.classification.recommendation == nil,

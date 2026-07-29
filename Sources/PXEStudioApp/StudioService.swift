@@ -1147,7 +1147,7 @@ final class ProductionStudioService: StudioServiceFacade {
             notes.append("Windows boot remains Action Required until its release matrix and complete delivery path pass qualification.")
         }
         if unqualifiedSecureBoot {
-            notes.append("Secure Boot is not qualified; any Ready state applies only to the non-Secure-Boot path.")
+            notes.append("Secure Boot is not qualified; the bundled iPXE 2.0.0 first stage still depends on Microsoft UEFI CA 2011, so any Ready state applies only to the non-Secure-Boot path.")
         }
         return StudioBootImage(
             id: image.id,
