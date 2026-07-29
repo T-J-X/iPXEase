@@ -1,0 +1,129 @@
+# S6 library control plane — 2026-07-29
+
+## Result
+
+S6 is `GATE_PASSED_LOCAL`.
+
+Library sources now reconcile recursively without treating a failed or offline
+scan as deletion. Categories and tags are durable daemon-owned metadata, and
+the native app can manage them and apply category/tag changes to multiple
+images through one typed command with an explicit outcome for every target.
+
+## Source and discovery evidence
+
+S6 covers:
+
+- revision-bound source create, edit, removal, and scan commits so a stale UI
+  cannot overwrite a newer source configuration;
+- recursive or immediate-folder discovery with include/exclude glob filters;
+- containment checks and rejection of symbolic links, aliases, packages,
+  hidden entries, and unsafe relative paths;
+- stable discovered-image identity derived from a normalized nested relative
+  path rather than an ambient absolute path;
+- authoritative successful reconciliation that distinguishes new, unchanged,
+  changed, and missing media;
+- explicit `available`, `changed`, `missing`, `offline`, and
+  `permissionBlocked` observations;
+- failure reconciliation that preserves the previous inventory and changes
+  its availability state instead of silently deleting records;
+- explicit source removal as the only source operation that cascades its
+  discovered inventory.
+
+Focused tests cover recursive/nonrecursive traversal, filtering, symlink
+rejection, stable identity, balanced security-scoped access on cancellation,
+missing/changed/offline transitions, and stale revision rejection.
+
+## Durable taxonomy and bulk evidence
+
+Catalog schema 5 adds source revisions and discovery availability timestamps
+through a deterministic migration with rollback and reopen coverage. The
+existing relational category/tag tables remain the authoritative taxonomy:
+
+- categories support optional parents, validated acyclic nesting, user sort
+  order, rename, move, and explicit deletion;
+- tags remain flat editable labels;
+- membership changes never delete or move ISO bytes;
+- the daemon accepts one bounded bulk command for up to 512 ordered image
+  targets and category/tag add, remove, or replace semantics;
+- every target runs in its own savepoint, so an invalid or missing image has a
+  failure outcome while valid targets commit;
+- the result preserves target order, command identity, membership counts, and
+  an explicit message for each failure;
+- owner authorization, response caching, daemon restart persistence, and XPC
+  request/response correlation are covered end to end.
+
+## Native app evidence
+
+Storage settings now expose source scanning and safe recursive discovery,
+alongside native category and tag editors. The Image Library supports
+multi-selection organization with add/remove/replace controls, explains that
+the operation changes metadata only, retains still-visible selection after a
+refresh, and presents every per-image outcome.
+
+[Library organization settings in the exact arm64 production build](evidence/S6_LIBRARY_ORGANIZATION_SETTINGS_2026-07-29.jpg)
+
+[Image Library empty state in the exact arm64 production build](evidence/S6_IMAGE_LIBRARY_EMPTY_2026-07-29.jpg)
+
+The Storage and Image Library screens were inspected in the running unsigned
+arm64 build. The source-stale state, category and tag sections, empty library,
+toolbar, content, and inspector remain readable and aligned without overlap or
+cropping. A privileged helper was not installed for this visual inspection;
+populated source, taxonomy, bulk sheet, XPC, and persistence behavior is covered
+by deterministic app and service tests.
+
+## Commands and exact results
+
+### Swift package
+
+The complete package suite passed serially with the Xcode 27 beta 3 Swift
+toolchain and matching SDK/framework/library paths:
+
+| Test target | Passed |
+|---|---:|
+| `PXEStudioIntegrationTests` | 2 |
+| `PXEStudioAppTests` | 20 |
+| `PXEServiceKitTests` | 170 |
+| `PXECoreTests` | 35 |
+| **Total** | **227** |
+
+Focused regressions also passed for schema-5 migration rollback/recovery,
+source reconciliation, bulk partial success, XPC v7 round trips, management
+authorization and restart persistence, and app selection/outcome handling.
+
+### Generated application
+
+The Xcode project was regenerated from `project.yml`, including the new native
+screen and tests. The unsigned arm64 Debug application completed with
+`** BUILD SUCCEEDED **`:
+
+```text
+/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/bin/xcodebuild
+  -project PXEStudio.xcodeproj
+  -scheme "PXE Studio"
+  -configuration Debug
+  -derivedDataPath .build/xcode-s6-arm64
+  build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+```
+
+`Scripts/verify-production-app-content.sh` passed on the resulting
+application, both in the build phase and as an explicit post-build check.
+
+## Reliability and practical security closure
+
+The S6 review stayed bounded to source authority, safe path traversal,
+reconciliation truth, metadata integrity, command authorization, and bounded
+per-target outcomes under the intended home-LAN appliance model. The scanner
+does not follow filesystem indirection or leak absolute authority paths, while
+ordinary offline media remains recoverable rather than being misreported as
+deleted. No executable-plugin boundary, credential path, or additional network
+listener was introduced.
+
+## Gate decision
+
+The S6 software gate is closed locally: recursive revision-bound sources,
+non-destructive reconciliation, explicit discovery states, durable nested
+categories and flat tags, per-target bulk outcomes, native app control,
+schema-5 migration and negative cases, owner-gated XPC round trips, the complete
+package suite, a production-composition arm64 build, and native visual
+inspection all pass. S7 may build on this evidence.

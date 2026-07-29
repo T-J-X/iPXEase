@@ -15,11 +15,17 @@ protocol StudioServiceFacade: AnyObject {
     func removeImage(id: UUID) async throws -> StudioSnapshot
     func claimManagementOwner(proof: Data) async throws
     func listLibrarySources() async throws -> StudioLibrarySourceListing
+    func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight
     func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
-    func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing
+    func removeLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
     func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing
+    func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy
+    func removeImageCategory(_ id: UUID) async throws -> StudioLibraryTaxonomy
+    func upsertImageTag(_ tag: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy
+    func removeImageTag(_ id: UUID) async throws -> StudioLibraryTaxonomy
+    func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) async throws -> PXECore.ImageMetadataBulkResult
     func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot
     func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot
     func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot
@@ -169,6 +175,43 @@ final class ProductionStudioService: StudioServiceFacade {
         return adapt(try decodeLibrarySourceListing(response))
     }
 
+    func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {
+        try await connect()
+        var taxonomy = StudioLibraryTaxonomy.empty
+        for kind in [
+            PXECore.CatalogMetadataKind.categories,
+            .tags,
+            .categoryMemberships,
+            .tagMemberships,
+        ] {
+            var cursor: PXECore.CatalogMetadataCursor?
+            var pageCount = 0
+            repeat {
+                guard pageCount < 4_096 else {
+                    throw PXECore.CatalogMetadataContractError.invalid(
+                        "The bounded library taxonomy listing did not terminate."
+                    )
+                }
+                pageCount += 1
+                let request = PXECore.CatalogMetadataListingRequest(kind: kind, cursor: cursor)
+                let response = try await client.send(payload: .listCatalogMetadata(request))
+                guard case .catalogMetadataListed(let page) = response else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                try page.validate(for: request)
+                switch page.values {
+                case .categories(let values): taxonomy.categories.append(contentsOf: values)
+                case .tags(let values): taxonomy.tags.append(contentsOf: values)
+                case .categoryMemberships(let values): taxonomy.categoryMemberships.append(contentsOf: values)
+                case .tagMemberships(let values): taxonomy.tagMemberships.append(contentsOf: values)
+                default: throw DaemonXPCContractError.kindMismatch
+                }
+                cursor = page.nextCursor
+            } while cursor != nil
+        }
+        return taxonomy
+    }
+
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
         try await connect()
         let payload = PXECore.ImageRemovalPreflightRequest(
@@ -258,10 +301,13 @@ final class ProductionStudioService: StudioServiceFacade {
         return adapt(try decodeLibrarySourceListing(response))
     }
 
-    func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing {
+    func removeLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
         try await connect()
         let response = try await client.send(payload: .removeLibrarySource(
-            PXECore.LibrarySourceRemovalRequest(sourceID: sourceID)
+            PXECore.LibrarySourceRemovalRequest(
+                sourceID: source.id,
+                expectedRevision: source.revision
+            )
         ))
         return adapt(try decodeLibrarySourceListing(response))
     }
@@ -272,6 +318,38 @@ final class ProductionStudioService: StudioServiceFacade {
             PXECore.LibrarySourceScanCommitRequest(result: result)
         ))
         return adapt(try decodeLibrarySourceListing(response))
+    }
+
+    func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.upsertCategory(category))
+        return try await listLibraryTaxonomy()
+    }
+
+    func removeImageCategory(_ id: UUID) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.removeCategory(id))
+        return try await listLibraryTaxonomy()
+    }
+
+    func upsertImageTag(_ tag: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.upsertTag(tag))
+        return try await listLibraryTaxonomy()
+    }
+
+    func removeImageTag(_ id: UUID) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.removeTag(id))
+        return try await listLibraryTaxonomy()
+    }
+
+    func applyImageMetadataBulk(
+        _ request: PXECore.ImageMetadataBulkRequest
+    ) async throws -> PXECore.ImageMetadataBulkResult {
+        try await connect()
+        let response = try await client.send(payload: .bulkMutateImageMetadata(request))
+        guard case .imageMetadataBulkMutated(let result) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(for: request)
+        return result
     }
 
     func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot {

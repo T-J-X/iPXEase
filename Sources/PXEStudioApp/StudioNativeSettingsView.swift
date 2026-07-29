@@ -169,7 +169,21 @@ struct StudioSettingsView: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
-                            Text("Folder scan is \(source.isEnabled ? "enabled" : "disabled") • recursive scan disabled")
+                            HStack(spacing: StudioSpacing.large) {
+                                Toggle("Scan source", isOn: Binding(
+                                    get: { source.isEnabled },
+                                    set: { model.setLibrarySourceEnabled(source.id, enabled: $0) }
+                                ))
+                                Toggle("Include subfolders", isOn: Binding(
+                                    get: { source.isRecursive },
+                                    set: { model.setLibrarySourceRecursive(source.id, recursive: $0) }
+                                ))
+                            }
+                            .toggleStyle(.switch)
+                            .disabled(model.isPerformingCommand)
+                            Text(source.isRecursive
+                                 ? "Reconciliation includes safe regular ISO files in subfolders."
+                                 : "Reconciliation is limited to ISO files immediately inside this folder.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             HStack {
@@ -192,6 +206,7 @@ struct StudioSettingsView: View {
                 }
                 .disabled(!model.usesPrivilegedService || model.isPerformingCommand)
             }
+            StudioLibraryOrganizationSettings()
             Section {
                 Text("Changing the managed-library location is not part of the current helper contract. PXE Studio never serves files outside this library.")
                     .font(.caption)

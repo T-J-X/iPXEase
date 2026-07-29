@@ -1,4 +1,5 @@
 import AppKit
+import PXECore
 import SwiftUI
 
 struct StudioImageLibraryView: View {
@@ -205,6 +206,9 @@ struct StudioImageLibraryView: View {
                 .frame(maxWidth: 740)
             }
         }
+        .sheet(isPresented: $model.isShowingBulkOrganizer) {
+            StudioBulkOrganizationSheet()
+        }
         .navigationTitle("Image Library")
     }
 
@@ -268,6 +272,7 @@ struct StudioImageLibraryView: View {
                 sortPicker
                 Spacer(minLength: StudioSpacing.small)
                 layoutPicker
+                organizeButton
                 importButton
             }
             HStack(alignment: .center, spacing: StudioSpacing.small) {
@@ -275,6 +280,7 @@ struct StudioImageLibraryView: View {
                 filterPicker
                 sortPicker
                 layoutPicker
+                organizeButton
                 importButton
             }
             VStack(alignment: .leading, spacing: StudioSpacing.small) {
@@ -285,6 +291,7 @@ struct StudioImageLibraryView: View {
                     layoutPicker
                 }
                 HStack(spacing: StudioSpacing.small) {
+                    organizeButton
                     importButton
                     Spacer(minLength: 0)
                 }
@@ -343,6 +350,21 @@ struct StudioImageLibraryView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.indigo)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var organizeButton: some View {
+        if !model.selectedImageIDs.isEmpty {
+            Button {
+                model.bulkImageMetadataResult = nil
+                model.isShowingBulkOrganizer = true
+            } label: {
+                Label("Organize", systemImage: "tag")
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.isPerformingCommand)
+            .help("Apply categories or tags to the selected images")
         }
     }
 
@@ -450,7 +472,10 @@ struct StudioImageLibraryView: View {
             if let selected = model.selectedImage {
                 imageContextMenu(selected)
             } else if model.selectedImageIDs.count > 1 {
-                Label("Bulk removal is unavailable", systemImage: "info.circle")
+                Button("Organize Selection…", systemImage: "tag") {
+                    model.bulkImageMetadataResult = nil
+                    model.isShowingBulkOrganizer = true
+                }
             }
         }
     }
@@ -460,6 +485,11 @@ struct StudioImageLibraryView: View {
         Button("Show in Inspector", systemImage: "sidebar.trailing") {
             model.selectedImageIDs = [image.id]
             model.isInspectorPresented = true
+        }
+        Button("Organize Selection…", systemImage: "tag") {
+            if !model.selectedImageIDs.contains(image.id) { model.selectedImageIDs = [image.id] }
+            model.bulkImageMetadataResult = nil
+            model.isShowingBulkOrganizer = true
         }
         Divider()
         Button("Remove Image", systemImage: "trash", role: .destructive) {
@@ -501,10 +531,20 @@ struct StudioImageLibraryView: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 1) {
+                            StudioStatusPill(
+                                text: discoveredAvailabilityTitle(image.availability),
+                                symbol: discoveredAvailabilitySymbol(image.availability),
+                                color: discoveredAvailabilityColor(image.availability)
+                            )
                             Text(image.formattedSize).font(.caption2.monospacedDigit())
                             Text(image.modificationDate.formatted(date: .numeric, time: .shortened))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            if let missingSince = image.missingSince {
+                                Text("Missing since \(missingSince.formatted(date: .numeric, time: .shortened))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .padding(.vertical, StudioSpacing.xSmall)
@@ -515,6 +555,34 @@ struct StudioImageLibraryView: View {
         }
         .padding(.horizontal, StudioSpacing.xLarge)
         .padding(.bottom, StudioSpacing.xLarge)
+    }
+
+    private func discoveredAvailabilityTitle(_ value: PXECore.DiscoveredLibraryImageAvailability) -> String {
+        switch value {
+        case .available: "Available"
+        case .offline: "Offline"
+        case .missing: "Missing"
+        case .changed: "Changed"
+        case .permissionBlocked: "Permission required"
+        }
+    }
+
+    private func discoveredAvailabilitySymbol(_ value: PXECore.DiscoveredLibraryImageAvailability) -> String {
+        switch value {
+        case .available: "checkmark.circle.fill"
+        case .offline: "externaldrive.badge.xmark"
+        case .missing: "questionmark.folder.fill"
+        case .changed: "arrow.triangle.2.circlepath"
+        case .permissionBlocked: "lock.trianglebadge.exclamationmark.fill"
+        }
+    }
+
+    private func discoveredAvailabilityColor(_ value: PXECore.DiscoveredLibraryImageAvailability) -> Color {
+        switch value {
+        case .available: .green
+        case .changed: StudioPalette.amber
+        case .offline, .missing, .permissionBlocked: .red
+        }
     }
 
     private func updateSelection(for image: StudioBootImage) {
@@ -687,6 +755,7 @@ struct StudioImageInspector: View {
 }
 
 struct StudioImageSelectionInspector: View {
+    @Environment(StudioAppModel.self) private var model
     let images: [StudioBootImage]
 
     private var totalBytes: Int64 { images.reduce(0) { $0 + $1.sizeBytes } }
@@ -703,10 +772,20 @@ struct StudioImageSelectionInspector: View {
                 StudioPropertyRow(title: "Needs attention", value: "\(images.count - readyCount)")
                 StudioPropertyRow(title: "Combined size", value: ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
                 StudioPropertyRow(title: "Families", value: Set(images.map { $0.family.rawValue }).sorted().joined(separator: ", "))
+                Button {
+                    model.bulkImageMetadataResult = nil
+                    model.isShowingBulkOrganizer = true
+                } label: {
+                    Label("Organize Selection…", systemImage: "tag")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(StudioPalette.indigo)
+                .disabled(model.isPerformingCommand)
+
                 StudioNotice(
-                    title: "Bulk actions unavailable",
-                    detail: "The current service contract supports single-image removal only. Multi-selection is available for inspection and future integration surfaces.",
-                    symbol: "info.circle.fill",
+                    title: "Per-image outcomes",
+                    detail: "Category and tag changes return an explicit result for every selected image. ISO bytes are not modified.",
+                    symbol: "checkmark.circle.fill",
                     tint: StudioPalette.indigo
                 )
             }

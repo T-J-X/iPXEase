@@ -9,11 +9,12 @@ import SQLite3
 /// SQLite stores normalized, authoritative catalog metadata. Schema 1 and 2
 /// databases used a Codable document blob; schema 3 migrated that document once
 /// and removed the blob table. Schema 4 adds durable boot-profile policy and
-/// ordering without reintroducing a second source of truth.
+/// ordering. Schema 5 adds revision-bound source reconciliation state without
+/// reintroducing a second source of truth.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 4
+    private static let databaseSchemaVersion: Int32 = 5
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -195,13 +196,33 @@ public actor CatalogStore {
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
 
+            let priorBookmarkDigest = try librarySourceBookmarkDigest(source.id, in: database)
+            let currentRevision = try librarySourceRevision(source.id, in: database)
+            let storedRevision: UInt64
+            if let currentRevision {
+                guard currentRevision == source.revision else {
+                    throw ServiceError.invalidConfiguration(
+                        "The library source changed before this edit was committed. Refresh and try again."
+                    )
+                }
+                guard currentRevision < UInt64(Int64.max) else {
+                    throw ServiceError.invalidConfiguration("The library source revision cannot advance further.")
+                }
+                storedRevision = currentRevision + 1
+            } else {
+                guard source.revision == 1 else {
+                    throw ServiceError.invalidConfiguration("A new library source must begin at revision 1.")
+                }
+                storedRevision = 1
+            }
+
             let sql = """
                 INSERT INTO library_source(
                     id, name, enabled, bookmark, bookmark_sha256, folder_display_hint, recursive,
                     include_patterns, exclude_patterns, created_at, updated_at, last_scan_attempted_at,
                     last_scan_succeeded_at, availability, error_code, error_message,
-                    volume_identifier_hint, bookmark_is_stale
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    volume_identifier_hint, bookmark_is_stale, revision
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     enabled = excluded.enabled,
@@ -218,7 +239,8 @@ public actor CatalogStore {
                     error_code = excluded.error_code,
                     error_message = excluded.error_message,
                     volume_identifier_hint = excluded.volume_identifier_hint,
-                    bookmark_is_stale = excluded.bookmark_is_stale
+                    bookmark_is_stale = excluded.bookmark_is_stale,
+                    revision = excluded.revision
                 """
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -243,8 +265,18 @@ public actor CatalogStore {
                   bind(source.errorMessage, at: 16, to: statement) == SQLITE_OK,
                   bind(source.volumeIdentifierHint, at: 17, to: statement) == SQLITE_OK,
                   sqlite3_bind_int(statement, 18, source.bookmarkIsStale ? 1 : 0) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 19, Int64(storedRevision)) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a library source", operation: .write)
+            }
+            if currentRevision != nil,
+               !source.isEnabled || source.availability == .unknown
+                   || priorBookmarkDigest != source.bookmarkSHA256 {
+                try markDiscoveredImagesUnavailable(
+                    sourceID: source.id,
+                    availability: .offline,
+                    database: database
+                )
             }
             try execute("COMMIT", on: database, operation: .write)
             committed = true
@@ -252,7 +284,10 @@ public actor CatalogStore {
     }
 
     @discardableResult
-    public func removeLibrarySource(id: UUID) throws -> Bool {
+    public func removeLibrarySource(id: UUID, expectedRevision: UInt64) throws -> Bool {
+        guard (1...UInt64(Int64.max)).contains(expectedRevision) else {
+            throw LibrarySourceContractError.invalid("The source removal revision is invalid.")
+        }
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return false }
         return try withDatabase(allowCreate: false) { database in
             try configureAndMigrate(database, operation: .write)
@@ -260,16 +295,28 @@ public actor CatalogStore {
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
             var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(database, "DELETE FROM library_source WHERE id = ?", -1, &statement, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(
+                database,
+                "DELETE FROM library_source WHERE id = ? AND revision = ?",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK,
                   let statement else {
                 throw currentSQLiteError(database, context: "prepare source removal", operation: .write)
             }
             defer { sqlite3_finalize(statement) }
             guard sqlite3_bind_text(statement, 1, id.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 2, Int64(expectedRevision)) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "remove a library source", operation: .write)
             }
             let removed = sqlite3_changes(database) == 1
+            if !removed, try sourceExists(id, in: database) {
+                throw ServiceError.invalidConfiguration(
+                    "The library source changed before it was removed. Refresh and try again."
+                )
+            }
             try execute("COMMIT", on: database, operation: .write)
             committed = true
             return removed
@@ -287,16 +334,22 @@ public actor CatalogStore {
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
 
-            guard try sourceExists(result.sourceID, in: database) else {
-                throw ServiceError.invalidConfiguration("The library source does not exist.")
+            guard try librarySourceRevision(result.sourceID, in: database) == result.expectedSourceRevision else {
+                throw ServiceError.invalidConfiguration(
+                    "The library source changed while this scan was running. Refresh and scan again."
+                )
+            }
+            guard result.expectedSourceRevision < UInt64(Int64.max) else {
+                throw ServiceError.invalidConfiguration("The library source revision cannot advance further.")
             }
             let sourceSQL = """
                 UPDATE library_source SET
                     updated_at = ?,
                     last_scan_attempted_at = ?,
                     last_scan_succeeded_at = CASE WHEN ? = 1 THEN ? ELSE last_scan_succeeded_at END,
-                    availability = ?, error_code = ?, error_message = ?, bookmark_is_stale = ?
-                WHERE id = ?
+                    availability = ?, error_code = ?, error_message = ?, bookmark_is_stale = ?,
+                    revision = revision + 1
+                WHERE id = ? AND revision = ?
                 """
             var sourceStatement: OpaquePointer?
             guard sqlite3_prepare_v2(database, sourceSQL, -1, &sourceStatement, nil) == SQLITE_OK,
@@ -314,13 +367,27 @@ public actor CatalogStore {
                   bind(result.errorMessage, at: 7, to: sourceStatement) == SQLITE_OK,
                   sqlite3_bind_int(sourceStatement, 8, result.bookmarkWasStale ? 1 : 0) == SQLITE_OK,
                   sqlite3_bind_text(sourceStatement, 9, result.sourceID.uuidString, -1, sqliteTransient) == SQLITE_OK,
-                  sqlite3_step(sourceStatement) == SQLITE_DONE else {
+                  sqlite3_bind_int64(sourceStatement, 10, Int64(result.expectedSourceRevision)) == SQLITE_OK,
+                  sqlite3_step(sourceStatement) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
                 throw currentSQLiteError(database, context: "record source scan state", operation: .write)
             }
 
             if succeeded {
-                try deleteDiscoveredImages(sourceID: result.sourceID, from: database)
-                for image in result.images { try insertDiscoveredImage(image, into: database) }
+                try markUnseenDiscoveredImagesMissing(
+                    sourceID: result.sourceID,
+                    missingSince: result.completedAt,
+                    database: database
+                )
+                for image in result.images {
+                    try reconcileDiscoveredImage(image, seenAt: result.completedAt, into: database)
+                }
+            } else if result.outcome == .failed {
+                try markDiscoveredImagesUnavailable(
+                    sourceID: result.sourceID,
+                    availability: discoveryAvailability(for: result.availability),
+                    database: database
+                )
             }
             try execute("COMMIT", on: database, operation: .write)
             committed = true
@@ -360,7 +427,7 @@ public actor CatalogStore {
             SELECT id, name, enabled, bookmark, bookmark_sha256, folder_display_hint, recursive,
                    include_patterns, exclude_patterns, created_at, updated_at, last_scan_attempted_at,
                    last_scan_succeeded_at, availability, error_code, error_message,
-                   volume_identifier_hint, bookmark_is_stale
+                   volume_identifier_hint, bookmark_is_stale, revision
             FROM library_source ORDER BY name COLLATE NOCASE, id
             """
         var statement: OpaquePointer?
@@ -407,7 +474,8 @@ public actor CatalogStore {
                 errorCode: text(at: 14, from: statement),
                 errorMessage: text(at: 15, from: statement),
                 volumeIdentifierHint: text(at: 16, from: statement),
-                bookmarkIsStale: sqlite3_column_int(statement, 17) == 1
+                bookmarkIsStale: sqlite3_column_int(statement, 17) == 1,
+                revision: UInt64(sqlite3_column_int64(statement, 18))
             )
             do { try source.validateForPersistence() }
             catch {
@@ -439,33 +507,156 @@ public actor CatalogStore {
         }
     }
 
-    private func deleteDiscoveredImages(sourceID: UUID, from database: OpaquePointer) throws {
+    private func librarySourceRevision(_ id: UUID, in database: OpaquePointer) throws -> UInt64? {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(
             database,
-            "DELETE FROM discovered_library_image WHERE source_id = ?",
+            "SELECT revision FROM library_source WHERE id = ?",
             -1,
             &statement,
             nil
         ) == SQLITE_OK, let statement else {
-            throw currentSQLiteError(database, context: "prepare discovered image replacement", operation: .write)
+            throw currentSQLiteError(database, context: "read a library source revision", operation: .read)
         }
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_bind_text(statement, 1, sourceID.uuidString, -1, sqliteTransient) == SQLITE_OK,
-              sqlite3_step(statement) == SQLITE_DONE else {
-            throw currentSQLiteError(database, context: "replace discovered images", operation: .write)
+        guard sqlite3_bind_text(statement, 1, id.uuidString, -1, sqliteTransient) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind a library source revision", operation: .read)
+        }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            let revision = sqlite3_column_int64(statement, 0)
+            guard revision > 0, sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("A library source revision is invalid.")
+            }
+            return UInt64(revision)
+        case SQLITE_DONE:
+            return nil
+        default:
+            throw currentSQLiteError(database, context: "read a library source revision", operation: .read)
         }
     }
 
-    private func insertDiscoveredImage(
+    private func librarySourceBookmarkDigest(_ id: UUID, in database: OpaquePointer) throws -> String? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT bookmark_sha256 FROM library_source WHERE id = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "read a library source bookmark digest", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, id.uuidString, -1, sqliteTransient) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind a library source bookmark digest", operation: .read)
+        }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            guard let digest = text(at: 0, from: statement), sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("A library source bookmark digest is invalid.")
+            }
+            return digest
+        case SQLITE_DONE:
+            return nil
+        default:
+            throw currentSQLiteError(database, context: "read a library source bookmark digest", operation: .read)
+        }
+    }
+
+    private func markUnseenDiscoveredImagesMissing(
+        sourceID: UUID,
+        missingSince: Date,
+        database: OpaquePointer
+    ) throws {
+        let sql = """
+            UPDATE discovered_library_image
+            SET availability = 'missing', missing_since = COALESCE(missing_since, ?)
+            WHERE source_id = ?
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare missing source observations", operation: .write)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_double(statement, 1, missingSince.timeIntervalSince1970) == SQLITE_OK,
+              sqlite3_bind_text(statement, 2, sourceID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "mark missing source observations", operation: .write)
+        }
+    }
+
+    private func markDiscoveredImagesUnavailable(
+        sourceID: UUID,
+        availability: PXECore.DiscoveredLibraryImageAvailability,
+        database: OpaquePointer
+    ) throws {
+        let sql = """
+            UPDATE discovered_library_image
+            SET availability = ?, missing_since = NULL
+            WHERE source_id = ? AND availability != 'missing'
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare unavailable source observations", operation: .write)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, availability.rawValue, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_bind_text(statement, 2, sourceID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "mark unavailable source observations", operation: .write)
+        }
+    }
+
+    private func discoveryAvailability(
+        for sourceAvailability: PXECore.LibrarySourceAvailability
+    ) -> PXECore.DiscoveredLibraryImageAvailability {
+        switch sourceAvailability {
+        case .permissionDenied, .staleBookmark:
+            .permissionBlocked
+        case .unknown, .available, .unavailable, .volumeMissing, .failed:
+            .offline
+        }
+    }
+
+    private func reconcileDiscoveredImage(
         _ image: PXECore.DiscoveredLibraryImage,
+        seenAt: Date,
         into database: OpaquePointer
     ) throws {
+        let prior = try storedDiscoveredImage(
+            sourceID: image.sourceID,
+            relativePath: image.relativePath,
+            database: database
+        )
+        let availability: PXECore.DiscoveredLibraryImageAvailability
+        if let prior,
+           prior.byteCount == image.byteCount,
+           prior.modificationDate == image.modificationDate,
+           prior.fileResourceIdentifier == image.fileResourceIdentifier,
+           prior.volumeIdentifier == image.volumeIdentifier {
+            availability = .available
+        } else if prior != nil {
+            availability = .changed
+        } else {
+            availability = .available
+        }
         let sql = """
             INSERT INTO discovered_library_image(
                 id, source_id, relative_path, filename, byte_count, modification_date,
-                file_resource_identifier, volume_identifier, discovered_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                file_resource_identifier, volume_identifier, discovered_at, availability,
+                last_seen_at, missing_since
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(id) DO UPDATE SET
+                relative_path = excluded.relative_path,
+                filename = excluded.filename,
+                byte_count = excluded.byte_count,
+                modification_date = excluded.modification_date,
+                file_resource_identifier = excluded.file_resource_identifier,
+                volume_identifier = excluded.volume_identifier,
+                availability = excluded.availability,
+                last_seen_at = excluded.last_seen_at,
+                missing_since = NULL
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -481,8 +672,45 @@ public actor CatalogStore {
               bind(image.fileResourceIdentifier, at: 7, to: statement) == SQLITE_OK,
               bind(image.volumeIdentifier, at: 8, to: statement) == SQLITE_OK,
               sqlite3_bind_double(statement, 9, image.discoveredAt.timeIntervalSince1970) == SQLITE_OK,
+              sqlite3_bind_text(statement, 10, availability.rawValue, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_bind_double(statement, 11, seenAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write discovered image metadata", operation: .write)
+        }
+    }
+
+    private func storedDiscoveredImage(
+        sourceID: UUID,
+        relativePath: String,
+        database: OpaquePointer
+    ) throws -> PXECore.DiscoveredLibraryImage? {
+        let sql = """
+            SELECT id, source_id, relative_path, filename, byte_count, modification_date,
+                   file_resource_identifier, volume_identifier, discovered_at, availability,
+                   last_seen_at, missing_since
+            FROM discovered_library_image
+            WHERE source_id = ? AND relative_path = ? COLLATE NOCASE
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "read a source observation", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, sourceID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_bind_text(statement, 2, relativePath, -1, sqliteTransient) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind a source observation", operation: .read)
+        }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            let image = try decodeDiscoveredImage(from: statement)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("A source path resolves to more than one observation.")
+            }
+            return image
+        case SQLITE_DONE:
+            return nil
+        default:
+            throw currentSQLiteError(database, context: "read a source observation", operation: .read)
         }
     }
 
@@ -496,15 +724,18 @@ public actor CatalogStore {
         if sourceID == nil {
             sql = """
                 SELECT id, source_id, relative_path, filename, byte_count, modification_date,
-                       file_resource_identifier, volume_identifier, discovered_at
-                FROM discovered_library_image ORDER BY filename COLLATE NOCASE, id LIMIT ?
+                       file_resource_identifier, volume_identifier, discovered_at, availability,
+                       last_seen_at, missing_since
+                FROM discovered_library_image
+                ORDER BY availability = 'missing', relative_path COLLATE NOCASE, id LIMIT ?
                 """
         } else {
             sql = """
                 SELECT id, source_id, relative_path, filename, byte_count, modification_date,
-                       file_resource_identifier, volume_identifier, discovered_at
+                       file_resource_identifier, volume_identifier, discovered_at, availability,
+                       last_seen_at, missing_since
                 FROM discovered_library_image WHERE source_id = ?
-                ORDER BY filename COLLATE NOCASE, id LIMIT ?
+                ORDER BY availability = 'missing', relative_path COLLATE NOCASE, id LIMIT ?
                 """
         }
         var statement: OpaquePointer?
@@ -524,30 +755,41 @@ public actor CatalogStore {
         }
         var result: [PXECore.DiscoveredLibraryImage] = []
         try readRows(from: statement, database: database, context: "read discovered images") {
-            guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
-                  let sourceText = text(at: 1, from: statement), let storedSourceID = UUID(uuidString: sourceText),
-                  let relativePath = text(at: 2, from: statement),
-                  let filename = text(at: 3, from: statement) else {
-                throw ServiceError.catalogCorrupt("Discovered image metadata has an invalid identity.")
-            }
-            let image = PXECore.DiscoveredLibraryImage(
-                id: id,
-                sourceID: storedSourceID,
-                relativePath: relativePath,
-                filename: filename,
-                byteCount: sqlite3_column_int64(statement, 4),
-                modificationDate: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
-                fileResourceIdentifier: data(at: 6, from: statement),
-                volumeIdentifier: data(at: 7, from: statement),
-                discoveredAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 8))
-            )
-            do { try image.validateForPersistence() }
-            catch {
-                throw ServiceError.catalogCorrupt("Stored discovered image metadata is invalid: \(error.localizedDescription)")
-            }
-            result.append(image)
+            result.append(try decodeDiscoveredImage(from: statement))
         }
         return result
+    }
+
+    private func decodeDiscoveredImage(
+        from statement: OpaquePointer
+    ) throws -> PXECore.DiscoveredLibraryImage {
+        guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
+              let sourceText = text(at: 1, from: statement), let storedSourceID = UUID(uuidString: sourceText),
+              let relativePath = text(at: 2, from: statement),
+              let filename = text(at: 3, from: statement),
+              let availabilityText = text(at: 9, from: statement),
+              let availability = PXECore.DiscoveredLibraryImageAvailability(rawValue: availabilityText) else {
+            throw ServiceError.catalogCorrupt("Discovered image metadata has an invalid identity or availability.")
+        }
+        let image = PXECore.DiscoveredLibraryImage(
+            id: id,
+            sourceID: storedSourceID,
+            relativePath: relativePath,
+            filename: filename,
+            byteCount: sqlite3_column_int64(statement, 4),
+            modificationDate: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
+            fileResourceIdentifier: data(at: 6, from: statement),
+            volumeIdentifier: data(at: 7, from: statement),
+            discoveredAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 8)),
+            availability: availability,
+            lastSeenAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10)),
+            missingSince: date(at: 11, from: statement)
+        )
+        do { try image.validateForPersistence() }
+        catch {
+            throw ServiceError.catalogCorrupt("Stored discovered image metadata is invalid: \(error.localizedDescription)")
+        }
+        return image
     }
 
     func bind(_ data: Data?, at index: Int32, to statement: OpaquePointer) -> Int32 {
@@ -670,6 +912,10 @@ public actor CatalogStore {
         if migratedVersion == 3 {
             try migrateFromVersionThree(database, operation: operation)
             migratedVersion = 4
+        }
+        if migratedVersion == 4 {
+            try migrateFromVersionFour(database, operation: operation)
+            migratedVersion = 5
         }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
@@ -1275,6 +1521,53 @@ public actor CatalogStore {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }
         try execute("PRAGMA user_version = 4", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionFour(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            "ALTER TABLE library_source ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK (revision BETWEEN 1 AND 9223372036854775807)",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "ALTER TABLE discovered_library_image ADD COLUMN availability TEXT NOT NULL DEFAULT 'available' CHECK (availability IN ('available', 'offline', 'missing', 'changed', 'permissionBlocked'))",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "ALTER TABLE discovered_library_image ADD COLUMN last_seen_at REAL NOT NULL DEFAULT 0",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "ALTER TABLE discovered_library_image ADD COLUMN missing_since REAL",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "UPDATE discovered_library_image SET last_seen_at = discovered_at",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE INDEX discovered_library_image_availability ON discovered_library_image(source_id, availability, relative_path COLLATE NOCASE)",
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 5 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 5", on: database, operation: operation)
         try execute("COMMIT", on: database, operation: operation)
         committed = true
     }
@@ -2125,16 +2418,17 @@ public actor CatalogStore {
                 "id", "name", "enabled", "bookmark", "bookmark_sha256", "folder_display_hint",
                 "recursive", "include_patterns", "exclude_patterns", "created_at", "updated_at",
                 "last_scan_attempted_at", "last_scan_succeeded_at", "availability", "error_code",
-                "error_message", "volume_identifier_hint", "bookmark_is_stale",
+                "error_message", "volume_identifier_hint", "bookmark_is_stale", "revision",
             ],
             "discovered_library_image": [
                 "id", "source_id", "relative_path", "filename", "byte_count", "modification_date",
-                "file_resource_identifier", "volume_identifier", "discovered_at",
+                "file_resource_identifier", "volume_identifier", "discovered_at", "availability",
+                "last_seen_at", "missing_since",
             ],
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 4 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 5 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -2145,15 +2439,16 @@ public actor CatalogStore {
               try indexExists("boot_profile_order", in: database),
               try indexExists("library_source_bookmark_digest", in: database),
               try indexExists("discovered_library_image_source_path", in: database),
-              try indexExists("discovered_library_image_filename", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 4 is missing a required table or index.")
+              try indexExists("discovered_library_image_filename", in: database),
+              try indexExists("discovered_library_image_availability", in: database) else {
+            throw ServiceError.catalogCorrupt("SQLite schema 5 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 4 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 5 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -2180,7 +2475,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 4 contains an invalid boot profile default or revision.")
+            throw ServiceError.catalogCorrupt("SQLite schema 5 contains an invalid boot profile default or revision.")
         }
         guard try scalarInt32(
             """
@@ -2196,7 +2491,31 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 4 contains a non-contiguous boot profile order.")
+            throw ServiceError.catalogCorrupt("SQLite schema 5 contains a non-contiguous boot profile order.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*)
+            FROM library_source
+            WHERE revision < 1 OR revision > 9223372036854775807
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 5 contains an invalid library source revision.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*)
+            FROM discovered_library_image
+            WHERE last_seen_at < discovered_at
+               OR (availability = 'missing') != (missing_since IS NOT NULL)
+               OR (missing_since IS NOT NULL AND missing_since < last_seen_at)
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 5 contains inconsistent source observation state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

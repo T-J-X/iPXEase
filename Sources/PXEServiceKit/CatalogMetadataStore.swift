@@ -172,6 +172,155 @@ extension CatalogStore {
         }
     }
 
+    public func applyImageMetadataBulk(
+        _ request: PXECore.ImageMetadataBulkRequest,
+        commandID: UUID
+    ) throws -> PXECore.ImageMetadataBulkResult {
+        try request.validate()
+        try prepareForRelationalMutation()
+        return try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database, operation: .write)
+            var outcomes: [PXECore.ImageMetadataBulkTargetResult] = []
+            outcomes.reserveCapacity(request.imageIDs.count)
+
+            for imageID in request.imageIDs {
+                try execute("SAVEPOINT image_metadata_target", on: database, operation: .write)
+                do {
+                    try requireRecord(
+                        imageID.uuidString,
+                        table: "canonical_image",
+                        field: "bulk metadata image",
+                        database: database
+                    )
+                    if let mode = request.categoryMode, let requested = request.categoryIDs {
+                        let current = try membershipIDs(
+                            imageID: imageID,
+                            table: "image_category_membership",
+                            relatedColumn: "category_id",
+                            database: database
+                        )
+                        try replaceMemberships(
+                            imageID: imageID,
+                            relatedIDs: apply(mode, requested: requested, current: current),
+                            table: "image_category_membership",
+                            relatedTable: "image_category",
+                            relatedColumn: "category_id",
+                            database: database
+                        )
+                    }
+                    if let mode = request.tagMode, let requested = request.tagIDs {
+                        let current = try membershipIDs(
+                            imageID: imageID,
+                            table: "image_tag_membership",
+                            relatedColumn: "tag_id",
+                            database: database
+                        )
+                        try replaceMemberships(
+                            imageID: imageID,
+                            relatedIDs: apply(mode, requested: requested, current: current),
+                            table: "image_tag_membership",
+                            relatedTable: "image_tag",
+                            relatedColumn: "tag_id",
+                            database: database
+                        )
+                    }
+                    try validateMetadataBounds(in: database, operation: .write)
+                    _ = try bumpCatalogRevision(in: database)
+                    let categoryCount = try membershipIDs(
+                        imageID: imageID,
+                        table: "image_category_membership",
+                        relatedColumn: "category_id",
+                        database: database
+                    ).count
+                    let tagCount = try membershipIDs(
+                        imageID: imageID,
+                        table: "image_tag_membership",
+                        relatedColumn: "tag_id",
+                        database: database
+                    ).count
+                    try execute("RELEASE image_metadata_target", on: database, operation: .write)
+                    outcomes.append(.init(
+                        imageID: imageID,
+                        status: .succeeded,
+                        categoryCount: categoryCount,
+                        tagCount: tagCount
+                    ))
+                } catch ServiceError.invalidConfiguration(let message) {
+                    try execute("ROLLBACK TO image_metadata_target", on: database, operation: .write)
+                    try execute("RELEASE image_metadata_target", on: database, operation: .write)
+                    outcomes.append(.init(
+                        imageID: imageID,
+                        status: .failed,
+                        message: String(message.prefix(1_024))
+                    ))
+                } catch {
+                    try? execute("ROLLBACK TO image_metadata_target", on: database, operation: .write)
+                    try? execute("RELEASE image_metadata_target", on: database, operation: .write)
+                    throw error
+                }
+            }
+
+            let result = PXECore.ImageMetadataBulkResult(
+                commandID: commandID,
+                catalogRevision: try catalogRevision(in: database),
+                outcomes: outcomes
+            )
+            try result.validate(for: request)
+            return result
+        }
+    }
+
+    private func apply(
+        _ mode: PXECore.ImageMetadataBulkMode,
+        requested: [UUID],
+        current: [UUID]
+    ) -> [UUID] {
+        let requestedSet = Set(requested)
+        let currentSet = Set(current)
+        let result: Set<UUID> = switch mode {
+        case .add: currentSet.union(requestedSet)
+        case .remove: currentSet.subtracting(requestedSet)
+        case .replace: requestedSet
+        }
+        return result.sorted { $0.uuidString < $1.uuidString }
+    }
+
+    private func membershipIDs(
+        imageID: UUID,
+        table: String,
+        relatedColumn: String,
+        database: OpaquePointer
+    ) throws -> [UUID] {
+        let allowed = [
+            "image_category_membership": "category_id",
+            "image_tag_membership": "tag_id",
+        ]
+        guard allowed[table] == relatedColumn else {
+            throw ServiceError.invalidConfiguration("An invalid image membership table was requested.")
+        }
+        let sql = "SELECT \(relatedColumn) FROM \(table) WHERE canonical_image_id = ? ORDER BY \(relatedColumn)"
+        var result: [UUID] = []
+        try withStatement(sql, database: database, context: "read image memberships", operation: .read) { statement in
+            guard sqlite3_bind_text(statement, 1, imageID.uuidString, -1, sqliteTransient) == SQLITE_OK else {
+                throw currentSQLiteError(database, context: "bind image memberships", operation: .read)
+            }
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    guard let value = text(at: 0, from: statement), let id = UUID(uuidString: value) else {
+                        throw ServiceError.catalogCorrupt("An image membership identifier is invalid.")
+                    }
+                    result.append(id)
+                case SQLITE_DONE:
+                    return
+                default:
+                    throw currentSQLiteError(database, context: "read image memberships", operation: .read)
+                }
+            }
+        }
+        return result
+    }
+
     private func bumpCatalogRevision(in database: OpaquePointer) throws -> UInt64 {
         let currentText = try recordText(
             "SELECT revision FROM catalog_metadata WHERE singleton = ?",
