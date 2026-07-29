@@ -86,6 +86,9 @@ public actor DaemonServiceRuntime {
 
     private var managementPolicy: ManagementOwnerPolicy?
     private var serviceEventJournal: ServiceEventJournal?
+    private var eventPipelineFailure: String?
+    private var lastPublishedServiceState: PXECore.ServiceState?
+    private var lastPublishedServiceComponents: [PXECore.ServiceComponentKind: PXECore.ServiceComponentSnapshot] = [:]
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
     private var publisher: BootScriptPublisher?
@@ -298,16 +301,19 @@ public actor DaemonServiceRuntime {
             try authorizeLibraryMutation(client)
             let jobID = request.commandID
             trackedJobID = jobID
-            importJobs[jobID] = PXECore.ImportJob(
+            let initialJob = PXECore.ImportJob(
                 id: jobID,
                 sourceFilename: payload.originalFilename,
                 startedAt: Date(),
                 state: .running,
                 phase: .validating
             )
+            importJobs[jobID] = initialJob
             importJobOrder.append(jobID)
             trimImportJobs()
             revision &+= 1
+            _ = await recordServiceEvent(.importJobChanged(initialJob), timestamp: initialJob.startedAt ?? Date())
+            await recordRevisionChange()
             let library = try ensureManagedLibrary()
             let publicationRequired = try await publicationContext(for: library) != nil
             if publicationRequired {
@@ -337,8 +343,11 @@ public actor DaemonServiceRuntime {
                     ? "Import complete"
                     : "Import committed; boot publication or cleanup remains pending and will be retried."
                 importJobs[jobID] = job
+                _ = await recordServiceEvent(.importJobChanged(job), timestamp: job.completedAt ?? Date())
             }
+            await recordCatalogOperation(library: library, id: jobID)
             revision &+= 1
+            await recordRevisionChange()
             response = .success(for: request, payload: .imageImported(try await snapshot()))
         } catch {
             if let trackedJobID, var job = importJobs[trackedJobID] {
@@ -347,6 +356,9 @@ public actor DaemonServiceRuntime {
                 job.errorDescription = error.localizedDescription
                 importJobs[trackedJobID] = job
                 revision &+= 1
+                _ = await recordServiceEvent(.importJobChanged(job), timestamp: job.completedAt ?? Date())
+                if let library { await recordCatalogOperation(library: library, id: trackedJobID) }
+                await recordRevisionChange()
             }
             response = .failure(for: request, error: Self.transportError(error))
         }
@@ -377,6 +389,7 @@ public actor DaemonServiceRuntime {
     public func shutdown() async throws {
         stopGeneration &+= 1
         if let coordinator {
+            await recordStateTransition(.stopping)
             do {
                 try await Self.runBounded(
                     timeout: 15,
@@ -386,14 +399,17 @@ public actor DaemonServiceRuntime {
                 }
             } catch {
                 cleanupBlocked = true
+                await recordBackendObservations(await coordinator.snapshot())
                 throw error
             }
+            await recordBackendObservations(await coordinator.snapshot())
             self.coordinator = nil
             lease = nil
             owner = nil
             serviceConfiguration = nil
             cleanupBlocked = false
             revision &+= 1
+            await recordRevisionChange()
         }
         do {
             try await Self.runBounded(timeout: 10, label: "PXE Studio orphan cleanup") {
@@ -401,6 +417,10 @@ public actor DaemonServiceRuntime {
             }
         } catch {
             cleanupBlocked = true
+            _ = await recordServiceEvent(.log(
+                level: .error,
+                message: "Orphan cleanup failed: \(Self.sanitizedEventText(error.localizedDescription))"
+            ))
             throw error
         }
     }
@@ -430,6 +450,8 @@ public actor DaemonServiceRuntime {
                 )
                 self.owner = client
                 revision &+= 1
+                await recordBackendObservations(snapshot)
+                await recordRevisionChange()
                 return
             }
             if snapshot.lease != nil { throw ServiceError.serviceAlreadyRunning }
@@ -563,6 +585,7 @@ public actor DaemonServiceRuntime {
             ),
             ownerPID: client.processIdentifier
         )
+        await recordStateTransition(.starting)
         let lease = try await coordinator.start(startConfiguration)
         guard stopGeneration == admittedStopGeneration else {
             try? await coordinator.stop(force: true)
@@ -573,8 +596,11 @@ public actor DaemonServiceRuntime {
         self.lease = lease
         self.owner = client
         revision &+= 1
+        await recordBackendObservations(await coordinator.snapshot())
+        await recordRevisionChange()
         } catch {
             let startupError = error
+            await recordStateTransition(.failed)
             if lease == nil {
                 if let failedCoordinator = coordinator {
                     do {
@@ -582,6 +608,7 @@ public actor DaemonServiceRuntime {
                     } catch let cleanupError {
                         owner = client
                         cleanupBlocked = true
+                        await recordBackendObservations(await failedCoordinator.snapshot())
                         throw ServiceError.commandFailed(
                             executable: "PXE Studio service startup",
                             status: -1,
@@ -593,6 +620,8 @@ public actor DaemonServiceRuntime {
                 coordinator = nil
                 serviceConfiguration = nil
                 cleanupBlocked = false
+                await recordStateTransition(.stopped)
+                await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
             }
             throw startupError
         }
@@ -614,8 +643,12 @@ public actor DaemonServiceRuntime {
             self.lease = nil
             self.owner = nil
             revision &+= 1
+            await recordStateTransition(.stopped)
+            await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
+            await recordRevisionChange()
             return
         }
+        await recordStateTransition(.stopping)
         do {
             try await Self.runBounded(
                 timeout: max(0.25, min(gracePeriod, 30)),
@@ -627,12 +660,15 @@ public actor DaemonServiceRuntime {
             }
         } catch {
             cleanupBlocked = true
+            await recordBackendObservations(await coordinator.snapshot())
             throw error
         }
         self.lease = nil
         self.owner = nil
         cleanupBlocked = false
         revision &+= 1
+        await recordBackendObservations(await coordinator.snapshot())
+        await recordRevisionChange()
     }
 
     private func heartbeat(claimedPID: Int32, client: DaemonXPCClientIdentity) async throws {
@@ -702,6 +738,8 @@ public actor DaemonServiceRuntime {
         }
         let operation = await library.operationRecord(operationID)
         revision &+= 1
+        await recordCatalogOperation(library: library, id: operationID)
+        await recordRevisionChange()
         return PXECore.ImageRemovalAuditResult(
             operationID: result.operationID,
             imageID: result.imageID,
@@ -761,6 +799,11 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity
     ) async throws -> PXECore.CatalogMetadataMutationReceipt {
         try mutation.validateForPersistence()
+        guard Self.isClientWritableCatalogMutation(mutation) else {
+            throw ServiceError.invalidConfiguration(
+                "Operation, session, and compatibility evidence records are daemon-owned observations."
+            )
+        }
         let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .changeLibraryConfiguration,
@@ -771,7 +814,9 @@ public actor DaemonServiceRuntime {
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         let library = try ensureManagedLibrary()
-        return try await library.applyCatalogMetadataMutation(mutation)
+        let receipt = try await library.applyCatalogMetadataMutation(mutation)
+        _ = await recordServiceEvent(.snapshotChanged(revision: revision &+ receipt.revision))
+        return receipt
     }
 
     private nonisolated static func catalogMutationTarget(
@@ -799,6 +844,19 @@ public actor DaemonServiceRuntime {
         }
     }
 
+    private nonisolated static func isClientWritableCatalogMutation(
+        _ mutation: PXECore.CatalogMetadataMutation
+    ) -> Bool {
+        switch mutation {
+        case .upsertOperation, .removeOperation,
+             .upsertSession, .removeSession,
+             .upsertEvidence, .removeEvidence:
+            false
+        default:
+            true
+        }
+    }
+
     private func upsertLibrarySource(
         _ source: PXECore.LibrarySource,
         operationID: UUID,
@@ -816,6 +874,7 @@ public actor DaemonServiceRuntime {
         try authorizeLibraryMutation(client)
         try await ensureManagedLibrary().upsertLibrarySource(source)
         revision &+= 1
+        await recordRevisionChange()
     }
 
     private func removeLibrarySource(
@@ -835,6 +894,7 @@ public actor DaemonServiceRuntime {
         guard let library = try existingManagedLibrary() else { return }
         _ = try await library.removeLibrarySource(id: sourceID)
         revision &+= 1
+        await recordRevisionChange()
     }
 
     private func commitLibrarySourceScan(
@@ -857,6 +917,7 @@ public actor DaemonServiceRuntime {
         }
         try await library.commitLibrarySourceScan(result)
         revision &+= 1
+        await recordRevisionChange()
     }
 
     private func authoritativeActiveWorkCount() async -> Int {
@@ -891,23 +952,29 @@ public actor DaemonServiceRuntime {
             dnsmasqExecutable: dnsmasqURL,
             libraryRoot: library?.root
         ))
-        diagnosticReports = [mapDiagnostics(reports)]
+        let report = mapDiagnostics(reports)
+        diagnosticReports = [report]
         revision &+= 1
+        _ = await recordServiceEvent(.diagnosticCompleted(report), timestamp: report.generatedAt)
+        await recordRevisionChange()
     }
 
     private func refreshExpiredSession() async {
         guard let coordinator else { return }
         let snapshot = await coordinator.snapshot()
+        await recordBackendObservations(snapshot)
         if (snapshot.state == .idle || (snapshot.state == .failed && snapshot.lease == nil)), lease != nil {
             lease = nil
             owner = nil
             revision &+= 1
+            await recordRevisionChange()
         }
         if snapshot.state == .idle, cleanupBlocked {
             cleanupBlocked = false
             lease = nil
             owner = nil
             revision &+= 1
+            await recordRevisionChange()
         }
     }
 
@@ -1044,9 +1111,18 @@ public actor DaemonServiceRuntime {
                 reason: "Transfer rates are unavailable until the authoritative Phase 3 event pipeline is implemented."
             ),
             activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
-            statusMessage: backend?.lastError,
+            statusMessage: combinedStatusMessage(backendError: backend?.lastError),
             updatedAt: observedAt
         )
+    }
+
+    private func combinedStatusMessage(backendError: String?) -> String? {
+        let messages = [backendError, eventPipelineFailure].compactMap { value -> String? in
+            guard let value, !value.isEmpty else { return nil }
+            return value
+        }
+        guard !messages.isEmpty else { return nil }
+        return String(messages.joined(separator: " ").prefix(4_096))
     }
 
     private func activeTransferTelemetry(
@@ -1338,7 +1414,97 @@ public actor DaemonServiceRuntime {
     private func serviceEventPage(
         _ request: PXECore.ServiceEventListingRequest
     ) async throws -> PXECore.ServiceEventPage {
-        try await ensureServiceEventJournal().page(request)
+        do {
+            let page = try await ensureServiceEventJournal().page(request)
+            eventPipelineFailure = nil
+            return page
+        } catch let contractError as PXECore.ServiceEventContractError {
+            throw contractError
+        } catch {
+            noteEventPipelineFailure(error)
+            throw error
+        }
+    }
+
+    @discardableResult
+    private func recordServiceEvent(
+        _ payload: PXECore.ServiceEventPayload,
+        timestamp: Date = Date()
+    ) async -> Bool {
+        do {
+            _ = try await ensureServiceEventJournal().append(payload, timestamp: timestamp)
+            eventPipelineFailure = nil
+            return true
+        } catch {
+            noteEventPipelineFailure(error)
+            return false
+        }
+    }
+
+    private func noteEventPipelineFailure(_ error: any Error) {
+        eventPipelineFailure = "Event history unavailable: \(Self.sanitizedEventText(error.localizedDescription))"
+    }
+
+    private nonisolated static func sanitizedEventText(_ text: String) -> String {
+        let flattened = text
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let printable = flattened.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let sanitized = String(String.UnicodeScalarView(printable))
+        return String((sanitized.isEmpty ? "Unknown service-event failure." : sanitized).prefix(512))
+    }
+
+    private func recordStateTransition(_ state: PXECore.ServiceState, at timestamp: Date = Date()) async {
+        guard state != lastPublishedServiceState else { return }
+        if await recordServiceEvent(.stateChanged(state), timestamp: timestamp) {
+            lastPublishedServiceState = state
+        }
+    }
+
+    private func recordServiceComponents(_ components: [PXECore.ServiceComponentSnapshot]) async {
+        for component in components {
+            guard !Self.sameServiceComponentObservation(
+                component,
+                lastPublishedServiceComponents[component.kind]
+            ) else { continue }
+            if await recordServiceEvent(.serviceChanged(component), timestamp: component.observedAt) {
+                lastPublishedServiceComponents[component.kind] = component
+            }
+        }
+    }
+
+    private func recordBackendObservations(_ backend: BackendServiceSnapshot) async {
+        await recordStateTransition(mapState(backend.state))
+        await recordServiceComponents(backend.services)
+    }
+
+    private nonisolated static func sameServiceComponentObservation(
+        _ lhs: PXECore.ServiceComponentSnapshot,
+        _ rhs: PXECore.ServiceComponentSnapshot?
+    ) -> Bool {
+        guard let rhs else { return false }
+        return lhs.kind == rhs.kind
+            && lhs.lifecycle == rhs.lifecycle
+            && lhs.processIdentifier == rhs.processIdentifier
+            && lhs.bindEndpoints == rhs.bindEndpoints
+            && lhs.lastError == rhs.lastError
+            && lhs.activeGeneration == rhs.activeGeneration
+            && lhs.healthEvidence.map { ($0.kind.rawValue, $0.summary) }
+                .elementsEqual(rhs.healthEvidence.map { ($0.kind.rawValue, $0.summary) }, by: ==)
+    }
+
+    private func recordRevisionChange() async {
+        _ = await recordServiceEvent(.snapshotChanged(revision: revision))
+    }
+
+    private func recordCatalogOperation(library: ManagedLibrary, id: UUID) async {
+        do {
+            guard let summary = try await library.catalogOperation(id: id) else { return }
+            _ = await recordServiceEvent(.operationChanged(summary), timestamp: summary.updatedAt)
+        } catch {
+            noteEventPipelineFailure(error)
+        }
     }
 
     private func acquireMutation(_ phase: MutationPhase, control: Bool = false) async throws {
@@ -1500,8 +1666,10 @@ public actor DaemonServiceRuntime {
         for waiter in waiters { waiter.resume() }
     }
 
-    private func updateImportJob(_ id: UUID, progress: ImportProgress) {
+    private func updateImportJob(_ id: UUID, progress: ImportProgress) async {
         guard var job = importJobs[id], job.state == .running else { return }
+        let previousPhase = job.phase
+        let previousProgressBucket = Int((job.progress * 20).rounded(.down))
         job.phase = switch progress.phase {
         case .validating: .validating
         case .copying: .copying
@@ -1516,6 +1684,14 @@ public actor DaemonServiceRuntime {
         }
         importJobs[id] = job
         revision &+= 1
+        let progressBucket = Int((job.progress * 20).rounded(.down))
+        let shouldRecord = previousPhase != job.phase
+            || progressBucket != previousProgressBucket
+            || job.phase == .complete
+        if shouldRecord {
+            _ = await recordServiceEvent(.importJobChanged(job))
+            await recordRevisionChange()
+        }
     }
 
     private func trimImportJobs() {
