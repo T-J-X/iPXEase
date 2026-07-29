@@ -170,6 +170,11 @@ public actor ManagedLibrary {
         return receipt
     }
 
+    public func catalogOperation(id: UUID) async throws -> PXECore.CatalogOperation? {
+        try await reconcileCatalogOperationSummaries()
+        return try await catalogStore.catalogOperation(id: id)
+    }
+
     private func catalogOperationSummary(
         _ record: LibraryOperationRecord,
         retainedImageIDs: Set<UUID>

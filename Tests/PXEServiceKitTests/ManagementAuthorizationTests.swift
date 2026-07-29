@@ -567,6 +567,20 @@ struct ManagementAuthorizationTests {
             ))),
             client: owner
         )
+        let forgedSession = ClientSession(
+            client: ClientIdentity(macAddress: try MACAddress("02:00:00:00:00:92")),
+            startedAt: importedAt,
+            stage: .discovered
+        )
+        let rejectedSystemMutation = await runtime.handle(
+            DaemonXPCRequest(payload: .mutateCatalogMetadata(.init(
+                mutation: .upsertSession(forgedSession)
+            ))),
+            client: owner
+        )
+        #expect(rejectedSystemMutation.failure?.code == "invalidRequest")
+        #expect(rejectedSystemMutation.failure?.message.contains("daemon-owned") == true)
+
         let accepted = await runtime.handle(
             DaemonXPCRequest(payload: mutationPayload),
             client: owner

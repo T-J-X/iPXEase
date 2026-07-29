@@ -104,6 +104,53 @@ func daemonHealthTelemetryContract() async throws {
     #expect(snapshot.activeTransferCount.availability == .unavailable)
 }
 
+@Test("diagnostics publish to the same durable replay stream as snapshot revisions")
+func diagnosticsPublishDurableEvents() async throws {
+    let root = try healthTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let runtime = DaemonServiceRuntime(
+        baseRoot: root,
+        diagnosticEngine: DiagnosticEngine(
+            runner: SuccessfulHealthCommandRunner(),
+            ipconfigURL: root.appendingPathComponent("unavailable-ipconfig")
+        )
+    )
+    let client = DaemonXPCClientIdentity(processIdentifier: 72, effectiveUserIdentifier: 501)
+    let diagnosticRequest = DaemonXPCRequest(
+        payload: .diagnostics(.init(selectedInterface: nil, address: nil, httpPort: 8_080))
+    )
+    let diagnosticResponse = await runtime.handle(diagnosticRequest, client: client)
+    guard case .success(.diagnosticsCompleted(let snapshot)) = diagnosticResponse.result,
+          let report = snapshot.diagnostics.first else {
+        Issue.record("Expected a diagnostic snapshot")
+        return
+    }
+
+    let listingRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+    let listingResponse = await runtime.handle(listingRequest, client: client)
+    guard case .success(.serviceEventsListed(let page)) = listingResponse.result else {
+        Issue.record("Expected a service-event replay page")
+        return
+    }
+    #expect(page.events.contains { event in
+        guard case .diagnosticCompleted(let replayed) = event.payload else { return false }
+        return replayed == report
+    })
+    #expect(page.events.contains { event in
+        guard case .snapshotChanged(let revision) = event.payload else { return false }
+        return revision == 1
+    })
+
+    let reopened = DaemonServiceRuntime(baseRoot: root)
+    let reopenedRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+    let reopenedResponse = await reopened.handle(reopenedRequest, client: client)
+    guard case .success(.serviceEventsListed(let reopenedPage)) = reopenedResponse.result else {
+        Issue.record("Expected the durable event stream after restart")
+        return
+    }
+    #expect(reopenedPage == page)
+}
+
 private actor SuccessfulHealthCommandRunner: CommandRunning {
     func run(executable _: URL, arguments _: [String], timeout _: Duration) async throws -> CommandResult {
         CommandResult(status: 0, standardOutput: Data("ok".utf8), standardError: Data())
