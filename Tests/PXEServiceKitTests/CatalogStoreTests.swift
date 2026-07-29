@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 import SQLite3
 import Testing
 @testable import PXEServiceKit
@@ -363,6 +364,375 @@ func managedLibraryKeepsISOBytesOutOfDatabase() async throws {
     #expect(!FileManager.default.fileExists(atPath: libraryRoot.appendingPathComponent("catalog.json").path))
     let databaseSize = try databaseURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
     #expect(databaseSize < payload.count / 4)
+}
+
+@Test("every normalized metadata family round-trips through a reopened catalog")
+func normalizedMetadataFamiliesRoundTripAcrossReopen() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let image = catalogTestImage()
+    let store = CatalogStore(catalogURL: databaseURL)
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+    for profile in try await store.catalogMetadataSnapshot().profiles {
+        _ = try await store.applyCatalogMetadataMutation(.removeProfile(profile.id))
+    }
+
+    let createdAt = Date(timeIntervalSince1970: 1_800_000_000)
+    let provider = PXECore.CatalogProvider(
+        id: "org.pxestudio.provider.ubuntu",
+        name: "Ubuntu release catalog",
+        kind: .downloadCatalog,
+        manifestURL: URL(string: "https://example.invalid/ubuntu/catalog.json")!,
+        manifestSHA256: String(repeating: "a", count: 64),
+        trustState: .verified,
+        createdAt: createdAt,
+        updatedAt: createdAt
+    )
+    let recipe = PXECore.CatalogRecipe(
+        id: "org.pxestudio.recipe.ubuntu",
+        version: "1.0.0",
+        displayName: "Ubuntu LTS",
+        providerID: provider.id,
+        family: .ubuntu,
+        releaseConstraint: "24.04.x",
+        architecture: .x86_64,
+        strategy: .linuxKernel,
+        secureBootPolicy: .supported,
+        provenanceURL: URL(string: "https://example.invalid/ubuntu/recipe.json")!,
+        manifestSHA256: String(repeating: "b", count: 64),
+        trustState: .verified,
+        installedAt: createdAt,
+        updatedAt: createdAt
+    )
+    let profile = PXECore.BootProfile(
+        id: UUID(uuidString: "14F7908F-3387-4C2A-A9F6-58540DF63B13")!,
+        name: "Ubuntu default",
+        imageID: image.id,
+        isDefault: true,
+        allowedFirmware: [.legacyBIOS, .uefiX64],
+        kernelArguments: ["ip=dhcp", "boot=casper"],
+        customScript: "set mirror https://example.invalid/ubuntu",
+        createdAt: createdAt,
+        updatedAt: createdAt
+    )
+    let session = PXECore.ClientSession(
+        id: UUID(uuidString: "488CF4F6-B272-451F-83D1-2EC0664A753B")!,
+        client: PXECore.ClientIdentity(
+            macAddress: try PXECore.MACAddress("02:00:00:00:00:01"),
+            ipAddress: try PXECore.IPv4Address("192.0.2.42"),
+            hostName: "lab-client",
+            architecture: .x86_64,
+            firmware: .uefiX64,
+            vendor: "QEMU"
+        ),
+        startedAt: createdAt,
+        endedAt: createdAt.addingTimeInterval(3),
+        stage: .completed,
+        imageID: image.id,
+        profileID: profile.id,
+        bytesTransferred: 4_096,
+        events: [
+            .init(
+                id: UUID(uuidString: "A6602089-3685-46CB-9D71-EFF0D29CD3A1")!,
+                sequence: 1,
+                timestamp: createdAt,
+                stage: .discovered,
+                message: "Client discovered"
+            ),
+            .init(
+                id: UUID(uuidString: "DD94AC49-85DD-41C1-9071-BE7C839F02E1")!,
+                sequence: UInt64.max,
+                timestamp: createdAt.addingTimeInterval(3),
+                stage: .completed,
+                message: "Installer started"
+            ),
+        ]
+    )
+    let operation = PXECore.CatalogOperation(
+        id: UUID(uuidString: "8311C036-A115-4D85-B34A-3832E7D4F55B")!,
+        kind: .verifyCompatibility,
+        phase: .complete,
+        imageID: image.id,
+        requestedAt: createdAt,
+        updatedAt: createdAt.addingTimeInterval(2),
+        completedAt: createdAt.addingTimeInterval(2),
+        progressCompleted: 1,
+        progressTotal: 1,
+        message: "Virtual boot passed"
+    )
+    let evidence = PXECore.CompatibilityEvidence(
+        id: UUID(uuidString: "50F2139C-F9A1-401E-8F99-38D11FD9A858")!,
+        imageID: image.id,
+        recipeID: recipe.id,
+        providerID: provider.id,
+        kind: .virtualBoot,
+        state: .passed,
+        artifactRelativePath: "Evidence/ubuntu/qemu.log",
+        artifactSHA256: String(repeating: "c", count: 64),
+        capturedAt: createdAt,
+        expiresAt: createdAt.addingTimeInterval(86_400),
+        notes: "UEFI boot reached the installer."
+    )
+    let rootCategory = PXECore.ImageCategory(
+        id: UUID(uuidString: "EB078918-7869-42B0-AFB1-72047A4A57E7")!,
+        name: "Linux",
+        createdAt: createdAt,
+        updatedAt: createdAt
+    )
+    let childCategory = PXECore.ImageCategory(
+        id: UUID(uuidString: "04DB5760-9917-4084-B6F9-2F18A100E7D1")!,
+        parentID: rootCategory.id,
+        name: "Ubuntu",
+        sortOrder: 1,
+        createdAt: createdAt,
+        updatedAt: createdAt
+    )
+    let tag = PXECore.ImageTag(
+        id: UUID(uuidString: "90279B77-535E-440A-8569-F60376BE676F")!,
+        name: "lab-ready",
+        createdAt: createdAt,
+        updatedAt: createdAt
+    )
+
+    for mutation in [
+        PXECore.CatalogMetadataMutation.upsertProvider(provider),
+        .upsertRecipe(recipe),
+        .upsertProfile(profile),
+        .upsertSession(session),
+        .upsertOperation(operation),
+        .upsertEvidence(evidence),
+        .upsertCategory(rootCategory),
+        .upsertCategory(childCategory),
+        .upsertTag(tag),
+        .setImageCategories(imageID: image.id, categoryIDs: [childCategory.id]),
+        .setImageTags(imageID: image.id, tagIDs: [tag.id]),
+    ] {
+        _ = try await store.applyCatalogMetadataMutation(mutation)
+    }
+
+    let first = try await store.catalogMetadataSnapshot()
+    #expect(first.operations == [operation])
+    #expect(first.profiles == [profile])
+    #expect(first.sessions == [session])
+    #expect(first.recipes == [recipe])
+    #expect(first.providers == [provider])
+    #expect(first.evidence == [evidence])
+    #expect(Set(first.categories) == [rootCategory, childCategory])
+    #expect(first.tags == [tag])
+    #expect(first.categoryMemberships.map(\.categoryID) == [childCategory.id])
+    #expect(first.tagMemberships.map(\.tagID) == [tag.id])
+
+    let reopened = CatalogStore(catalogURL: databaseURL)
+    #expect(try await reopened.catalogMetadataSnapshot() == first)
+}
+
+@Test("metadata mutations enforce references, default uniqueness, cycles, and transactional rollback")
+func normalizedMetadataMutationContractsAreTransactional() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let image = catalogTestImage()
+    let store = CatalogStore(catalogURL: databaseURL)
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+    for profile in try await store.catalogMetadataSnapshot().profiles {
+        _ = try await store.applyCatalogMetadataMutation(.removeProfile(profile.id))
+    }
+    let timestamp = Date(timeIntervalSince1970: 1_800_000_100)
+    let first = PXECore.BootProfile(
+        name: "First",
+        imageID: image.id,
+        isDefault: true,
+        createdAt: timestamp,
+        updatedAt: timestamp
+    )
+    let second = PXECore.BootProfile(
+        name: "Second",
+        imageID: image.id,
+        isDefault: true,
+        createdAt: timestamp,
+        updatedAt: timestamp.addingTimeInterval(1)
+    )
+    _ = try await store.applyCatalogMetadataMutation(.upsertProfile(first))
+    _ = try await store.applyCatalogMetadataMutation(.upsertProfile(second))
+    let profiles = try await store.catalogMetadataSnapshot().profiles
+    #expect(profiles.filter(\.isDefault).map(\.id) == [second.id])
+    #expect(profiles.first(where: { $0.id == first.id })?.isDefault == false)
+
+    let rootCategory = PXECore.ImageCategory(name: "Root", createdAt: timestamp, updatedAt: timestamp)
+    let childCategory = PXECore.ImageCategory(
+        parentID: rootCategory.id,
+        name: "Child",
+        createdAt: timestamp,
+        updatedAt: timestamp
+    )
+    _ = try await store.applyCatalogMetadataMutation(.upsertCategory(rootCategory))
+    _ = try await store.applyCatalogMetadataMutation(.upsertCategory(childCategory))
+    var cyclicRoot = rootCategory
+    cyclicRoot.parentID = childCategory.id
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.applyCatalogMetadataMutation(.upsertCategory(cyclicRoot))
+    }
+
+    let invalidProfile = PXECore.BootProfile(name: "Missing image", imageID: UUID())
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.applyCatalogMetadataMutation(.upsertProfile(invalidProfile))
+    }
+    let afterFailures = try await CatalogStore(catalogURL: databaseURL).catalogMetadataSnapshot()
+    #expect(afterFailures.profiles.count == 2)
+    #expect(afterFailures.categories.first(where: { $0.id == rootCategory.id })?.parentID == nil)
+}
+
+@Test("metadata pages are ordered, revision pinned, and bounded")
+func normalizedMetadataPaginationContract() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let image = catalogTestImage()
+    let store = CatalogStore(catalogURL: databaseURL)
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+    for profile in try await store.catalogMetadataSnapshot().profiles {
+        _ = try await store.applyCatalogMetadataMutation(.removeProfile(profile.id))
+    }
+
+    let timestamp = Date(timeIntervalSince1970: 1_800_000_150)
+    for index in (0..<10).reversed() {
+        let profile = PXECore.BootProfile(
+            name: String(format: "Profile %02d", index),
+            imageID: image.id,
+            createdAt: timestamp,
+            updatedAt: timestamp
+        )
+        let receipt = try await store.applyCatalogMetadataMutation(.upsertProfile(profile))
+        #expect(receipt.kind == .profiles)
+        #expect(receipt.recordIdentifier == profile.id.uuidString)
+        #expect(receipt.action == .upsert)
+    }
+
+    var cursor: PXECore.CatalogMetadataCursor?
+    var names: [String] = []
+    var pageRevisions: Set<UInt64> = []
+    repeat {
+        let page = try await store.catalogMetadataPage(.init(
+            kind: .profiles,
+            limit: 4,
+            cursor: cursor
+        ))
+        guard case .profiles(let profiles) = page.values else {
+            Issue.record("Expected a boot profile page")
+            return
+        }
+        #expect(profiles.count <= 4)
+        names.append(contentsOf: profiles.map(\.name))
+        pageRevisions.insert(page.revision)
+        cursor = page.nextCursor
+    } while cursor != nil
+
+    #expect(names == (0..<10).map { String(format: "Profile %02d", $0) })
+    #expect(pageRevisions.count == 1)
+
+    let firstPage = try await store.catalogMetadataPage(.init(kind: .profiles, limit: 4))
+    let staleCursor = try #require(firstPage.nextCursor)
+    let added = PXECore.BootProfile(
+        name: "Profile 10",
+        imageID: image.id,
+        createdAt: timestamp,
+        updatedAt: timestamp
+    )
+    _ = try await store.applyCatalogMetadataMutation(.upsertProfile(added))
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.catalogMetadataPage(.init(
+            kind: .profiles,
+            limit: 4,
+            cursor: staleCursor
+        ))
+    }
+}
+
+@Test("session events use a separate scoped metadata page")
+func normalizedSessionEventPaginationContract() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let image = catalogTestImage()
+    let store = CatalogStore(catalogURL: databaseURL)
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+    let timestamp = Date(timeIntervalSince1970: 1_800_000_175)
+    let session = PXECore.ClientSession(
+        client: .init(macAddress: try PXECore.MACAddress("02:00:00:00:00:03")),
+        startedAt: timestamp,
+        stage: .tftpBootstrap,
+        imageID: image.id,
+        events: (0..<5).map { index in
+            PXECore.ClientSessionEvent(
+                sequence: UInt64(index),
+                timestamp: timestamp.addingTimeInterval(TimeInterval(index)),
+                stage: .tftpBootstrap,
+                message: "Event \(index)"
+            )
+        }
+    )
+    _ = try await store.applyCatalogMetadataMutation(.upsertSession(session))
+
+    let sessionPage = try await store.catalogMetadataPage(.init(kind: .sessions, limit: 2))
+    guard case .sessions(let summaries) = sessionPage.values else {
+        Issue.record("Expected a client session summary page")
+        return
+    }
+    #expect(summaries.map(\.id) == [session.id])
+
+    let eventPage = try await store.catalogMetadataPage(.init(
+        kind: .sessionEvents,
+        limit: 2,
+        scopeID: session.id
+    ))
+    guard case .sessionEvents(let events) = eventPage.values else {
+        Issue.record("Expected a client session event page")
+        return
+    }
+    #expect(events.map(\.sequence) == [0, 1])
+    #expect(eventPage.nextCursor?.scopeID == session.id)
+}
+
+@Test("canonical image deletion applies declared cascades without leaving invalid metadata")
+func normalizedMetadataImageDeletionCascadesAndRetainsHistory() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let image = catalogTestImage()
+    let store = CatalogStore(catalogURL: databaseURL)
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+    let timestamp = Date(timeIntervalSince1970: 1_800_000_200)
+    let profile = PXECore.BootProfile(name: "Temporary", imageID: image.id, createdAt: timestamp, updatedAt: timestamp)
+    let session = PXECore.ClientSession(
+        client: .init(macAddress: try PXECore.MACAddress("02:00:00:00:00:02")),
+        startedAt: timestamp,
+        stage: .installerStarted,
+        imageID: image.id,
+        profileID: profile.id
+    )
+    let evidence = PXECore.CompatibilityEvidence(
+        imageID: image.id,
+        kind: .manualReview,
+        state: .passed,
+        capturedAt: timestamp
+    )
+    let tag = PXECore.ImageTag(name: "temporary", createdAt: timestamp, updatedAt: timestamp)
+    _ = try await store.applyCatalogMetadataMutation(.upsertProfile(profile))
+    _ = try await store.applyCatalogMetadataMutation(.upsertSession(session))
+    _ = try await store.applyCatalogMetadataMutation(.upsertEvidence(evidence))
+    _ = try await store.applyCatalogMetadataMutation(.upsertTag(tag))
+    _ = try await store.applyCatalogMetadataMutation(.setImageTags(imageID: image.id, tagIDs: [tag.id]))
+
+    try await store.save(ImageCatalog(revision: 2, images: []))
+    let snapshot = try await CatalogStore(catalogURL: databaseURL).catalogMetadataSnapshot()
+    #expect(snapshot.profiles.isEmpty)
+    #expect(snapshot.tagMemberships.isEmpty)
+    #expect(snapshot.sessions.count == 1)
+    #expect(snapshot.sessions[0].imageID == nil)
+    #expect(snapshot.sessions[0].profileID == nil)
+    #expect(snapshot.evidence.count == 1)
+    #expect(snapshot.evidence[0].imageID == nil)
 }
 
 private func catalogTestImage(

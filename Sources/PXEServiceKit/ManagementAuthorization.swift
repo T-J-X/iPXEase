@@ -82,6 +82,19 @@ public struct AuthorizationServicesManagementVerifier: ManagementAuthorizationVe
     }
 }
 
+/// Captures the durable owner generation that authorized a privileged request.
+/// Callers that may suspend before reaching a mutation sink must revalidate this
+/// grant after the suspension so an explicit owner transfer revokes queued work.
+public struct ManagementAuthorizationGrant: Sendable, Equatable {
+    public let accountIdentifier: UUID
+    public let ownerEstablishedAt: Date
+
+    public init(accountIdentifier: UUID, ownerEstablishedAt: Date) {
+        self.accountIdentifier = accountIdentifier
+        self.ownerEstablishedAt = ownerEstablishedAt
+    }
+}
+
 public actor ManagementPolicyStore {
     public let databaseURL: URL
 
@@ -532,12 +545,13 @@ public actor ManagementOwnerPolicy {
         )
     }
 
+    @discardableResult
     public func authorize(
         operationID: UUID,
         operation: PrivilegedOperationKind,
         target: String,
         client: DaemonXPCClientIdentity
-    ) async throws {
+    ) async throws -> ManagementAuthorizationGrant {
         guard let owner = try await store.loadOwner() else {
             try await audit(
                 operationID: operationID,
@@ -585,6 +599,36 @@ public actor ManagementOwnerPolicy {
             decision: .allowed,
             detail: "The caller's stable account identity matches the approved management owner."
         )
+        return ManagementAuthorizationGrant(
+            accountIdentifier: approvedAccountIdentifier,
+            ownerEstablishedAt: owner.establishedAt
+        )
+    }
+
+    /// Revalidates an earlier decision without adding a second audit row for the
+    /// same command. A changed owner generation, removed account, or UID reuse
+    /// fails closed before the caller reaches its privileged mutation sink.
+    public func revalidate(
+        _ grant: ManagementAuthorizationGrant,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        guard let owner = try await store.loadOwner() else {
+            throw ServiceError.managementAuthorizationRequired
+        }
+        let callerAccountIdentifier: UUID
+        do {
+            callerAccountIdentifier = try accountResolver.accountIdentifier(
+                for: client.effectiveUserIdentifier
+            )
+        } catch {
+            throw ServiceError.managementOwnerMismatch
+        }
+        guard let approvedAccountIdentifier = owner.accountIdentifier,
+              approvedAccountIdentifier == callerAccountIdentifier,
+              approvedAccountIdentifier == grant.accountIdentifier,
+              owner.establishedAt == grant.ownerEstablishedAt else {
+            throw ServiceError.managementOwnerMismatch
+        }
     }
 
     private func audit(

@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v2 contract")
+@Suite("Daemon XPC v4 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -34,6 +34,109 @@ struct DaemonXPCV2Tests {
         #expect(decodedRequest == request)
         #expect(decodedResponse == response)
         #expect(decodedPayload == .heartbeatAccepted(snapshot))
+    }
+
+    @Test("catalog metadata mutation envelopes preserve their typed payload")
+    func catalogMetadataMutationRoundTrip() throws {
+        let timestamp = Date(timeIntervalSince1970: 2_000_000_100)
+        let profile = BootProfile(
+            id: UUID(uuidString: "3194B6C1-7591-4EC3-9B85-658611EC2A2D")!,
+            name: "Ubuntu",
+            imageID: UUID(uuidString: "D5A752B7-5E1D-468F-8F54-C17D5C4D4E85")!,
+            isDefault: true,
+            createdAt: timestamp,
+            updatedAt: timestamp
+        )
+        let request = DaemonXPCRequest(
+            issuedAt: timestamp,
+            deadline: timestamp.addingTimeInterval(30),
+            payload: .mutateCatalogMetadata(.init(mutation: .upsertProfile(profile)))
+        )
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .catalogMetadataMutated(.init(
+                revision: 12,
+                kind: .profiles,
+                recordIdentifier: profile.id.uuidString,
+                action: .upsert
+            )),
+            completedAt: timestamp.addingTimeInterval(1)
+        )
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let decodedRequest = try decoder.decode(DaemonXPCRequest.self, from: encoder.encode(request))
+        let decodedResponse = try decoder.decode(DaemonXPCResponse.self, from: encoder.encode(response))
+
+        #expect(decodedRequest == request)
+        #expect(decodedResponse == response)
+        #expect(try decodedResponse.successPayload(for: decodedRequest) == .catalogMetadataMutated(.init(
+            revision: 12,
+            kind: .profiles,
+            recordIdentifier: profile.id.uuidString,
+            action: .upsert
+        )))
+    }
+
+    @Test("maximum valid metadata pages remain below the XPC envelope cap")
+    func maximumCatalogMetadataPageIsTransportBounded() throws {
+        let timestamp = Date(timeIntervalSince1970: 2_000_000_200)
+        let escapedArgument = String(repeating: "\\", count: 1_024)
+        let escapedScript = String(repeating: "\\", count: 65_536)
+        let profiles = (0..<CatalogMetadataListingRequest.maximumLimit).map { index in
+            BootProfile(
+                name: "Bounded \(index)",
+                imageID: UUID(),
+                kernelArguments: Array(repeating: escapedArgument, count: 64),
+                customScript: escapedScript,
+                createdAt: timestamp,
+                updatedAt: timestamp
+            )
+        }
+        try profiles.forEach { try $0.validateForPersistence() }
+        let request = DaemonXPCRequest(
+            issuedAt: timestamp,
+            deadline: timestamp.addingTimeInterval(30),
+            payload: .listCatalogMetadata(.init(kind: .profiles))
+        )
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .catalogMetadataListed(.init(
+                revision: 9,
+                values: .profiles(profiles)
+            )),
+            completedAt: timestamp.addingTimeInterval(1)
+        )
+
+        try response.validate(for: request)
+        #expect(try JSONEncoder().encode(response).count < 2 * 1_024 * 1_024)
+    }
+
+    @Test("metadata page requests and responses reject inconsistent bounds")
+    func catalogMetadataPageValidation() throws {
+        let now = Date()
+        let oversized = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .listCatalogMetadata(.init(
+                kind: .profiles,
+                limit: CatalogMetadataListingRequest.maximumLimit + 1
+            ))
+        )
+        #expect(throws: CatalogMetadataContractError.self) {
+            try oversized.validate(at: now)
+        }
+
+        let request = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .listCatalogMetadata(.init(kind: .profiles, limit: 2))
+        )
+        let mismatched = DaemonXPCResponse.success(
+            for: request,
+            payload: .catalogMetadataListed(.init(revision: 1, values: .tags([]))),
+            completedAt: now
+        )
+        #expect(throws: CatalogMetadataContractError.self) {
+            try mismatched.validate(for: request)
+        }
     }
 
     @Test("malformed and unknown payload cases fail decoding")
