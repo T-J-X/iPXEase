@@ -845,7 +845,7 @@ private actor MountCommandRunner: CommandRunning {
         if arguments == ["attach", "-help"] {
             return CommandResult(
                 status: 0,
-                standardOutput: Data("-readonly -noautofsck -noautoopen -mountrandom".utf8),
+                standardOutput: Data("-readonly -[no]autofsck -[no]autoopen -mountrandom".utf8),
                 standardError: Data()
             )
         }

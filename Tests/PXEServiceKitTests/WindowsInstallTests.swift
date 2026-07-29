@@ -1,0 +1,401 @@
+import CryptoKit
+import Foundation
+import PXECore
+import Testing
+@testable import PXEServiceKit
+
+@Suite("Exact Windows install orchestration", .serialized)
+struct WindowsInstallTests {
+    @Test("the bundled LTSC qualification is byte-exact and records WIM metadata")
+    func exactQualificationCatalog() throws {
+        let qualification = try #require(WindowsMediaQualificationCatalog.match(
+            sha256: "4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a",
+            byteCount: 5_144_817_664
+        ))
+        #expect(qualification.metadata.build == 26_100)
+        #expect(qualification.metadata.servicingBuild == 1_742)
+        #expect(qualification.metadata.language == "en-US")
+        #expect(qualification.metadata.bootIndex == 2)
+        #expect(qualification.metadata.editions.count == 3)
+        #expect(WindowsMediaQualificationCatalog.match(
+            sha256: String(repeating: "0", count: 64),
+            byteCount: qualification.isoByteCount
+        ) == nil)
+        let classification = qualification.classification()
+        #expect(classification.version == "26100.1742")
+        #expect(classification.recipeID == "org.pxestudio.windows11.ltsc2024")
+        #expect(classification.requiredRelativePaths == ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"])
+        #expect(!classification.supportedFirmware.contains(.secureBootX64))
+    }
+
+    @Test("normalized catalog storage preserves exact Windows qualification metadata")
+    func qualificationMetadataRoundTrips() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        let catalog = ImageCatalog(revision: 9, images: [fixture.image])
+        try await store.save(catalog)
+        #expect(try await store.load() == catalog)
+    }
+
+    @Test("the retained exact LTSC ISO imports Ready with detached, integrity-bound boot assets")
+    func importsRetainedExactISO() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PXE_STUDIO_WINDOWS_ISO"],
+              !path.isEmpty else { return }
+        let source = URL(fileURLWithPath: path).standardizedFileURL
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        let mounter = HDIUtilDiskImageMounter(
+            stagingRoot: root.appendingPathComponent("ISOInspection", isDirectory: true)
+        )
+        let library = try ManagedLibrary(root: libraryRoot, mounter: mounter)
+
+        let imported = try await library.importISO(
+            from: source,
+            options: ImportOptions(inspectMountedContents: true, minimumFreeSpaceReserve: 0)
+        )
+        #expect(imported.sha256 == "4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a")
+        #expect(imported.byteCount == 5_144_817_664)
+        #expect(imported.statusMessage == nil)
+        #expect(imported.state == .ready)
+        #expect(imported.classification.recipeID == "org.pxestudio.windows11.ltsc2024")
+        #expect(imported.classification.windowsMedia?.qualificationID ==
+            "windows11-ltsc2024-en-us-amd64-26100.1742-f6b14814")
+        #expect(imported.sourceIntegrityState == .verified)
+        #expect(imported.extractedAssetIntegrityState == .verified)
+        #expect(imported.extractedAssetIntegrity?.map(\.relativePath) == [
+            "boot/bcd", "boot/boot.sdi", "sources/boot.wim",
+        ])
+        #expect(imported.extractedAssetIntegrity?.map(\.byteCount) == [
+            16_384, 3_170_304, 539_092_340,
+        ])
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(
+            "State/iso-mount.json"
+        ).path))
+        let reopened = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        let persisted = try #require(try await reopened.catalogSnapshot().images.first)
+        #expect(persisted.state == .ready)
+        #expect(persisted.sha256 == imported.sha256)
+        #expect(persisted.classification.windowsMedia == imported.classification.windowsMedia)
+        #expect(persisted.sourceIntegrityState == .verified)
+        #expect(persisted.extractedAssetIntegrity == imported.extractedAssetIntegrity)
+    }
+
+    @Test("qualified Windows assets pass readiness and render deterministic wimboot destinations")
+    func qualifiedReadiness() throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let assessment = fixture.validator.assess(
+            image: fixture.image,
+            libraryRoot: fixture.root,
+            endpoint: fixture.endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(assessment.isReady)
+        #expect(assessment.assetIntegrity.map(\.relativePath) == ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"])
+
+        let renderedEntry = try BootImageScriptFactory.makeBootEntry(
+            fixture.image,
+            endpoint: fixture.endpoint,
+            libraryRoot: fixture.root
+        )
+        let entry = try #require(renderedEntry)
+        let script = try IPXEScriptRenderer.renderBootScript(endpoint: fixture.endpoint, entry: entry)
+        #expect(script.contains("/runtime/wimboot"))
+        #expect(script.contains("--name BCD"))
+        #expect(script.contains("--name boot.sdi"))
+        #expect(script.contains("--name boot.wim"))
+        #expect(script.contains("--name install.bat"))
+        #expect(script.contains("--name winpeshl.ini"))
+
+        var unqualified = fixture.image
+        unqualified.sha256 = String(repeating: "0", count: 64)
+        let rejected = fixture.validator.assess(
+            image: unqualified,
+            libraryRoot: fixture.root,
+            endpoint: fixture.endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(!rejected.isReady)
+        #expect(rejected.message?.contains("Exact Windows media metadata") == true)
+    }
+
+    @Test("publication seals wimboot and session scripts inside the active generation")
+    func publishesSessionAssets() async throws {
+        var fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let assessment = fixture.validator.assess(
+            image: fixture.image,
+            libraryRoot: fixture.root,
+            endpoint: fixture.endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(assessment.isReady)
+        fixture.image.sourceIntegrity = assessment.sourceIntegrity
+        fixture.image.sourceIntegrityState = .verified
+        fixture.image.extractedAssetIntegrity = assessment.assetIntegrity
+        fixture.image.extractedAssetIntegrityState = .verified
+
+        let context = WindowsBootPublicationContext(
+            imageID: fixture.image.id,
+            shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            serverAddress: fixture.endpoint.address,
+            createdAt: Date(),
+            expiresAt: Date().addingTimeInterval(3_600),
+            installScript: Data("@echo off\r\nZ:\\setup.exe\r\n".utf8),
+            winpeshlConfiguration: Data("[LaunchApps]\r\ninstall.bat\r\n".utf8)
+        )
+        let wimboot = fixture.root.appendingPathComponent("wimboot")
+        try Data("verified-wimboot".utf8).write(to: wimboot)
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            windowsWimbootURL: wimboot,
+            windowsPublicationContexts: [fixture.image.id: context],
+            windowsMediaQualifications: [fixture.qualification]
+        )
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [fixture.image]),
+            serverAddress: fixture.endpoint.address.rawValue,
+            httpPort: fixture.endpoint.port,
+            minimumFreeSpaceReserve: 0
+        )
+        let script = try String(
+            contentsOf: publication.generationURL.appendingPathComponent("Images/\(fixture.image.id.uuidString).ipxe"),
+            encoding: .utf8
+        )
+        #expect(script.contains("/assets/\(fixture.image.id.uuidString)/runtime/wimboot"))
+        #expect(script.contains("/assets/\(fixture.image.id.uuidString)/session/install.bat"))
+        let sealedBatch = try Data(contentsOf: publication.generationURL.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/install.bat"
+        ))
+        #expect(sealedBatch == context.installScript)
+        let manifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(manifest.assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
+        #expect(manifest.assets.contains { $0.route.hasSuffix("/session/install.bat") })
+        #expect(manifest.assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
+    }
+
+    @Test("session stop removes the opaque share before detaching its mount")
+    func sessionLifecycleCleanup() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let images = library.appendingPathComponent("Images", isDirectory: true)
+        let mount = library.appendingPathComponent("WindowsSessions/Mounts/dmg.test/Volume", isDirectory: true)
+        let state = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        try Data("setup".utf8).write(to: mount.appendingPathComponent("setup.exe"))
+
+        let imageID = UUID()
+        let isoData = Data("qualified-test-iso".utf8)
+        let iso = images.appendingPathComponent("\(imageID.uuidString).iso")
+        try isoData.write(to: iso)
+        let metadata = testWindowsMetadata()
+        let qualification = WindowsMediaQualification(
+            isoSHA256: windowsDigest(isoData),
+            isoByteCount: Int64(isoData.count),
+            displayName: "Test Windows",
+            metadata: metadata,
+            requiredFiles: []
+        )
+        let image = ManagedBootImage(
+            id: imageID,
+            originalFilename: "test-windows.iso",
+            storedFilename: "\(imageID.uuidString).iso",
+            byteCount: Int64(isoData.count),
+            sha256: qualification.isoSHA256,
+            importedAt: Date(),
+            classification: qualification.classification(),
+            state: .ready
+        )
+        let sharingRunner = WindowsSharingRunner(removalFailuresRemaining: 1)
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: state.appendingPathComponent("smb-shares.json"),
+            runner: sharingRunner
+        )
+        let mounter = WindowsFakeMounter(mountPoint: mount)
+        let manager = try WindowsInstallSessionManager(
+            libraryRoot: library,
+            stateRoot: state,
+            smb: smb,
+            mounter: mounter,
+            timeToLive: 60,
+            qualifications: [qualification]
+        )
+        let contexts = try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+        let context = try #require(contexts[imageID])
+        let batch = try #require(String(data: context.installScript, encoding: .utf8))
+        #expect(context.shareName.hasPrefix("PXEStudio-"))
+        #expect(batch.contains("\\\\192.168.50.2\\\(context.shareName)"))
+        #expect(batch.contains("/user:Guest"))
+        #expect(!batch.contains(mount.path))
+        #expect(await smb.activeShares().count == 1)
+        #expect(try await manager.prepareAdditional(
+            image: image,
+            serverAddress: "192.168.50.2"
+        ) == context)
+        #expect(await smb.activeShares().count == 1)
+
+        await #expect(throws: ServiceError.self) { try await manager.stopAll() }
+        #expect(await manager.activeContexts().count == 1)
+        #expect(await mounter.unmountedDevices.isEmpty)
+        #expect(await smb.activeShares().count == 1)
+
+        try await manager.stopAll()
+        #expect(await manager.activeContexts().isEmpty)
+        #expect(await smb.activeShares().isEmpty)
+        #expect(await mounter.unmountedDevices == ["/dev/disk99s1"])
+        #expect(await sharingRunner.removedNames == [context.shareName])
+        #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(
+            "windows-mounts/\(imageID.uuidString).json"
+        ).path))
+    }
+}
+
+private struct WindowsPublicationFixture {
+    let root: URL
+    let endpoint: HTTPServerEndpoint
+    let qualification: WindowsMediaQualification
+    var image: ManagedBootImage
+    let validator: BootReadinessValidator
+
+    init() throws {
+        root = try windowsTemporaryDirectory()
+        endpoint = try HTTPServerEndpoint(address: IPv4Address("192.0.2.44"), port: 8080)
+        let imageID = UUID()
+        let isoData = Data("small-qualified-windows-iso".utf8)
+        let assets: [(String, Data)] = [
+            ("boot/bcd", Data("bcd".utf8)),
+            ("boot/boot.sdi", Data("sdi".utf8)),
+            ("sources/boot.wim", Data("wim".utf8)),
+        ]
+        let iso = root.appendingPathComponent("Images/\(imageID.uuidString).iso")
+        try FileManager.default.createDirectory(at: iso.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try isoData.write(to: iso)
+        for (path, data) in assets {
+            let url = root.appendingPathComponent("Assets/\(imageID.uuidString)/\(path)")
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
+        let qualification = WindowsMediaQualification(
+            isoSHA256: windowsDigest(isoData),
+            isoByteCount: Int64(isoData.count),
+            displayName: "Test Windows 11 LTSC",
+            metadata: testWindowsMetadata(),
+            requiredFiles: []
+        )
+        self.qualification = qualification
+        image = ManagedBootImage(
+            id: imageID,
+            originalFilename: "test-windows.iso",
+            storedFilename: "\(imageID.uuidString).iso",
+            byteCount: Int64(isoData.count),
+            sha256: qualification.isoSHA256,
+            importedAt: Date(),
+            classification: qualification.classification(),
+            state: .ready
+        )
+        validator = BootReadinessValidator(windowsMediaQualifications: [qualification])
+    }
+}
+
+private actor WindowsFakeMounter: DiskImageMounting {
+    let mountPoint: URL
+    private(set) var unmountedDevices: [String] = []
+
+    init(mountPoint: URL) {
+        self.mountPoint = mountPoint
+    }
+
+    func mountReadOnly(imageURL _: URL) async throws -> MountedDiskImage {
+        MountedDiskImage(deviceIdentifier: "/dev/disk99s1", mountPoint: mountPoint)
+    }
+
+    func unmount(_ image: MountedDiskImage) async throws {
+        unmountedDevices.append(image.deviceIdentifier)
+    }
+}
+
+private actor WindowsSharingRunner: CommandRunning {
+    private var records: [String: (path: String, name: String)] = [:]
+    private(set) var removedNames: [String] = []
+    private var removalFailuresRemaining: Int
+
+    init(removalFailuresRemaining: Int = 0) {
+        self.removalFailuresRemaining = removalFailuresRemaining
+    }
+
+    func run(executable _: URL, arguments: [String], timeout _: Duration) async throws -> CommandResult {
+        if arguments.first == "-a",
+           let path = value(after: "-a", in: arguments),
+           let name = value(after: "-n", in: arguments) {
+            records[name] = (path, name)
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        if arguments.first == "-r", let name = arguments.dropFirst().first {
+            if removalFailuresRemaining > 0 {
+                removalFailuresRemaining -= 1
+                return CommandResult(
+                    status: 1,
+                    standardOutput: Data(),
+                    standardError: Data("injected removal failure".utf8)
+                )
+            }
+            records.removeValue(forKey: name)
+            removedNames.append(name)
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        if arguments == ["-l", "-f", "json"] {
+            var object: [String: Any] = [:]
+            for (name, record) in records {
+                object[name] = [
+                    "path": record.path,
+                    "smb_name": record.name,
+                    "smb_read_only": 1,
+                    "smb_shared": 1,
+                ]
+            }
+            return CommandResult(
+                status: 0,
+                standardOutput: try JSONSerialization.data(withJSONObject: object),
+                standardError: Data()
+            )
+        }
+        return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected command".utf8))
+    }
+
+    private func value(after flag: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
+    }
+}
+
+private func testWindowsMetadata() -> WindowsMediaMetadata {
+    WindowsMediaMetadata(
+        qualificationID: "test-windows-26100.1742",
+        build: 26_100,
+        servicingBuild: 1_742,
+        language: "en-US",
+        bootIndex: 2,
+        editions: ["Test Windows 11 LTSC"]
+    )
+}
+
+private func windowsDigest(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func windowsTemporaryDirectory() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "PXEStudio-WindowsTests-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root
+}

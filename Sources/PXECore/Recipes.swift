@@ -20,6 +20,10 @@ public enum RecipeInstallationSourceStrategy: String, Codable, CaseIterable, Has
     /// The extracted installer kernel/initrd owns its subsequent network source
     /// selection. This does not imply that a live filesystem is complete.
     case installerNetwork
+    /// WinPE receives immutable bootstrap assets over HTTP, then launches Setup
+    /// from a daemon-owned, guest-readable, read-only SMB share that exists only
+    /// for the active service session on an explicitly trusted local network.
+    case sessionReadOnlySMB
     /// A complete source strategy is intentionally not yet implemented.
     case incomplete
 }
@@ -462,6 +466,39 @@ private enum Glob {
 
 public extension BootRecipeManifest {
     static let builtIn = BootRecipeManifest(recipes: [
+        BootRecipe(
+            id: "org.pxestudio.windows11.ltsc2024",
+            displayName: "Windows 11 IoT Enterprise LTSC 2024",
+            family: .windows,
+            architectures: [.x86_64],
+            supportedFirmware: [.legacyBIOS, .uefiX64],
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: ["26100.1742"],
+            strategy: .windowsWIM,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*Windows*"],
+                requiredPathPatterns: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "bcd", kind: .windowsBCD, candidatePaths: ["boot/bcd"]),
+                RecipeAssetRule(role: "boot-sdi", kind: .windowsBootSDI, candidatePaths: ["boot/boot.sdi"]),
+                RecipeAssetRule(role: "boot-wim", kind: .windowsBootWIM, candidatePaths: ["sources/boot.wim"]),
+            ],
+            readinessTier: .ready,
+            installationSourceStrategy: .sessionReadOnlySMB,
+            pathCasePolicy: .insensitive,
+            extractionPolicy: RecipeExtractionPolicy(
+                maximumAssetCount: 3,
+                maximumTotalBytes: 768 * 1_024 * 1_024
+            ),
+            fixtureIDs: ["windows11-ltsc2024-26100.1742-amd64"],
+            limitations: [
+                "Secure Boot remains disabled until the entire loaded chain is qualified.",
+                "The installer source share is guest-readable and intended only for a trusted home LAN."
+            ],
+            priority: 110,
+            notes: "Publication is additionally gated by an exact full-ISO digest qualification."
+        ),
         BootRecipe(
             id: "org.pxestudio.ubuntu.lts",
             displayName: "Ubuntu 24.04.4 LTS Desktop and Live Server",

@@ -14,8 +14,9 @@ struct RecipeTests {
 
         #expect(decoded == .builtIn)
         #expect(decoded.recipes.map(\.family).contains(.ubuntu))
-        #expect(!decoded.recipes.map(\.family).contains(.windows))
-        #expect(!decoded.recipes.map(\.strategy).contains(.windowsWIM))
+        #expect(decoded.recipes.map(\.family).contains(.windows))
+        #expect(decoded.recipes.map(\.strategy).contains(.windowsWIM))
+        #expect(decoded.recipes.first(where: { $0.family == .windows })?.installationSourceStrategy == .sessionReadOnlySMB)
         #expect(decoded.recipes.allSatisfy { $0.secureBootPolicy == .unsupported })
     }
 

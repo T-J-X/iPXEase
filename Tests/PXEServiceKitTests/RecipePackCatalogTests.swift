@@ -18,7 +18,7 @@ func recipePackCatalogLifecycle() async throws {
         commandID: UUID(uuidString: "11000000-0000-0000-0000-000000000001")!
     )
     #expect(first.listing.revision == 1)
-    #expect(first.listing.active?.id == "org.pxestudio.core@1.0.0")
+    #expect(first.listing.active?.id == "org.pxestudio.core@1.1.0")
     #expect(first.listing.previous == nil)
 
     let idempotent = try await store.installRecipePack(
@@ -41,7 +41,7 @@ func recipePackCatalogLifecycle() async throws {
     }
 
     var updateManifest = RecipePackManifest.builtInCore
-    updateManifest.version = SemanticVersion("1.1.0")!
+    updateManifest.version = SemanticVersion("1.2.0")!
     updateManifest.supersedes = RecipePackVersionReference(
         packID: RecipePackManifest.builtInCore.packID,
         version: RecipePackManifest.builtInCore.version
@@ -54,13 +54,13 @@ func recipePackCatalogLifecycle() async throws {
         expectedRevision: 1
     )
     #expect(activated.listing.revision == 2)
-    #expect(activated.listing.active?.version == SemanticVersion("1.1.0"))
-    #expect(activated.listing.previous?.version == SemanticVersion("1.0.0"))
+    #expect(activated.listing.active?.version == SemanticVersion("1.2.0"))
+    #expect(activated.listing.previous?.version == SemanticVersion("1.1.0"))
 
     let rolledBack = try await store.rollbackRecipePack(.init(expectedRevision: 2))
     #expect(rolledBack.listing.revision == 3)
-    #expect(rolledBack.listing.active?.version == SemanticVersion("1.0.0"))
-    #expect(rolledBack.listing.previous?.version == SemanticVersion("1.1.0"))
+    #expect(rolledBack.listing.active?.version == SemanticVersion("1.1.0"))
+    #expect(rolledBack.listing.previous?.version == SemanticVersion("1.2.0"))
     await #expect(throws: ServiceError.self) {
         _ = try await store.removeRecipePack(.init(
             packID: updateManifest.packID,
@@ -75,10 +75,10 @@ func recipePackCatalogLifecycle() async throws {
         expectedRevision: 3
     ))
     #expect(reactivated.listing.revision == 4)
-    #expect(reactivated.listing.active?.version == SemanticVersion("1.1.0"))
+    #expect(reactivated.listing.active?.version == SemanticVersion("1.2.0"))
 
     var stagedManifest = updateManifest
-    stagedManifest.version = SemanticVersion("1.2.0")!
+    stagedManifest.version = SemanticVersion("1.3.0")!
     stagedManifest.supersedes = RecipePackVersionReference(
         packID: updateManifest.packID,
         version: updateManifest.version
@@ -106,7 +106,7 @@ func recipePackCatalogLifecycle() async throws {
     ).listRecipePacks()
     #expect(reopened == removed.listing)
     let active = try #require(try await store.activeRecipePackManifest())
-    #expect(active.manifest.version == SemanticVersion("1.1.0"))
+    #expect(active.manifest.version == SemanticVersion("1.2.0"))
     #expect(active.manifestSHA256 == reopened.active?.manifestSHA256)
 }
 
@@ -147,10 +147,10 @@ func recipePackActivationDemotesInvalidatedImages() async throws {
     #expect(try await store.load().images.first?.state == .ready)
 
     var detectionOnly = RecipePackManifest.builtInCore
-    detectionOnly.version = SemanticVersion("1.1.0")!
+    detectionOnly.version = SemanticVersion("1.2.0")!
     detectionOnly.supersedes = RecipePackVersionReference(
         packID: detectionOnly.packID,
-        version: SemanticVersion("1.0.0")!
+        version: RecipePackManifest.builtInCore.version
     )
     detectionOnly.releaseNotes = "Compatible recipes still require fresh validation under new signed bytes."
     let next = try verifiedBundledPack(detectionOnly)
@@ -165,10 +165,10 @@ func recipePackActivationDemotesInvalidatedImages() async throws {
     #expect(demoted.classification.recommendation?.contains("Re-run validation") == true)
 
     var thirdManifest = detectionOnly
-    thirdManifest.version = SemanticVersion("1.2.0")!
+    thirdManifest.version = SemanticVersion("1.3.0")!
     thirdManifest.supersedes = RecipePackVersionReference(
         packID: thirdManifest.packID,
-        version: SemanticVersion("1.1.0")!
+        version: SemanticVersion("1.2.0")!
     )
     thirdManifest.releaseNotes = "Advance the rollback window while retaining image references."
     let third = try verifiedBundledPack(thirdManifest)
@@ -197,7 +197,7 @@ func managedRecipePackFilesAndFailureRecovery() async throws {
     let seeded = try await library.recipePacks()
     #expect(seeded.revision == 1)
     #expect(seeded.active?.packID == "org.pxestudio.core")
-    let coreRoot = root.appendingPathComponent("Support/Packs/org.pxestudio.core/1.0.0")
+    let coreRoot = root.appendingPathComponent("Support/Packs/org.pxestudio.core/1.1.0")
     #expect(FileManager.default.fileExists(atPath: coreRoot.appendingPathComponent("manifest.json").path))
     #expect(FileManager.default.fileExists(atPath: coreRoot.appendingPathComponent("trust.json").path))
 
@@ -205,6 +205,8 @@ func managedRecipePackFilesAndFailureRecovery() async throws {
     let assetPath = try ManagedRelativePath("templates/example.ipxe")
     var externalManifest = RecipePackManifest.builtInCore
     externalManifest.packID = "org.example.recipes"
+    externalManifest.version = SemanticVersion("1.0.0")!
+    externalManifest.supersedes = nil
     externalManifest.publisherID = "org.example"
     externalManifest.provenance = "https://example.invalid/pxe-recipes/releases/1.0.0"
     externalManifest.trustPolicy = .pinnedPublisherKey
@@ -253,7 +255,7 @@ func managedRecipePackFilesAndFailureRecovery() async throws {
     await #expect(throws: InjectedRecipePackFileFailure.self) {
         _ = try await failing.recipePacks()
     }
-    let failedCoreRoot = failureRoot.appendingPathComponent("Support/Packs/org.pxestudio.core/1.0.0")
+    let failedCoreRoot = failureRoot.appendingPathComponent("Support/Packs/org.pxestudio.core/1.1.0")
     #expect(!FileManager.default.fileExists(atPath: failedCoreRoot.path))
     let packsRoot = failureRoot.appendingPathComponent("Support/Packs")
     #expect(try FileManager.default.contentsOfDirectory(atPath: packsRoot.path).allSatisfy {
@@ -261,6 +263,98 @@ func managedRecipePackFilesAndFailureRecovery() async throws {
     })
     let recovered = try ManagedLibrary(root: failureRoot, mounter: nil)
     #expect(try await recovered.recipePacks().active?.packID == "org.pxestudio.core")
+}
+
+@Test("managed library upgrades an older bundled core pack without mutating its version")
+func upgradesOlderBundledCorePack() async throws {
+    let root = try makeRecipePackCatalogDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var oldCore = RecipePackManifest.builtInCore
+    oldCore.version = SemanticVersion("1.0.0")!
+    oldCore.supersedes = nil
+    oldCore.releaseNotes = "Pre-Windows bundled core fixture."
+    oldCore.recipes.removeAll { $0.family == .windows }
+    oldCore.fixtures.removeAll { $0.expectedRecipeID == "org.pxestudio.windows11.ltsc2024" }
+    let oldVerified = try verifiedBundledPack(oldCore)
+    let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+    let imageID = UUID(uuidString: "44000000-0000-0000-0000-000000000001")!
+    let isoData = Data("retained-ubuntu-iso".utf8)
+    let kernelData = Data("retained-kernel".utf8)
+    let initrdData = Data("retained-initrd".utf8)
+    let imageURL = root.appendingPathComponent("Images/\(imageID.uuidString).iso")
+    let kernelURL = root.appendingPathComponent("Assets/\(imageID.uuidString)/casper/vmlinuz")
+    let initrdURL = root.appendingPathComponent("Assets/\(imageID.uuidString)/casper/initrd")
+    try FileManager.default.createDirectory(
+        at: imageURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try FileManager.default.createDirectory(
+        at: kernelURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try isoData.write(to: imageURL)
+    try kernelData.write(to: kernelURL)
+    try initrdData.write(to: initrdURL)
+    let image = ManagedBootImage(
+        id: imageID,
+        originalFilename: "ubuntu-24.04.4-desktop-amd64.iso",
+        storedFilename: "\(imageID.uuidString).iso",
+        byteCount: Int64(isoData.count),
+        sha256: RecipePackVerifier.sha256(isoData),
+        importedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        classification: ISOClassification(
+            family: .ubuntu,
+            displayName: "Ubuntu 24.04.4 LTS Desktop",
+            version: "24.04.4",
+            architecture: .x86_64,
+            supportedFirmware: [.bios, .uefiX64],
+            requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+            recipeID: "org.pxestudio.ubuntu.lts",
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            recipePackID: oldVerified.manifest.packID,
+            recipePackVersion: oldVerified.manifest.version.description,
+            recipePackManifestSHA256: oldVerified.manifestSHA256
+        ),
+        state: .ready,
+        sourceIntegrityState: .verified,
+        sourceIntegrity: .init(
+            byteCount: Int64(isoData.count),
+            sha256: RecipePackVerifier.sha256(isoData)
+        ),
+        extractedAssetIntegrityState: .verified,
+        extractedAssetIntegrity: [
+            .init(
+                relativePath: "casper/vmlinuz",
+                byteCount: Int64(kernelData.count),
+                sha256: RecipePackVerifier.sha256(kernelData)
+            ),
+            .init(
+                relativePath: "casper/initrd",
+                byteCount: Int64(initrdData.count),
+                sha256: RecipePackVerifier.sha256(initrdData)
+            ),
+        ]
+    )
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+    _ = try await store.installRecipePack(
+        oldVerified,
+        activateAfterInstall: true,
+        expectedRevision: 0
+    )
+
+    let library = try ManagedLibrary(root: root, mounter: nil)
+    let upgraded = try await library.recipePacks()
+    #expect(upgraded.active?.version == RecipePackManifest.builtInCore.version)
+    #expect(upgraded.previous?.version == SemanticVersion("1.0.0"))
+    #expect(upgraded.records.count == 2)
+    let rebound = try #require(try await library.catalogSnapshot().images.first)
+    #expect(rebound.state == .ready)
+    #expect(rebound.classification.recipePackVersion == RecipePackManifest.builtInCore.version.description)
+    #expect(rebound.classification.recipePackManifestSHA256 == upgraded.active?.manifestSHA256)
+    #expect(rebound.classification.recommendation == nil)
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(
+        "Support/Packs/org.pxestudio.core/\(RecipePackManifest.builtInCore.version.description)/manifest.json"
+    ).path))
 }
 
 private func verifiedBundledPack(_ manifest: RecipePackManifest) throws -> VerifiedRecipePack {

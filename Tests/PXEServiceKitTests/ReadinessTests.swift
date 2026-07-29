@@ -54,7 +54,7 @@ struct ReadinessTests {
         #expect(classification.recommendation?.contains("disabled") == true)
     }
 
-    @Test("Windows and Secure Boot claims cannot become Ready")
+    @Test("Unqualified Windows and Secure Boot claims cannot become Ready")
     func rejectsUnqualifiedBootPaths() throws {
         let fixture = try makeReadyFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -70,8 +70,7 @@ struct ReadinessTests {
             requireRecordedIntegrity: false
         )
         #expect(!windowsResult.isReady)
-        #expect(windowsResult.message?.contains("Windows") == true)
-        #expect(windowsResult.message?.contains("disabled") == true)
+        #expect(windowsResult.message?.contains("Exact Windows media metadata") == true)
 
         var secureBoot = fixture.image
         secureBoot.classification.supportedFirmware.insert(.secureBootX64)

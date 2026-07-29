@@ -521,9 +521,17 @@ public actor HDIUtilDiskImageMounter: DiskImageMounting {
             timeout: .seconds(10)
         )
         let output = result.outputString + result.errorString
-        for option in ["-readonly", "-noautofsck", "-noautoopen", "-mountrandom"] {
-            guard output.contains(option) else {
-                throw ServiceError.invalidConfiguration("This macOS hdiutil build lacks required safe-attach option \(option).")
+        let requiredOptions: [(argument: String, helpSpellings: [String])] = [
+            ("-readonly", ["-readonly"]),
+            ("-noautofsck", ["-noautofsck", "-[no]autofsck"]),
+            ("-noautoopen", ["-noautoopen", "-[no]autoopen"]),
+            ("-mountrandom", ["-mountrandom"]),
+        ]
+        for requirement in requiredOptions {
+            guard requirement.helpSpellings.contains(where: output.contains) else {
+                throw ServiceError.invalidConfiguration(
+                    "This macOS hdiutil build lacks required safe-attach option \(requirement.argument)."
+                )
             }
         }
         capabilitiesVerified = true

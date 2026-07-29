@@ -28,19 +28,22 @@ public struct BootReadinessValidator: Sendable {
     private let packVersion: String?
     private let manifestSHA256: String?
     private let requirePackBinding: Bool
+    private let windowsMediaQualifications: [WindowsMediaQualification]
 
     public init(
         manifest: PXECore.BootRecipeManifest = .builtIn,
         packID: String? = nil,
         packVersion: String? = nil,
         manifestSHA256: String? = nil,
-        requirePackBinding: Bool = false
+        requirePackBinding: Bool = false,
+        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
     ) {
         self.manifest = manifest
         self.packID = packID
         self.packVersion = packVersion
         self.manifestSHA256 = manifestSHA256
         self.requirePackBinding = requirePackBinding
+        self.windowsMediaQualifications = windowsMediaQualifications
     }
 
     /// Computes fresh integrity evidence. When `requireRecordedIntegrity` is true,
@@ -52,12 +55,6 @@ public struct BootReadinessValidator: Sendable {
         endpoint: PXECore.HTTPServerEndpoint,
         requireRecordedIntegrity: Bool
     ) -> BootReadinessAssessment {
-        switch image.classification.family {
-        case .windows10, .windows11:
-            return failed("Windows boot publication is disabled until the Windows release matrix passes qualification.")
-        default:
-            break
-        }
         guard !image.classification.supportedFirmware.contains(.secureBootX64) else {
             return failed("Secure Boot remains Action Required until the complete payload chain passes trust and release-matrix qualification.")
         }
@@ -78,8 +75,23 @@ public struct BootReadinessValidator: Sendable {
                 return failed("The image was not validated against the active recipe-pack version.")
             }
         }
-        guard recipe.strategy == .linuxKernel else {
-            return failed("This recipe's complete boot source strategy is not enabled.")
+        switch image.classification.family {
+        case .windows10, .windows11:
+            guard recipe.strategy == .windowsWIM,
+                  recipe.installationSourceStrategy == .sessionReadOnlySMB,
+                  image.classification.windowsMedia != nil,
+                  windowsMediaQualifications.contains(where: {
+                      $0.isoSHA256 == image.sha256 &&
+                          $0.isoByteCount == image.byteCount &&
+                          $0.metadata == image.classification.windowsMedia
+                  }),
+                  image.classification.kernelArguments == [] else {
+                return failed("Exact Windows media metadata and a session-scoped SMB recipe are required.")
+            }
+        default:
+            guard recipe.strategy == .linuxKernel else {
+                return failed("This recipe's complete boot source strategy is not enabled.")
+            }
         }
 
         do {
@@ -262,12 +274,12 @@ enum BootImageScriptFactory {
         guard let recipe,
               recipe.id == recipeID,
               recipe.readinessTier == .ready,
-              recipe.strategy == .linuxKernel,
               image.classification.kernelArguments == recipe.kernelArguments else { return nil }
         let assetPrefix = "assets/\(image.id.uuidString)/"
         let paths = image.classification.requiredRelativePaths
         switch image.classification.family {
         case .ubuntu, .debian, .fedora, .archLinux:
+            guard recipe.strategy == .linuxKernel else { return nil }
             guard let kernel = paths.first(where: { $0.lowercased().contains("vmlinuz") }),
                   let initrd = paths.first(where: { $0.lowercased().contains("initrd") }) else { return nil }
             let sourceISO = endpoint.url(for: try PXECore.ManagedRelativePath("assets/\(image.id.uuidString)/source.iso"))
@@ -278,7 +290,7 @@ enum BootImageScriptFactory {
                 arguments.append("\(argumentName)=\(sourceISO)")
             case .installerNetwork:
                 break
-            case .incomplete:
+            case .sessionReadOnlySMB, .incomplete:
                 return nil
             }
             return try PXECore.IPXEBootEntry(
@@ -290,7 +302,43 @@ enum BootImageScriptFactory {
                     arguments: arguments
                 )
             )
-        case .windows10, .windows11, .unknown:
+        case .windows10, .windows11:
+            guard recipe.strategy == .windowsWIM,
+                  recipe.installationSourceStrategy == .sessionReadOnlySMB,
+                  image.classification.windowsMedia != nil,
+                  paths == ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+                  kernelArguments == nil || kernelArguments == [] else { return nil }
+            let files = try [
+                PXECore.WIMBootFile(
+                    source: PXECore.ManagedRelativePath(assetPrefix + "boot/bcd"),
+                    destinationName: "BCD"
+                ),
+                PXECore.WIMBootFile(
+                    source: PXECore.ManagedRelativePath(assetPrefix + "boot/boot.sdi"),
+                    destinationName: "boot.sdi"
+                ),
+                PXECore.WIMBootFile(
+                    source: PXECore.ManagedRelativePath(assetPrefix + "sources/boot.wim"),
+                    destinationName: "boot.wim"
+                ),
+                PXECore.WIMBootFile(
+                    source: PXECore.ManagedRelativePath(assetPrefix + "session/install.bat"),
+                    destinationName: "install.bat"
+                ),
+                PXECore.WIMBootFile(
+                    source: PXECore.ManagedRelativePath(assetPrefix + "session/winpeshl.ini"),
+                    destinationName: "winpeshl.ini"
+                ),
+            ]
+            return try PXECore.IPXEBootEntry(
+                id: id ?? "image-\(image.id.uuidString.lowercased())",
+                title: title ?? image.classification.displayName,
+                payload: .windows(
+                    wimboot: PXECore.ManagedRelativePath(assetPrefix + "runtime/wimboot"),
+                    files: files
+                )
+            )
+        case .unknown:
             return nil
         }
     }

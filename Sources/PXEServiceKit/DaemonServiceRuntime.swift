@@ -115,6 +115,7 @@ public actor DaemonServiceRuntime {
     private var library: ManagedLibrary?
     private var downloadManager: DownloadManager?
     private var publisher: BootScriptPublisher?
+    private var windowsInstallSessions: WindowsInstallSessionManager?
     private var serviceConfiguration: PXECore.ServerConfiguration?
     private var lease: ServiceLease?
     private var owner: DaemonXPCClientIdentity?
@@ -441,6 +442,7 @@ public actor DaemonServiceRuntime {
                 }
             )
             if publicationRequired {
+                try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
                 _ = try? await reconcileLibraryOperationsIfRequired(library)
             }
             let operation = await library.operationRecord(jobID)
@@ -489,10 +491,20 @@ public actor DaemonServiceRuntime {
         }
         try await cleanUpOrphanedProcesses()
         let libraryRoot = baseRoot.appendingPathComponent("Library", isDirectory: true)
-        let ledger = baseRoot.appendingPathComponent("State/smb-shares.json")
-        guard FileManager.default.fileExists(atPath: ledger.path) else { return }
-        let manager = try TemporarySMBShareManager(allowedRoot: libraryRoot, ledgerURL: ledger)
-        try await manager.cleanUpOrphans()
+        let stateRoot = baseRoot.appendingPathComponent("State", isDirectory: true)
+        let shareLedger = stateRoot.appendingPathComponent("smb-shares.json")
+        if FileManager.default.fileExists(atPath: shareLedger.path) {
+            let manager = try TemporarySMBShareManager(
+                allowedRoot: libraryRoot,
+                ledgerURL: shareLedger
+            )
+            // Shares must be removed before their read-only ISO mount points are detached.
+            try await manager.cleanUpOrphans()
+        }
+        try await WindowsInstallSessionManager.cleanUpOrphanedMounts(
+            libraryRoot: libraryRoot,
+            stateRoot: stateRoot
+        )
     }
 
     /// Stops every child process and temporary share before the launch daemon exits.
@@ -519,6 +531,7 @@ public actor DaemonServiceRuntime {
             )
             await recordBackendObservations(await coordinator.snapshot())
             self.coordinator = nil
+            self.windowsInstallSessions = nil
             lease = nil
             owner = nil
             serviceConfiguration = nil
@@ -609,6 +622,26 @@ public actor DaemonServiceRuntime {
 
         let library = try ensureManagedLibrary()
         let activeRecipePack = try await library.activeRecipePack()
+        let catalog = try await library.catalogSnapshot()
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: libraryRoot,
+            ledgerURL: stateRoot.appendingPathComponent("smb-shares.json")
+        )
+        try await smb.cleanUpOrphans()
+        try await WindowsInstallSessionManager.cleanUpOrphanedMounts(
+            libraryRoot: libraryRoot,
+            stateRoot: stateRoot
+        )
+        let windowsSessions = try WindowsInstallSessionManager(
+            libraryRoot: libraryRoot,
+            stateRoot: stateRoot,
+            smb: smb
+        )
+        self.windowsInstallSessions = windowsSessions
+        let windowsPublicationContexts = try await windowsSessions.prepare(
+            images: catalog.images,
+            serverAddress: payload.address
+        )
         let publisher = BootScriptPublisher(
             libraryRoot: libraryRoot,
             trustedReaderGroupID: serviceIdentity.groupID,
@@ -616,10 +649,11 @@ public actor DaemonServiceRuntime {
             recipePackID: activeRecipePack.manifest.packID,
             recipePackVersion: activeRecipePack.manifest.version.description,
             recipePackManifestSHA256: activeRecipePack.manifestSHA256,
-            requireRecipePackBinding: true
+            requireRecipePackBinding: true,
+            windowsWimbootURL: tftpRoot.appendingPathComponent("wimboot"),
+            windowsPublicationContexts: windowsPublicationContexts
         )
         self.publisher = publisher
-        let catalog = try await library.catalogSnapshot()
         _ = try await library.reconcileOperations(publish: { catalog, record in
             let profiles = try await library.catalogMetadataSnapshot().profiles
             return try await Self.publishOperation(
@@ -684,17 +718,13 @@ public actor DaemonServiceRuntime {
             logSink: dnsmasqLogSink,
             observationHandler: { observationIngress.yield(.dnsmasq($0)) }
         )
-        let smb = try TemporarySMBShareManager(
-            allowedRoot: libraryRoot,
-            ledgerURL: stateRoot.appendingPathComponent("smb-shares.json")
-        )
-        try await smb.cleanUpOrphans()
         let coordinator = PXEServiceCoordinator(
             dnsmasq: dnsmasq,
             http: ChildProcessSupervisor(
                 telemetryHandler: { observationIngress.yield(.http($0)) }
             ),
             smb: smb,
+            windowsSessions: windowsSessions,
             leaseTimeToLive: coreConfiguration.leaseTimeoutSeconds
         )
         guard stopGeneration == admittedStopGeneration else {
@@ -746,6 +776,18 @@ public actor DaemonServiceRuntime {
                             message: "Startup failed: \(startupError.localizedDescription). Cleanup failed: \(cleanupError.localizedDescription)"
                         )
                     }
+                } else if let windowsInstallSessions {
+                    do {
+                        try await windowsInstallSessions.stopAll()
+                    } catch let cleanupError {
+                        owner = client
+                        cleanupBlocked = true
+                        throw ServiceError.commandFailed(
+                            executable: "PXE Studio service startup",
+                            status: -1,
+                            message: "Startup failed: \(startupError.localizedDescription). Windows cleanup failed: \(cleanupError.localizedDescription)"
+                        )
+                    }
                 }
                 await finishDataPlaneObservationCapture(
                     endingSessions: true,
@@ -753,6 +795,7 @@ public actor DaemonServiceRuntime {
                 )
                 owner = previousOwner
                 coordinator = nil
+                windowsInstallSessions = nil
                 serviceConfiguration = nil
                 cleanupBlocked = false
                 await recordStateTransition(.stopped)
@@ -804,6 +847,7 @@ public actor DaemonServiceRuntime {
         }
         self.lease = nil
         self.owner = nil
+        self.windowsInstallSessions = nil
         cleanupBlocked = false
         await finishDataPlaneObservationCapture(
             endingSessions: true,
@@ -1171,6 +1215,7 @@ public actor DaemonServiceRuntime {
     ) async throws {
         guard let configuration = serviceConfiguration, let currentPublisher = publisher else { return }
         let active = try await library.activeRecipePack()
+        let contexts = await windowsInstallSessions?.activeContexts() ?? []
         let replacement = BootScriptPublisher(
             libraryRoot: library.root,
             trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
@@ -1178,7 +1223,10 @@ public actor DaemonServiceRuntime {
             recipePackID: active.manifest.packID,
             recipePackVersion: active.manifest.version.description,
             recipePackManifestSHA256: active.manifestSHA256,
-            requireRecipePackBinding: true
+            requireRecipePackBinding: true,
+            windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
+                .appendingPathComponent("wimboot"),
+            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) })
         )
         _ = try await Self.publishOperation(
             publisher: replacement,
@@ -1390,12 +1438,42 @@ public actor DaemonServiceRuntime {
             publicationRequired: publicationRequired
         )
         if publicationRequired {
+            try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
             _ = try await reconcileLibraryOperationsIfRequired(library)
         }
         await recordCatalogOperation(library: library, id: operationID)
         revision &+= 1
         await recordRevisionChange()
         return image
+    }
+
+    private func prepareWindowsPublicationSessionIfNeeded(
+        for image: ManagedBootImage,
+        library: ManagedLibrary
+    ) async throws {
+        guard image.state == .ready,
+              image.classification.family == .windows10 || image.classification.family == .windows11,
+              let manager = windowsInstallSessions,
+              let configuration = serviceConfiguration,
+              let currentPublisher = publisher else { return }
+        _ = try await manager.prepareAdditional(
+            image: image,
+            serverAddress: configuration.serverAddress.rawValue
+        )
+        let active = try await library.activeRecipePack()
+        let contexts = await manager.activeContexts()
+        publisher = BootScriptPublisher(
+            libraryRoot: library.root,
+            trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
+            recipeManifest: PXECore.BootRecipeManifest(recipes: active.manifest.recipes),
+            recipePackID: active.manifest.packID,
+            recipePackVersion: active.manifest.version.description,
+            recipePackManifestSHA256: active.manifestSHA256,
+            requireRecipePackBinding: true,
+            windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
+                .appendingPathComponent("wimboot"),
+            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) })
+        )
     }
 
     @discardableResult

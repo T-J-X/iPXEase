@@ -14,6 +14,9 @@ public actor BootScriptPublisher {
     private let recipePackVersion: String?
     private let recipePackManifestSHA256: String?
     private let requireRecipePackBinding: Bool
+    private let windowsWimbootURL: URL?
+    private let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
+    private let windowsMediaQualifications: [WindowsMediaQualification]
 
     public init(
         libraryRoot: URL,
@@ -22,7 +25,10 @@ public actor BootScriptPublisher {
         recipePackID: String? = nil,
         recipePackVersion: String? = nil,
         recipePackManifestSHA256: String? = nil,
-        requireRecipePackBinding: Bool = false
+        requireRecipePackBinding: Bool = false,
+        windowsWimbootURL: URL? = nil,
+        windowsPublicationContexts: [UUID: WindowsBootPublicationContext] = [:],
+        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         if let trustedReaderGroupID {
@@ -41,6 +47,9 @@ public actor BootScriptPublisher {
         self.recipePackVersion = recipePackVersion
         self.recipePackManifestSHA256 = recipePackManifestSHA256
         self.requireRecipePackBinding = requireRecipePackBinding
+        self.windowsWimbootURL = windowsWimbootURL?.standardizedFileURL
+        self.windowsPublicationContexts = windowsPublicationContexts
+        self.windowsMediaQualifications = windowsMediaQualifications
     }
 
     init(
@@ -53,7 +62,10 @@ public actor BootScriptPublisher {
         recipePackID: String? = nil,
         recipePackVersion: String? = nil,
         recipePackManifestSHA256: String? = nil,
-        requireRecipePackBinding: Bool = false
+        requireRecipePackBinding: Bool = false,
+        windowsWimbootURL: URL? = nil,
+        windowsPublicationContexts: [UUID: WindowsBootPublicationContext] = [:],
+        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
@@ -65,6 +77,9 @@ public actor BootScriptPublisher {
         self.recipePackVersion = recipePackVersion
         self.recipePackManifestSHA256 = recipePackManifestSHA256
         self.requireRecipePackBinding = requireRecipePackBinding
+        self.windowsWimbootURL = windowsWimbootURL?.standardizedFileURL
+        self.windowsPublicationContexts = windowsPublicationContexts
+        self.windowsMediaQualifications = windowsMediaQualifications
     }
 
     private nonisolated func readinessValidator() -> BootReadinessValidator {
@@ -73,7 +88,8 @@ public actor BootScriptPublisher {
             packID: recipePackID,
             packVersion: recipePackVersion,
             manifestSHA256: recipePackManifestSHA256,
-            requirePackBinding: requireRecipePackBinding
+            requirePackBinding: requireRecipePackBinding,
+            windowsMediaQualifications: windowsMediaQualifications
         )
     }
 
@@ -484,6 +500,7 @@ public actor BootScriptPublisher {
                     endpoint: endpoint,
                     requireRecordedIntegrity: true
                 )
+                let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
                 let entryID = "profile-\(profile.id.uuidString.lowercased())"
                 guard readiness.isReady,
                       let bootEntry = try BootImageScriptFactory.makeBootEntry(
@@ -501,6 +518,13 @@ public actor BootScriptPublisher {
                 }
                 if collectedImageIDs.insert(image.id).inserted {
                     assets.append(contentsOf: try collectAssets(for: image, generationRoot: stagingURL))
+                    if let windowsContext {
+                        assets.append(contentsOf: try collectWindowsPublicationAssets(
+                            for: image,
+                            context: windowsContext,
+                            generationRoot: stagingURL
+                        ))
+                    }
                     imageIDs.append(image.id)
                 }
                 let filename = "\(profile.id.uuidString).ipxe"
@@ -531,6 +555,7 @@ public actor BootScriptPublisher {
                 endpoint: endpoint,
                 requireRecordedIntegrity: true
             )
+            let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
             guard readiness.isReady,
                   let bootEntry = try BootImageScriptFactory.makeBootEntry(
                       image,
@@ -551,6 +576,13 @@ public actor BootScriptPublisher {
                 generationRoot: stagingURL
             ))
             assets.append(contentsOf: imageAssets)
+            if let windowsContext {
+                assets.append(contentsOf: try collectWindowsPublicationAssets(
+                    for: image,
+                    context: windowsContext,
+                    generationRoot: stagingURL
+                ))
+            }
             imageIDs.append(image.id)
             menuEntries.append(try PXECore.IPXEMenuEntry(
                 id: "image-\(image.id.uuidString.lowercased())",
@@ -832,6 +864,98 @@ public actor BootScriptPublisher {
             }
         }
         return result
+    }
+
+    private func windowsPublicationContext(
+        for image: ManagedBootImage,
+        endpoint: PXECore.HTTPServerEndpoint
+    ) throws -> WindowsBootPublicationContext? {
+        guard image.classification.family == .windows10 || image.classification.family == .windows11 else {
+            return nil
+        }
+        guard windowsWimbootURL != nil,
+              let context = windowsPublicationContexts[image.id],
+              context.imageID == image.id,
+              context.serverAddress == endpoint.address,
+              context.expiresAt > Date(),
+              !context.installScript.isEmpty,
+              !context.winpeshlConfiguration.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "A Ready Windows image requires a live read-only install session before publication."
+            )
+        }
+        return context
+    }
+
+    private func collectWindowsPublicationAssets(
+        for image: ManagedBootImage,
+        context: WindowsBootPublicationContext,
+        generationRoot: URL
+    ) throws -> [BootGenerationAsset] {
+        guard let wimboot = windowsWimbootURL,
+              context.imageID == image.id else {
+            throw ServiceError.invalidConfiguration("The Windows publication resources do not match the image.")
+        }
+        var metadata = stat()
+        guard lstat(wimboot.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_nlink == 1,
+              metadata.st_size > 0,
+              metadata.st_size <= 16 * 1_024 * 1_024 else {
+            throw ServiceError.invalidConfiguration("The verified wimboot runtime is missing or invalid.")
+        }
+        let wimbootDigest = try bootPublicationSHA256(of: wimboot)
+        let prefix = "Payloads/\(image.id.uuidString)/assets"
+        let wimbootPath = "\(prefix)/runtime/wimboot"
+        try snapshotFile(
+            wimboot,
+            relativePath: wimbootPath,
+            generationRoot: generationRoot,
+            expectedByteCount: Int64(metadata.st_size),
+            expectedSHA256: wimbootDigest
+        )
+        var assets = [BootGenerationAsset(
+            route: "/assets/\(image.id.uuidString)/runtime/wimboot",
+            relativePath: wimbootPath,
+            byteCount: Int64(metadata.st_size),
+            sha256: wimbootDigest
+        )]
+        assets.append(try writeGeneratedAsset(
+            context.installScript,
+            route: "/assets/\(image.id.uuidString)/session/install.bat",
+            relativePath: "\(prefix)/session/install.bat",
+            generationRoot: generationRoot
+        ))
+        assets.append(try writeGeneratedAsset(
+            context.winpeshlConfiguration,
+            route: "/assets/\(image.id.uuidString)/session/winpeshl.ini",
+            relativePath: "\(prefix)/session/winpeshl.ini",
+            generationRoot: generationRoot
+        ))
+        return assets
+    }
+
+    private func writeGeneratedAsset(
+        _ data: Data,
+        route: String,
+        relativePath: String,
+        generationRoot: URL
+    ) throws -> BootGenerationAsset {
+        guard !data.isEmpty, data.count <= 64 * 1_024 else {
+            throw ServiceError.invalidConfiguration("A generated Windows startup asset exceeds its bounded size.")
+        }
+        let managed = try PXECore.ManagedRelativePath(relativePath)
+        let destination = managed.components.reduce(generationRoot) {
+            $0.appendingPathComponent($1, isDirectory: false)
+        }
+        try ensurePrivateParentDirectories(for: managed, beneath: generationRoot)
+        try writePrivateFile(data, to: destination)
+        return BootGenerationAsset(
+            route: route,
+            relativePath: relativePath,
+            byteCount: Int64(data.count),
+            sha256: try bootPublicationSHA256(of: destination)
+        )
     }
 
     private func snapshotFile(
