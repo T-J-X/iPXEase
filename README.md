@@ -2,7 +2,7 @@
 
 PXE Studio is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXE Studio advertises only network-boot information.
 
-The canonical completion plan is [Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md](Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md). A paste-ready prompt for continuing the implementation in a new Codex task is [Docs/NEXT_CHAT_PROMPT_2026-07-29.md](Docs/NEXT_CHAT_PROMPT_2026-07-29.md).
+The canonical completion plan is [Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md](Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md). For a long-running completion task, begin with [Docs/GOAL_MODE_START_HERE_2026-07-29.md](Docs/GOAL_MODE_START_HERE_2026-07-29.md), then use the paste-ready [Docs/NEXT_CHAT_PROMPT_2026-07-29.md](Docs/NEXT_CHAT_PROMPT_2026-07-29.md).
 
 ## Implementation status
 

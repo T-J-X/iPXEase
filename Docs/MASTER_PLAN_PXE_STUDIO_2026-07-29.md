@@ -249,7 +249,7 @@ Next qualification media: official Ubuntu 24.04.4 Desktop AMD64 plus its
 | Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
 | Q2 | Compatibility qualification | not started | Evidence matrix per exact OS/release/firmware/recipe/build |
 | R0 | Personal alpha and release candidate | not started | Signed/notarized candidate, install/update/removal, soak, recovery |
-| X0 | Competitive expansion | deferred | Begin only after a trustworthy personal 1.0 |
+| X0 | Competitive expansion | required after R0 for the all-phases Goal Mode run | Close every scoped track under the repeated capability/evidence contract |
 
 “Started” means precursor code exists. It does not mean a phase gate passed.
 
@@ -422,6 +422,37 @@ Web frontend, shadcn, React, Sites, and web-browser build skills are intentional
 out of scope because this is a native macOS application. Figma-to-SwiftUI becomes
 relevant only if a Figma source is deliberately introduced.
 
+### X0 — competitive expansion after the working R0 product
+
+R0 is the working personal-product milestone. Because Terry has explicitly asked
+Goal Mode to complete all phases, the goal remains active after R0 and continues
+through these X0 tracks:
+
+- IA32 UEFI and ARM64 UEFI client boot chains;
+- direct read-only ISO-internal HTTP service with bounded cache and strict paths;
+- NFS and/or iSCSI transports, each with a separate capability/security review;
+- privacy-preserving client inventory and vendor attribution;
+- client groups, MAC filters, schedules, per-device defaults, and matrix boot;
+- system/profile passwords with modern password hashing and no plaintext menus;
+- Linux cloud-init/autoinstall, Kickstart, Preseed, Ignition, and Windows unattend;
+- signed, previewable script/config/driver injection bundles;
+- consented, bounded, redacted boot-log upload;
+- optional authenticated remote administration, disabled by default;
+- custom boot-menu themes with signed assets and accessible fallbacks.
+
+Each track closes only after all of these exist:
+
+- backend capability and a durable model;
+- threat model and security-diff validation;
+- cancellation, rollback, cleanup, and recovery;
+- native UI with honest unavailable/unsupported states;
+- automated positive and negative tests;
+- VM proof and physical proof wherever the capability reaches a preboot client;
+- accurate documentation and capability evidence.
+
+An X0 track may be explicitly declared infeasible only with retained research and
+Terry's written de-scope decision. Silent omission does not complete the phase.
+
 ---
 
 ## 8. VM and physical qualification matrix
@@ -484,7 +515,9 @@ Immediate order:
 7. close S2 before building S3 on its schema;
 8. exercise Q0 when the truthful Ubuntu recipe path is ready;
 9. run Q1 only on the controlled physical topology;
-10. continue through qualification and personal release.
+10. continue through qualification and the working R0 personal release;
+11. continue through every X0 track before completing the all-phases Goal Mode
+    objective.
 
 ---
 
@@ -551,18 +584,28 @@ PXE Studio 1.0 is done only when:
 Competitive expansion can follow. It must not delay an honest, beautiful,
 reliable personal build.
 
+### Definition of done for the all-phases Goal Mode objective
+
+The overall all-phases goal is complete only after the personal 1.0 definition
+above passes and every X0 track is implemented and accepted under its repeated
+contract, or Terry explicitly de-scopes an infeasible track after reviewing its
+evidence. A progress report, plan update, code-only implementation, unit-test-only
+result, UI concept, or external blocker is not completion.
+
 ---
 
 ## 12. Document authority
 
 Use documents in this order:
 
-1. this plan;
-2. [`REQUIREMENTS_LEDGER.md`](REQUIREMENTS_LEDGER.md) for product requirements;
-3. [`design/PXE_STUDIO_DESIGN_SYSTEM.md`](design/PXE_STUDIO_DESIGN_SYSTEM.md) for
+1. [`GOAL_MODE_START_HERE_2026-07-29.md`](GOAL_MODE_START_HERE_2026-07-29.md) when
+   creating the long-running task;
+2. this plan;
+3. [`REQUIREMENTS_LEDGER.md`](REQUIREMENTS_LEDGER.md) for product requirements;
+4. [`design/PXE_STUDIO_DESIGN_SYSTEM.md`](design/PXE_STUDIO_DESIGN_SYSTEM.md) for
    the existing visual system;
-4. [`PHASE0_PHYSICAL_IPV4_TEST_PLAN.md`](PHASE0_PHYSICAL_IPV4_TEST_PLAN.md) for Q1;
-5. current source, tests, Git history, and newly retained evidence.
+5. [`PHASE0_PHYSICAL_IPV4_TEST_PLAN.md`](PHASE0_PHYSICAL_IPV4_TEST_PLAN.md) for Q1;
+6. current source, tests, Git history, and newly retained evidence.
 
 These are historical and must not override current status:
 

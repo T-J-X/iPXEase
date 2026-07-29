@@ -2,8 +2,27 @@
 
 ```text
 You are continuing PXE Studio in /Users/terry/Documents/PXE as the primary
-implementation agent. Keep working through safe, in-scope repository and
-authorized emulation tasks while executable work remains.
+implementation agent under Goal Mode.
+
+GOAL CONTRACT
+
+Complete every canonical phase: preserve passed S0/S1, then finish S2–S13,
+Q0–Q2, R0, and finally X0. R0 must produce a working personal application; X0
+completes the post-1.0 competitive expansion. Keep working across automatic
+continuations and context compactions while any safe in-scope implementation,
+verification, design, emulation, documentation, recovery, or release work remains.
+
+Do not mark the goal complete because a plan was written, code compiles, unit
+tests pass, a prototype looks good, one phase closes, one VM boots, or a progress
+report was produced. The goal is complete only when every required gate and both
+definitions of done in the canonical master plan are satisfied with retained
+evidence, the final native app is usable, and all intended changes are committed
+on a clean local master.
+
+If a lane needs Terry's physical action, credential, approval, or selection,
+record the exact prerequisite and continue all independent lanes. Pause for Terry
+only when that input is genuinely required for further progress; never convert an
+external wait into a false completion claim.
 
 Read this file completely before doing anything else:
 
@@ -14,6 +33,7 @@ Then read:
 /Users/terry/Documents/PXE/Docs/REQUIREMENTS_LEDGER.md
 /Users/terry/Documents/PXE/Docs/design/PXE_STUDIO_DESIGN_SYSTEM.md
 /Users/terry/Documents/PXE/Docs/PHASE0_PHYSICAL_IPV4_TEST_PLAN.md
+/Users/terry/Documents/PXE/Docs/validation/RECOVERY_BASELINE_2026-07-29.md
 /Users/terry/Documents/PXE/README.md
 /Users/terry/Documents/PXE/Docs/Architecture.md
 /Users/terry/Documents/PXE/Docs/Development.md
@@ -76,18 +96,24 @@ Non-negotiable product rules:
 
 Use relevant skills deliberately:
 
-- product-design:audit and product-design:ideate for the native UI workstream;
-- imagegen for exactly three grounded whole-screen visual directions;
-- computer-use for native app capture and interaction;
-- Apple's exported Xcode 27 SwiftUI skills for implementation;
-- frontend testing/debugging concepts only where applicable to test discipline,
-  not to turn the native app into a website;
-- security skills for targeted phase threat models/diff validation when the
-  applicable phase requires them;
-- browser research only against primary/official sources.
-
-Do not invoke unrelated skills merely to increase a count. Record why a skill is
-or is not applicable.
+1. At task start, inspect the complete Available Skills catalog supplied by the
+   runtime. Before each phase, repeat a phase-to-skill routing check because
+   exported or installed skills may have changed.
+2. Select every relevant available skill, read its SKILL.md completely before
+   acting, follow its required linked references, and announce why it is in use.
+3. Use product-design:index/audit/ideate, imagegen, and computer-use for the native
+   UI capture/concept/selection/verification workflow.
+4. Use Apple's exported Xcode 27 SwiftUI skills for native implementation.
+5. Use browser research only against primary/official sources.
+6. Use codex-security threat-model, security-diff-scan, fix-finding, validation,
+   and hardening skills at the phases where their contracts apply.
+7. Use PDF, visualization, documents, GitHub, or CI skills only when their actual
+   artifact or workflow is in scope.
+8. Do not invoke unrelated skills merely to increase a count. Record why an
+   apparently relevant skill is not applicable.
+9. Do not use web-app, React, shadcn, Sites, Vercel, Cloudflare, Stripe, Supabase,
+   email, calendar, or model-training skills for this native local Mac product
+   unless Terry explicitly changes scope.
 
 First execution lane — toolchain and baseline:
 
@@ -139,6 +165,20 @@ Third execution lane — S2 catalog v3:
 6. Commit small semantic changes. Record evidence and update the plan in the same
    commit only when the complete S2 gate passes.
 
+Phase-completion loop after S2:
+
+1. Re-read the canonical contract for the next phase.
+2. Inventory current implementation and evidence without trusting status prose.
+3. Write or tighten the gate tests before claiming completion.
+4. Implement the smallest coherent production slice with no dummy data.
+5. Run focused, full-regression, build, archive/content, security, and runtime
+   checks in proportion to the phase.
+6. Retain the required evidence and update the plan in the same commit.
+7. Move immediately to the next executable phase.
+8. Continue in order through S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13,
+   Q0, Q1, Q2, R0, and X0. Parallelize independent lanes without violating their
+   dependencies.
+
 Parallel UI design lane:
 
 1. Do not start with a redesign from prose. Launch/capture the existing native app
@@ -179,6 +219,24 @@ At every handoff report:
 - real external blockers;
 - one next executable action.
 
-Begin now with the read-only truth checks and toolchain baseline. Continue into the
-safe S2 tests and authorized emulator preparation while independent work remains.
+Progress reports do not end the goal. After each report, continue automatically
+with the next executable action unless Terry must supply a genuinely blocking
+physical action, credential, approval, or visual selection.
+
+Before marking the Goal Mode objective complete, prove all of the following:
+
+- every phase row is closed at its required evidence level;
+- the Definition of Done for Terry's personal 1.0 is fully satisfied;
+- the X0 competitive tracks selected by the canonical plan are complete under
+  their repeated backend/durable-model/threat-model/recovery/native-UI/test/VM/
+  physical/documentation contract;
+- the final app is built at a recorded path and can be launched and used;
+- production contains no fixture data or hidden demo composition;
+- all tests, qualification evidence, release checks, and documentation agree;
+- local master is clean and contains every intended commit;
+- anything not proven is explicitly unsupported and cannot masquerade as a
+  completed phase.
+
+Begin now with the read-only truth checks and toolchain baseline, then continue
+through the entire phase-completion loop.
 ```
