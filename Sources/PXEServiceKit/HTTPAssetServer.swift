@@ -127,28 +127,31 @@ public struct HTTPAssetRouter: Sendable {
         switch try parsedTarget(uri: uri) {
         case .health:
             return .health
-        case .manifestRoute(let route):
+        case .manifestRoute(let route, _):
             return .file(try publicationStore.resolveActiveRoute(route))
         }
     }
 
     enum OpenRoute {
         case health
-        case file(BootPublicationOpenFile)
+        case file(BootPublicationOpenFile, HTTPTransferResource)
     }
 
     func openRoute(uri: String) throws -> OpenRoute {
         switch try parsedTarget(uri: uri) {
         case .health:
             return .health
-        case .manifestRoute(let route):
-            return .file(try publicationStore.openActiveRoute(route, verificationCache: verificationCache))
+        case .manifestRoute(let route, let resource):
+            return .file(
+                try publicationStore.openActiveRoute(route, verificationCache: verificationCache),
+                resource
+            )
         }
     }
 
     private enum ParsedTarget {
         case health
-        case manifestRoute(String)
+        case manifestRoute(String, HTTPTransferResource)
     }
 
     private func parsedTarget(uri: String) throws -> ParsedTarget {
@@ -162,7 +165,7 @@ public struct HTTPAssetRouter: Sendable {
         if decoded == "/healthz" { return .health }
 
         if decoded == "/boot/menu.ipxe" {
-            return .manifestRoute("/boot/menu.ipxe")
+            return .manifestRoute("/boot/menu.ipxe", .init(kind: .menu))
         }
         if decoded.hasPrefix("/boot/image/"), decoded.hasSuffix(".ipxe") {
             let filename = String(decoded.dropFirst("/boot/image/".count))
@@ -170,7 +173,10 @@ public struct HTTPAssetRouter: Sendable {
             guard let imageID = UUID(uuidString: identifier) else {
                 throw ServiceError.unsafePath("Invalid image identifier.")
             }
-            return .manifestRoute("/boot/image/\(imageID.uuidString).ipxe")
+            return .manifestRoute(
+                "/boot/image/\(imageID.uuidString).ipxe",
+                .init(kind: .imageScript, imageID: imageID)
+            )
         }
         if decoded.hasPrefix("/assets/") {
             let remainder = String(decoded.dropFirst("/assets/".count))
@@ -179,7 +185,10 @@ public struct HTTPAssetRouter: Sendable {
                 throw ServiceError.unsafePath("Invalid asset identifier.")
             }
             let assetPath = try PXECore.ManagedRelativePath(parts[1])
-            return .manifestRoute("/assets/\(imageID.uuidString)/\(assetPath.rawValue)")
+            return .manifestRoute(
+                "/assets/\(imageID.uuidString)/\(assetPath.rawValue)",
+                .init(kind: .asset, imageID: imageID)
+            )
         }
         throw ServiceError.unsafePath("Unknown endpoint.")
     }
@@ -201,13 +210,18 @@ public final class PXEHTTPServer: @unchecked Sendable {
     private let configuration: HTTPServerConfiguration
     private let group: MultiThreadedEventLoopGroup
     private let quota: HTTPConnectionQuota
+    private let telemetry: HTTPTransferTelemetryCounter
     private var channel: Channel?
     private let lock = NSLock()
 
-    public init(configuration: HTTPServerConfiguration) throws {
+    public init(
+        configuration: HTTPServerConfiguration,
+        telemetrySink: (@Sendable (HTTPTransferTelemetryRecord) -> Void)? = nil
+    ) throws {
         self.configuration = try configuration.validated()
         self.group = MultiThreadedEventLoopGroup(numberOfThreads: max(1, min(4, System.coreCount)))
         self.quota = HTTPConnectionQuota(limit: configuration.maximumConnections)
+        self.telemetry = HTTPTransferTelemetryCounter(sink: telemetrySink)
     }
 
     public func start() async throws {
@@ -220,7 +234,7 @@ public final class PXEHTTPServer: @unchecked Sendable {
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(ChannelOptions.maxMessagesPerRead, value: 16)
-            .childChannelInitializer { [quota] channel in
+            .childChannelInitializer { [quota, telemetry] channel in
                 guard let quotaToken = quota.acquire() else { return channel.close() }
                 return channel.pipeline.configureHTTPServerPipeline(
                     withPipeliningAssistance: true,
@@ -232,7 +246,7 @@ public final class PXEHTTPServer: @unchecked Sendable {
                 }.flatMap {
                     channel.pipeline.addHandler(HTTPWriteStallHandler(timeout: .seconds(15)))
                 }.flatMap {
-                    channel.pipeline.addHandler(HTTPAssetRequestHandler(router: router))
+                    channel.pipeline.addHandler(HTTPAssetRequestHandler(router: router, telemetry: telemetry))
                 }.flatMapError { error in
                     quotaToken.release()
                     return channel.eventLoop.makeFailedFuture(error)
@@ -428,18 +442,119 @@ private final class HTTPWriteStallHandler: ChannelDuplexHandler, RemovableChanne
     }
 }
 
+private final class HTTPTransferTelemetryCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let sink: (@Sendable (HTTPTransferTelemetryRecord) -> Void)?
+    private var activeTransferCount = 0
+
+    init(sink: (@Sendable (HTTPTransferTelemetryRecord) -> Void)?) {
+        self.sink = sink
+    }
+
+    func begin(remoteAddress: String?, resource: HTTPTransferResource) -> HTTPTransferTelemetryToken? {
+        guard let sink else { return nil }
+        let active = lock.withLock { () -> Int in
+            activeTransferCount += 1
+            return activeTransferCount
+        }
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        sink(HTTPTransferTelemetryRecord(
+            phase: .started,
+            remoteAddress: remoteAddress,
+            resource: resource,
+            activeTransferCount: active
+        ))
+        return HTTPTransferTelemetryToken(
+            counter: self,
+            sink: sink,
+            remoteAddress: remoteAddress,
+            resource: resource,
+            startedAt: startedAt
+        )
+    }
+
+    fileprivate func finish(
+        sink: @Sendable (HTTPTransferTelemetryRecord) -> Void,
+        remoteAddress: String?,
+        resource: HTTPTransferResource,
+        startedAt: UInt64,
+        succeeded: Bool,
+        bytesTransferred: Int64
+    ) {
+        let active = lock.withLock { () -> Int in
+            activeTransferCount = max(0, activeTransferCount - 1)
+            return activeTransferCount
+        }
+        let completedAt = DispatchTime.now().uptimeNanoseconds
+        let elapsed = max(completedAt >= startedAt ? completedAt - startedAt : 0, 1)
+        sink(HTTPTransferTelemetryRecord(
+            phase: succeeded ? .completed : .failed,
+            remoteAddress: remoteAddress,
+            resource: resource,
+            bytesTransferred: succeeded ? max(bytesTransferred, 0) : 0,
+            elapsedNanoseconds: elapsed,
+            activeTransferCount: active
+        ))
+    }
+}
+
+private final class HTTPTransferTelemetryToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private let counter: HTTPTransferTelemetryCounter
+    private let sink: @Sendable (HTTPTransferTelemetryRecord) -> Void
+    private let remoteAddress: String?
+    private let resource: HTTPTransferResource
+    private let startedAt: UInt64
+    private var isFinished = false
+
+    init(
+        counter: HTTPTransferTelemetryCounter,
+        sink: @escaping @Sendable (HTTPTransferTelemetryRecord) -> Void,
+        remoteAddress: String?,
+        resource: HTTPTransferResource,
+        startedAt: UInt64
+    ) {
+        self.counter = counter
+        self.sink = sink
+        self.remoteAddress = remoteAddress
+        self.resource = resource
+        self.startedAt = startedAt
+    }
+
+    func finish(succeeded: Bool, bytesTransferred: Int64) {
+        let shouldFinish = lock.withLock { () -> Bool in
+            guard !isFinished else { return false }
+            isFinished = true
+            return true
+        }
+        guard shouldFinish else { return }
+        counter.finish(
+            sink: sink,
+            remoteAddress: remoteAddress,
+            resource: resource,
+            startedAt: startedAt,
+            succeeded: succeeded,
+            bytesTransferred: bytesTransferred
+        )
+    }
+}
+
 private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
     private let router: HTTPAssetRouter
+    private let telemetry: HTTPTransferTelemetryCounter
     private let rangeParser = HTTPRangeParser()
     private let maximumRequestsPerConnection = 32
     private var requestIsOpen = false
     private var responseIsInFlight = false
     private var requestCount = 0
 
-    init(router: HTTPAssetRouter) { self.router = router }
+    init(router: HTTPAssetRouter, telemetry: HTTPTransferTelemetryCounter) {
+        self.router = router
+        self.telemetry = telemetry
+    }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         switch unwrapInboundIn(data) {
@@ -491,8 +606,14 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
                     keepAlive: keepAlive,
                     context: context
                 )
-            case .file(let file):
-                try sendFile(file: file, request: request, keepAlive: keepAlive, context: context)
+            case .file(let file, let resource):
+                try sendFile(
+                    file: file,
+                    resource: resource,
+                    request: request,
+                    keepAlive: keepAlive,
+                    context: context
+                )
             }
         } catch {
             sendText(status: .notFound, text: "Not found\n", includeBody: request.method == .GET, keepAlive: keepAlive, context: context)
@@ -501,6 +622,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
 
     private func sendFile(
         file: BootPublicationOpenFile,
+        resource: HTTPTransferResource,
         request: HTTPRequestHead,
         keepAlive: Bool,
         context: ChannelHandlerContext
@@ -535,6 +657,9 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         else { headers.add(name: "connection", value: "close") }
 
         let status: HTTPResponseStatus = byteRange == nil ? .ok : .partialContent
+        let telemetryToken = request.method == .GET
+            ? telemetry.begin(remoteAddress: context.remoteAddress?.ipAddress, resource: resource)
+            : nil
         let fileHandle: NIOFileHandle?
         if request.method == .GET, responseSize > 0 {
             fileHandle = NIOFileHandle(
@@ -545,7 +670,13 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         }
         context.write(wrapOutboundOut(.head(HTTPResponseHead(version: request.version, status: status, headers: headers))), promise: nil)
         guard let fileHandle else {
-            finish(keepAlive: keepAlive, fileHandle: nil, context: context)
+            finish(
+                keepAlive: keepAlive,
+                fileHandle: nil,
+                telemetryToken: telemetryToken,
+                bytesTransferred: request.method == .GET ? responseSize : 0,
+                context: context
+            )
             return
         }
         // The handle is event-loop confined and closed only after the final flushed write completes.
@@ -553,13 +684,34 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         let end = Int((byteRange?.end ?? (size - 1)) + 1)
         let region = FileRegion(fileHandle: fileHandle, readerIndex: start, endIndex: end)
         context.write(wrapOutboundOut(.body(.fileRegion(region))), promise: nil)
-        finish(keepAlive: keepAlive, fileHandle: fileHandle, context: context)
+        finish(
+            keepAlive: keepAlive,
+            fileHandle: fileHandle,
+            telemetryToken: telemetryToken,
+            bytesTransferred: responseSize,
+            context: context
+        )
     }
 
-    private func finish(keepAlive: Bool, fileHandle: NIOFileHandle?, context: ChannelHandlerContext) {
+    private func finish(
+        keepAlive: Bool,
+        fileHandle: NIOFileHandle?,
+        telemetryToken: HTTPTransferTelemetryToken? = nil,
+        bytesTransferred: Int64 = 0,
+        context: ChannelHandlerContext
+    ) {
         let channel = context.channel
-        context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { [weak self] _ in
+        context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { [weak self] result in
             self?.responseIsInFlight = false
+            let succeeded: Bool
+            switch result {
+            case .success: succeeded = true
+            case .failure: succeeded = false
+            }
+            telemetryToken?.finish(
+                succeeded: succeeded,
+                bytesTransferred: bytesTransferred
+            )
             try? fileHandle?.close()
             if !keepAlive { channel.close(promise: nil) }
         }

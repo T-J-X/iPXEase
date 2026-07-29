@@ -208,16 +208,18 @@ struct PrivateBoundedLogSinkTests {
             """
             #!/bin/sh
             /bin/sleep 0.25
-            printf '%s' 'DHCPACK(en7) 192.168.50.37 aa:bb:cc:dd:ee:ff private-laptop' >&2
+            printf '%s\n' 'DHCPACK(en7) 192.168.50.37 aa:bb:cc:dd:ee:ff private-laptop' >&2
             exit 23
             """,
             to: executable
         )
         let configuration = try identityDNSMasqConfiguration(in: root)
+        let observations = DNSMasqObservationCollector()
         let supervisor = DNSMasqSupervisor(
             executableURL: executable,
             configurationURL: root.appendingPathComponent("State/dnsmasq.conf"),
-            runner: SuccessfulIdentityCommandRunner()
+            runner: SuccessfulIdentityCommandRunner(),
+            observationHandler: { observations.append($0) }
         )
 
         do {
@@ -234,6 +236,13 @@ struct PrivateBoundedLogSinkTests {
         #expect(!output.contains("192.168.50.37"))
         #expect(!output.contains("aa:bb:cc:dd:ee:ff"))
         #expect(!output.contains("private-laptop"))
+        #expect(observations.values == [
+            .acknowledged(
+                macAddress: try MACAddress("aa:bb:cc:dd:ee:ff"),
+                ipAddress: try IPv4Address("192.168.50.37"),
+                hostName: "private-laptop"
+            )
+        ])
     }
 
     @Test("dnsmasq supervisor finalizes a crashed process before restart")
@@ -295,6 +304,17 @@ struct PrivateBoundedLogSinkTests {
         let persisted = try await sink.snapshot()
         #expect(persisted.contains("restart-tail-without-newline"))
         #expect(persisted.contains("second-started"))
+    }
+}
+
+private final class DNSMasqObservationCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [DNSMasqRuntimeObservation] = []
+
+    var values: [DNSMasqRuntimeObservation] { lock.withLock { storage } }
+
+    func append(_ observation: DNSMasqRuntimeObservation) {
+        lock.withLock { storage.append(observation) }
     }
 }
 
