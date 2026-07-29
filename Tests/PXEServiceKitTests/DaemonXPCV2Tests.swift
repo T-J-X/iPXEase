@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v8 contract")
+@Suite("Daemon XPC v9 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -201,6 +201,116 @@ struct DaemonXPCV2Tests {
                 }
             }
         }
+    }
+
+    @Test("download listing and lifecycle envelopes are typed, revisioned, and command-bound")
+    func downloadLifecycleRoundTrip() throws {
+        let provider = DownloadProviderManifest.builtInUbuntu
+        let artifact = try #require(provider.artifacts.first)
+        let listing = DownloadListing(
+            revision: 5,
+            providers: [provider],
+            providerManifestSHA256: [
+                provider.providerID: try DownloadProviderManifest.verifiedBuiltInUbuntu().manifestSHA256,
+            ]
+        )
+        let requestPayloads: [DaemonXPCRequestPayload] = [
+            .listDownloads(.init()),
+            .createDownloadJob(.init(
+                providerID: provider.providerID,
+                providerVersion: provider.version,
+                artifactID: artifact.id,
+                expectedRevision: 5
+            )),
+            .controlDownloadJob(.init(jobID: UUID(), action: .cancel, expectedRevision: 5)),
+        ]
+
+        for payload in requestPayloads {
+            let request = DaemonXPCRequest(payload: payload)
+            let decoded = try JSONDecoder().decode(
+                DaemonXPCRequest.self,
+                from: JSONEncoder().encode(request)
+            )
+            #expect(decoded == request)
+            try decoded.validate()
+
+            let result = DownloadJobMutationResult(commandID: request.commandID, listing: listing)
+            let responsePayload: DaemonXPCResponsePayload = switch payload {
+            case .listDownloads: .downloadsListed(listing)
+            case .createDownloadJob: .downloadJobCreated(result)
+            case .controlDownloadJob: .downloadJobControlled(result)
+            default: fatalError("Unexpected download request")
+            }
+            let response = DaemonXPCResponse.success(for: request, payload: responsePayload)
+            try response.validate(for: request)
+
+            if payload.kind != .listDownloads {
+                var mismatched = result
+                mismatched.commandID = UUID()
+                let mismatchedPayload: DaemonXPCResponsePayload = switch payload {
+                case .createDownloadJob: .downloadJobCreated(mismatched)
+                case .controlDownloadJob: .downloadJobControlled(mismatched)
+                default: fatalError("Unexpected download mutation")
+                }
+                #expect(throws: DownloadProviderError.self) {
+                    try DaemonXPCResponse.success(for: request, payload: mismatchedPayload)
+                        .validate(for: request)
+                }
+            }
+        }
+    }
+
+    @Test("maximum download history remains below the XPC response cap")
+    func maximumDownloadListingIsTransportBounded() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_175)
+        let provider = DownloadProviderManifest.builtInUbuntu
+        let verified = try DownloadProviderManifest.verifiedBuiltInUbuntu()
+        let artifact = try #require(provider.artifacts.first)
+        let events = (0..<DownloadJob.maximumEvents).map { index in
+            DownloadJobEvent(
+                sequence: UInt64(index),
+                timestamp: now.addingTimeInterval(Double(index)),
+                kind: index == DownloadJob.maximumEvents - 1 ? .failed : .progress,
+                message: String(repeating: "x", count: 1_024)
+            )
+        }
+        let jobs = (0..<DownloadListing.maximumJobs).map { index in
+            DownloadJob(
+                id: UUID(),
+                providerID: provider.providerID,
+                providerVersion: provider.version,
+                providerManifestSHA256: verified.manifestSHA256,
+                artifactID: artifact.id,
+                artifactDisplayName: artifact.displayName,
+                filename: artifact.filename,
+                destinationMode: .downloadOnly,
+                automaticallyImport: false,
+                state: .failed,
+                expectedByteCount: artifact.byteCount,
+                expectedSHA256: artifact.sha256,
+                sourceID: "source-\(index)",
+                sourceURL: URL(string: "https://releases.ubuntu.com/\(String(repeating: "p", count: 1_800))/image.iso"),
+                stagingRelativePath: "jobs/\(index).part",
+                createdAt: now,
+                updatedAt: now.addingTimeInterval(20),
+                completedAt: now.addingTimeInterval(20),
+                failureCode: "syntheticFailure",
+                failureMessage: String(repeating: "f", count: 2_048),
+                events: events
+            )
+        }
+        let listing = DownloadListing(
+            revision: 42,
+            providers: [provider],
+            providerManifestSHA256: [provider.providerID: verified.manifestSHA256],
+            jobs: jobs
+        )
+        try listing.validate()
+        let request = DaemonXPCRequest(payload: .listDownloads(.init()))
+        let response = DaemonXPCResponse.success(for: request, payload: .downloadsListed(listing))
+
+        try response.validate(for: request)
+        #expect(try JSONEncoder().encode(response).count < 2 * 1_024 * 1_024)
     }
 
     @Test("maximum valid metadata pages remain below the XPC envelope cap")

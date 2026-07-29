@@ -1,0 +1,98 @@
+import Foundation
+import PXECore
+import Testing
+@testable import PXEStudioApp
+
+@Suite("Official download presentation", .serialized)
+@MainActor
+struct DownloadPresentationTests {
+    @Test("listing failures remain inline in Settings")
+    func inlineListingFailure() async {
+        let service = StudioServiceStub()
+        service.downloadListingResults = [.failure(StudioServiceError.helperUnavailable)]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshDownloads()
+
+        #expect(model.downloadFailure?.contains("helper") == true)
+        #expect(model.presentedError == nil)
+    }
+
+    @Test("creation and controls preserve the authoritative optimistic revision")
+    func creationAndControl() async throws {
+        let provider = DownloadProviderManifest.builtInUbuntu
+        let verified = try DownloadProviderManifest.verifiedBuiltInUbuntu()
+        let artifact = try #require(provider.artifacts.first)
+        let initial = DownloadListing(
+            revision: 7,
+            providers: [provider],
+            providerManifestSHA256: [provider.providerID: verified.manifestSHA256]
+        )
+        let job = DownloadJob(
+            id: UUID(),
+            providerID: provider.providerID,
+            providerVersion: provider.version,
+            providerManifestSHA256: verified.manifestSHA256,
+            artifactID: artifact.id,
+            artifactDisplayName: artifact.displayName,
+            filename: artifact.filename,
+            destinationMode: .managedLibrary,
+            automaticallyImport: true,
+            state: .paused,
+            expectedByteCount: artifact.byteCount,
+            expectedSHA256: artifact.sha256,
+            stagingRelativePath: "jobs/test.part",
+            events: [.init(sequence: 0, kind: .queued, message: "Queued.")]
+        )
+        let created = DownloadListing(
+            revision: 8,
+            providers: [provider],
+            providerManifestSHA256: initial.providerManifestSHA256,
+            jobs: [job]
+        )
+        let resumed = DownloadListing(
+            revision: 9,
+            providers: [provider],
+            providerManifestSHA256: initial.providerManifestSHA256,
+            jobs: [job]
+        )
+        let service = StudioServiceStub()
+        service.downloadListingResults = [.success(initial)]
+        service.downloadMutationResults = [
+            .success(.init(commandID: UUID(), listing: created)),
+            .success(.init(commandID: UUID(), listing: resumed)),
+        ]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshDownloads()
+        model.createDownload(provider: provider, artifact: artifact, automaticallyImport: true)
+        try await waitUntil { service.downloadCreationCalls.count == 1 && !model.isPerformingCommand }
+
+        #expect(service.downloadCreationCalls[0].expectedRevision == 7)
+        #expect(service.downloadCreationCalls[0].automaticallyImport)
+        #expect(service.downloadCreationCalls[0].destinationMode == .managedLibrary)
+        #expect(model.downloadListing.revision == 8)
+
+        model.controlDownload(job, action: .resume)
+        try await waitUntil { service.downloadControlCalls.count == 1 && !model.isPerformingCommand }
+
+        #expect(service.downloadControlCalls[0].expectedRevision == 8)
+        #expect(service.downloadControlCalls[0].action == .resume)
+        #expect(model.downloadListing.revision == 9)
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition() {
+            guard clock.now < deadline else {
+                Issue.record("Timed out waiting for the download model action")
+                return
+            }
+            await Task.yield()
+        }
+    }
+}

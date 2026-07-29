@@ -16,6 +16,9 @@ protocol StudioServiceFacade: AnyObject {
     func claimManagementOwner(proof: Data) async throws
     func listLibrarySources() async throws -> StudioLibrarySourceListing
     func listRecipePacks() async throws -> PXECore.RecipePackListing
+    func listDownloads() async throws -> PXECore.DownloadListing
+    func createDownloadJob(_ request: PXECore.DownloadJobCreationRequest) async throws -> PXECore.DownloadJobMutationResult
+    func controlDownloadJob(_ request: PXECore.DownloadJobControlRequest) async throws -> PXECore.DownloadJobMutationResult
     func installRecipePack(_ request: PXECore.RecipePackInstallRequest) async throws -> PXECore.RecipePackMutationResult
     func activateRecipePack(_ request: PXECore.RecipePackActivationRequest) async throws -> PXECore.RecipePackMutationResult
     func rollbackRecipePack(_ request: PXECore.RecipePackRollbackRequest) async throws -> PXECore.RecipePackMutationResult
@@ -188,6 +191,51 @@ final class ProductionStudioService: StudioServiceFacade {
         }
         try listing.validate()
         return listing
+    }
+
+    func listDownloads() async throws -> PXECore.DownloadListing {
+        try await connect()
+        let response = try await client.send(payload: .listDownloads(.init()))
+        guard case .downloadsListed(let listing) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try listing.validate()
+        return listing
+    }
+
+    func createDownloadJob(
+        _ request: PXECore.DownloadJobCreationRequest
+    ) async throws -> PXECore.DownloadJobMutationResult {
+        try request.validate()
+        return try await downloadMutation(.createDownloadJob(request)) { payload in
+            guard case .downloadJobCreated(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    func controlDownloadJob(
+        _ request: PXECore.DownloadJobControlRequest
+    ) async throws -> PXECore.DownloadJobMutationResult {
+        try request.validate()
+        return try await downloadMutation(.controlDownloadJob(request)) { payload in
+            guard case .downloadJobControlled(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    private func downloadMutation(
+        _ payload: DaemonXPCRequestPayload,
+        decode: (DaemonXPCResponsePayload) -> PXECore.DownloadJobMutationResult?
+    ) async throws -> PXECore.DownloadJobMutationResult {
+        try await connect()
+        let request = DaemonXPCRequest(payload: payload)
+        let response = try await sendWithReconnectRetry(request)
+        let responsePayload = try response.successPayload(for: request)
+        guard let result = decode(responsePayload) else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(commandID: request.commandID)
+        return result
     }
 
     func installRecipePack(

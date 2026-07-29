@@ -12,11 +12,12 @@ import SQLite3
 /// ordering. Schema 5 adds revision-bound source reconciliation state without
 /// reintroducing a second source of truth. Schema 6 adds immutable trusted
 /// recipe-pack versions with one transactional active/previous pair and the
-/// exact signed pack identity used to validate each canonical image.
+/// exact signed pack identity used to validate each canonical image. Schema 7
+/// adds verified download providers plus durable resumable job history.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 6
+    private static let databaseSchemaVersion: Int32 = 7
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -1727,6 +1728,10 @@ public actor CatalogStore {
             try migrateFromVersionFive(database, operation: operation)
             migratedVersion = 6
         }
+        if migratedVersion == 6 {
+            try migrateFromVersionSix(database, operation: operation)
+            migratedVersion = 7
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -2478,6 +2483,117 @@ public actor CatalogStore {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }
         try execute("PRAGMA user_version = 6", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionSix(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let statements = [
+            """
+            CREATE TABLE download_state (
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                revision TEXT NOT NULL CHECK (length(revision) > 0)
+            ) WITHOUT ROWID
+            """,
+            "INSERT INTO download_state(singleton, revision) VALUES(1, '0')",
+            """
+            CREATE TABLE download_provider (
+                provider_id TEXT NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 255),
+                version TEXT NOT NULL CHECK (length(version) BETWEEN 5 AND 128),
+                manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64),
+                publisher TEXT NOT NULL CHECK (length(publisher) BETWEEN 1 AND 255),
+                provenance TEXT NOT NULL CHECK (length(provenance) BETWEEN 1 AND 2048),
+                trust_tier TEXT NOT NULL CHECK (
+                    trust_tier IN ('officialBuiltIn', 'officialUserConfigured', 'communitySigned', 'userTrusted')
+                ),
+                signature_algorithm TEXT NOT NULL CHECK (
+                    signature_algorithm IN ('applicationBundleSeal', 'ed25519')
+                ),
+                key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 255),
+                lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('installed', 'previous', 'active')),
+                manifest_json BLOB NOT NULL CHECK (length(manifest_json) BETWEEN 1 AND 1048576),
+                artifact_count INTEGER NOT NULL CHECK (artifact_count BETWEEN 1 AND 512),
+                installed_at REAL NOT NULL,
+                activated_at REAL,
+                PRIMARY KEY(provider_id, version)
+            ) WITHOUT ROWID
+            """,
+            "CREATE UNIQUE INDEX download_provider_manifest_digest ON download_provider(manifest_sha256)",
+            "CREATE UNIQUE INDEX download_provider_one_active ON download_provider(provider_id) WHERE lifecycle_state = 'active'",
+            "CREATE UNIQUE INDEX download_provider_one_previous ON download_provider(provider_id) WHERE lifecycle_state = 'previous'",
+            "CREATE INDEX download_provider_listing ON download_provider(lifecycle_state, provider_id, version)",
+            """
+            CREATE TABLE download_job (
+                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+                provider_id TEXT NOT NULL,
+                provider_version TEXT NOT NULL,
+                provider_manifest_sha256 TEXT NOT NULL CHECK (length(provider_manifest_sha256) = 64),
+                artifact_id TEXT NOT NULL CHECK (length(artifact_id) BETWEEN 1 AND 255),
+                artifact_display_name TEXT NOT NULL CHECK (length(artifact_display_name) BETWEEN 1 AND 255),
+                filename TEXT NOT NULL CHECK (length(filename) BETWEEN 1 AND 255),
+                destination_mode TEXT NOT NULL CHECK (destination_mode IN ('managedLibrary', 'downloadOnly')),
+                automatically_import INTEGER NOT NULL CHECK (automatically_import IN (0, 1)),
+                state TEXT NOT NULL CHECK (
+                    state IN ('queued', 'preflighting', 'downloading', 'paused', 'verifying',
+                              'completed', 'importing', 'failed', 'cancelled', 'interrupted')
+                ),
+                verification_state TEXT NOT NULL CHECK (verification_state IN ('pending', 'verified', 'failed')),
+                expected_byte_count INTEGER NOT NULL CHECK (expected_byte_count > 0),
+                received_byte_count INTEGER NOT NULL CHECK (received_byte_count >= 0),
+                expected_sha256 TEXT NOT NULL CHECK (length(expected_sha256) = 64),
+                actual_sha256 TEXT CHECK (actual_sha256 IS NULL OR length(actual_sha256) = 64),
+                source_id TEXT CHECK (source_id IS NULL OR length(source_id) BETWEEN 1 AND 128),
+                source_url TEXT CHECK (source_url IS NULL OR length(source_url) <= 2048),
+                resolved_url TEXT CHECK (resolved_url IS NULL OR length(resolved_url) <= 2048),
+                etag TEXT CHECK (etag IS NULL OR length(etag) <= 512),
+                last_modified TEXT CHECK (last_modified IS NULL OR length(last_modified) <= 128),
+                retry_count INTEGER NOT NULL CHECK (retry_count BETWEEN 0 AND 16),
+                staging_relative_path TEXT NOT NULL CHECK (length(staging_relative_path) BETWEEN 1 AND 1024),
+                completed_relative_path TEXT CHECK (
+                    completed_relative_path IS NULL OR length(completed_relative_path) BETWEEN 1 AND 1024
+                ),
+                canonical_image_id TEXT,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                completed_at REAL,
+                failure_code TEXT CHECK (failure_code IS NULL OR length(failure_code) <= 128),
+                failure_message TEXT CHECK (failure_message IS NULL OR length(failure_message) <= 2048),
+                FOREIGN KEY(provider_id, provider_version)
+                    REFERENCES download_provider(provider_id, version) ON DELETE RESTRICT,
+                FOREIGN KEY(canonical_image_id) REFERENCES canonical_image(id) ON DELETE SET NULL
+            ) WITHOUT ROWID
+            """,
+            "CREATE INDEX download_job_listing ON download_job(updated_at DESC, id)",
+            "CREATE INDEX download_job_state ON download_job(state, updated_at, id)",
+            """
+            CREATE TABLE download_job_event (
+                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+                job_id TEXT NOT NULL,
+                sequence TEXT NOT NULL CHECK (length(sequence) > 0),
+                timestamp REAL NOT NULL,
+                kind TEXT NOT NULL,
+                message TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 1024),
+                UNIQUE(job_id, sequence),
+                FOREIGN KEY(job_id) REFERENCES download_job(id) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """,
+            "CREATE INDEX download_job_event_order ON download_job_event(job_id, sequence)",
+        ]
+        for statement in statements {
+            try execute(statement, on: database, operation: operation)
+        }
+        if failMigrationToVersion == 7 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 7", on: database, operation: operation)
         try execute("COMMIT", on: database, operation: operation)
         committed = true
     }
@@ -3384,6 +3500,21 @@ public actor CatalogStore {
                 "release_notes", "installed_at", "activated_at",
             ],
             "recipe_pack_asset": ["pack_id", "version", "relative_path", "byte_count", "sha256"],
+            "download_state": ["singleton", "revision"],
+            "download_provider": [
+                "provider_id", "version", "manifest_sha256", "publisher", "provenance",
+                "trust_tier", "signature_algorithm", "key_id", "lifecycle_state",
+                "manifest_json", "artifact_count", "installed_at", "activated_at",
+            ],
+            "download_job": [
+                "id", "provider_id", "provider_version", "provider_manifest_sha256", "artifact_id",
+                "artifact_display_name", "filename", "destination_mode", "automatically_import", "state",
+                "verification_state", "expected_byte_count", "received_byte_count", "expected_sha256",
+                "actual_sha256", "source_id", "source_url", "resolved_url", "etag", "last_modified",
+                "retry_count", "staging_relative_path", "completed_relative_path", "canonical_image_id",
+                "created_at", "updated_at", "completed_at", "failure_code", "failure_message",
+            ],
+            "download_job_event": ["id", "job_id", "sequence", "timestamp", "kind", "message"],
             "library_source": [
                 "id", "name", "enabled", "bookmark", "bookmark_sha256", "folder_display_hint",
                 "recursive", "include_patterns", "exclude_patterns", "created_at", "updated_at",
@@ -3414,15 +3545,22 @@ public actor CatalogStore {
               try indexExists("recipe_pack_manifest_digest", in: database),
               try indexExists("recipe_pack_one_active", in: database),
               try indexExists("recipe_pack_one_previous", in: database),
-              try indexExists("recipe_pack_listing", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 6 is missing a required table or index.")
+              try indexExists("recipe_pack_listing", in: database),
+              try indexExists("download_provider_manifest_digest", in: database),
+              try indexExists("download_provider_one_active", in: database),
+              try indexExists("download_provider_one_previous", in: database),
+              try indexExists("download_provider_listing", in: database),
+              try indexExists("download_job_listing", in: database),
+              try indexExists("download_job_state", in: database),
+              try indexExists("download_job_event_order", in: database) else {
+            throw ServiceError.catalogCorrupt("SQLite schema 7 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 6 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 7 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -3518,7 +3656,56 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 6 contains inconsistent recipe-pack lifecycle state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 7 contains inconsistent recipe-pack lifecycle state.")
+        }
+        guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
+              try scalarInt32(
+                """
+                SELECT count(*) FROM download_state
+                WHERE revision = ''
+                   OR revision GLOB '*[^0-9]*'
+                   OR (length(revision) > 1 AND substr(revision, 1, 1) = '0')
+                   OR length(revision) > 19
+                   OR (length(revision) = 19 AND revision > '9223372036854775807')
+                """,
+                on: database,
+                operation: .read
+              ) == 0,
+              try scalarInt32(
+                """
+                SELECT count(*) FROM (
+                    SELECT provider_id FROM download_provider
+                    WHERE lifecycle_state = 'active'
+                    GROUP BY provider_id HAVING count(*) > 1
+                )
+                """,
+                on: database,
+                operation: .read
+              ) == 0,
+              try scalarInt32(
+                """
+                SELECT count(*) FROM (
+                    SELECT provider_id FROM download_provider
+                    WHERE lifecycle_state = 'previous'
+                    GROUP BY provider_id HAVING count(*) > 1
+                )
+                """,
+                on: database,
+                operation: .read
+              ) == 0,
+              try scalarInt32(
+                """
+                SELECT count(*) FROM download_job
+                WHERE received_byte_count > expected_byte_count
+                   OR (failure_code IS NULL) != (failure_message IS NULL)
+                   OR (state = 'failed') != (failure_code IS NOT NULL)
+                   OR (state IN ('completed', 'failed', 'cancelled')) != (completed_at IS NOT NULL)
+                   OR (automatically_import = 1 AND destination_mode != 'managedLibrary')
+                """,
+                on: database,
+                operation: .read
+              ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 7 contains inconsistent download state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

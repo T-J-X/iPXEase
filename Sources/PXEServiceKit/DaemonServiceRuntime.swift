@@ -85,6 +85,7 @@ public actor DaemonServiceRuntime {
     private let interfaceResolver: IPv4InterfaceResolver
     private let diagnosticEngine: DiagnosticEngine
     private let serviceIdentityResolver: any ServiceIdentityResolving
+    private let downloadTransport: any DownloadTransport
     private let initializedAt: Date
 
     private var managementPolicy: ManagementOwnerPolicy?
@@ -112,6 +113,7 @@ public actor DaemonServiceRuntime {
     private var telemetryTFTPRoot: URL?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
+    private var downloadManager: DownloadManager?
     private var publisher: BootScriptPublisher?
     private var serviceConfiguration: PXECore.ServerConfiguration?
     private var lease: ServiceLease?
@@ -137,6 +139,7 @@ public actor DaemonServiceRuntime {
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
         diagnosticEngine: DiagnosticEngine = DiagnosticEngine(),
         serviceIdentityResolver: any ServiceIdentityResolving = SystemServiceIdentityResolver(),
+        downloadTransport: any DownloadTransport = URLSessionDownloadTransport(),
         managementPolicy: ManagementOwnerPolicy? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
@@ -145,6 +148,7 @@ public actor DaemonServiceRuntime {
         self.interfaceResolver = interfaceResolver
         self.diagnosticEngine = diagnosticEngine
         self.serviceIdentityResolver = serviceIdentityResolver
+        self.downloadTransport = downloadTransport
         self.managementPolicy = managementPolicy
         self.initializedAt = Date()
     }
@@ -201,6 +205,12 @@ public actor DaemonServiceRuntime {
                         operationID: request.commandID,
                         client: client
                     ))
+                )
+            case .listDownloads:
+                try await authorizeSensitiveRead(client: client)
+                response = .success(
+                    for: request,
+                    payload: .downloadsListed(try await ensureDownloadManager().listing())
                 )
             case .listCatalogMetadata(let listingRequest):
                 if listingRequest.kind == .sessions || listingRequest.kind == .sessionEvents {
@@ -327,6 +337,24 @@ public actor DaemonServiceRuntime {
                 response = .success(
                     for: request,
                     payload: .recipePackRemoved(try await removeRecipePack(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .createDownloadJob(let payload):
+                response = .success(
+                    for: request,
+                    payload: .downloadJobCreated(try await createDownloadJob(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .controlDownloadJob(let payload):
+                response = .success(
+                    for: request,
+                    payload: .downloadJobControlled(try await controlDownloadJob(
                         payload,
                         operationID: request.commandID,
                         client: client
@@ -1103,6 +1131,40 @@ public actor DaemonServiceRuntime {
         return result
     }
 
+    private func createDownloadJob(
+        _ request: PXECore.DownloadJobCreationRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.DownloadJobMutationResult {
+        try request.validate()
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageDownloads,
+            target: "download-create:\(request.providerID):\(request.artifactID)",
+            client: client
+        )
+        try authorizeLibraryMutation(client)
+        let listing = try await ensureDownloadManager().createJob(request, commandID: operationID)
+        return .init(commandID: operationID, listing: listing)
+    }
+
+    private func controlDownloadJob(
+        _ request: PXECore.DownloadJobControlRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.DownloadJobMutationResult {
+        try request.validate()
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageDownloads,
+            target: "download-control:\(request.jobID.uuidString):\(request.action.rawValue)",
+            client: client
+        )
+        try authorizeLibraryMutation(client)
+        let listing = try await ensureDownloadManager().controlJob(request)
+        return .init(commandID: operationID, listing: listing)
+    }
+
     private func republishAfterRecipePackChange(
         library: ManagedLibrary,
         operationID: UUID
@@ -1284,6 +1346,56 @@ public actor DaemonServiceRuntime {
         let library = try ManagedLibrary(root: libraryRoot)
         self.library = library
         return library
+    }
+
+    private func ensureDownloadManager() throws -> DownloadManager {
+        if let downloadManager { return downloadManager }
+        let library = try ensureManagedLibrary()
+        let manager = try DownloadManager(
+            libraryRoot: library.root,
+            library: library,
+            transport: downloadTransport,
+            verifiedImporter: { [weak self] stagedURL, artifact, operationID in
+                guard let self else {
+                    throw ServiceError.invalidConfiguration("The download import runtime is unavailable.")
+                }
+                return try await self.importVerifiedDownload(
+                    at: stagedURL,
+                    artifact: artifact,
+                    operationID: operationID
+                )
+            }
+        )
+        downloadManager = manager
+        return manager
+    }
+
+    private func importVerifiedDownload(
+        at stagedURL: URL,
+        artifact: PXECore.DownloadProviderArtifact,
+        operationID: UUID
+    ) async throws -> ManagedBootImage {
+        let library = try ensureManagedLibrary()
+        let publicationRequired = try await publicationContext(for: library) != nil
+        if publicationRequired {
+            _ = try await reconcileLibraryOperationsIfRequired(library)
+        }
+        let input = try FileHandle(forReadingFrom: stagedURL)
+        defer { try? input.close() }
+        let image = try await library.importISO(
+            fromReadOnlyFileHandle: input,
+            originalFilename: artifact.filename,
+            options: ImportOptions(preferredDisplayName: artifact.displayName),
+            operationID: operationID,
+            publicationRequired: publicationRequired
+        )
+        if publicationRequired {
+            _ = try await reconcileLibraryOperationsIfRequired(library)
+        }
+        await recordCatalogOperation(library: library, id: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return image
     }
 
     @discardableResult
@@ -2298,6 +2410,7 @@ public actor DaemonServiceRuntime {
         }
         let isControl = request.kind == .snapshot || request.kind == .listLibrarySources ||
             request.kind == .listRecipePacks ||
+            request.kind == .listDownloads ||
             request.kind == .listCatalogMetadata ||
             request.kind == .stop || request.kind == .heartbeat
         let clientPending = pendingCommands.keys.filter {
