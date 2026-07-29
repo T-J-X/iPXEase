@@ -79,7 +79,7 @@ func singleChildFailureEvidence() async throws {
     try? await coordinator.shutdown()
 }
 
-@Test("daemon snapshot reports service evidence and unavailable Phase 3 telemetry")
+@Test("daemon snapshot reports service evidence and unavailable pre-event-pipeline telemetry")
 func daemonHealthTelemetryContract() async throws {
     let root = try healthTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -99,6 +99,7 @@ func daemonHealthTelemetryContract() async throws {
     #expect(snapshot.services.allSatisfy { $0.observedAt >= $0.lastTransitionAt })
     #expect(snapshot.services.allSatisfy { $0.activeGeneration == nil })
     #expect(snapshot.sessions.availability == .unavailable)
+    #expect(snapshot.sessions.value == nil)
     #expect(snapshot.throughput.availability == .unavailable)
     #expect(snapshot.activeTransferCount.availability == .unavailable)
 }

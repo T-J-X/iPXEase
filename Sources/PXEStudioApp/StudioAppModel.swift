@@ -126,6 +126,7 @@ final class StudioAppModel {
     var serviceModeDescription: String { service.modeDescription }
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
     var canEditProfiles: Bool { service.supportsProfileEditing }
+    var canReorderProfiles: Bool { false }
     var isOnline: Bool { snapshot.phase == .online }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
@@ -642,25 +643,43 @@ final class StudioAppModel {
     }
 
     func setProfileEnabled(_ id: UUID, enabled: Bool) {
-        guard canEditProfiles else { return }
-        guard let index = snapshot.profiles.firstIndex(where: { $0.id == id }) else { return }
-        snapshot.profiles[index].isEnabled = enabled
-        snapshot.revision += 1
+        guard canEditProfiles, !isPerformingCommand,
+              snapshot.profiles.contains(where: { $0.id == id }) else { return }
+        isPerformingCommand = true
+        lastCommandLabel = enabled ? "Enabling boot profile…" : "Disabling boot profile…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                snapshot = try await service.setProfileEnabled(id, enabled: enabled)
+            } catch {
+                presentedError = mapServiceError(error, action: "update the boot profile")
+            }
+        }
     }
 
     func makeDefaultProfile(_ id: UUID) {
-        guard canEditProfiles else { return }
-        snapshot.profiles = snapshot.profiles.map { profile in
-            var updated = profile
-            updated.isDefault = profile.id == id
-            if updated.isDefault { updated.isEnabled = true }
-            return updated
+        guard canEditProfiles, !isPerformingCommand,
+              snapshot.profiles.contains(where: { $0.id == id }) else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Updating the default boot profile…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                snapshot = try await service.makeDefaultProfile(id)
+            } catch {
+                presentedError = mapServiceError(error, action: "set the default boot profile")
+            }
         }
-        snapshot.revision += 1
     }
 
     func moveProfile(_ id: UUID, direction: Int) {
-        guard canEditProfiles else { return }
+        guard canReorderProfiles else { return }
         guard let source = snapshot.profiles.firstIndex(where: { $0.id == id }) else { return }
         let destination = source + direction
         guard snapshot.profiles.indices.contains(destination) else { return }
@@ -669,7 +688,7 @@ final class StudioAppModel {
     }
 
     func moveProfiles(fromOffsets offsets: IndexSet, toOffset destination: Int) {
-        guard canEditProfiles, !offsets.isEmpty else { return }
+        guard canReorderProfiles, !offsets.isEmpty else { return }
         let moved = offsets.sorted().map { snapshot.profiles[$0] }
         for index in offsets.sorted(by: >) {
             snapshot.profiles.remove(at: index)

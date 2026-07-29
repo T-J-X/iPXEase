@@ -13,6 +13,10 @@ final class StudioServiceStub: StudioServiceFacade {
     var requiresEnabledHelper = true
     var supportsProfileEditing = false
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
+    var defaultProfileResults: [Result<StudioSnapshot, any Error>] = []
+    var profileEnabledCalls: [(UUID, Bool)] = []
+    var defaultProfileCalls: [UUID] = []
 
     func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
     func stop() async throws -> StudioSnapshot { initialSnapshot }
@@ -46,6 +50,18 @@ final class StudioServiceStub: StudioServiceFacade {
 
     func commitLibrarySourceScan(_: LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
         throw StubError.unimplemented
+    }
+
+    func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot {
+        profileEnabledCalls.append((id, enabled))
+        guard !profileEnabledResults.isEmpty else { return initialSnapshot }
+        return try profileEnabledResults.removeFirst().get()
+    }
+
+    func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot {
+        defaultProfileCalls.append(id)
+        guard !defaultProfileResults.isEmpty else { return initialSnapshot }
+        return try defaultProfileResults.removeFirst().get()
     }
 
     func runDiagnostics(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }

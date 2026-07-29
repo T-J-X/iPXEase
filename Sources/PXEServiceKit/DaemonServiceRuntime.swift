@@ -162,6 +162,18 @@ public actor DaemonServiceRuntime {
                     for: request,
                     payload: .librarySourcesListed(try await librarySourceListing(listingRequest))
                 )
+            case .listCatalogMetadata(let listingRequest):
+                response = .success(
+                    for: request,
+                    payload: .catalogMetadataListed(try await catalogMetadataListing(listingRequest))
+                )
+            case .mutateCatalogMetadata(let payload):
+                let listing = try await mutateCatalogMetadata(
+                    payload.mutation,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(for: request, payload: .catalogMetadataMutated(listing))
             case .claimManagementOwner(let claim):
                 _ = try await ensureManagementPolicy().claimInitialOwner(
                     operationID: request.commandID,
@@ -269,13 +281,13 @@ public actor DaemonServiceRuntime {
             guard case .importImage(let payload) = request.payload else {
                 throw ServiceError.invalidConfiguration("The file-handle method requires an import-image payload.")
             }
-            try await ensureManagementPolicy().authorize(
+            let authorization = try await ensureManagementPolicy().authorize(
                 operationID: request.commandID,
                 operation: .importImage,
                 target: "import:\(payload.originalFilename)",
                 client: client
             )
-            try await acquireMutation(.importing)
+            try await acquireMutation(.importing, authorization: authorization, client: client)
             defer { releaseMutation() }
             try authorizeLibraryMutation(client)
             let jobID = request.commandID
@@ -395,7 +407,7 @@ public actor DaemonServiceRuntime {
         guard payload.proxyModeOnly else {
             throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
-        try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .startServer,
             target: "server:\(payload.interfaceName)",
@@ -416,7 +428,7 @@ public actor DaemonServiceRuntime {
             }
             if snapshot.lease != nil { throw ServiceError.serviceAlreadyRunning }
         }
-        try await acquireMutation(.starting)
+        try await acquireMutation(.starting, authorization: authorization, client: client)
         defer { releaseMutation() }
         let admittedStopGeneration = stopGeneration
         guard !cleanupBlocked else {
@@ -657,13 +669,13 @@ public actor DaemonServiceRuntime {
         operationID: UUID,
         client: DaemonXPCClientIdentity
     ) async throws -> PXECore.ImageRemovalAuditResult {
-        try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .removeImage,
             target: "image-removal-confirmation:\(request.confirmationToken.uuidString)",
             client: client
         )
-        try await acquireMutation(.removing)
+        try await acquireMutation(.removing, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         guard let library = try existingManagedLibrary() else {
@@ -711,19 +723,89 @@ public actor DaemonServiceRuntime {
         return PXECore.LibrarySourceListing(sources: filteredSources, images: images)
     }
 
+    private func catalogMetadataListing(
+        _ request: PXECore.CatalogMetadataListingRequest
+    ) async throws -> PXECore.CatalogMetadataPage {
+        try request.validate()
+        guard let library = try existingManagedLibrary() else {
+            if let cursor = request.cursor, cursor.revision != 0 {
+                throw ServiceError.invalidConfiguration("The catalog changed while metadata pages were being read.")
+            }
+            let values: PXECore.CatalogMetadataPageValues = switch request.kind {
+            case .operations: .operations([])
+            case .profiles: .profiles([])
+            case .sessions: .sessions([])
+            case .sessionEvents: .sessionEvents([])
+            case .recipes: .recipes([])
+            case .providers: .providers([])
+            case .evidence: .evidence([])
+            case .categories: .categories([])
+            case .tags: .tags([])
+            case .categoryMemberships: .categoryMemberships([])
+            case .tagMemberships: .tagMemberships([])
+            }
+            return PXECore.CatalogMetadataPage(revision: 0, values: values)
+        }
+        return try await library.catalogMetadataPage(request)
+    }
+
+    private func mutateCatalogMetadata(
+        _ mutation: PXECore.CatalogMetadataMutation,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.CatalogMetadataMutationReceipt {
+        try mutation.validateForPersistence()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: Self.catalogMutationTarget(mutation),
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let library = try ensureManagedLibrary()
+        return try await library.applyCatalogMetadataMutation(mutation)
+    }
+
+    private nonisolated static func catalogMutationTarget(
+        _ mutation: PXECore.CatalogMetadataMutation
+    ) -> String {
+        switch mutation {
+        case .upsertOperation(let value): "catalog-operation:\(value.id.uuidString)"
+        case .removeOperation(let id): "catalog-operation:\(id.uuidString)"
+        case .upsertProfile(let value): "boot-profile:\(value.id.uuidString)"
+        case .removeProfile(let id): "boot-profile:\(id.uuidString)"
+        case .upsertSession(let value): "client-session:\(value.id.uuidString)"
+        case .removeSession(let id): "client-session:\(id.uuidString)"
+        case .upsertRecipe(let value): "boot-recipe:\(value.id)"
+        case .removeRecipe(let id): "boot-recipe:\(id)"
+        case .upsertProvider(let value): "media-provider:\(value.id)"
+        case .removeProvider(let id): "media-provider:\(id)"
+        case .upsertEvidence(let value): "compatibility-evidence:\(value.id.uuidString)"
+        case .removeEvidence(let id): "compatibility-evidence:\(id.uuidString)"
+        case .upsertCategory(let value): "image-category:\(value.id.uuidString)"
+        case .removeCategory(let id): "image-category:\(id.uuidString)"
+        case .setImageCategories(let imageID, _): "image-categories:\(imageID.uuidString)"
+        case .upsertTag(let value): "image-tag:\(value.id.uuidString)"
+        case .removeTag(let id): "image-tag:\(id.uuidString)"
+        case .setImageTags(let imageID, _): "image-tags:\(imageID.uuidString)"
+        }
+    }
+
     private func upsertLibrarySource(
         _ source: PXECore.LibrarySource,
         operationID: UUID,
         client: DaemonXPCClientIdentity
     ) async throws {
         try source.validateForPersistence()
-        try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .changeLibraryConfiguration,
             target: "library-source:\(source.id.uuidString)",
             client: client
         )
-        try await acquireMutation(.configuringLibrary)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         try await ensureManagedLibrary().upsertLibrarySource(source)
@@ -735,13 +817,13 @@ public actor DaemonServiceRuntime {
         operationID: UUID,
         client: DaemonXPCClientIdentity
     ) async throws {
-        try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .changeLibraryConfiguration,
             target: "library-source-removal:\(sourceID.uuidString)",
             client: client
         )
-        try await acquireMutation(.configuringLibrary)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         guard let library = try existingManagedLibrary() else { return }
@@ -755,13 +837,13 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity
     ) async throws {
         try result.validateForPersistence()
-        try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .changeLibraryConfiguration,
             target: "library-source-scan:\(result.sourceID.uuidString)",
             client: client
         )
-        try await acquireMutation(.configuringLibrary)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         guard let library = try existingManagedLibrary() else {
@@ -924,23 +1006,20 @@ public actor DaemonServiceRuntime {
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
         let catalog: ImageCatalog
+        let profiles: [PXECore.BootProfile]
         if let library = try existingManagedLibrary() {
             _ = try await reconcileLibraryOperationsIfRequired(library)
+            let page = try await library.catalogMetadataPage(.init(kind: .profiles))
+            guard case .profiles(let values) = page.values else {
+                throw ServiceError.catalogCorrupt("The catalog returned the wrong metadata page kind.")
+            }
+            profiles = values
             catalog = try await library.catalogSnapshot()
         } else {
             catalog = ImageCatalog()
+            profiles = []
         }
         let images = try catalog.images.map(mapImage)
-        let profiles = images.filter { $0.status == .ready }.map { image in
-            PXECore.BootProfile(
-                id: image.id,
-                name: image.displayName,
-                imageID: image.id,
-                isEnabled: true,
-                isDefault: image.id == images.first(where: { $0.status == .ready })?.id,
-                allowedFirmware: image.supportedFirmware
-            )
-        }
         return PXECore.ServiceSnapshot(
             revision: revision &+ catalog.revision,
             state: mapState(backend?.state ?? .idle),
@@ -1184,6 +1263,7 @@ public actor DaemonServiceRuntime {
             return .respond(response)
         }
         let isControl = request.kind == .snapshot || request.kind == .listLibrarySources ||
+            request.kind == .listCatalogMetadata ||
             request.kind == .stop || request.kind == .heartbeat
         let clientPending = pendingCommands.keys.filter {
             $0.processIdentifier == client.processIdentifier &&
@@ -1253,6 +1333,36 @@ public actor DaemonServiceRuntime {
         }
         mutationPhase = phase
     }
+
+    private func acquireMutation(
+        _ phase: MutationPhase,
+        authorization: ManagementAuthorizationGrant,
+        client: DaemonXPCClientIdentity
+    ) async throws {
+        try await acquireMutation(phase)
+        do {
+            try await ensureManagementPolicy().revalidate(authorization, client: client)
+        } catch {
+            releaseMutation()
+            throw error
+        }
+    }
+
+#if DEBUG
+    /// Deterministic test seam for exercising real requests suspended in the
+    /// production mutation queue. It is excluded from release builds.
+    func beginHeldMutationForTesting() async throws {
+        try await acquireMutation(.configuringLibrary)
+    }
+
+    func mutationWaiterCountForTesting() -> Int {
+        mutationWaiters.count
+    }
+
+    func endHeldMutationForTesting() {
+        releaseMutation()
+    }
+#endif
 
     private func busyResponse(for request: DaemonXPCRequest) -> DaemonXPCResponse {
         .failure(

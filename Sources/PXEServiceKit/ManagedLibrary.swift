@@ -135,6 +135,94 @@ public actor ManagedLibrary {
         try await catalogStore.commitLibrarySourceScan(result)
     }
 
+    public func catalogMetadataSnapshot() async throws -> PXECore.CatalogMetadataSnapshot {
+        try await reconcileCatalogOperationSummaries()
+        return try await catalogStore.catalogMetadataSnapshot()
+    }
+
+    public func catalogMetadataPage(
+        _ request: PXECore.CatalogMetadataListingRequest
+    ) async throws -> PXECore.CatalogMetadataPage {
+        try await reconcileCatalogOperationSummaries()
+        return try await catalogStore.catalogMetadataPage(request)
+    }
+
+    private func reconcileCatalogOperationSummaries() async throws {
+        let catalog = try await catalogStore.load()
+        let retainedImageIDs = Set(catalog.images.map(\.id))
+        let summaries = await operationJournal.records().map {
+            catalogOperationSummary($0, retainedImageIDs: retainedImageIDs)
+        }
+        var changed = false
+        for summary in summaries where try await catalogStore.catalogOperation(id: summary.id) != summary {
+            _ = try await catalogStore.applyCatalogMetadataMutation(.upsertOperation(summary))
+            changed = true
+        }
+        if changed { cachedCatalog = nil }
+    }
+
+    @discardableResult
+    public func applyCatalogMetadataMutation(
+        _ mutation: PXECore.CatalogMetadataMutation
+    ) async throws -> PXECore.CatalogMetadataMutationReceipt {
+        let receipt = try await catalogStore.applyCatalogMetadataMutation(mutation)
+        cachedCatalog = nil
+        return receipt
+    }
+
+    private func catalogOperationSummary(
+        _ record: LibraryOperationRecord,
+        retainedImageIDs: Set<UUID>
+    ) -> PXECore.CatalogOperation {
+        // The journal's durable wire format is millisecond-based. Normalize the
+        // live actor's sub-millisecond Dates before mirroring them into SQLite so
+        // a daemon restart cannot manufacture a different summary and revision.
+        func durableJournalDate(_ date: Date) -> Date {
+            let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
+            return Date(timeIntervalSince1970: milliseconds / 1_000)
+        }
+        let kind: PXECore.CatalogOperationKind = switch record.kind {
+        case .importImage: .importImage
+        case .removeImage: .removeImage
+        }
+        let hasRetryFailure = record.lastFailure?.isRetriable == true
+        let phase: PXECore.CatalogOperationPhase = switch record.stage {
+        case .requested: .queued
+        case .publicationPending where hasRetryFailure,
+             .cleanupPending where hasRetryFailure: .awaitingAction
+        case .staged, .validated, .catalogCommitted, .publicationPending, .published, .cleanupPending: .running
+        case .complete: .complete
+        case .failed: .failed
+        }
+        let stageProgress: [LibraryOperationStage: Int64] = [
+            .requested: 0,
+            .staged: 1,
+            .validated: 2,
+            .catalogCommitted: 3,
+            .publicationPending: 4,
+            .published: 5,
+            .cleanupPending: 6,
+            .complete: 7,
+            .failed: 7,
+        ]
+        return PXECore.CatalogOperation(
+            id: record.id,
+            kind: kind,
+            phase: phase,
+            imageID: retainedImageIDs.contains(record.imageID) ? record.imageID : nil,
+            requestedAt: durableJournalDate(record.requestedAt),
+            updatedAt: durableJournalDate(record.updatedAt),
+            completedAt: phase.isTerminal ? durableJournalDate(record.updatedAt) : nil,
+            progressCompleted: stageProgress[record.stage] ?? 0,
+            progressTotal: 7,
+            message: record.lastFailure?.message ?? record.history.last?.message,
+            failureCode: phase == .failed
+                ? "libraryOperationFailed"
+                : (phase == .awaitingAction ? "retryPending" : nil),
+            isRetryable: phase == .awaitingAction || record.lastFailure?.isRetriable == true
+        )
+    }
+
     public func operationRecord(_ operationID: UUID) async -> LibraryOperationRecord? {
         await operationJournal.record(operationID)
     }

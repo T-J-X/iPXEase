@@ -20,6 +20,8 @@ protocol StudioServiceFacade: AnyObject {
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
     func removeLibrarySource(_ sourceID: UUID) async throws -> StudioLibrarySourceListing
     func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing
+    func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot
+    func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
     func heartbeat() async throws -> StudioSnapshot
     func prepareForApplicationTermination()
@@ -28,11 +30,13 @@ protocol StudioServiceFacade: AnyObject {
 enum StudioServiceError: LocalizedError {
     case invalidImage
     case helperUnavailable
+    case profileUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidImage: "The selected file is not a readable ISO image."
         case .helperUnavailable: "PXE Studio could not reach its privileged helper."
+        case .profileUnavailable: "The selected boot profile no longer exists."
         }
     }
 }
@@ -67,7 +71,7 @@ final class ProductionStudioService: StudioServiceFacade {
 
     var initialSnapshot: StudioSnapshot { snapshot }
     let requiresEnabledHelper = true
-    let supportsProfileEditing = false
+    let supportsProfileEditing = true
 
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
         try await connect()
@@ -77,7 +81,7 @@ final class ProductionStudioService: StudioServiceFacade {
             httpPort: configuration.httpPort,
             proxyModeOnly: configuration.proxyModeOnly
         )))
-        snapshot = try decodeSnapshot(response)
+        snapshot = try await decodeSnapshot(response)
         return snapshot
     }
 
@@ -87,14 +91,14 @@ final class ProductionStudioService: StudioServiceFacade {
             reason: "applicationQuit",
             gracePeriod: 10
         )))
-        snapshot = try decodeSnapshot(response)
+        snapshot = try await decodeSnapshot(response)
         return snapshot
     }
 
     func refreshSnapshot() async throws -> StudioSnapshot {
         try await connect()
         let response = try await client.send(payload: .snapshot(PXECore.SnapshotRequest()))
-        snapshot = try decodeSnapshot(response)
+        snapshot = try await decodeSnapshot(response)
         return snapshot
     }
 
@@ -122,7 +126,7 @@ final class ProductionStudioService: StudioServiceFacade {
 
         let payload = DaemonImportPayload(originalFilename: url.lastPathComponent)
         let response = try await client.importImage(readOnlyFileHandle: handle, payload: payload)
-        snapshot = try decodeSnapshot(response)
+        snapshot = try await decodeSnapshot(response)
         return snapshot
     }
 
@@ -181,7 +185,9 @@ final class ProductionStudioService: StudioServiceFacade {
             throw DaemonXPCContractError.kindMismatch
         }
         imageRemovalCommandIDs.removeValue(forKey: confirmationToken)
-        return try await applyImageRemovalResponse(typed) {
+        return try await applyImageRemovalResponse(typed, loadProfiles: { [self] in
+            try await catalogProfiles()
+        }) {
             let refreshRequest = DaemonXPCRequest(payload: .snapshot(PXECore.SnapshotRequest()))
             let refreshResponse = try await sendWithReconnectRetry(refreshRequest)
             return try decodeCoreSnapshot(try refreshResponse.successPayload(for: refreshRequest))
@@ -193,6 +199,7 @@ final class ProductionStudioService: StudioServiceFacade {
     /// be verified without constructing a privileged XPC connection in tests.
     func applyImageRemovalResponse(
         _ response: PXECore.ImageRemovalResponse,
+        loadProfiles: (@MainActor () async throws -> [PXECore.BootProfile])? = nil,
         fetchSnapshot: @MainActor () async throws -> PXECore.ServiceSnapshot
     ) async throws -> StudioSnapshot {
         // The catalog commit and its audit remain authoritative even when
@@ -204,7 +211,11 @@ final class ProductionStudioService: StudioServiceFacade {
         } else {
             authoritativeSnapshot = try await fetchSnapshot()
         }
-        snapshot = adapt(authoritativeSnapshot)
+        var hydratedSnapshot = authoritativeSnapshot
+        if let loadProfiles {
+            hydratedSnapshot.profiles = try await loadProfiles()
+        }
+        snapshot = adapt(hydratedSnapshot)
         if response.cleanupPending {
             snapshot.activity.insert(
                 StudioActivityEvent(
@@ -245,6 +256,76 @@ final class ProductionStudioService: StudioServiceFacade {
         return adapt(try decodeLibrarySourceListing(response))
     }
 
+    func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot {
+        var profile = try await catalogProfile(id: id)
+        profile.isEnabled = enabled
+        if !enabled { profile.isDefault = false }
+        profile.updatedAt = Date()
+        _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refreshSnapshot()
+    }
+
+    func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot {
+        var profile = try await catalogProfile(id: id)
+        profile.isEnabled = true
+        profile.isDefault = true
+        profile.updatedAt = Date()
+        _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refreshSnapshot()
+    }
+
+    private func catalogProfile(id: UUID) async throws -> PXECore.BootProfile {
+        if let profile = try await catalogProfiles().first(where: { $0.id == id }) {
+            return profile
+        }
+        throw StudioServiceError.profileUnavailable
+    }
+
+    private func catalogProfiles() async throws -> [PXECore.BootProfile] {
+        try await connect()
+        return try await collectCatalogProfiles { [self] request in
+            let response = try await client.send(payload: .listCatalogMetadata(request))
+            guard case .catalogMetadataListed(let page) = response else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return page
+        }
+    }
+
+    func collectCatalogProfiles(
+        fetchPage: @MainActor (PXECore.CatalogMetadataListingRequest) async throws -> PXECore.CatalogMetadataPage
+    ) async throws -> [PXECore.BootProfile] {
+        var cursor: PXECore.CatalogMetadataCursor?
+        var result: [PXECore.BootProfile] = []
+        repeat {
+            let request = PXECore.CatalogMetadataListingRequest(
+                kind: .profiles,
+                cursor: cursor
+            )
+            let page = try await fetchPage(request)
+            try page.validate(for: request)
+            guard case .profiles(let profiles) = page.values else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            result.append(contentsOf: profiles)
+            cursor = page.nextCursor
+        } while cursor != nil
+        return result
+    }
+
+    private func mutateCatalogMetadata(
+        _ mutation: PXECore.CatalogMetadataMutation
+    ) async throws -> PXECore.CatalogMetadataMutationReceipt {
+        try await connect()
+        let response = try await client.send(payload: .mutateCatalogMetadata(
+            .init(mutation: mutation)
+        ))
+        guard case .catalogMetadataMutated(let receipt) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return receipt
+    }
+
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
         try await connect()
         let response = try await client.send(
@@ -254,7 +335,7 @@ final class ProductionStudioService: StudioServiceFacade {
                 httpPort: configuration.httpPort
             ))
         )
-        snapshot = try decodeSnapshot(response)
+        snapshot = try await decodeSnapshot(response)
         return snapshot
     }
 
@@ -264,7 +345,7 @@ final class ProductionStudioService: StudioServiceFacade {
             let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
                 processIdentifier: ProcessInfo.processInfo.processIdentifier
             )))
-            snapshot = try decodeSnapshot(response)
+            snapshot = try await decodeSnapshot(response)
             return snapshot
         } catch {
             resetConnection()
@@ -272,7 +353,7 @@ final class ProductionStudioService: StudioServiceFacade {
             let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
                 processIdentifier: ProcessInfo.processInfo.processIdentifier
             )))
-            snapshot = try decodeSnapshot(response)
+            snapshot = try await decodeSnapshot(response)
             return snapshot
         }
     }
@@ -310,8 +391,10 @@ final class ProductionStudioService: StudioServiceFacade {
         }
     }
 
-    private func decodeSnapshot(_ response: DaemonXPCResponsePayload) throws -> StudioSnapshot {
-        adapt(try decodeCoreSnapshot(response))
+    private func decodeSnapshot(_ response: DaemonXPCResponsePayload) async throws -> StudioSnapshot {
+        var backend = try decodeCoreSnapshot(response)
+        backend.profiles = try await catalogProfiles()
+        return adapt(backend)
     }
 
     private func decodeCoreSnapshot(_ response: DaemonXPCResponsePayload) throws -> PXECore.ServiceSnapshot {

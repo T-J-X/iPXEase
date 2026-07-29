@@ -233,7 +233,7 @@ Next qualification media: official Ubuntu 24.04.4 Desktop AMD64 plus its
 |---|---|---|---|
 | S0 | Truthful software baseline | `GATE_PASSED_LOCAL` | Preserve production-only composition and honest unavailable states |
 | S1 | XPC v2 and service identity | `GATE_PASSED_LOCAL` | Preserve typed negotiation, bounds, identity rejection, and app/daemon agreement |
-| S2 | Catalog v3 and authoritative persistence | `FOUNDATION_PRESENT` | Reimplement migration/schema/contracts; pass upgrade, rollback, and app/daemon tests |
+| S2 | Catalog v3 and authoritative persistence | `GATE_PASSED_LOCAL` | Preserve normalized single truth, bounded v4 paging, migrations, authorization freshness, and app/daemon round trips; see `Docs/validation/S2_CATALOG_V3_2026-07-29.md` |
 | S3 | Durable operations, events, sessions, telemetry | `FOUNDATION_PRESENT` | Authoritative durable journal and observed telemetry; no unavailable-to-zero coercion |
 | S4 | Import, validation, and atomic publication | `IMPLEMENTED_LOCAL` | Close cancellation, recovery, capacity, rollback, generation-atomic publication |
 | S5 | Persistent boot profiles | `FOUNDATION_PRESENT` | CRUD, ordering/defaults, firmware/arguments, durable app/daemon round trips |

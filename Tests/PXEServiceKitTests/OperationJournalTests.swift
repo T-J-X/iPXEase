@@ -167,6 +167,11 @@ struct OperationJournalTests {
         let firstRecord = try #require(await firstLibrary.operationRecord(operationID))
         #expect(firstRecord.lastFailure == nil)
         #expect(firstRecord.stage == .complete)
+        let firstMetadata = try await firstLibrary.catalogMetadataSnapshot()
+        let firstSummary = try #require(firstMetadata.operations.first(where: { $0.id == operationID }))
+        #expect(firstSummary.kind == .importImage)
+        #expect(firstSummary.phase == .complete)
+        #expect(firstSummary.imageID == first.id)
         #expect(!FileManager.default.fileExists(
             atPath: libraryRoot.appendingPathComponent(".ImportStaging/\(operationID.uuidString)").path
         ))
@@ -179,6 +184,7 @@ struct OperationJournalTests {
         )
         #expect(replayed.id == first.id)
         #expect(try await restarted.catalogSnapshot().images.map(\.id) == [first.id])
+        #expect(try await restarted.catalogMetadataSnapshot().operations.first(where: { $0.id == operationID }) == firstSummary)
     }
 
     @Test("self-contained retained generations permit removal only after durable publication proof")

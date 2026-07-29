@@ -5,6 +5,8 @@ import Security
 public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case snapshot
     case listLibrarySources
+    case listCatalogMetadata
+    case mutateCatalogMetadata
     case claimManagementOwner
     case start
     case stop
@@ -58,6 +60,8 @@ public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
 public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.SnapshotRequest)
     case listLibrarySources(PXECore.LibrarySourceListingRequest)
+    case listCatalogMetadata(PXECore.CatalogMetadataListingRequest)
+    case mutateCatalogMetadata(PXECore.CatalogMetadataMutationRequest)
     case claimManagementOwner(PXECore.ManagementOwnerClaim)
     case start(DaemonStartPayload)
     case stop(DaemonStopPayload)
@@ -74,6 +78,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         switch self {
         case .snapshot: .snapshot
         case .listLibrarySources: .listLibrarySources
+        case .listCatalogMetadata: .listCatalogMetadata
+        case .mutateCatalogMetadata: .mutateCatalogMetadata
         case .claimManagementOwner: .claimManagementOwner
         case .start: .start
         case .stop: .stop
@@ -100,6 +106,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
 public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.ServiceSnapshot)
     case librarySourcesListed(PXECore.LibrarySourceListing)
+    case catalogMetadataListed(PXECore.CatalogMetadataPage)
+    case catalogMetadataMutated(PXECore.CatalogMetadataMutationReceipt)
     case managementOwnerClaimed(PXECore.ServiceSnapshot)
     case serverStarted(PXECore.ServiceSnapshot)
     case serverStopped(PXECore.ServiceSnapshot)
@@ -116,6 +124,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         switch self {
         case .snapshot: .snapshot
         case .librarySourcesListed: .listLibrarySources
+        case .catalogMetadataListed: .listCatalogMetadata
+        case .catalogMetadataMutated: .mutateCatalogMetadata
         case .managementOwnerClaimed: .claimManagementOwner
         case .serverStarted: .start
         case .serverStopped: .stop
@@ -186,6 +196,11 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
             throw DaemonXPCContractError.invalidDeadline
         }
         guard now <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
+        switch payload {
+        case .listCatalogMetadata(let request): try request.validate()
+        case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
+        default: break
+        }
     }
 }
 
@@ -274,6 +289,14 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
         guard completedAt <= request.deadline else { throw DaemonXPCContractError.deadlineExceeded }
         if case .success(let payload) = result {
             guard payload.kind == request.kind else { throw DaemonXPCContractError.kindMismatch }
+            switch (request.payload, payload) {
+            case (.listCatalogMetadata(let listingRequest), .catalogMetadataListed(let page)):
+                try page.validate(for: listingRequest)
+            case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
+                try receipt.validate(for: mutationRequest.mutation)
+            default:
+                break
+            }
             if let embedded = payload.embeddedCommandID, embedded != commandID {
                 throw DaemonXPCContractError.embeddedCommandMismatch
             }
@@ -696,10 +719,11 @@ private extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
         case .stop: .shutdown
-        case .snapshot, .listLibrarySources, .heartbeat: .control
+        case .snapshot, .listLibrarySources, .listCatalogMetadata, .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
+             .mutateCatalogMetadata,
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan: .mutation
         }
     }

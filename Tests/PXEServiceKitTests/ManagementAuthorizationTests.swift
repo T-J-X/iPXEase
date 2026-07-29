@@ -248,6 +248,116 @@ struct ManagementAuthorizationTests {
         }
     }
 
+    @Test("owner transfer revokes an authorization grant before a queued mutation resumes")
+    func ownerTransferRevokesQueuedAuthorizationGrant() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let first = DaemonXPCClientIdentity(processIdentifier: 601, effectiveUserIdentifier: 501)
+        let second = DaemonXPCClientIdentity(processIdentifier: 602, effectiveUserIdentifier: 502)
+        _ = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: Data("approved".utf8),
+            client: first
+        )
+        let queuedGrant = try await policy.authorize(
+            operationID: UUID(),
+            operation: .changeLibraryConfiguration,
+            target: "boot-profile:test",
+            client: first
+        )
+
+        try await policy.revalidate(queuedGrant, client: first)
+        _ = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: Data("approved".utf8),
+            client: second
+        )
+
+        await #expect(throws: ServiceError.managementOwnerMismatch) {
+            try await policy.revalidate(queuedGrant, client: first)
+        }
+        let currentGrant = try await policy.authorize(
+            operationID: UUID(),
+            operation: .changeLibraryConfiguration,
+            target: "boot-profile:test",
+            client: second
+        )
+        try await policy.revalidate(currentGrant, client: second)
+    }
+
+    @Test("owner transfer rejects a former owner's request suspended in the real mutation queue")
+    func ownerTransferRejectsQueuedRuntimeMutation() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let first = DaemonXPCClientIdentity(processIdentifier: 611, effectiveUserIdentifier: 501)
+        let second = DaemonXPCClientIdentity(processIdentifier: 612, effectiveUserIdentifier: 502)
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: first
+        )
+        try await runtime.beginHeldMutationForTesting()
+
+        let tag = ImageTag(name: "must-not-commit")
+        let queuedRequest = DaemonXPCRequest(payload: .mutateCatalogMetadata(.init(
+            mutation: .upsertTag(tag)
+        )))
+        let queuedMutation = Task {
+            await runtime.handle(queuedRequest, client: first)
+        }
+        for _ in 0..<100 where await runtime.mutationWaiterCountForTesting() == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await runtime.mutationWaiterCountForTesting() == 1)
+
+        let transfer = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: second
+        )
+        #expect(transfer.failure == nil)
+        await runtime.endHeldMutationForTesting()
+
+        let rejected = await queuedMutation.value
+        #expect(rejected.failure?.code == "managementOwnerMismatch")
+        let emptyListing = await runtime.handle(
+            DaemonXPCRequest(payload: .listCatalogMetadata(.init(kind: .tags))),
+            client: second
+        )
+        guard case .success(.catalogMetadataListed(let emptyPage)) = emptyListing.result,
+              case .tags(let emptyTags) = emptyPage.values else {
+            Issue.record("Expected a typed empty tag page after stale mutation rejection")
+            return
+        }
+        #expect(emptyTags.isEmpty)
+
+        let accepted = await runtime.handle(
+            DaemonXPCRequest(payload: .mutateCatalogMetadata(.init(
+                mutation: .upsertTag(tag)
+            ))),
+            client: second
+        )
+        #expect(accepted.failure == nil)
+        guard case .success(.catalogMetadataMutated(let receipt)) = accepted.result else {
+            Issue.record("Expected the current owner's mutation receipt")
+            return
+        }
+        #expect(receipt.recordIdentifier == tag.id.uuidString)
+    }
+
     @Test("daemon owner claim gates start before interface or listener work")
     func daemonMutationGate() async throws {
         let root = try temporaryPolicyDirectory()
@@ -373,6 +483,132 @@ struct ManagementAuthorizationTests {
             client: other
         )
         #expect(rejectedRemoval.failure?.message.contains("not the approved") == true)
+    }
+
+    @Test("metadata listing without a library rejects a stale revision cursor")
+    func emptyCatalogRejectsStaleMetadataCursor() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        let client = DaemonXPCClientIdentity(processIdentifier: 91, effectiveUserIdentifier: 501)
+        let request = DaemonXPCRequest(payload: .listCatalogMetadata(.init(
+            kind: .profiles,
+            cursor: .init(kind: .profiles, revision: 1, offset: 4)
+        )))
+
+        let response = await runtime.handle(request, client: client)
+
+        #expect(response.failure?.code == "invalidRequest")
+        #expect(response.failure?.message.contains("catalog changed") == true)
+    }
+
+    @Test("catalog metadata XPC mutations are owner-gated, durable, and reflected in snapshots")
+    func catalogMetadataMutationGateAndRestartRoundTrip() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policyURL = root.appendingPathComponent("State/management.sqlite3")
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: policyURL),
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        let imageID = UUID(uuidString: "3AA4DDA2-33D3-4911-819E-4B287E266281")!
+        let importedAt = Date(timeIntervalSince1970: 1_800_001_000)
+        let image = ManagedBootImage(
+            id: imageID,
+            originalFilename: "ubuntu.iso",
+            storedFilename: "\(imageID.uuidString).iso",
+            byteCount: 4_096,
+            sha256: String(repeating: "d", count: 64),
+            importedAt: importedAt,
+            classification: ISOClassification(
+                family: .ubuntu,
+                displayName: "Ubuntu 24.04 LTS",
+                version: "24.04",
+                architecture: .x86_64,
+                supportedFirmware: [.bios, .uefiX64],
+                requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+                recipeID: "org.pxestudio.ubuntu.lts",
+                kernelArguments: ["ip=dhcp", "boot=casper"]
+            ),
+            state: .ready
+        )
+        try await CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+            .save(ImageCatalog(revision: 1, images: [image]))
+
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 92, effectiveUserIdentifier: 501)
+        let listingResponse = await runtime.handle(
+            DaemonXPCRequest(payload: .listCatalogMetadata(.init())),
+            client: owner
+        )
+        guard case .success(.catalogMetadataListed(let initial)) = listingResponse.result,
+              case .profiles(let initialProfiles) = initial.values,
+              var profile = initialProfiles.first else {
+            Issue.record("Expected the automatically provisioned persistent profile")
+            return
+        }
+        profile.isEnabled = false
+        profile.isDefault = false
+        profile.updatedAt = importedAt.addingTimeInterval(1)
+        let mutationPayload = DaemonXPCRequestPayload.mutateCatalogMetadata(
+            .init(mutation: .upsertProfile(profile))
+        )
+        let beforeClaim = await runtime.handle(
+            DaemonXPCRequest(payload: mutationPayload),
+            client: owner
+        )
+        #expect(beforeClaim.failure?.message.contains("management owner") == true)
+
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: owner
+        )
+        let accepted = await runtime.handle(
+            DaemonXPCRequest(payload: mutationPayload),
+            client: owner
+        )
+        guard case .success(.catalogMetadataMutated(let mutated)) = accepted.result else {
+            Issue.record("Expected a typed catalog metadata mutation response")
+            return
+        }
+        #expect(mutated.kind == .profiles)
+        #expect(mutated.recordIdentifier == profile.id.uuidString)
+        #expect(mutated.action == .upsert)
+
+        let snapshotResponse = await runtime.handle(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            client: owner
+        )
+        guard case .success(.snapshot(let serviceSnapshot)) = snapshotResponse.result else {
+            Issue.record("Expected a service snapshot after metadata mutation")
+            return
+        }
+        #expect(serviceSnapshot.profiles == [profile])
+        #expect(serviceSnapshot.sessions.availability == .unavailable)
+        #expect(serviceSnapshot.sessions.value == nil)
+
+        let reopenedRuntime = DaemonServiceRuntime(
+            baseRoot: root,
+            managementPolicy: ManagementOwnerPolicy(
+                store: ManagementPolicyStore(databaseURL: policyURL),
+                verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+                accountResolver: FixedLocalAccountResolver.standard
+            )
+        )
+        let reopenedResponse = await reopenedRuntime.handle(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            client: owner
+        )
+        guard case .success(.snapshot(let reopened)) = reopenedResponse.result else {
+            Issue.record("Expected a reopened service snapshot")
+            return
+        }
+        #expect(reopened.profiles == [profile])
+        #expect(reopened.revision >= serviceSnapshot.revision)
     }
 }
 

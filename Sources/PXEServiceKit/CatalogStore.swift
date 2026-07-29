@@ -319,7 +319,7 @@ public actor CatalogStore {
         }
     }
 
-    private func prepareForRelationalMutation() throws {
+    func prepareForRelationalMutation() throws {
         if !FileManager.default.fileExists(atPath: catalogURL.path),
            let legacyURL = legacyCatalogURL,
            FileManager.default.fileExists(atPath: legacyURL.path) {
@@ -531,35 +531,35 @@ public actor CatalogStore {
         return result
     }
 
-    private func bind(_ data: Data?, at index: Int32, to statement: OpaquePointer) -> Int32 {
+    func bind(_ data: Data?, at index: Int32, to statement: OpaquePointer) -> Int32 {
         guard let data else { return sqlite3_bind_null(statement, index) }
         return data.withUnsafeBytes { bytes in
             sqlite3_bind_blob(statement, index, bytes.baseAddress, Int32(bytes.count), sqliteTransient)
         }
     }
 
-    private func bind(_ value: String?, at index: Int32, to statement: OpaquePointer) -> Int32 {
+    func bind(_ value: String?, at index: Int32, to statement: OpaquePointer) -> Int32 {
         guard let value else { return sqlite3_bind_null(statement, index) }
         return sqlite3_bind_text(statement, index, value, -1, sqliteTransient)
     }
 
-    private func bind(_ date: Date?, at index: Int32, to statement: OpaquePointer) -> Int32 {
+    func bind(_ date: Date?, at index: Int32, to statement: OpaquePointer) -> Int32 {
         guard let date else { return sqlite3_bind_null(statement, index) }
         return sqlite3_bind_double(statement, index, date.timeIntervalSince1970)
     }
 
-    private func bind(_ value: Int64?, at index: Int32, to statement: OpaquePointer) -> Int32 {
+    func bind(_ value: Int64?, at index: Int32, to statement: OpaquePointer) -> Int32 {
         guard let value else { return sqlite3_bind_null(statement, index) }
         return sqlite3_bind_int64(statement, index, value)
     }
 
-    private func text(at index: Int32, from statement: OpaquePointer) -> String? {
+    func text(at index: Int32, from statement: OpaquePointer) -> String? {
         guard sqlite3_column_type(statement, index) != SQLITE_NULL,
               let bytes = sqlite3_column_text(statement, index) else { return nil }
         return String(cString: bytes)
     }
 
-    private func data(at index: Int32, from statement: OpaquePointer) -> Data? {
+    func data(at index: Int32, from statement: OpaquePointer) -> Data? {
         guard sqlite3_column_type(statement, index) != SQLITE_NULL else { return nil }
         let count = Int(sqlite3_column_bytes(statement, index))
         guard count >= 0 else { return nil }
@@ -568,19 +568,19 @@ public actor CatalogStore {
         return Data(bytes: bytes, count: count)
     }
 
-    private func date(at index: Int32, from statement: OpaquePointer) -> Date? {
+    func date(at index: Int32, from statement: OpaquePointer) -> Date? {
         guard sqlite3_column_type(statement, index) != SQLITE_NULL else { return nil }
         return Date(timeIntervalSince1970: sqlite3_column_double(statement, index))
     }
 
     // MARK: - Database lifecycle
 
-    private enum DatabaseOperation {
+    enum DatabaseOperation {
         case read
         case write
     }
 
-    private func withDatabase<Result>(
+    func withDatabase<Result>(
         allowCreate: Bool,
         _ body: (OpaquePointer) throws -> Result
     ) throws -> Result {
@@ -605,7 +605,7 @@ public actor CatalogStore {
         return try body(database)
     }
 
-    private func configureAndMigrate(
+    func configureAndMigrate(
         _ database: OpaquePointer,
         operation: DatabaseOperation
     ) throws {
@@ -1399,14 +1399,18 @@ public actor CatalogStore {
         defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
         try upsertCatalogMetadata(catalog, into: database)
 
+        let existingIDs = Set(try canonicalImageIDs(in: database))
         let retainedIDs = Set(catalog.images.map(\.id))
-        for existingID in try canonicalImageIDs(in: database) where !retainedIDs.contains(existingID) {
+        for existingID in existingIDs where !retainedIDs.contains(existingID) {
             try deleteCanonicalImage(existingID, from: database)
         }
         for (sortOrder, image) in catalog.images.enumerated() {
             try upsertCanonicalImage(image, sortOrder: sortOrder, into: database)
             try upsertPrimaryManagedLocation(for: image, into: database)
             try replaceImageChildren(for: image, in: database)
+            if !existingIDs.contains(image.id) {
+                try ensureInitialProfile(for: image, in: database)
+            }
         }
         try execute("COMMIT", on: database, operation: .write)
         committed = true
@@ -1446,6 +1450,7 @@ public actor CatalogStore {
                 try insertMigrationObservation(observed, canonicalImageID: primary.id, into: database)
             }
             try replaceImageChildren(for: primary, in: database)
+            try ensureInitialProfile(for: primary, in: database)
         }
     }
 
@@ -2136,6 +2141,7 @@ public actor CatalogStore {
         guard try scalarInt32("SELECT count(*) FROM pragma_foreign_key_check", on: database, operation: .read) == 0 else {
             throw ServiceError.catalogCorrupt("SQLite source records violate foreign-key ownership.")
         }
+        try validateMetadataBounds(in: database, operation: .read)
     }
 
     private func tableExists(_ name: String, in database: OpaquePointer) throws -> Bool {
@@ -2237,7 +2243,7 @@ public actor CatalogStore {
         return value
     }
 
-    private func scalarInt64(
+    func scalarInt64(
         _ sql: String,
         on database: OpaquePointer,
         operation: DatabaseOperation
@@ -2257,7 +2263,7 @@ public actor CatalogStore {
         return value
     }
 
-    private func readRows(
+    func readRows(
         from statement: OpaquePointer,
         database: OpaquePointer,
         context: String,
@@ -2281,7 +2287,7 @@ public actor CatalogStore {
         }
     }
 
-    private func execute(
+    func execute(
         _ sql: String,
         on database: OpaquePointer,
         operation: DatabaseOperation
@@ -2299,7 +2305,7 @@ public actor CatalogStore {
         }
     }
 
-    private func currentSQLiteError(
+    func currentSQLiteError(
         _ database: OpaquePointer,
         context: String,
         operation: DatabaseOperation
@@ -2326,4 +2332,4 @@ public actor CatalogStore {
     }
 }
 
-private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)

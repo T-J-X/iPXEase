@@ -72,7 +72,7 @@ struct StudioBootProfilesView: View {
                         profileRow(profile)
                             .tag(profile.id)
                             .contextMenu { profileCommands(profile) }
-                            .moveDisabled(!model.canEditProfiles)
+                            .moveDisabled(!model.canReorderProfiles)
                     }
                     .onMove { offsets, destination in
                         model.moveProfiles(fromOffsets: offsets, toOffset: destination)
@@ -227,8 +227,8 @@ struct StudioBootProfilesView: View {
 
                 Label(
                     model.canEditProfiles
-                        ? "Preview changes are local until a persistent profile contract is available."
-                        : "Production publishes every image whose import state is Ready.",
+                        ? "Profile changes are committed by the privileged helper and survive restart."
+                        : "Persistent profile editing is unavailable.",
                     systemImage: "checkmark.shield"
                 )
                 .font(StudioTypography.caption)
@@ -286,9 +286,9 @@ struct StudioProfileInspector: View {
                 StudioPropertyRow(title: "Image", value: image?.name ?? (profile.imageID == nil ? "Local disk" : "Missing"))
                 StudioPropertyRow(title: "Image readiness", value: image?.readiness.rawValue ?? (profile.imageID == nil ? "Built in" : "Unavailable"))
                 StudioNotice(
-                    title: "Read-only production profile",
-                    detail: "Persistent profile mutation is not part of the current helper contract.",
-                    symbol: "lock.fill",
+                    title: "Daemon-owned profile",
+                    detail: "Enabled and default changes are validated and committed by the privileged helper.",
+                    symbol: "checkmark.shield.fill",
                     tint: StudioPalette.indigo
                 )
                 if !profile.isDefault {
