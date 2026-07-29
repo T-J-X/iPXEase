@@ -207,6 +207,7 @@ struct PrivateBoundedLogSinkTests {
         try writeIdentityTestExecutable(
             """
             #!/bin/sh
+            /bin/sleep 0.25
             printf '%s' 'DHCPACK(en7) 192.168.50.37 aa:bb:cc:dd:ee:ff private-laptop' >&2
             exit 23
             """,

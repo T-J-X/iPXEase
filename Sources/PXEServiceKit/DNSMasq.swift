@@ -338,7 +338,11 @@ public actor DNSMasqSupervisor {
                     at: ownershipLedgerURL
                 )
             }
-            try await Task.sleep(for: .milliseconds(150))
+            // A process being alive immediately after `run()` is not evidence that
+            // dnsmasq survived startup.  Give foreground startup enough time to
+            // surface delayed bind/configuration failures before advertising the
+            // service as running.
+            try await Task.sleep(for: .milliseconds(500))
             guard newProcess.isRunning else {
                 newProcess.waitUntilExit()
                 await finishOutputCapture()
