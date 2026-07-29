@@ -17,7 +17,7 @@ func SQLiteCatalogRoundTrip() async throws {
 
     let header = try Data(contentsOf: databaseURL).prefix(16)
     #expect(header == Data("SQLite format 3\0".utf8))
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
     #expect(try SQLiteCatalogProbe.text(at: databaseURL, sql: "PRAGMA journal_mode")?.lowercased() == "wal")
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
@@ -27,6 +27,7 @@ func SQLiteCatalogRoundTrip() async throws {
         "catalog_metadata", "canonical_image", "image_location", "image_observation",
         "library_source", "catalog_operation", "boot_profile", "client_session",
         "boot_recipe", "media_provider", "compatibility_evidence", "image_category", "image_tag",
+        "recipe_pack_state", "recipe_pack", "recipe_pack_asset",
     ] {
         #expect(try SQLiteCatalogProbe.int(
             at: databaseURL,
@@ -37,8 +38,8 @@ func SQLiteCatalogRoundTrip() async throws {
     #expect(permissions?.intValue == 0o600)
 }
 
-@Test("catalog schema 1 migrates through schema 5 with a retained pre-migration backup")
-func catalogSchemaOneMigratesToFive() async throws {
+@Test("catalog schema 1 migrates through schema 6 with a retained pre-migration backup")
+func catalogSchemaOneMigratesToSix() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -46,7 +47,7 @@ func catalogSchemaOneMigratesToFive() async throws {
 
     let store = CatalogStore(catalogURL: databaseURL)
     #expect(try await store.listLibrarySources().isEmpty)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'catalog_state'"
@@ -87,11 +88,11 @@ func catalogSchemaTwoMigrationRollback() async throws {
 
     let recoveryStore = CatalogStore(catalogURL: databaseURL)
     #expect(try await recoveryStore.listLibrarySources().isEmpty)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
 }
 
-@Test("catalog schema 2 upgrades byte-preserving metadata into schema 5 normalized rows")
-func catalogSchemaTwoMigratesToFive() async throws {
+@Test("catalog schema 2 upgrades byte-preserving metadata into schema 6 normalized rows")
+func catalogSchemaTwoMigratesToSix() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -104,7 +105,7 @@ func catalogSchemaTwoMigratesToFive() async throws {
 
     let store = CatalogStore(catalogURL: databaseURL)
     #expect(try await store.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM canonical_image") == 1)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_observation") == 1)
 
@@ -140,7 +141,7 @@ func catalogSchemaThreeMigrationRollback() async throws {
 
     let recoveredStore = CatalogStore(catalogURL: databaseURL)
     #expect(try await recoveredStore.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
 }
 
 @Test("a failed schema 4 migration preserves schema 3 and recovery keeps profile policy")
@@ -161,7 +162,7 @@ func catalogSchemaFourMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
     #expect(FileManager.default.fileExists(
         atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 3).path
     ))
@@ -194,13 +195,57 @@ func catalogSchemaFiveMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'revision'"
     ) == 1)
     #expect(FileManager.default.fileExists(
         atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 4).path
+    ))
+}
+
+@Test("a failed schema 6 migration preserves schema 5 and recovery adds recipe-pack lifecycle state")
+func catalogSchemaSixMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 6, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let failingStore = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 6)
+    await #expect(throws: ServiceError.self) { _ = try await failingStore.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 5)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'recipe_pack'"
+    ) == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'recipe_pack_state'"
+    ) == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('canonical_image') WHERE name = 'recipe_pack_id'"
+    ) == 1)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    #expect(try await recovered.load() == expected)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 6)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM recipe_pack_state WHERE singleton = 1 AND revision = '0'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'recipe_pack_asset'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('canonical_image') WHERE name LIKE 'recipe_pack_%'"
+    ) == 3)
+    #expect(FileManager.default.fileExists(
+        atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 5).path
     ))
 }
 
@@ -1152,7 +1197,7 @@ private func createExactCatalogSchemaTwo(at url: URL, catalog: ImageCatalog) thr
 
 private func preMigrationBackupURL(for databaseURL: URL, fromVersion: Int32) -> URL {
     databaseURL.deletingLastPathComponent().appendingPathComponent(
-        "\(databaseURL.lastPathComponent).pre-migration-v\(fromVersion)-to-v5"
+        "\(databaseURL.lastPathComponent).pre-migration-v\(fromVersion)-to-v6"
     )
 }
 

@@ -8,7 +8,22 @@ public protocol ISOClassifying: Sendable {
 
 /// Conservative built-in detection. A result is supported only when its boot-critical files exist.
 public struct BundledISOClassifier: ISOClassifying {
-    public init() {}
+    private let manifest: PXECore.BootRecipeManifest
+    private let packID: String?
+    private let packVersion: String?
+    private let manifestSHA256: String?
+
+    public init(
+        manifest: PXECore.BootRecipeManifest = .builtIn,
+        packID: String? = nil,
+        packVersion: String? = nil,
+        manifestSHA256: String? = nil
+    ) {
+        self.manifest = manifest
+        self.packID = packID
+        self.packVersion = packVersion
+        self.manifestSHA256 = manifestSHA256
+    }
 
     public func classify(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
         let lowerName = sourceFilename.lowercased()
@@ -59,14 +74,13 @@ public struct BundledISOClassifier: ISOClassifying {
         if treeInfo.contains("family = fedora") || lowerName.contains("fedora") {
             let paths = ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
             guard allExist(paths, in: root) else { return unsupported(named: "Fedora", reason: "PXE kernel assets are missing.") }
-            var result = validateLinuxRecipe(
-                linux(.fedora, name: "Fedora", filename: lowerName, info: treeInfo, paths: paths),
+            var detected = linux(.fedora, name: "Fedora", filename: lowerName, info: treeInfo, paths: paths)
+            detected.recommendation = "Fedora Anaconda requires an extracted install tree with .treeinfo; serving the ISO file as inst.stage2 is not supported."
+            return validateLinuxRecipe(
+                detected,
                 mountedAt: root,
                 volumeLabel: filenameLabel(lowerName)
             )
-            result.recommendation = result.recommendation
-                ?? "Fedora Anaconda requires an extracted install tree with .treeinfo; serving the ISO file as inst.stage2 is not supported."
-            return result
         }
 
         if exists("arch/boot/x86_64/vmlinuz-linux", in: root) || lowerName.contains("archlinux") {
@@ -127,11 +141,22 @@ public struct BundledISOClassifier: ISOClassifying {
         }
         let expectedFamily = coreFamily(result.family)
         guard let match = PXECore.RecipeMatcher.rankedMatches(
-            in: PXECore.BootRecipeManifest.builtIn,
+            in: manifest,
             inspection: inspection
         ).first(where: { $0.recipe.family == expectedFamily }) else {
             result.recommendation = result.recommendation
                 ?? "No bundled recipe matches this ISO's family, architecture, and boot layout."
+            return result
+        }
+        if match.recipe.readinessTier != .ready || match.recipe.installationSourceStrategy == .incomplete {
+            result.recipeID = match.recipe.id
+            result.kernelArguments = match.recipe.kernelArguments
+            result.recipePackID = packID
+            result.recipePackVersion = packVersion
+            result.recipePackManifestSHA256 = manifestSHA256
+            result.recommendation = result.recommendation
+                ?? match.recipe.limitations.first
+                ?? "This recipe is detection-only and remains Action Required."
             return result
         }
         guard let release = result.version,
@@ -143,6 +168,9 @@ public struct BundledISOClassifier: ISOClassifying {
         }
         result.recipeID = match.recipe.id
         result.kernelArguments = match.recipe.kernelArguments
+        result.recipePackID = packID
+        result.recipePackVersion = packVersion
+        result.recipePackManifestSHA256 = manifestSHA256
         var firmware = Set<FirmwareKind>()
         if match.recipe.supportedFirmware.contains(.legacyBIOS) { firmware.insert(.bios) }
         if match.recipe.supportedFirmware.contains(.uefiX64) { firmware.insert(.uefiX64) }

@@ -16,6 +16,7 @@ public enum ManagedLibraryFaultPoint: String, CaseIterable, Sendable {
     case removalTargetsStaged
     case cleanupPendingPersisted
     case cleanupCompleted
+    case recipePackFilesCommitted
 }
 
 private struct ImportCapacityReservationError: Error {
@@ -32,10 +33,14 @@ public actor ManagedLibrary {
     public let root: URL
     public let imagesDirectory: URL
     public let assetsDirectory: URL
+    public let supportDirectory: URL
+    public let recipePacksDirectory: URL
     public let operationJournalURL: URL
     private let catalogStore: CatalogStore
     private let operationJournal: LibraryOperationJournal
-    private let classifier: any ISOClassifying
+    private let configuredClassifier: (any ISOClassifying)?
+    private let recipePackTrustStore: RecipePackTrustStore
+    private let recipePackVerificationContext: RecipePackVerificationContext
     private let mounter: (any DiskImageMounting)?
     private let mountLedger: DiskImageMountLedger
     private let faultInjector: @Sendable (ManagedLibraryFaultPoint) throws -> Void
@@ -51,25 +56,31 @@ public actor ManagedLibrary {
 
     public init(
         root: URL,
-        classifier: any ISOClassifying = BundledISOClassifier(),
+        classifier: (any ISOClassifying)? = nil,
         mounter: (any DiskImageMounting)? = HDIUtilDiskImageMounter(),
-        faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in }
+        faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
+        recipePackTrustStore: RecipePackTrustStore = .init(),
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
     ) throws {
         try self.init(
             root: root,
             classifier: classifier,
             mounter: mounter,
             faultInjector: faultInjector,
-            availableCapacity: Self.volumeAvailableCapacity
+            availableCapacity: Self.volumeAvailableCapacity,
+            recipePackTrustStore: recipePackTrustStore,
+            appVersion: appVersion
         )
     }
 
     init(
         root: URL,
-        classifier: any ISOClassifying = BundledISOClassifier(),
+        classifier: (any ISOClassifying)? = nil,
         mounter: (any DiskImageMounting)? = HDIUtilDiskImageMounter(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
-        availableCapacity: @escaping @Sendable (URL) throws -> Int64?
+        availableCapacity: @escaping @Sendable (URL) throws -> Int64?,
+        recipePackTrustStore: RecipePackTrustStore = .init(),
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
     ) throws {
         guard root.isFileURL, root.path.hasPrefix("/") else {
             throw ServiceError.invalidConfiguration("The managed library requires an absolute local path.")
@@ -77,18 +88,26 @@ public actor ManagedLibrary {
         let canonicalRoot = root.standardizedFileURL
         let canonicalImages = canonicalRoot.appendingPathComponent("Images", isDirectory: true)
         let canonicalAssets = canonicalRoot.appendingPathComponent("Assets", isDirectory: true)
+        let canonicalSupport = canonicalRoot.appendingPathComponent("Support", isDirectory: true)
+        let canonicalRecipePacks = canonicalSupport.appendingPathComponent("Packs", isDirectory: true)
         let canonicalState = canonicalRoot.deletingLastPathComponent().appendingPathComponent("State", isDirectory: true)
         try Self.createOrValidateManagedDirectory(canonicalRoot)
         try Self.createOrValidateManagedDirectory(canonicalImages)
         try Self.createOrValidateManagedDirectory(canonicalAssets)
+        try Self.createOrValidateManagedDirectory(canonicalSupport)
+        try Self.createOrValidateManagedDirectory(canonicalRecipePacks)
         try Self.createOrValidateManagedDirectory(canonicalState)
         self.root = canonicalRoot
         self.imagesDirectory = canonicalImages
         self.assetsDirectory = canonicalAssets
+        self.supportDirectory = canonicalSupport
+        self.recipePacksDirectory = canonicalRecipePacks
         self.operationJournalURL = canonicalState.appendingPathComponent("library-operations.json")
         self.catalogStore = CatalogStore(catalogURL: canonicalRoot.appendingPathComponent("catalog.sqlite3"))
         self.operationJournal = try LibraryOperationJournal(journalURL: self.operationJournalURL)
-        self.classifier = classifier
+        self.configuredClassifier = classifier
+        self.recipePackTrustStore = recipePackTrustStore
+        self.recipePackVerificationContext = RecipePackVerificationContext(appVersion: appVersion)
         self.mounter = mounter
         self.faultInjector = faultInjector
         self.availableCapacity = availableCapacity
@@ -104,18 +123,53 @@ public actor ManagedLibrary {
     }
 
     public func catalogSnapshot() async throws -> ImageCatalog {
+        try await ensureBuiltInRecipePack()
         if !catalogMutationInProgress { try await reconcileLocalOperationsIfNeeded() }
         if let cachedCatalog { return cachedCatalog }
         var catalog = try await catalogStore.load()
         var changed = false
+        let activePack = try await requireActiveRecipePack()
+        let recipeManifest = BootRecipeManifest(recipes: activePack.manifest.recipes)
+        let legacyValidator = BootReadinessValidator(manifest: recipeManifest)
+        let activeValidator = BootReadinessValidator(
+            manifest: recipeManifest,
+            packID: activePack.manifest.packID,
+            packVersion: activePack.manifest.version.description,
+            manifestSHA256: activePack.manifestSHA256,
+            requirePackBinding: true
+        )
         let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
         for index in catalog.images.indices where catalog.images[index].state == .ready {
-            let assessment = BootReadinessValidator().assess(
-                image: catalog.images[index],
-                libraryRoot: root,
-                endpoint: endpoint,
-                requireRecordedIntegrity: true
-            )
+            let assessment: BootReadinessAssessment
+            if catalog.images[index].classification.recipePackID == nil {
+                let legacyAssessment = legacyValidator.assess(
+                    image: catalog.images[index],
+                    libraryRoot: root,
+                    endpoint: endpoint,
+                    requireRecordedIntegrity: true
+                )
+                if legacyAssessment.isReady {
+                    catalog.images[index].classification.recipePackID = activePack.manifest.packID
+                    catalog.images[index].classification.recipePackVersion = activePack.manifest.version.description
+                    catalog.images[index].classification.recipePackManifestSHA256 = activePack.manifestSHA256
+                    changed = true
+                    assessment = activeValidator.assess(
+                        image: catalog.images[index],
+                        libraryRoot: root,
+                        endpoint: endpoint,
+                        requireRecordedIntegrity: true
+                    )
+                } else {
+                    assessment = legacyAssessment
+                }
+            } else {
+                assessment = activeValidator.assess(
+                    image: catalog.images[index],
+                    libraryRoot: root,
+                    endpoint: endpoint,
+                    requireRecordedIntegrity: true
+                )
+            }
             guard !assessment.isReady else { continue }
             catalog.images[index].state = .actionRequired
             catalog.images[index].statusMessage = assessment.message
@@ -132,6 +186,325 @@ public actor ManagedLibrary {
         }
         cachedCatalog = catalog
         return catalog
+    }
+
+    public func recipePacks() async throws -> RecipePackListing {
+        try await ensureBuiltInRecipePack()
+        return try await catalogStore.listRecipePacks()
+    }
+
+    public func activeRecipePack() async throws -> (manifest: RecipePackManifest, manifestSHA256: String) {
+        try await ensureBuiltInRecipePack()
+        return try await requireActiveRecipePack()
+    }
+
+    @discardableResult
+    public func installRecipePack(
+        _ request: RecipePackInstallRequest,
+        commandID: UUID
+    ) async throws -> RecipePackMutationResult {
+        try request.validate()
+        let verified = try RecipePackVerifier.verify(
+            request.archive,
+            trustStore: recipePackTrustStore,
+            context: recipePackVerificationContext
+        )
+        let result = try await persistRecipePack(
+            verified,
+            activateAfterInstall: request.activateAfterInstall,
+            expectedRevision: request.expectedRevision,
+            commandID: commandID
+        )
+        if !result.demotedImageIDs.isEmpty { cachedCatalog = nil }
+        return result
+    }
+
+    @discardableResult
+    public func activateRecipePack(
+        _ request: RecipePackActivationRequest,
+        commandID: UUID
+    ) async throws -> RecipePackMutationResult {
+        try await ensureBuiltInRecipePack()
+        let result = try await catalogStore.activateRecipePack(request, commandID: commandID)
+        if !result.demotedImageIDs.isEmpty { cachedCatalog = nil }
+        return result
+    }
+
+    @discardableResult
+    public func rollbackRecipePack(
+        _ request: RecipePackRollbackRequest,
+        commandID: UUID
+    ) async throws -> RecipePackMutationResult {
+        try await ensureBuiltInRecipePack()
+        let result = try await catalogStore.rollbackRecipePack(request, commandID: commandID)
+        if !result.demotedImageIDs.isEmpty { cachedCatalog = nil }
+        return result
+    }
+
+    @discardableResult
+    public func removeRecipePack(
+        _ request: RecipePackRemovalRequest,
+        commandID: UUID
+    ) async throws -> RecipePackMutationResult {
+        try await ensureBuiltInRecipePack()
+        let listing = try await catalogStore.listRecipePacks()
+        guard let record = listing.records.first(where: {
+            $0.packID == request.packID && $0.version == request.version
+        }) else {
+            throw ServiceError.invalidConfiguration("The recipe-pack version does not exist.")
+        }
+        let result = try await catalogStore.removeRecipePack(request, commandID: commandID)
+        try removeRecipePackFiles(for: record)
+        return result
+    }
+
+    private func ensureBuiltInRecipePack() async throws {
+        let listing = try await catalogStore.listRecipePacks()
+        guard listing.active == nil else { return }
+        let archive = try RecipePackArchive.bundled(.builtInCore)
+        var context = recipePackVerificationContext
+        context.bundledManifestDigests[RecipePackManifest.builtInCore.packID] = archive.manifestSHA256
+        let verified = try RecipePackVerifier.verify(
+            archive,
+            trustStore: recipePackTrustStore,
+            context: context
+        )
+        _ = try await persistRecipePack(
+            verified,
+            activateAfterInstall: true,
+            expectedRevision: listing.revision,
+            commandID: UUID()
+        )
+    }
+
+    private func requireActiveRecipePack() async throws -> (manifest: RecipePackManifest, manifestSHA256: String) {
+        guard let active = try await catalogStore.activeRecipePackManifest() else {
+            throw ServiceError.invalidConfiguration("No verified recipe pack is active.")
+        }
+        return active
+    }
+
+    private func classifyISO(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
+        if let configuredClassifier {
+            return try await configuredClassifier.classify(sourceFilename: sourceFilename, mountedAt: root)
+        }
+        try await ensureBuiltInRecipePack()
+        let active = try await requireActiveRecipePack()
+        return try await BundledISOClassifier(
+            manifest: BootRecipeManifest(recipes: active.manifest.recipes),
+            packID: active.manifest.packID,
+            packVersion: active.manifest.version.description,
+            manifestSHA256: active.manifestSHA256
+        ).classify(sourceFilename: sourceFilename, mountedAt: root)
+    }
+
+    private func activeReadinessValidator() async throws -> BootReadinessValidator {
+        if configuredClassifier != nil { return BootReadinessValidator() }
+        let active = try await requireActiveRecipePack()
+        return BootReadinessValidator(
+            manifest: BootRecipeManifest(recipes: active.manifest.recipes),
+            packID: active.manifest.packID,
+            packVersion: active.manifest.version.description,
+            manifestSHA256: active.manifestSHA256,
+            requirePackBinding: true
+        )
+    }
+
+    private struct RecipePackFileTrust: Codable {
+        var publisherID: String
+        var trustPolicy: RecipePackTrustPolicy
+        var signatureAlgorithm: RecipePackSignatureAlgorithm
+        var keyID: String
+        var manifestSHA256: String
+    }
+
+    private func persistRecipePack(
+        _ pack: VerifiedRecipePack,
+        activateAfterInstall: Bool,
+        expectedRevision: UInt64,
+        commandID: UUID
+    ) async throws -> RecipePackMutationResult {
+        let packRoot = recipePacksDirectory.appendingPathComponent(pack.manifest.packID, isDirectory: true)
+        let destination = packRoot.appendingPathComponent(pack.manifest.version.description, isDirectory: true)
+        let staging = recipePacksDirectory.appendingPathComponent(
+            ".staging-\(commandID.uuidString.lowercased())-\(UUID().uuidString.lowercased())",
+            isDirectory: true
+        )
+        try Self.createOrValidateManagedDirectory(packRoot)
+        var committedNewFiles = false
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try validateRecipePackFiles(pack, at: destination)
+            } else {
+                try writeRecipePackFiles(pack, to: staging)
+                guard rename(staging.path, destination.path) == 0 else {
+                    throw ServiceError.importFailed(
+                        "Could not commit immutable recipe-pack files: \(String(cString: strerror(errno)))."
+                    )
+                }
+                committedNewFiles = true
+                try synchronizeDirectory(at: packRoot)
+                try faultInjector(.recipePackFilesCommitted)
+            }
+            let result = try await catalogStore.installRecipePack(
+                pack,
+                activateAfterInstall: activateAfterInstall,
+                expectedRevision: expectedRevision,
+                commandID: commandID
+            )
+            return result
+        } catch {
+            if FileManager.default.fileExists(atPath: staging.path) {
+                try? FileManager.default.removeItem(at: staging)
+                try? synchronizeDirectory(at: recipePacksDirectory)
+            }
+            if committedNewFiles, FileManager.default.fileExists(atPath: destination.path) {
+                try? FileManager.default.removeItem(at: destination)
+                try? synchronizeDirectory(at: packRoot)
+            }
+            throw error
+        }
+    }
+
+    private func writeRecipePackFiles(_ pack: VerifiedRecipePack, to staging: URL) throws {
+        guard mkdir(staging.path, 0o700) == 0 else {
+            throw ServiceError.importFailed(
+                "Could not create recipe-pack staging: \(String(cString: strerror(errno)))."
+            )
+        }
+        let assetsRoot = staging.appendingPathComponent("Assets", isDirectory: true)
+        try Self.createOrValidateManagedDirectory(assetsRoot)
+        let manifestURL = staging.appendingPathComponent("manifest.json")
+        let digestURL = staging.appendingPathComponent("manifest.sha256")
+        let signatureURL = staging.appendingPathComponent("signature.bin")
+        let trustURL = staging.appendingPathComponent("trust.json")
+        try pack.canonicalManifest.write(to: manifestURL, options: .withoutOverwriting)
+        try Data((pack.manifestSHA256 + "\n").utf8).write(to: digestURL, options: .withoutOverwriting)
+        try pack.signature.write(to: signatureURL, options: .withoutOverwriting)
+        let trustEncoder = JSONEncoder()
+        trustEncoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        try trustEncoder.encode(RecipePackFileTrust(
+            publisherID: pack.manifest.publisherID,
+            trustPolicy: pack.manifest.trustPolicy,
+            signatureAlgorithm: pack.signatureAlgorithm,
+            keyID: pack.keyID,
+            manifestSHA256: pack.manifestSHA256
+        )).write(to: trustURL, options: .withoutOverwriting)
+
+        for asset in pack.assets {
+            let target = assetsRoot.appendingPathComponent(asset.relativePath.rawValue)
+            try FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(),
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try asset.data.write(to: target, options: .withoutOverwriting)
+        }
+        try Self.makeTreePrivate(staging)
+        for url in try recipePackRegularFiles(at: staging) { try synchronizeFile(at: url) }
+        for directory in try recipePackDirectories(at: staging) { try synchronizeDirectory(at: directory) }
+        try validateRecipePackFiles(pack, at: staging)
+    }
+
+    private func validateRecipePackFiles(_ pack: VerifiedRecipePack, at root: URL) throws {
+        try Self.validateExistingManagedDirectory(root)
+        let manifestURL = root.appendingPathComponent("manifest.json")
+        let bytes = try Data(contentsOf: manifestURL, options: [.mappedIfSafe])
+        guard bytes == pack.canonicalManifest,
+              RecipePackVerifier.sha256(bytes) == pack.manifestSHA256,
+              try String(contentsOf: root.appendingPathComponent("manifest.sha256"), encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines) == pack.manifestSHA256,
+              try Data(contentsOf: root.appendingPathComponent("signature.bin")) == pack.signature else {
+            throw ServiceError.invalidConfiguration(
+                "The immutable recipe-pack directory does not match its verified manifest and signature."
+            )
+        }
+        let assetsRoot = root.appendingPathComponent("Assets", isDirectory: true)
+        try Self.validateExistingManagedDirectory(assetsRoot)
+        let descriptors = Dictionary(uniqueKeysWithValues: pack.manifest.supportAssets.map {
+            ($0.relativePath, $0)
+        })
+        guard descriptors.count == pack.assets.count else {
+            throw ServiceError.invalidConfiguration("Recipe-pack support-asset metadata is inconsistent.")
+        }
+        for asset in pack.assets {
+            guard let descriptor = descriptors[asset.relativePath] else {
+                throw ServiceError.invalidConfiguration("A recipe-pack support asset is undeclared.")
+            }
+            let url = assetsRoot.appendingPathComponent(asset.relativePath.rawValue)
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFREG,
+                  metadata.st_uid == geteuid(),
+                  metadata.st_nlink == 1,
+                  Int64(metadata.st_size) == descriptor.byteCount,
+                  RecipePackVerifier.sha256(try Data(contentsOf: url, options: [.mappedIfSafe])) == descriptor.sha256 else {
+                throw ServiceError.invalidConfiguration(
+                    "Recipe-pack support asset \(asset.relativePath.rawValue) changed after verification."
+                )
+            }
+        }
+    }
+
+    private func removeRecipePackFiles(for record: RecipePackRecord) throws {
+        let packRoot = recipePacksDirectory.appendingPathComponent(record.packID, isDirectory: true)
+        let destination = packRoot.appendingPathComponent(record.version.description, isDirectory: true)
+        guard destination.deletingLastPathComponent().standardizedFileURL == packRoot.standardizedFileURL else {
+            throw ServiceError.unsafePath("The recipe-pack removal target escaped its managed root.")
+        }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            let manifest = try Data(contentsOf: destination.appendingPathComponent("manifest.json"))
+            guard RecipePackVerifier.sha256(manifest) == record.manifestSHA256 else {
+                throw ServiceError.invalidConfiguration(
+                    "Recipe-pack file cleanup stopped because the immutable manifest no longer matches the catalog."
+                )
+            }
+            try Self.validateExistingManagedDirectory(destination)
+            try FileManager.default.removeItem(at: destination)
+            try synchronizeDirectory(at: packRoot)
+        }
+        if FileManager.default.fileExists(atPath: packRoot.path),
+           try FileManager.default.contentsOfDirectory(atPath: packRoot.path).isEmpty {
+            try FileManager.default.removeItem(at: packRoot)
+            try synchronizeDirectory(at: recipePacksDirectory)
+        }
+    }
+
+    private func recipePackRegularFiles(at root: URL) throws -> [URL] {
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
+        var result: [URL] = []
+        while let url = enumerator?.nextObject() as? URL {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0, metadata.st_mode & S_IFMT != S_IFLNK else {
+                throw ServiceError.invalidConfiguration("A staged recipe-pack path is unsafe.")
+            }
+            if metadata.st_mode & S_IFMT == S_IFREG { result.append(url) }
+        }
+        return result.sorted { $0.path < $1.path }
+    }
+
+    private func recipePackDirectories(at root: URL) throws -> [URL] {
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [])
+        var result = [root]
+        while let url = enumerator?.nextObject() as? URL {
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0 else {
+                throw ServiceError.invalidConfiguration("A staged recipe-pack directory disappeared.")
+            }
+            if metadata.st_mode & S_IFMT == S_IFDIR { result.append(url) }
+        }
+        return result.sorted { $0.pathComponents.count > $1.pathComponents.count }
+    }
+
+    private func synchronizeFile(at url: URL) throws {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw ServiceError.importFailed("Could not open a recipe-pack file for synchronization.")
+        }
+        defer { close(descriptor) }
+        guard fsync(descriptor) == 0 else {
+            throw ServiceError.importFailed("Could not synchronize a recipe-pack file.")
+        }
     }
 
     public func librarySources() async throws -> [PXECore.LibrarySource] {
@@ -463,7 +836,7 @@ public actor ManagedLibrary {
                     }
                     throw error
                 }
-                classification = try await classifier.classify(sourceFilename: safeFilename, mountedAt: mounted.mountPoint)
+                classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: mounted.mountPoint)
                 if classification.family != .unknown {
                     extractedByteCount = try extractRequiredAssets(
                         classification.requiredRelativePaths,
@@ -486,11 +859,11 @@ public actor ManagedLibrary {
                 throw ServiceError.importFailed(capacityError.message)
             } catch {
                 if mountedImage == nil { try? await mountLedger.cleanOrphan() }
-                classification = try await classifier.classify(sourceFilename: safeFilename, mountedAt: nil)
+                classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: nil)
                 inspectionMessage = "Read-only ISO inspection failed: \(error.localizedDescription)"
             }
         } else {
-            classification = try await classifier.classify(sourceFilename: safeFilename, mountedAt: nil)
+            classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: nil)
             inspectionMessage = "Read-only mount inspection was skipped."
         }
 
@@ -562,7 +935,7 @@ public actor ManagedLibrary {
         )
         if inspectionMessage == nil, classification.family != .unknown {
             let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
-            let readiness = BootReadinessValidator().assess(
+            let readiness = try await activeReadinessValidator().assess(
                 image: image,
                 libraryRoot: root,
                 endpoint: endpoint,

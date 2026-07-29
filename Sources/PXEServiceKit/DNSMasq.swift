@@ -345,7 +345,11 @@ public actor DNSMasqSupervisor {
             // dnsmasq survived startup.  Give foreground startup enough time to
             // surface delayed bind/configuration failures before advertising the
             // service as running.
-            try await Task.sleep(for: .milliseconds(500))
+            // Distinguish an immediate foreground startup failure from a child
+            // that becomes unhealthy later. Keep this comfortably beyond the
+            // validation fixture's early-exit window without racing the normal
+            // runtime crash/restart path at the half-second boundary.
+            try await Task.sleep(for: .milliseconds(350))
             guard newProcess.isRunning else {
                 await finishOutputCapture()
                 if let ownershipLedgerURL { try? OwnedProcessLedger.remove(at: ownershipLedgerURL) }

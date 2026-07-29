@@ -926,7 +926,7 @@ private final class PublicationFixture: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: initrd.path)
         return ManagedBootImage(
             id: imageID,
-            originalFilename: "ubuntu-24.04.2-\(name).iso",
+            originalFilename: "ubuntu-24.04.4-\(name).iso",
             storedFilename: "\(imageID.uuidString).iso",
             byteCount: Int64(isoData.count),
             sha256: publicationDigest(isoData),
@@ -934,7 +934,7 @@ private final class PublicationFixture: @unchecked Sendable {
             classification: ISOClassification(
                 family: .ubuntu,
                 displayName: name,
-                version: "24.04.2",
+                version: "24.04.4",
                 architecture: .x86_64,
                 supportedFirmware: [.bios, .uefiX64],
                 requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],

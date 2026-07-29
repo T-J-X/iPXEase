@@ -1,0 +1,189 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import PXECore
+
+@Suite("Trusted recipe packs")
+struct RecipePackTests {
+    @Test("bundled core pack is canonical, hash pinned, and keeps derivatives non-Ready")
+    func verifiesBundledCorePack() throws {
+        let archive = try RecipePackArchive.bundled(.builtInCore)
+        let verified = try RecipePackVerifier.verify(
+            archive,
+            trustStore: .init(),
+            context: .init(
+                appVersion: try #require(SemanticVersion("0.1.0")),
+                bundledManifestDigests: [RecipePackManifest.builtInCore.packID: archive.manifestSHA256]
+            )
+        )
+
+        #expect(verified.manifest.packID == "org.pxestudio.core")
+        #expect(verified.manifest.recipes.filter { $0.readinessTier == .ready }.map(\.id) == [
+            "org.pxestudio.ubuntu.lts"
+        ])
+        for derivative in ["bazzite", "cachyos", "pop-os", "nobara"] {
+            let recipe = try #require(verified.manifest.recipes.first { $0.id == "org.pxestudio.\(derivative)" })
+            #expect(recipe.family == .custom)
+            #expect(recipe.readinessTier == .actionRequired)
+            #expect(!recipe.limitations.isEmpty)
+        }
+    }
+
+    @Test("pinned Ed25519 pack verifies canonical bytes and every support asset")
+    func verifiesSignedPackAndSupportAssets() throws {
+        let privateKey = Curve25519.Signing.PrivateKey()
+        let assetData = Data("fixture support data".utf8)
+        let assetPath = try ManagedRelativePath("configs/ubuntu.cfg")
+        var manifest = RecipePackManifest.builtInCore
+        manifest.packID = "org.example.recipes"
+        manifest.publisherID = "org.example"
+        manifest.version = try #require(SemanticVersion("1.2.3"))
+        manifest.trustPolicy = .pinnedPublisherKey
+        manifest.supportAssets = [.init(
+            relativePath: assetPath,
+            byteCount: Int64(assetData.count),
+            sha256: RecipePackVerifier.sha256(assetData)
+        )]
+        let archive = try signedArchive(manifest, assetPath: assetPath, assetData: assetData, privateKey: privateKey)
+        let verified = try RecipePackVerifier.verify(
+            archive,
+            trustStore: .init(keys: [.init(
+                publisherID: manifest.publisherID,
+                keyID: "release-2026",
+                rawRepresentation: privateKey.publicKey.rawRepresentation
+            )]),
+            context: .init(appVersion: try #require(SemanticVersion("0.1.0")))
+        )
+
+        #expect(verified.manifest == manifest)
+        #expect(verified.assets == [.init(relativePath: assetPath, data: assetData)])
+    }
+
+    @Test("digest, canonicalization, signature, support asset, and compatibility failures fail closed")
+    func rejectsInvalidPackInputs() throws {
+        let privateKey = Curve25519.Signing.PrivateKey()
+        var manifest = RecipePackManifest.builtInCore
+        manifest.packID = "org.example.rejections"
+        manifest.publisherID = "org.example"
+        manifest.trustPolicy = .pinnedPublisherKey
+        let trust = RecipePackTrustStore(keys: [.init(
+            publisherID: manifest.publisherID,
+            keyID: "release-2026",
+            rawRepresentation: privateKey.publicKey.rawRepresentation
+        )])
+        let context = RecipePackVerificationContext(appVersion: try #require(SemanticVersion("0.1.0")))
+        let valid = try signedArchive(manifest, privateKey: privateKey)
+
+        var badDigest = valid
+        badDigest.manifestSHA256 = String(repeating: "0", count: 64)
+        #expect(throws: RecipePackError.digestMismatch) {
+            _ = try RecipePackVerifier.verify(badDigest, trustStore: trust, context: context)
+        }
+
+        var badSignature = valid
+        badSignature.signature[0] ^= 0xff
+        #expect(throws: RecipePackError.signatureInvalid) {
+            _ = try RecipePackVerifier.verify(badSignature, trustStore: trust, context: context)
+        }
+
+        let prettyEncoder = JSONEncoder()
+        prettyEncoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        prettyEncoder.dateEncodingStrategy = .iso8601
+        var noncanonical = valid
+        noncanonical.canonicalManifest = try prettyEncoder.encode(manifest)
+        noncanonical.manifestSHA256 = RecipePackVerifier.sha256(noncanonical.canonicalManifest)
+        noncanonical.signature = try privateKey.signature(for: noncanonical.canonicalManifest)
+        #expect(throws: RecipePackError.manifestNotCanonical) {
+            _ = try RecipePackVerifier.verify(noncanonical, trustStore: trust, context: context)
+        }
+
+        let assetPath = try ManagedRelativePath("configs/changed.cfg")
+        let expected = Data("expected".utf8)
+        manifest.supportAssets = [.init(
+            relativePath: assetPath,
+            byteCount: Int64(expected.count),
+            sha256: RecipePackVerifier.sha256(expected)
+        )]
+        let changed = try signedArchive(
+            manifest,
+            assetPath: assetPath,
+            assetData: Data("modified".utf8),
+            privateKey: privateKey
+        )
+        #expect(throws: RecipePackError.supportAssetInvalid(assetPath.rawValue)) {
+            _ = try RecipePackVerifier.verify(changed, trustStore: trust, context: context)
+        }
+
+        manifest.supportAssets = []
+        manifest.minimumAppVersion = try #require(SemanticVersion("2.0.0"))
+        let future = try signedArchive(manifest, privateKey: privateKey)
+        #expect(throws: RecipePackError.incompatibleApplication) {
+            _ = try RecipePackVerifier.verify(future, trustStore: trust, context: context)
+        }
+    }
+
+    @Test("ready recipes require exact releases, complete source strategy, and matching fixtures")
+    func validatesReadyPolicyAndFixtures() throws {
+        let archive = try RecipePackArchive.bundled(.builtInCore)
+        let context = RecipePackVerificationContext(
+            appVersion: try #require(SemanticVersion("0.1.0")),
+            bundledManifestDigests: [RecipePackManifest.builtInCore.packID: archive.manifestSHA256]
+        )
+
+        var wildcard = RecipePackManifest.builtInCore
+        wildcard.recipes[0].validatedReleasePatterns = ["24.04*"]
+        let wildcardArchive = try RecipePackArchive.bundled(wildcard)
+        let wildcardContext = RecipePackVerificationContext(
+            appVersion: context.appVersion,
+            bundledManifestDigests: [wildcard.packID: wildcardArchive.manifestSHA256]
+        )
+        #expect(throws: RecipePackError.self) {
+            _ = try RecipePackVerifier.verify(wildcardArchive, trustStore: .init(), context: wildcardContext)
+        }
+
+        var mismatched = RecipePackManifest.builtInCore
+        mismatched.fixtures[0].expectedRecipeID = "org.pxestudio.debian.stable"
+        let mismatchedArchive = try RecipePackArchive.bundled(mismatched)
+        let mismatchedContext = RecipePackVerificationContext(
+            appVersion: context.appVersion,
+            bundledManifestDigests: [mismatched.packID: mismatchedArchive.manifestSHA256]
+        )
+        #expect(throws: RecipePackError.fixtureFailed(mismatched.fixtures[0].id)) {
+            _ = try RecipePackVerifier.verify(mismatchedArchive, trustStore: .init(), context: mismatchedContext)
+        }
+    }
+
+    @Test("semantic versions follow precedence and reject ambiguous core identifiers")
+    func semanticVersionContract() throws {
+        let versions = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-beta", "1.0.0", "1.0.1"]
+            .compactMap(SemanticVersion.init)
+        #expect(versions == versions.sorted())
+        #expect(SemanticVersion("01.0.0") == nil)
+        #expect(SemanticVersion("1.0") == nil)
+        #expect(SemanticVersion("1.0.0-01") == nil)
+        #expect(SemanticVersion("1.0.0+build.7")?.description == "1.0.0+build.7")
+    }
+
+    private func signedArchive(
+        _ manifest: RecipePackManifest,
+        assetPath: ManagedRelativePath? = nil,
+        assetData: Data? = nil,
+        privateKey: Curve25519.Signing.PrivateKey
+    ) throws -> RecipePackArchive {
+        let manifestData = try RecipePackCanonicalizer.encode(manifest)
+        let assets: [RecipePackEmbeddedAsset]
+        if let assetPath, let assetData {
+            assets = [.init(relativePath: assetPath, data: assetData)]
+        } else {
+            assets = []
+        }
+        return RecipePackArchive(
+            canonicalManifest: manifestData,
+            manifestSHA256: RecipePackVerifier.sha256(manifestData),
+            signatureAlgorithm: .ed25519,
+            keyID: "release-2026",
+            signature: try privateKey.signature(for: manifestData),
+            assets: assets
+        )
+    }
+}

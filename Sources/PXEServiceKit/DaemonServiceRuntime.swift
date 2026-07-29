@@ -194,6 +194,14 @@ public actor DaemonServiceRuntime {
                     for: request,
                     payload: .librarySourcesListed(try await librarySourceListing(listingRequest))
                 )
+            case .listRecipePacks:
+                response = .success(
+                    for: request,
+                    payload: .recipePacksListed(try await recipePackListing(
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
             case .listCatalogMetadata(let listingRequest):
                 if listingRequest.kind == .sessions || listingRequest.kind == .sessionEvents {
                     try await authorizeSensitiveRead(client: client)
@@ -286,6 +294,42 @@ public actor DaemonServiceRuntime {
                     for: request,
                     payload: .librarySourceScanCommitted(try await librarySourceListing(
                         .init(sourceID: payload.result.sourceID)
+                    ))
+                )
+            case .installRecipePack(let payload):
+                response = .success(
+                    for: request,
+                    payload: .recipePackInstalled(try await installRecipePack(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .activateRecipePack(let payload):
+                response = .success(
+                    for: request,
+                    payload: .recipePackActivated(try await activateRecipePack(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .rollbackRecipePack(let payload):
+                response = .success(
+                    for: request,
+                    payload: .recipePackRolledBack(try await rollbackRecipePack(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .removeRecipePack(let payload):
+                response = .success(
+                    for: request,
+                    payload: .recipePackRemoved(try await removeRecipePack(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
                     ))
                 )
             case .diagnostics(let payload):
@@ -536,9 +580,15 @@ public actor DaemonServiceRuntime {
         try filesystem.sealTFTPRoot(allowedFilenames: BundledComponentLocator.stagedBootstrapNames)
 
         let library = try ensureManagedLibrary()
+        let activeRecipePack = try await library.activeRecipePack()
         let publisher = BootScriptPublisher(
             libraryRoot: libraryRoot,
-            trustedReaderGroupID: serviceIdentity.groupID
+            trustedReaderGroupID: serviceIdentity.groupID,
+            recipeManifest: BootRecipeManifest(recipes: activeRecipePack.manifest.recipes),
+            recipePackID: activeRecipePack.manifest.packID,
+            recipePackVersion: activeRecipePack.manifest.version.description,
+            recipePackManifestSHA256: activeRecipePack.manifestSHA256,
+            requireRecipePackBinding: true
         )
         self.publisher = publisher
         let catalog = try await library.catalogSnapshot()
@@ -943,6 +993,141 @@ public actor DaemonServiceRuntime {
         )
         _ = await recordServiceEvent(.snapshotChanged(revision: result.catalogRevision))
         return result
+    }
+
+    private func recipePackListing(
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.RecipePackListing {
+        try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "recipe-pack-listing",
+            client: client
+        )
+        try authorizeLibraryMutation(client)
+        return try await ensureManagedLibrary().recipePacks()
+    }
+
+    private func installRecipePack(
+        _ request: PXECore.RecipePackInstallRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "recipe-pack-install",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let library = try ensureManagedLibrary()
+        let result = try await library.installRecipePack(request, commandID: operationID)
+        if request.activateAfterInstall, result.listing.revision != request.expectedRevision {
+            try await republishAfterRecipePackChange(library: library, operationID: operationID)
+        }
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    private func activateRecipePack(
+        _ request: PXECore.RecipePackActivationRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "recipe-pack-activation:\(request.packID)@\(request.version)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let library = try ensureManagedLibrary()
+        let result = try await library.activateRecipePack(request, commandID: operationID)
+        if result.listing.revision != request.expectedRevision {
+            try await republishAfterRecipePackChange(library: library, operationID: operationID)
+        }
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    private func rollbackRecipePack(
+        _ request: PXECore.RecipePackRollbackRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "recipe-pack-rollback",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let library = try ensureManagedLibrary()
+        let result = try await library.rollbackRecipePack(request, commandID: operationID)
+        try await republishAfterRecipePackChange(library: library, operationID: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    private func removeRecipePack(
+        _ request: PXECore.RecipePackRemovalRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "recipe-pack-removal:\(request.packID)@\(request.version)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let result = try await ensureManagedLibrary().removeRecipePack(request, commandID: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    private func republishAfterRecipePackChange(
+        library: ManagedLibrary,
+        operationID: UUID
+    ) async throws {
+        guard let configuration = serviceConfiguration, let currentPublisher = publisher else { return }
+        let active = try await library.activeRecipePack()
+        let replacement = BootScriptPublisher(
+            libraryRoot: library.root,
+            trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
+            recipeManifest: BootRecipeManifest(recipes: active.manifest.recipes),
+            recipePackID: active.manifest.packID,
+            recipePackVersion: active.manifest.version.description,
+            recipePackManifestSHA256: active.manifestSHA256,
+            requireRecipePackBinding: true
+        )
+        _ = try await Self.publishOperation(
+            publisher: replacement,
+            catalog: try await library.catalogSnapshot(),
+            profiles: try await library.catalogMetadataSnapshot().profiles,
+            operationID: operationID,
+            serverAddress: configuration.serverAddress.rawValue,
+            httpPort: configuration.httpPort,
+            libraryRoot: library.root
+        )
+        publisher = replacement
     }
 
     private nonisolated static func isClientWritableCatalogMutation(
@@ -2112,6 +2297,7 @@ public actor DaemonServiceRuntime {
             return .respond(response)
         }
         let isControl = request.kind == .snapshot || request.kind == .listLibrarySources ||
+            request.kind == .listRecipePacks ||
             request.kind == .listCatalogMetadata ||
             request.kind == .stop || request.kind == .heartbeat
         let clientPending = pendingCommands.keys.filter {

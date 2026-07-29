@@ -109,6 +109,12 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     /// layout all match. Older catalog records decode this as nil.
     public var recipeID: String?
     public var kernelArguments: [String]?
+    /// Exact verified recipe-pack identity used to classify this image. Optional
+    /// fields preserve decoding of pre-pack catalog rows, which must be rebound
+    /// by fresh validation before publication.
+    public var recipePackID: String?
+    public var recipePackVersion: String?
+    public var recipePackManifestSHA256: String?
 
     public init(
         family: OperatingSystemFamily,
@@ -119,7 +125,10 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         requiredRelativePaths: [String] = [],
         recommendation: String? = nil,
         recipeID: String? = nil,
-        kernelArguments: [String]? = nil
+        kernelArguments: [String]? = nil,
+        recipePackID: String? = nil,
+        recipePackVersion: String? = nil,
+        recipePackManifestSHA256: String? = nil
     ) {
         self.family = family
         self.displayName = displayName
@@ -130,6 +139,9 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         self.recommendation = recommendation
         self.recipeID = recipeID
         self.kernelArguments = kernelArguments
+        self.recipePackID = recipePackID
+        self.recipePackVersion = recipePackVersion
+        self.recipePackManifestSHA256 = recipePackManifestSHA256
     }
 
     public static let unknown = ISOClassification(

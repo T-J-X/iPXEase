@@ -10,11 +10,13 @@ import SQLite3
 /// databases used a Codable document blob; schema 3 migrated that document once
 /// and removed the blob table. Schema 4 adds durable boot-profile policy and
 /// ordering. Schema 5 adds revision-bound source reconciliation state without
-/// reintroducing a second source of truth.
+/// reintroducing a second source of truth. Schema 6 adds immutable trusted
+/// recipe-pack versions with one transactional active/previous pair and the
+/// exact signed pack identity used to validate each canonical image.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 5
+    private static let databaseSchemaVersion: Int32 = 6
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -403,6 +405,810 @@ public actor CatalogStore {
             try configureAndMigrate(database, operation: .read)
             return try readDiscoveredImages(sourceID: sourceID, limit: limit, from: database)
         }
+    }
+
+    // MARK: - Trusted recipe packs
+
+    public func listRecipePacks() throws -> RecipePackListing {
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else { return RecipePackListing() }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            return try readRecipePackListing(from: database)
+        }
+    }
+
+    public func activeRecipePackManifest() throws -> (manifest: RecipePackManifest, manifestSHA256: String)? {
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else { return nil }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            guard let target = try recipePackTarget(state: .active, in: database) else { return nil }
+            return try readStoredRecipePackManifest(
+                packID: target.packID,
+                version: target.version,
+                from: database
+            )
+        }
+    }
+
+    @discardableResult
+    public func installRecipePack(
+        _ pack: VerifiedRecipePack,
+        activateAfterInstall: Bool,
+        expectedRevision: UInt64,
+        commandID: UUID = UUID(),
+        installedAt: Date = Date()
+    ) throws -> RecipePackMutationResult {
+        guard expectedRevision <= UInt64(Int64.max),
+              installedAt.timeIntervalSince1970.isFinite else {
+            throw ServiceError.invalidConfiguration("The recipe-pack install request is invalid.")
+        }
+        guard RecipePackVerifier.sha256(pack.canonicalManifest) == pack.manifestSHA256,
+              try RecipePackCanonicalizer.decode(pack.canonicalManifest) == pack.manifest,
+              try RecipePackCanonicalizer.encode(pack.manifest) == pack.canonicalManifest else {
+            throw ServiceError.invalidConfiguration("Only a verified canonical recipe pack can be installed.")
+        }
+        try prepareForRelationalMutation()
+        return try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireRecipePackRevision(expectedRevision, in: database)
+
+            var changed = false
+            if let existingDigest = try recipePackDigest(
+                packID: pack.manifest.packID,
+                version: pack.manifest.version,
+                in: database
+            ) {
+                guard existingDigest == pack.manifestSHA256 else {
+                    throw ServiceError.invalidConfiguration(
+                        "Recipe-pack versions are immutable; this version already has different canonical bytes."
+                    )
+                }
+            } else {
+                try insertRecipePack(pack, installedAt: installedAt, into: database)
+                changed = true
+            }
+
+            var demotedImageIDs: [UUID] = []
+            if activateAfterInstall {
+                let activation = try activateRecipePackVersion(
+                    packID: pack.manifest.packID,
+                    version: pack.manifest.version,
+                    activatedAt: installedAt,
+                    in: database
+                )
+                changed = changed || activation.changed
+                demotedImageIDs = activation.demotedImageIDs
+            }
+            if changed { try advanceRecipePackRevision(in: database) }
+            let listing = try readRecipePackListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return RecipePackMutationResult(
+                commandID: commandID,
+                listing: listing,
+                demotedImageIDs: demotedImageIDs
+            )
+        }
+    }
+
+    @discardableResult
+    public func activateRecipePack(
+        _ request: RecipePackActivationRequest,
+        commandID: UUID = UUID(),
+        activatedAt: Date = Date()
+    ) throws -> RecipePackMutationResult {
+        try request.validate()
+        guard activatedAt.timeIntervalSince1970.isFinite,
+              FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.invalidConfiguration("The recipe-pack activation target does not exist.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireRecipePackRevision(request.expectedRevision, in: database)
+            let activation = try activateRecipePackVersion(
+                packID: request.packID,
+                version: request.version,
+                activatedAt: activatedAt,
+                in: database
+            )
+            if activation.changed { try advanceRecipePackRevision(in: database) }
+            let listing = try readRecipePackListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return RecipePackMutationResult(
+                commandID: commandID,
+                listing: listing,
+                demotedImageIDs: activation.demotedImageIDs
+            )
+        }
+    }
+
+    @discardableResult
+    public func rollbackRecipePack(
+        _ request: RecipePackRollbackRequest,
+        commandID: UUID = UUID(),
+        activatedAt: Date = Date()
+    ) throws -> RecipePackMutationResult {
+        try request.validate()
+        guard activatedAt.timeIntervalSince1970.isFinite,
+              FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.invalidConfiguration("No previous recipe pack is available for rollback.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireRecipePackRevision(request.expectedRevision, in: database)
+            guard let active = try recipePackTarget(state: .active, in: database),
+                  let previous = try recipePackTarget(state: .previous, in: database) else {
+                throw ServiceError.invalidConfiguration("No previous recipe pack is available for rollback.")
+            }
+            let stored = try readStoredRecipePackManifest(
+                packID: previous.packID,
+                version: previous.version,
+                from: database
+            )
+            try setRecipePackState(packID: previous.packID, version: previous.version, state: .installed, at: nil, in: database)
+            try setRecipePackState(packID: active.packID, version: active.version, state: .previous, at: nil, in: database)
+            try setRecipePackState(
+                packID: previous.packID,
+                version: previous.version,
+                state: .active,
+                at: activatedAt,
+                in: database
+            )
+            let demoted = try projectActiveRecipes(
+                stored.manifest.recipes,
+                packID: stored.manifest.packID,
+                packVersion: previous.version,
+                manifestSHA256: stored.manifestSHA256,
+                provenance: stored.manifest.provenance,
+                at: activatedAt,
+                in: database
+            )
+            try advanceRecipePackRevision(in: database)
+            let listing = try readRecipePackListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return RecipePackMutationResult(commandID: commandID, listing: listing, demotedImageIDs: demoted)
+        }
+    }
+
+    @discardableResult
+    public func removeRecipePack(
+        _ request: RecipePackRemovalRequest,
+        commandID: UUID = UUID()
+    ) throws -> RecipePackMutationResult {
+        try request.validate()
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.invalidConfiguration("The recipe-pack version does not exist.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireRecipePackRevision(request.expectedRevision, in: database)
+            guard let state = try recipePackState(
+                packID: request.packID,
+                version: request.version,
+                in: database
+            ) else {
+                throw ServiceError.invalidConfiguration("The recipe-pack version does not exist.")
+            }
+            guard state == .installed else {
+                throw ServiceError.invalidConfiguration(
+                    state == .active
+                        ? "The active recipe pack cannot be removed. Activate another verified version first."
+                        : "The rollback recipe pack cannot be removed. Activate another verified version first."
+                )
+            }
+            var referenceStatement: OpaquePointer?
+            let referenceSQL = """
+                SELECT COUNT(*) FROM canonical_image
+                WHERE recipe_pack_id = ? AND recipe_pack_version = ?
+                """
+            guard sqlite3_prepare_v2(database, referenceSQL, -1, &referenceStatement, nil) == SQLITE_OK,
+                  let referenceStatement,
+                  bind(request.packID, at: 1, to: referenceStatement) == SQLITE_OK,
+                  bind(request.version.description, at: 2, to: referenceStatement) == SQLITE_OK,
+                  sqlite3_step(referenceStatement) == SQLITE_ROW else {
+                if let referenceStatement { sqlite3_finalize(referenceStatement) }
+                throw currentSQLiteError(database, context: "inspect recipe-pack image references", operation: .read)
+            }
+            let referenceCount = sqlite3_column_int64(referenceStatement, 0)
+            guard sqlite3_step(referenceStatement) == SQLITE_DONE else {
+                sqlite3_finalize(referenceStatement)
+                throw currentSQLiteError(database, context: "finish recipe-pack image references", operation: .read)
+            }
+            sqlite3_finalize(referenceStatement)
+            guard referenceCount == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The recipe pack is still referenced by \(referenceCount) catalog image(s). Revalidate those images before removal."
+                )
+            }
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "DELETE FROM recipe_pack WHERE pack_id = ? AND version = ?",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK, let statement,
+                  bind(request.packID, at: 1, to: statement) == SQLITE_OK,
+                  bind(request.version.description, at: 2, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                if let statement { sqlite3_finalize(statement) }
+                throw currentSQLiteError(database, context: "remove a recipe pack", operation: .write)
+            }
+            sqlite3_finalize(statement)
+            try advanceRecipePackRevision(in: database)
+            let listing = try readRecipePackListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return RecipePackMutationResult(commandID: commandID, listing: listing)
+        }
+    }
+
+    private func readRecipePackListing(from database: OpaquePointer) throws -> RecipePackListing {
+        let revision = try recipePackRevision(in: database)
+        let sql = """
+            SELECT pack_id, version, manifest_sha256, publisher_id, provenance,
+                   trust_policy, signature_algorithm, key_id, lifecycle_state,
+                   recipe_count, asset_count, asset_bytes, release_notes, installed_at, activated_at
+            FROM recipe_pack
+            ORDER BY CASE lifecycle_state WHEN 'active' THEN 0 WHEN 'previous' THEN 1 ELSE 2 END,
+                     installed_at DESC, pack_id, version
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "read recipe packs", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var records: [RecipePackRecord] = []
+        try readRows(from: statement, database: database, context: "read recipe packs") {
+            guard records.count < 1_024,
+                  let packID = text(at: 0, from: statement),
+                  let versionText = text(at: 1, from: statement),
+                  let version = SemanticVersion(versionText),
+                  let digest = text(at: 2, from: statement),
+                  let publisherID = text(at: 3, from: statement),
+                  let provenance = text(at: 4, from: statement),
+                  let trustText = text(at: 5, from: statement),
+                  let trust = RecipePackTrustPolicy(rawValue: trustText),
+                  let signatureText = text(at: 6, from: statement),
+                  let signature = RecipePackSignatureAlgorithm(rawValue: signatureText),
+                  let keyID = text(at: 7, from: statement),
+                  let stateText = text(at: 8, from: statement),
+                  let state = RecipePackLifecycleState(rawValue: stateText) else {
+                throw ServiceError.catalogCorrupt("A recipe-pack record is invalid.")
+            }
+            let recipeCount = Int(sqlite3_column_int64(statement, 9))
+            let assetCount = Int(sqlite3_column_int64(statement, 10))
+            let assetBytes = sqlite3_column_int64(statement, 11)
+            guard let releaseNotes = text(at: 12, from: statement),
+                  recipeCount > 0, assetCount >= 0, assetBytes >= 0 else {
+                throw ServiceError.catalogCorrupt("Recipe-pack counts or release notes are invalid.")
+            }
+            records.append(RecipePackRecord(
+                packID: packID,
+                version: version,
+                manifestSHA256: digest,
+                publisherID: publisherID,
+                provenance: provenance,
+                trustPolicy: trust,
+                signatureAlgorithm: signature,
+                keyID: keyID,
+                state: state,
+                recipeCount: recipeCount,
+                supportAssetCount: assetCount,
+                supportAssetBytes: assetBytes,
+                releaseNotes: releaseNotes,
+                installedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 13)),
+                activatedAt: date(at: 14, from: statement)
+            ))
+        }
+        let listing = RecipePackListing(revision: revision, records: records)
+        do { try listing.validate() }
+        catch { throw ServiceError.catalogCorrupt("Stored recipe-pack lifecycle state is invalid: \(error)") }
+        return listing
+    }
+
+    private func insertRecipePack(
+        _ pack: VerifiedRecipePack,
+        installedAt: Date,
+        into database: OpaquePointer
+    ) throws {
+        let assetBytes = pack.assets.reduce(Int64(0)) { $0 + Int64($1.data.count) }
+        let sql = """
+            INSERT INTO recipe_pack(
+                pack_id, version, manifest_sha256, publisher_id, provenance, trust_policy,
+                signature_algorithm, key_id, lifecycle_state, manifest_json, recipe_count,
+                asset_count, asset_bytes, release_notes, installed_at, activated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'installed', ?, ?, ?, ?, ?, ?, NULL)
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare a recipe-pack install", operation: .write)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(pack.manifest.packID, at: 1, to: statement) == SQLITE_OK,
+              bind(pack.manifest.version.description, at: 2, to: statement) == SQLITE_OK,
+              bind(pack.manifestSHA256, at: 3, to: statement) == SQLITE_OK,
+              bind(pack.manifest.publisherID, at: 4, to: statement) == SQLITE_OK,
+              bind(pack.manifest.provenance, at: 5, to: statement) == SQLITE_OK,
+              bind(pack.manifest.trustPolicy.rawValue, at: 6, to: statement) == SQLITE_OK,
+              bind(pack.signatureAlgorithm.rawValue, at: 7, to: statement) == SQLITE_OK,
+              bind(pack.keyID, at: 8, to: statement) == SQLITE_OK,
+              bind(pack.canonicalManifest, at: 9, to: statement) == SQLITE_OK,
+              bind(Int64(pack.manifest.recipes.count), at: 10, to: statement) == SQLITE_OK,
+              bind(Int64(pack.assets.count), at: 11, to: statement) == SQLITE_OK,
+              bind(assetBytes, at: 12, to: statement) == SQLITE_OK,
+              bind(pack.manifest.releaseNotes, at: 13, to: statement) == SQLITE_OK,
+              bind(installedAt, at: 14, to: statement) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "install a recipe pack", operation: .write)
+        }
+
+        let assetSQL = """
+            INSERT INTO recipe_pack_asset(pack_id, version, relative_path, byte_count, sha256)
+            VALUES(?, ?, ?, ?, ?)
+            """
+        for descriptor in pack.manifest.supportAssets {
+            var assetStatement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, assetSQL, -1, &assetStatement, nil) == SQLITE_OK,
+                  let assetStatement else {
+                throw currentSQLiteError(database, context: "prepare recipe-pack asset metadata", operation: .write)
+            }
+            defer { sqlite3_finalize(assetStatement) }
+            guard bind(pack.manifest.packID, at: 1, to: assetStatement) == SQLITE_OK,
+                  bind(pack.manifest.version.description, at: 2, to: assetStatement) == SQLITE_OK,
+                  bind(descriptor.relativePath.rawValue, at: 3, to: assetStatement) == SQLITE_OK,
+                  bind(descriptor.byteCount, at: 4, to: assetStatement) == SQLITE_OK,
+                  bind(descriptor.sha256, at: 5, to: assetStatement) == SQLITE_OK,
+                  sqlite3_step(assetStatement) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "write recipe-pack asset metadata", operation: .write)
+            }
+        }
+    }
+
+    private func activateRecipePackVersion(
+        packID: String,
+        version: SemanticVersion,
+        activatedAt: Date,
+        in database: OpaquePointer
+    ) throws -> (changed: Bool, demotedImageIDs: [UUID]) {
+        let targetState = try recipePackState(packID: packID, version: version, in: database)
+        guard targetState != nil else {
+            throw ServiceError.invalidConfiguration("The recipe-pack activation target does not exist.")
+        }
+        if targetState == .active { return (false, []) }
+        let stored = try readStoredRecipePackManifest(packID: packID, version: version, from: database)
+        let oldActive = try recipePackTarget(state: .active, in: database)
+        if let oldActive, oldActive.packID == packID {
+            guard oldActive.version < version else {
+                throw ServiceError.invalidConfiguration(
+                    "Use the explicit rollback action to reactivate an older recipe-pack version."
+                )
+            }
+            guard stored.manifest.supersedes == RecipePackVersionReference(
+                packID: oldActive.packID,
+                version: oldActive.version
+            ) else {
+                throw ServiceError.invalidConfiguration(
+                    "This recipe-pack version does not declare the active version as its exact predecessor."
+                )
+            }
+        }
+        if let oldPrevious = try recipePackTarget(state: .previous, in: database) {
+            try setRecipePackState(
+                packID: oldPrevious.packID,
+                version: oldPrevious.version,
+                state: .installed,
+                at: nil,
+                in: database
+            )
+        }
+        if let oldActive {
+            try setRecipePackState(
+                packID: oldActive.packID,
+                version: oldActive.version,
+                state: .installed,
+                at: nil,
+                in: database
+            )
+        }
+        try setRecipePackState(packID: packID, version: version, state: .active, at: activatedAt, in: database)
+        if let oldActive {
+            try setRecipePackState(
+                packID: oldActive.packID,
+                version: oldActive.version,
+                state: .previous,
+                at: nil,
+                in: database
+            )
+        }
+        let demoted = try projectActiveRecipes(
+            stored.manifest.recipes,
+            packID: stored.manifest.packID,
+            packVersion: version,
+            manifestSHA256: stored.manifestSHA256,
+            provenance: stored.manifest.provenance,
+            at: activatedAt,
+            in: database
+        )
+        return (true, demoted)
+    }
+
+    private func projectActiveRecipes(
+        _ recipes: [BootRecipe],
+        packID: String,
+        packVersion: SemanticVersion,
+        manifestSHA256: String,
+        provenance: String,
+        at date: Date,
+        in database: OpaquePointer
+    ) throws -> [UUID] {
+        try execute("UPDATE boot_recipe SET enabled = 0, updated_at = \(date.timeIntervalSince1970)", on: database, operation: .write)
+        let provenanceURL: String? = {
+            guard provenance.utf8.count <= 2_048,
+                  let components = URLComponents(string: provenance),
+                  components.scheme?.lowercased() == "https",
+                  components.host?.isEmpty == false,
+                  components.user == nil,
+                  components.password == nil,
+                  components.fragment == nil else { return nil }
+            return provenance
+        }()
+        let sql = """
+            INSERT INTO boot_recipe(
+                id, version, display_name, provider_id, os_family, release_constraint,
+                architecture, strategy, secure_boot_policy, provenance_url,
+                manifest_sha256, trust_state, enabled, installed_at, updated_at
+            ) VALUES(?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'verified', ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                version = excluded.version, display_name = excluded.display_name,
+                provider_id = NULL, os_family = excluded.os_family,
+                release_constraint = excluded.release_constraint,
+                architecture = excluded.architecture, strategy = excluded.strategy,
+                secure_boot_policy = excluded.secure_boot_policy,
+                provenance_url = excluded.provenance_url,
+                manifest_sha256 = excluded.manifest_sha256, trust_state = 'verified',
+                enabled = excluded.enabled, updated_at = excluded.updated_at
+            """
+        for recipe in recipes {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+                throw currentSQLiteError(database, context: "prepare active recipe projection", operation: .write)
+            }
+            defer { sqlite3_finalize(statement) }
+            let releases = recipe.validatedReleasePatterns.isEmpty
+                ? nil
+                : recipe.validatedReleasePatterns.joined(separator: ",")
+            guard bind(recipe.id, at: 1, to: statement) == SQLITE_OK,
+                  bind(packVersion.description, at: 2, to: statement) == SQLITE_OK,
+                  bind(recipe.displayName, at: 3, to: statement) == SQLITE_OK,
+                  bind(recipe.family.rawValue, at: 4, to: statement) == SQLITE_OK,
+                  bind(releases, at: 5, to: statement) == SQLITE_OK,
+                  bind(recipe.architectures.map(\.rawValue).joined(separator: ","), at: 6, to: statement) == SQLITE_OK,
+                  bind(recipe.strategy.rawValue, at: 7, to: statement) == SQLITE_OK,
+                  bind(recipe.secureBootPolicy.rawValue, at: 8, to: statement) == SQLITE_OK,
+                  bind(provenanceURL, at: 9, to: statement) == SQLITE_OK,
+                  bind(manifestSHA256, at: 10, to: statement) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 11, recipe.readinessTier == .ready ? 1 : 0) == SQLITE_OK,
+                  bind(date, at: 12, to: statement) == SQLITE_OK,
+                  bind(date, at: 13, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "project an active recipe", operation: .write)
+            }
+        }
+        return try demoteImagesInvalidated(
+            by: recipes,
+            packID: packID,
+            packVersion: packVersion,
+            manifestSHA256: manifestSHA256,
+            at: date,
+            in: database
+        )
+    }
+
+    private func demoteImagesInvalidated(
+        by recipes: [BootRecipe],
+        packID: String,
+        packVersion: SemanticVersion,
+        manifestSHA256: String,
+        at date: Date,
+        in database: OpaquePointer
+    ) throws -> [UUID] {
+        let byID = Dictionary(uniqueKeysWithValues: recipes.map { ($0.id, $0) })
+        let sql = """
+            SELECT id, recipe_id, os_family, release, architecture,
+                   recipe_pack_id, recipe_pack_version, recipe_pack_manifest_sha256
+            FROM canonical_image WHERE state = 'ready'
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "inspect images for recipe-pack activation", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var demoted: [UUID] = []
+        try readRows(from: statement, database: database, context: "inspect images for recipe-pack activation") {
+            guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText) else {
+                throw ServiceError.catalogCorrupt("A ready image has an invalid identity.")
+            }
+            let boundPackID = text(at: 5, from: statement)
+            let boundPackVersion = text(at: 6, from: statement)
+            let boundManifestSHA256 = text(at: 7, from: statement)
+            let hasPackBinding = boundPackID != nil || boundPackVersion != nil || boundManifestSHA256 != nil
+            let packBindingMatches = !hasPackBinding || (
+                boundPackID == packID &&
+                boundPackVersion == packVersion.description &&
+                boundManifestSHA256 == manifestSHA256
+            )
+            guard packBindingMatches,
+                  let recipeID = text(at: 1, from: statement),
+                  let recipe = byID[recipeID],
+                  recipe.readinessTier == .ready,
+                  let family = text(at: 2, from: statement), family == recipe.family.rawValue,
+                  let release = text(at: 3, from: statement), recipe.validatedReleasePatterns.contains(release),
+                  let architecture = text(at: 4, from: statement),
+                  recipe.architectures.contains(where: { $0.rawValue == architecture }) else {
+                demoted.append(id)
+                return
+            }
+        }
+        guard !demoted.isEmpty else { return [] }
+        let updateSQL = """
+            UPDATE canonical_image SET
+                state = 'actionRequired',
+                status_message = 'The active recipe pack no longer validates this image.',
+                recommendation = 'Re-run validation against the active recipe pack before publishing.',
+                updated_at = ?
+            WHERE id = ? AND state = 'ready'
+            """
+        for id in demoted {
+            var update: OpaquePointer?
+            guard sqlite3_prepare_v2(database, updateSQL, -1, &update, nil) == SQLITE_OK, let update else {
+                throw currentSQLiteError(database, context: "prepare recipe-invalidated image demotion", operation: .write)
+            }
+            defer { sqlite3_finalize(update) }
+            guard bind(date, at: 1, to: update) == SQLITE_OK,
+                  bind(id.uuidString, at: 2, to: update) == SQLITE_OK,
+                  sqlite3_step(update) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "demote a recipe-invalidated image", operation: .write)
+            }
+        }
+        guard try scalarInt64(
+            "SELECT CAST(revision AS INTEGER) FROM catalog_metadata WHERE singleton = 1",
+            on: database,
+            operation: .read
+        ) < Int64.max else {
+            throw ServiceError.invalidConfiguration("The image catalog revision cannot advance further.")
+        }
+        try execute(
+            "UPDATE catalog_metadata SET revision = CAST(CAST(revision AS INTEGER) + 1 AS TEXT), updated_at = \(date.timeIntervalSince1970) WHERE singleton = 1",
+            on: database,
+            operation: .write
+        )
+        return demoted
+    }
+
+    private func recipePackRevision(in database: OpaquePointer) throws -> UInt64 {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT revision FROM recipe_pack_state WHERE singleton = 1",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "read recipe-pack revision", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let value = text(at: 0, from: statement),
+              let revision = UInt64(value),
+              revision <= UInt64(Int64.max),
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw ServiceError.catalogCorrupt("The recipe-pack revision is invalid.")
+        }
+        return revision
+    }
+
+    private func requireRecipePackRevision(_ expected: UInt64, in database: OpaquePointer) throws {
+        guard try recipePackRevision(in: database) == expected else {
+            throw ServiceError.invalidConfiguration(
+                "Recipe packs changed before this operation was committed. Refresh and try again."
+            )
+        }
+    }
+
+    private func advanceRecipePackRevision(in database: OpaquePointer) throws {
+        let current = try recipePackRevision(in: database)
+        guard current < UInt64(Int64.max) else {
+            throw ServiceError.invalidConfiguration("The recipe-pack revision cannot advance further.")
+        }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "UPDATE recipe_pack_state SET revision = ? WHERE singleton = 1 AND revision = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare recipe-pack revision", operation: .write)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(String(current + 1), at: 1, to: statement) == SQLITE_OK,
+              bind(String(current), at: 2, to: statement) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE,
+              sqlite3_changes(database) == 1 else {
+            throw currentSQLiteError(database, context: "advance recipe-pack revision", operation: .write)
+        }
+    }
+
+    private func recipePackDigest(
+        packID: String,
+        version: SemanticVersion,
+        in database: OpaquePointer
+    ) throws -> String? {
+        try recipePackTextColumn(
+            "manifest_sha256",
+            packID: packID,
+            version: version,
+            in: database
+        )
+    }
+
+    private func recipePackState(
+        packID: String,
+        version: SemanticVersion,
+        in database: OpaquePointer
+    ) throws -> RecipePackLifecycleState? {
+        guard let value = try recipePackTextColumn(
+            "lifecycle_state",
+            packID: packID,
+            version: version,
+            in: database
+        ) else { return nil }
+        guard let state = RecipePackLifecycleState(rawValue: value) else {
+            throw ServiceError.catalogCorrupt("A recipe-pack lifecycle state is invalid.")
+        }
+        return state
+    }
+
+    private func recipePackTextColumn(
+        _ column: String,
+        packID: String,
+        version: SemanticVersion,
+        in database: OpaquePointer
+    ) throws -> String? {
+        guard ["manifest_sha256", "lifecycle_state"].contains(column) else {
+            throw ServiceError.catalogCorrupt("An internal recipe-pack query is invalid.")
+        }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT \(column) FROM recipe_pack WHERE pack_id = ? AND version = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement,
+              bind(packID, at: 1, to: statement) == SQLITE_OK,
+              bind(version.description, at: 2, to: statement) == SQLITE_OK else {
+            if let statement { sqlite3_finalize(statement) }
+            throw currentSQLiteError(database, context: "query a recipe-pack version", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            guard let value = text(at: 0, from: statement), sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("A recipe-pack version is duplicated or invalid.")
+            }
+            return value
+        case SQLITE_DONE: return nil
+        default: throw currentSQLiteError(database, context: "query a recipe-pack version", operation: .read)
+        }
+    }
+
+    private func recipePackTarget(
+        state: RecipePackLifecycleState,
+        in database: OpaquePointer
+    ) throws -> (packID: String, version: SemanticVersion)? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT pack_id, version FROM recipe_pack WHERE lifecycle_state = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement,
+              bind(state.rawValue, at: 1, to: statement) == SQLITE_OK else {
+            if let statement { sqlite3_finalize(statement) }
+            throw currentSQLiteError(database, context: "query recipe-pack lifecycle state", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            guard let packID = text(at: 0, from: statement),
+                  let versionText = text(at: 1, from: statement),
+                  let version = SemanticVersion(versionText),
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("Recipe-pack lifecycle ownership is ambiguous.")
+            }
+            return (packID, version)
+        case SQLITE_DONE: return nil
+        default: throw currentSQLiteError(database, context: "query recipe-pack lifecycle state", operation: .read)
+        }
+    }
+
+    private func readStoredRecipePackManifest(
+        packID: String,
+        version: SemanticVersion,
+        from database: OpaquePointer
+    ) throws -> (manifest: RecipePackManifest, manifestSHA256: String) {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT manifest_json, manifest_sha256 FROM recipe_pack WHERE pack_id = ? AND version = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement,
+              bind(packID, at: 1, to: statement) == SQLITE_OK,
+              bind(version.description, at: 2, to: statement) == SQLITE_OK else {
+            if let statement { sqlite3_finalize(statement) }
+            throw currentSQLiteError(database, context: "read a recipe-pack manifest", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let bytes = data(at: 0, from: statement),
+              let digest = text(at: 1, from: statement),
+              RecipePackVerifier.sha256(bytes) == digest,
+              let manifest = try? RecipePackCanonicalizer.decode(bytes),
+              (try? RecipePackCanonicalizer.encode(manifest)) == bytes,
+              manifest.packID == packID,
+              manifest.version == version,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw ServiceError.catalogCorrupt("A stored recipe-pack manifest is missing, altered, or non-canonical.")
+        }
+        return (manifest, digest)
+    }
+
+    private func setRecipePackState(
+        packID: String,
+        version: SemanticVersion,
+        state: RecipePackLifecycleState,
+        at date: Date?,
+        in database: OpaquePointer
+    ) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "UPDATE recipe_pack SET lifecycle_state = ?, activated_at = ? WHERE pack_id = ? AND version = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement,
+              bind(state.rawValue, at: 1, to: statement) == SQLITE_OK,
+              bind(state == .active ? date : nil, at: 2, to: statement) == SQLITE_OK,
+              bind(packID, at: 3, to: statement) == SQLITE_OK,
+              bind(version.description, at: 4, to: statement) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE,
+              sqlite3_changes(database) == 1 else {
+            if let statement { sqlite3_finalize(statement) }
+            throw currentSQLiteError(database, context: "change recipe-pack lifecycle state", operation: .write)
+        }
+        sqlite3_finalize(statement)
     }
 
     func prepareForRelationalMutation() throws {
@@ -917,6 +1723,10 @@ public actor CatalogStore {
             try migrateFromVersionFour(database, operation: operation)
             migratedVersion = 5
         }
+        if migratedVersion == 5 {
+            try migrateFromVersionFive(database, operation: operation)
+            migratedVersion = 6
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -1193,7 +2003,16 @@ public actor CatalogStore {
                     extracted_integrity_state IN ('unverified', 'verified', 'failed')
                 ),
                 extracted_integrity_present INTEGER NOT NULL CHECK (extracted_integrity_present IN (0, 1)),
-                kernel_arguments_present INTEGER NOT NULL CHECK (kernel_arguments_present IN (0, 1))
+                kernel_arguments_present INTEGER NOT NULL CHECK (kernel_arguments_present IN (0, 1)),
+                recipe_pack_id TEXT CHECK (
+                    recipe_pack_id IS NULL OR length(recipe_pack_id) BETWEEN 1 AND 255
+                ),
+                recipe_pack_version TEXT CHECK (
+                    recipe_pack_version IS NULL OR length(recipe_pack_version) BETWEEN 5 AND 128
+                ),
+                recipe_pack_manifest_sha256 TEXT CHECK (
+                    recipe_pack_manifest_sha256 IS NULL OR length(recipe_pack_manifest_sha256) = 64
+                )
             ) WITHOUT ROWID
             """,
             "CREATE UNIQUE INDEX canonical_image_content_sha256 ON canonical_image(content_sha256)",
@@ -1572,6 +2391,97 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionFive(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let canonicalColumns = try columnNames("canonical_image", in: database)
+        var statements: [String] = []
+        if !canonicalColumns.contains("recipe_pack_id") {
+            statements.append(
+                """
+                ALTER TABLE canonical_image ADD COLUMN recipe_pack_id TEXT
+                    CHECK (recipe_pack_id IS NULL OR length(recipe_pack_id) BETWEEN 1 AND 255)
+                """
+            )
+        }
+        if !canonicalColumns.contains("recipe_pack_version") {
+            statements.append(
+                """
+                ALTER TABLE canonical_image ADD COLUMN recipe_pack_version TEXT
+                    CHECK (recipe_pack_version IS NULL OR length(recipe_pack_version) BETWEEN 5 AND 128)
+                """
+            )
+        }
+        if !canonicalColumns.contains("recipe_pack_manifest_sha256") {
+            statements.append(
+                """
+                ALTER TABLE canonical_image ADD COLUMN recipe_pack_manifest_sha256 TEXT
+                    CHECK (recipe_pack_manifest_sha256 IS NULL OR length(recipe_pack_manifest_sha256) = 64)
+                """
+            )
+        }
+        statements.append(contentsOf: [
+            """
+            CREATE TABLE recipe_pack_state (
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                revision TEXT NOT NULL CHECK (length(revision) > 0)
+            ) WITHOUT ROWID
+            """,
+            "INSERT INTO recipe_pack_state(singleton, revision) VALUES(1, '0')",
+            """
+            CREATE TABLE recipe_pack (
+                pack_id TEXT NOT NULL CHECK (length(pack_id) BETWEEN 1 AND 255),
+                version TEXT NOT NULL CHECK (length(version) BETWEEN 5 AND 128),
+                manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64),
+                publisher_id TEXT NOT NULL CHECK (length(publisher_id) BETWEEN 1 AND 255),
+                provenance TEXT NOT NULL CHECK (length(provenance) BETWEEN 1 AND 2048),
+                trust_policy TEXT NOT NULL CHECK (trust_policy IN ('bundledApplicationSeal', 'pinnedPublisherKey')),
+                signature_algorithm TEXT NOT NULL CHECK (signature_algorithm IN ('applicationBundleSeal', 'ed25519')),
+                key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 255),
+                lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('installed', 'previous', 'active')),
+                manifest_json BLOB NOT NULL CHECK (length(manifest_json) BETWEEN 1 AND 1048576),
+                recipe_count INTEGER NOT NULL CHECK (recipe_count BETWEEN 1 AND 512),
+                asset_count INTEGER NOT NULL CHECK (asset_count BETWEEN 0 AND 256),
+                asset_bytes INTEGER NOT NULL CHECK (asset_bytes BETWEEN 0 AND 67108864),
+                release_notes TEXT NOT NULL CHECK (length(release_notes) BETWEEN 1 AND 16384),
+                installed_at REAL NOT NULL,
+                activated_at REAL,
+                PRIMARY KEY(pack_id, version)
+            ) WITHOUT ROWID
+            """,
+            "CREATE UNIQUE INDEX recipe_pack_manifest_digest ON recipe_pack(manifest_sha256)",
+            "CREATE UNIQUE INDEX recipe_pack_one_active ON recipe_pack(lifecycle_state) WHERE lifecycle_state = 'active'",
+            "CREATE UNIQUE INDEX recipe_pack_one_previous ON recipe_pack(lifecycle_state) WHERE lifecycle_state = 'previous'",
+            "CREATE INDEX recipe_pack_listing ON recipe_pack(lifecycle_state DESC, installed_at DESC, pack_id, version)",
+            """
+            CREATE TABLE recipe_pack_asset (
+                pack_id TEXT NOT NULL,
+                version TEXT NOT NULL,
+                relative_path TEXT NOT NULL CHECK (length(relative_path) BETWEEN 1 AND 2048),
+                byte_count INTEGER NOT NULL CHECK (byte_count BETWEEN 1 AND 16777216),
+                sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+                PRIMARY KEY(pack_id, version, relative_path),
+                FOREIGN KEY(pack_id, version) REFERENCES recipe_pack(pack_id, version) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """,
+        ])
+        for statement in statements {
+            try execute(statement, on: database, operation: operation)
+        }
+        if failMigrationToVersion == 6 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 6", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -1653,7 +2563,8 @@ public actor CatalogStore {
                    image.recommendation, image.recipe_id, image.source_integrity_state,
                    image.source_integrity_byte_count, image.source_integrity_sha256,
                    image.source_integrity_verified_at, image.extracted_integrity_state,
-                   image.extracted_integrity_present, image.kernel_arguments_present
+                   image.extracted_integrity_present, image.kernel_arguments_present,
+                   image.recipe_pack_id, image.recipe_pack_version, image.recipe_pack_manifest_sha256
             FROM canonical_image AS image
             JOIN image_location AS location
               ON location.canonical_image_id = image.id AND location.is_primary = 1
@@ -1732,6 +2643,16 @@ public actor CatalogStore {
                 from: database
             )
             let extractedIntegrity = try readExtractedAssetIntegrity(for: id, from: database)
+            let recipePackID = text(at: 21, from: statement)
+            let recipePackVersion = text(at: 22, from: statement)
+            let recipePackManifestSHA256 = text(at: 23, from: statement)
+            guard validRecipePackBinding(
+                packID: recipePackID,
+                version: recipePackVersion,
+                manifestSHA256: recipePackManifestSHA256
+            ) else {
+                throw ServiceError.catalogCorrupt("A normalized recipe-pack image binding is invalid.")
+            }
             let classification = ISOClassification(
                 family: family,
                 displayName: displayName,
@@ -1746,7 +2667,10 @@ public actor CatalogStore {
                 ),
                 recommendation: text(at: 12, from: statement),
                 recipeID: text(at: 13, from: statement),
-                kernelArguments: sqlite3_column_int(statement, 20) == 1 ? kernelArguments : nil
+                kernelArguments: sqlite3_column_int(statement, 20) == 1 ? kernelArguments : nil,
+                recipePackID: recipePackID,
+                recipePackVersion: recipePackVersion,
+                recipePackManifestSHA256: recipePackManifestSHA256
             )
             images.append(ManagedBootImage(
                 id: id,
@@ -1883,7 +2807,37 @@ public actor CatalogStore {
             if !allowDuplicateContent, !digests.insert(digest).inserted {
                 throw ServiceError.importFailed("The catalog contains duplicate canonical image content.")
             }
+            guard validRecipePackBinding(
+                packID: image.classification.recipePackID,
+                version: image.classification.recipePackVersion,
+                manifestSHA256: image.classification.recipePackManifestSHA256
+            ) else {
+                throw ServiceError.importFailed("The catalog contains an invalid recipe-pack image binding.")
+            }
         }
+    }
+
+    private func validRecipePackBinding(
+        packID: String?,
+        version: String?,
+        manifestSHA256: String?
+    ) -> Bool {
+        let fields = [packID, version, manifestSHA256]
+        if fields.allSatisfy({ $0 == nil }) { return true }
+        guard let packID, let version, let manifestSHA256,
+              packID != ".", packID != "..", packID.utf8.count <= 255,
+              packID.utf8.allSatisfy({
+                  (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || $0 == 46 || $0 == 45 || $0 == 95
+              }),
+              SemanticVersion(version) != nil,
+              manifestSHA256.count == 64,
+              manifestSHA256.utf8.allSatisfy({
+                  (48...57).contains($0) || (97...102).contains($0)
+              }) else {
+            return false
+        }
+        return true
     }
 
     private func upsertCatalogMetadata(_ catalog: ImageCatalog, into database: OpaquePointer) throws {
@@ -1919,8 +2873,9 @@ public actor CatalogStore {
                 os_family, display_name, release, architecture, state, status_message, recommendation,
                 recipe_id, source_integrity_state, source_integrity_byte_count, source_integrity_sha256,
                 source_integrity_verified_at, extracted_integrity_state, extracted_integrity_present,
-                kernel_arguments_present
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                kernel_arguments_present, recipe_pack_id, recipe_pack_version,
+                recipe_pack_manifest_sha256
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 content_sha256 = excluded.content_sha256,
                 original_filename = excluded.original_filename,
@@ -1942,7 +2897,10 @@ public actor CatalogStore {
                 source_integrity_verified_at = excluded.source_integrity_verified_at,
                 extracted_integrity_state = excluded.extracted_integrity_state,
                 extracted_integrity_present = excluded.extracted_integrity_present,
-                kernel_arguments_present = excluded.kernel_arguments_present
+                kernel_arguments_present = excluded.kernel_arguments_present,
+                recipe_pack_id = excluded.recipe_pack_id,
+                recipe_pack_version = excluded.recipe_pack_version,
+                recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -1972,6 +2930,9 @@ public actor CatalogStore {
               bind(image.extractedAssetIntegrityState?.rawValue, at: 20, to: statement) == SQLITE_OK,
               sqlite3_bind_int(statement, 21, image.extractedAssetIntegrity == nil ? 0 : 1) == SQLITE_OK,
               sqlite3_bind_int(statement, 22, image.classification.kernelArguments == nil ? 0 : 1) == SQLITE_OK,
+              bind(image.classification.recipePackID, at: 23, to: statement) == SQLITE_OK,
+              bind(image.classification.recipePackVersion, at: 24, to: statement) == SQLITE_OK,
+              bind(image.classification.recipePackManifestSHA256, at: 25, to: statement) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write a normalized canonical image", operation: .write)
         }
@@ -2370,6 +3331,7 @@ public actor CatalogStore {
                 "status_message", "recommendation", "recipe_id", "source_integrity_state",
                 "source_integrity_byte_count", "source_integrity_sha256", "source_integrity_verified_at",
                 "extracted_integrity_state", "extracted_integrity_present", "kernel_arguments_present",
+                "recipe_pack_id", "recipe_pack_version", "recipe_pack_manifest_sha256",
             ],
             "image_location": [
                 "id", "canonical_image_id", "ownership", "stored_filename", "bookmark", "bookmark_sha256",
@@ -2414,6 +3376,14 @@ public actor CatalogStore {
             "image_category_membership": ["canonical_image_id", "category_id", "created_at"],
             "image_tag": ["id", "name", "created_at", "updated_at"],
             "image_tag_membership": ["canonical_image_id", "tag_id", "created_at"],
+            "recipe_pack_state": ["singleton", "revision"],
+            "recipe_pack": [
+                "pack_id", "version", "manifest_sha256", "publisher_id", "provenance",
+                "trust_policy", "signature_algorithm", "key_id", "lifecycle_state",
+                "manifest_json", "recipe_count", "asset_count", "asset_bytes",
+                "release_notes", "installed_at", "activated_at",
+            ],
+            "recipe_pack_asset": ["pack_id", "version", "relative_path", "byte_count", "sha256"],
             "library_source": [
                 "id", "name", "enabled", "bookmark", "bookmark_sha256", "folder_display_hint",
                 "recursive", "include_patterns", "exclude_patterns", "created_at", "updated_at",
@@ -2428,7 +3398,7 @@ public actor CatalogStore {
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 5 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 6 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -2440,15 +3410,19 @@ public actor CatalogStore {
               try indexExists("library_source_bookmark_digest", in: database),
               try indexExists("discovered_library_image_source_path", in: database),
               try indexExists("discovered_library_image_filename", in: database),
-              try indexExists("discovered_library_image_availability", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 5 is missing a required table or index.")
+              try indexExists("discovered_library_image_availability", in: database),
+              try indexExists("recipe_pack_manifest_digest", in: database),
+              try indexExists("recipe_pack_one_active", in: database),
+              try indexExists("recipe_pack_one_previous", in: database),
+              try indexExists("recipe_pack_listing", in: database) else {
+            throw ServiceError.catalogCorrupt("SQLite schema 6 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 5 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 6 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -2475,7 +3449,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 5 contains an invalid boot profile default or revision.")
+            throw ServiceError.catalogCorrupt("SQLite schema 6 contains an invalid boot profile default or revision.")
         }
         guard try scalarInt32(
             """
@@ -2491,7 +3465,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 5 contains a non-contiguous boot profile order.")
+            throw ServiceError.catalogCorrupt("SQLite schema 6 contains a non-contiguous boot profile order.")
         }
         guard try scalarInt32(
             """
@@ -2502,7 +3476,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 5 contains an invalid library source revision.")
+            throw ServiceError.catalogCorrupt("SQLite schema 6 contains an invalid library source revision.")
         }
         guard try scalarInt32(
             """
@@ -2515,7 +3489,36 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 5 contains inconsistent source observation state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 6 contains inconsistent source observation state.")
+        }
+        guard try scalarInt32(
+            "SELECT count(*) FROM recipe_pack_state",
+            on: database,
+            operation: .read
+        ) == 1,
+        try scalarInt32(
+            """
+            SELECT count(*) FROM recipe_pack_state
+            WHERE revision = ''
+               OR revision GLOB '*[^0-9]*'
+               OR (length(revision) > 1 AND substr(revision, 1, 1) = '0')
+               OR length(revision) > 19
+               OR (length(revision) = 19 AND revision > '9223372036854775807')
+            """,
+            on: database,
+            operation: .read
+        ) == 0,
+        try scalarInt32(
+            "SELECT count(*) FROM recipe_pack WHERE lifecycle_state = 'active'",
+            on: database,
+            operation: .read
+        ) <= 1,
+        try scalarInt32(
+            "SELECT count(*) FROM recipe_pack WHERE lifecycle_state = 'previous'",
+            on: database,
+            operation: .read
+        ) <= 1 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 6 contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",
@@ -2536,6 +3539,17 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt("A canonical image is missing its primary location.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*) FROM canonical_image
+            WHERE (recipe_pack_id IS NULL) != (recipe_pack_version IS NULL)
+               OR (recipe_pack_id IS NULL) != (recipe_pack_manifest_sha256 IS NULL)
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("A canonical image has an incomplete recipe-pack binding.")
         }
         let normalizedRecordCount = try scalarInt64(
             """

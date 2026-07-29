@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v7 contract")
+@Suite("Daemon XPC v8 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -143,6 +143,64 @@ struct DaemonXPCV2Tests {
         )
         try response.validate(for: request)
         try result.validate(for: bulkRequest)
+    }
+
+    @Test("recipe-pack lifecycle envelopes are typed, revisioned, and command-bound")
+    func recipePackLifecycleRoundTrip() throws {
+        let version = try #require(SemanticVersion("2.0.0"))
+        let archive = RecipePackArchive(
+            canonicalManifest: Data("{}".utf8),
+            manifestSHA256: String(repeating: "0", count: 64),
+            signatureAlgorithm: .ed25519,
+            keyID: "publisher-key",
+            signature: Data(repeating: 7, count: 64)
+        )
+        let requestPayloads: [DaemonXPCRequestPayload] = [
+            .listRecipePacks(.init()),
+            .installRecipePack(.init(archive: archive, expectedRevision: 4)),
+            .activateRecipePack(.init(packID: "org.example.pack", version: version, expectedRevision: 4)),
+            .rollbackRecipePack(.init(expectedRevision: 4)),
+            .removeRecipePack(.init(packID: "org.example.pack", version: version, expectedRevision: 4)),
+        ]
+
+        for payload in requestPayloads {
+            let request = DaemonXPCRequest(payload: payload)
+            let decoded = try JSONDecoder().decode(
+                DaemonXPCRequest.self,
+                from: JSONEncoder().encode(request)
+            )
+            #expect(decoded == request)
+            try decoded.validate()
+
+            let listing = RecipePackListing(revision: 5)
+            let result = RecipePackMutationResult(commandID: request.commandID, listing: listing)
+            let responsePayload: DaemonXPCResponsePayload = switch payload {
+            case .listRecipePacks: .recipePacksListed(listing)
+            case .installRecipePack: .recipePackInstalled(result)
+            case .activateRecipePack: .recipePackActivated(result)
+            case .rollbackRecipePack: .recipePackRolledBack(result)
+            case .removeRecipePack: .recipePackRemoved(result)
+            default: fatalError("Unexpected recipe-pack request")
+            }
+            let response = DaemonXPCResponse.success(for: request, payload: responsePayload)
+            try response.validate(for: request)
+
+            if payload.kind != .listRecipePacks {
+                var mismatched = result
+                mismatched.commandID = UUID()
+                let mismatchedPayload: DaemonXPCResponsePayload = switch payload {
+                case .installRecipePack: .recipePackInstalled(mismatched)
+                case .activateRecipePack: .recipePackActivated(mismatched)
+                case .rollbackRecipePack: .recipePackRolledBack(mismatched)
+                case .removeRecipePack: .recipePackRemoved(mismatched)
+                default: fatalError("Unexpected recipe-pack mutation")
+                }
+                #expect(throws: RecipePackError.self) {
+                    try DaemonXPCResponse.success(for: request, payload: mismatchedPayload)
+                        .validate(for: request)
+                }
+            }
+        }
     }
 
     @Test("maximum valid metadata pages remain below the XPC envelope cap")

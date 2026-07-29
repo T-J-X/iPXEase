@@ -15,6 +15,11 @@ protocol StudioServiceFacade: AnyObject {
     func removeImage(id: UUID) async throws -> StudioSnapshot
     func claimManagementOwner(proof: Data) async throws
     func listLibrarySources() async throws -> StudioLibrarySourceListing
+    func listRecipePacks() async throws -> PXECore.RecipePackListing
+    func installRecipePack(_ request: PXECore.RecipePackInstallRequest) async throws -> PXECore.RecipePackMutationResult
+    func activateRecipePack(_ request: PXECore.RecipePackActivationRequest) async throws -> PXECore.RecipePackMutationResult
+    func rollbackRecipePack(_ request: PXECore.RecipePackRollbackRequest) async throws -> PXECore.RecipePackMutationResult
+    func removeRecipePack(_ request: PXECore.RecipePackRemovalRequest) async throws -> PXECore.RecipePackMutationResult
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight
     func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot
@@ -173,6 +178,71 @@ final class ProductionStudioService: StudioServiceFacade {
             PXECore.LibrarySourceListingRequest()
         ))
         return adapt(try decodeLibrarySourceListing(response))
+    }
+
+    func listRecipePacks() async throws -> PXECore.RecipePackListing {
+        try await connect()
+        let response = try await client.send(payload: .listRecipePacks(.init()))
+        guard case .recipePacksListed(let listing) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try listing.validate()
+        return listing
+    }
+
+    func installRecipePack(
+        _ request: PXECore.RecipePackInstallRequest
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        return try await recipePackMutation(.installRecipePack(request)) { payload in
+            guard case .recipePackInstalled(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    func activateRecipePack(
+        _ request: PXECore.RecipePackActivationRequest
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        return try await recipePackMutation(.activateRecipePack(request)) { payload in
+            guard case .recipePackActivated(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    func rollbackRecipePack(
+        _ request: PXECore.RecipePackRollbackRequest
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        return try await recipePackMutation(.rollbackRecipePack(request)) { payload in
+            guard case .recipePackRolledBack(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    func removeRecipePack(
+        _ request: PXECore.RecipePackRemovalRequest
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try request.validate()
+        return try await recipePackMutation(.removeRecipePack(request)) { payload in
+            guard case .recipePackRemoved(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    private func recipePackMutation(
+        _ payload: DaemonXPCRequestPayload,
+        decode: (DaemonXPCResponsePayload) -> PXECore.RecipePackMutationResult?
+    ) async throws -> PXECore.RecipePackMutationResult {
+        try await connect()
+        let request = DaemonXPCRequest(payload: payload)
+        let response = try await sendWithReconnectRetry(request)
+        let responsePayload = try response.successPayload(for: request)
+        guard let result = decode(responsePayload) else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(commandID: request.commandID)
+        return result
     }
 
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {

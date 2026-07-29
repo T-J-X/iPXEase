@@ -1,0 +1,291 @@
+import CryptoKit
+import Foundation
+import PXECore
+import Testing
+@testable import PXEServiceKit
+
+@Test("verified recipe-pack versions install idempotently, activate, roll back, and remove by revision")
+func recipePackCatalogLifecycle() async throws {
+    let root = try makeRecipePackCatalogDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+
+    let core = try verifiedBundledPack(.builtInCore)
+    let first = try await store.installRecipePack(
+        core,
+        activateAfterInstall: true,
+        expectedRevision: 0,
+        commandID: UUID(uuidString: "11000000-0000-0000-0000-000000000001")!
+    )
+    #expect(first.listing.revision == 1)
+    #expect(first.listing.active?.id == "org.pxestudio.core@1.0.0")
+    #expect(first.listing.previous == nil)
+
+    let idempotent = try await store.installRecipePack(
+        core,
+        activateAfterInstall: true,
+        expectedRevision: 1
+    )
+    #expect(idempotent.listing.revision == 1)
+    #expect(idempotent.listing.records.count == 1)
+
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.installRecipePack(core, activateAfterInstall: false, expectedRevision: 0)
+    }
+
+    var alteredSameVersion = RecipePackManifest.builtInCore
+    alteredSameVersion.releaseNotes = "Different immutable bytes."
+    let altered = try verifiedBundledPack(alteredSameVersion)
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.installRecipePack(altered, activateAfterInstall: false, expectedRevision: 1)
+    }
+
+    var updateManifest = RecipePackManifest.builtInCore
+    updateManifest.version = SemanticVersion("1.1.0")!
+    updateManifest.supersedes = RecipePackVersionReference(
+        packID: RecipePackManifest.builtInCore.packID,
+        version: RecipePackManifest.builtInCore.version
+    )
+    updateManifest.releaseNotes = "Validated recipe refresh."
+    let update = try verifiedBundledPack(updateManifest)
+    let activated = try await store.installRecipePack(
+        update,
+        activateAfterInstall: true,
+        expectedRevision: 1
+    )
+    #expect(activated.listing.revision == 2)
+    #expect(activated.listing.active?.version == SemanticVersion("1.1.0"))
+    #expect(activated.listing.previous?.version == SemanticVersion("1.0.0"))
+
+    let rolledBack = try await store.rollbackRecipePack(.init(expectedRevision: 2))
+    #expect(rolledBack.listing.revision == 3)
+    #expect(rolledBack.listing.active?.version == SemanticVersion("1.0.0"))
+    #expect(rolledBack.listing.previous?.version == SemanticVersion("1.1.0"))
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.removeRecipePack(.init(
+            packID: updateManifest.packID,
+            version: updateManifest.version,
+            expectedRevision: 3
+        ))
+    }
+
+    let reactivated = try await store.activateRecipePack(.init(
+        packID: updateManifest.packID,
+        version: updateManifest.version,
+        expectedRevision: 3
+    ))
+    #expect(reactivated.listing.revision == 4)
+    #expect(reactivated.listing.active?.version == SemanticVersion("1.1.0"))
+
+    var stagedManifest = updateManifest
+    stagedManifest.version = SemanticVersion("1.2.0")!
+    stagedManifest.supersedes = RecipePackVersionReference(
+        packID: updateManifest.packID,
+        version: updateManifest.version
+    )
+    stagedManifest.releaseNotes = "Installed but inactive candidate."
+    let staged = try verifiedBundledPack(stagedManifest)
+    let installed = try await store.installRecipePack(
+        staged,
+        activateAfterInstall: false,
+        expectedRevision: 4
+    )
+    #expect(installed.listing.revision == 5)
+    #expect(installed.listing.records.first(where: { $0.version == stagedManifest.version })?.state == .installed)
+
+    let removed = try await store.removeRecipePack(.init(
+        packID: stagedManifest.packID,
+        version: stagedManifest.version,
+        expectedRevision: 5
+    ))
+    #expect(removed.listing.revision == 6)
+    #expect(!removed.listing.records.contains(where: { $0.version == stagedManifest.version }))
+
+    let reopened = try await CatalogStore(
+        catalogURL: root.appendingPathComponent("catalog.sqlite3")
+    ).listRecipePacks()
+    #expect(reopened == removed.listing)
+    let active = try #require(try await store.activeRecipePackManifest())
+    #expect(active.manifest.version == SemanticVersion("1.1.0"))
+    #expect(active.manifestSHA256 == reopened.active?.manifestSHA256)
+}
+
+@Test("recipe-pack activation demotes Ready images invalidated by the new manifest")
+func recipePackActivationDemotesInvalidatedImages() async throws {
+    let root = try makeRecipePackCatalogDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+    let core = try verifiedBundledPack(.builtInCore)
+    let imageID = UUID(uuidString: "22000000-0000-0000-0000-000000000001")!
+    let image = ManagedBootImage(
+        id: imageID,
+        originalFilename: "ubuntu-24.04.4-desktop-amd64.iso",
+        storedFilename: "\(imageID.uuidString).iso",
+        byteCount: 1_024,
+        sha256: String(repeating: "a", count: 64),
+        importedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        classification: ISOClassification(
+            family: .ubuntu,
+            displayName: "Ubuntu 24.04.4 LTS Desktop",
+            version: "24.04.4",
+            architecture: .x86_64,
+            supportedFirmware: [.bios, .uefiX64],
+            requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+            recipeID: "org.pxestudio.ubuntu.lts",
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            recipePackID: core.manifest.packID,
+            recipePackVersion: core.manifest.version.description,
+            recipePackManifestSHA256: core.manifestSHA256
+        ),
+        state: .ready
+    )
+    try await store.save(ImageCatalog(revision: 8, images: [image]))
+
+    let initial = try await store.installRecipePack(core, activateAfterInstall: true, expectedRevision: 0)
+    #expect(initial.demotedImageIDs.isEmpty)
+    #expect(try await store.load().images.first?.state == .ready)
+
+    var detectionOnly = RecipePackManifest.builtInCore
+    detectionOnly.version = SemanticVersion("1.1.0")!
+    detectionOnly.supersedes = RecipePackVersionReference(
+        packID: detectionOnly.packID,
+        version: SemanticVersion("1.0.0")!
+    )
+    detectionOnly.releaseNotes = "Compatible recipes still require fresh validation under new signed bytes."
+    let next = try verifiedBundledPack(detectionOnly)
+    let result = try await store.installRecipePack(next, activateAfterInstall: true, expectedRevision: 1)
+    #expect(result.demotedImageIDs == [imageID])
+
+    let catalog = try await store.load()
+    let demoted = try #require(catalog.images.first)
+    #expect(catalog.revision == 9)
+    #expect(demoted.state == .actionRequired)
+    #expect(demoted.statusMessage == "The active recipe pack no longer validates this image.")
+    #expect(demoted.classification.recommendation?.contains("Re-run validation") == true)
+
+    var thirdManifest = detectionOnly
+    thirdManifest.version = SemanticVersion("1.2.0")!
+    thirdManifest.supersedes = RecipePackVersionReference(
+        packID: thirdManifest.packID,
+        version: SemanticVersion("1.1.0")!
+    )
+    thirdManifest.releaseNotes = "Advance the rollback window while retaining image references."
+    let third = try verifiedBundledPack(thirdManifest)
+    _ = try await store.installRecipePack(third, activateAfterInstall: true, expectedRevision: 2)
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.removeRecipePack(.init(
+            packID: core.manifest.packID,
+            version: core.manifest.version,
+            expectedRevision: 3
+        ))
+    }
+}
+
+@Test("managed recipe-pack files are immutable, restart-stable, and cleaned up when catalog commit fails")
+func managedRecipePackFilesAndFailureRecovery() async throws {
+    let root = try makeRecipePackCatalogDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let privateKey = Curve25519.Signing.PrivateKey()
+    let trustStore = RecipePackTrustStore(keys: [.init(
+        publisherID: "org.example",
+        keyID: "example-release",
+        rawRepresentation: privateKey.publicKey.rawRepresentation
+    )])
+    let library = try ManagedLibrary(root: root, mounter: nil, recipePackTrustStore: trustStore)
+
+    let seeded = try await library.recipePacks()
+    #expect(seeded.revision == 1)
+    #expect(seeded.active?.packID == "org.pxestudio.core")
+    let coreRoot = root.appendingPathComponent("Support/Packs/org.pxestudio.core/1.0.0")
+    #expect(FileManager.default.fileExists(atPath: coreRoot.appendingPathComponent("manifest.json").path))
+    #expect(FileManager.default.fileExists(atPath: coreRoot.appendingPathComponent("trust.json").path))
+
+    let assetData = Data("#!ipxe\necho verified support asset\n".utf8)
+    let assetPath = try ManagedRelativePath("templates/example.ipxe")
+    var externalManifest = RecipePackManifest.builtInCore
+    externalManifest.packID = "org.example.recipes"
+    externalManifest.publisherID = "org.example"
+    externalManifest.provenance = "https://example.invalid/pxe-recipes/releases/1.0.0"
+    externalManifest.trustPolicy = .pinnedPublisherKey
+    externalManifest.releaseNotes = "Signed external test pack with one hash-bound support asset."
+    externalManifest.supportAssets = [.init(
+        relativePath: assetPath,
+        byteCount: Int64(assetData.count),
+        sha256: RecipePackVerifier.sha256(assetData)
+    )]
+    let canonical = try RecipePackCanonicalizer.encode(externalManifest)
+    let signature = try privateKey.signature(for: canonical)
+    let archive = RecipePackArchive(
+        canonicalManifest: canonical,
+        manifestSHA256: RecipePackVerifier.sha256(canonical),
+        signatureAlgorithm: .ed25519,
+        keyID: "example-release",
+        signature: signature,
+        assets: [.init(relativePath: assetPath, data: assetData)]
+    )
+    let installed = try await library.installRecipePack(
+        .init(archive: archive, activateAfterInstall: false, expectedRevision: 1),
+        commandID: UUID(uuidString: "33000000-0000-0000-0000-000000000001")!
+    )
+    #expect(installed.listing.revision == 2)
+    let record = try #require(installed.listing.records.first(where: {
+        $0.packID == externalManifest.packID
+    }))
+    #expect(record.state == .installed)
+    #expect(record.signatureAlgorithm == .ed25519)
+    #expect(record.supportAssetCount == 1)
+    let externalRoot = root.appendingPathComponent("Support/Packs/org.example.recipes/1.0.0")
+    #expect(try Data(contentsOf: externalRoot.appendingPathComponent("Assets/templates/example.ipxe")) == assetData)
+
+    let reopened = try ManagedLibrary(root: root, mounter: nil, recipePackTrustStore: trustStore)
+    #expect(try await reopened.recipePacks() == installed.listing)
+
+    let failureRoot = try makeRecipePackCatalogDirectory()
+    defer { try? FileManager.default.removeItem(at: failureRoot) }
+    let failing = try ManagedLibrary(
+        root: failureRoot,
+        mounter: nil,
+        faultInjector: { point in
+            if point == .recipePackFilesCommitted { throw InjectedRecipePackFileFailure() }
+        }
+    )
+    await #expect(throws: InjectedRecipePackFileFailure.self) {
+        _ = try await failing.recipePacks()
+    }
+    let failedCoreRoot = failureRoot.appendingPathComponent("Support/Packs/org.pxestudio.core/1.0.0")
+    #expect(!FileManager.default.fileExists(atPath: failedCoreRoot.path))
+    let packsRoot = failureRoot.appendingPathComponent("Support/Packs")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: packsRoot.path).allSatisfy {
+        !$0.hasPrefix(".staging-")
+    })
+    let recovered = try ManagedLibrary(root: failureRoot, mounter: nil)
+    #expect(try await recovered.recipePacks().active?.packID == "org.pxestudio.core")
+}
+
+private func verifiedBundledPack(_ manifest: RecipePackManifest) throws -> VerifiedRecipePack {
+    let archive = try RecipePackArchive.bundled(manifest)
+    return try RecipePackVerifier.verify(
+        archive,
+        trustStore: .init(),
+        context: .init(
+            appVersion: SemanticVersion("1.0.0")!,
+            bundledManifestDigests: [manifest.packID: archive.manifestSHA256]
+        )
+    )
+}
+
+private func makeRecipePackCatalogDirectory() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "pxe-recipe-pack-catalog-tests-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(
+        at: root,
+        withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700]
+    )
+    return root
+}
+
+private struct InjectedRecipePackFileFailure: Error {}

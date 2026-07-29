@@ -526,6 +526,64 @@ struct ManagementAuthorizationTests {
         #expect(rejectedRemoval.failure?.message.contains("not the approved") == true)
     }
 
+    @Test("every recipe-pack lifecycle operation requires the stable management owner")
+    func recipePackLifecycleGate() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 93, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 94, effectiveUserIdentifier: 502)
+        let version = try #require(SemanticVersion("1.0.0"))
+        let invalidArchive = RecipePackArchive(
+            canonicalManifest: Data("{}".utf8),
+            manifestSHA256: String(repeating: "0", count: 64),
+            signatureAlgorithm: .ed25519,
+            keyID: "publisher-key",
+            signature: Data(repeating: 1, count: 64)
+        )
+        let operations: [DaemonXPCRequestPayload] = [
+            .listRecipePacks(.init()),
+            .installRecipePack(.init(archive: invalidArchive, expectedRevision: 0)),
+            .activateRecipePack(.init(packID: "org.example.pack", version: version, expectedRevision: 0)),
+            .rollbackRecipePack(.init(expectedRevision: 0)),
+            .removeRecipePack(.init(packID: "org.example.pack", version: version, expectedRevision: 0)),
+        ]
+
+        for payload in operations {
+            let response = await runtime.handle(DaemonXPCRequest(payload: payload), client: owner)
+            #expect(response.failure?.code == "authorizationRequired")
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Library").path))
+
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: owner
+        )
+
+        for payload in operations {
+            let response = await runtime.handle(DaemonXPCRequest(payload: payload), client: other)
+            #expect(response.failure?.code == "managementOwnerMismatch")
+        }
+
+        let listed = await runtime.handle(
+            DaemonXPCRequest(payload: .listRecipePacks(.init())),
+            client: owner
+        )
+        #expect(listed.failure == nil)
+        guard case .success(.recipePacksListed(let listing)) = listed.result else {
+            Issue.record("Expected an owner-authorized recipe-pack listing")
+            return
+        }
+        #expect(listing.active?.packID == RecipePackManifest.builtInCore.packID)
+    }
+
     @Test("metadata listing without a library rejects a stale revision cursor")
     func emptyCatalogRejectsStaleMetadataCursor() async throws {
         let root = try temporaryPolicyDirectory()
@@ -677,7 +735,7 @@ struct ManagementAuthorizationTests {
             client: owner
         )
         guard case .success(.snapshot(let serviceSnapshot)) = snapshotResponse.result else {
-            Issue.record("Expected a service snapshot after metadata mutation")
+            Issue.record("Expected a service snapshot after metadata mutation: \(String(describing: snapshotResponse.failure))")
             return
         }
         #expect(serviceSnapshot.profiles == [profile])
