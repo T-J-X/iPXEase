@@ -53,6 +53,7 @@ final class StudioAppModel {
     private let service: any StudioServiceFacade
     private let helperRegistration = HelperServiceRegistration()
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var isReconcilingSnapshot = false
@@ -269,18 +270,26 @@ final class StudioAppModel {
         destination = .images
         let hasScopedAccess = url.startAccessingSecurityScopedResource()
 
-        Task {
+        importTask = Task {
             defer {
                 if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
                 isImporting = false
+                importTask = nil
             }
             do {
                 snapshot = try await service.importImage(from: url)
                 selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+            } catch is CancellationError {
+                // User-requested cancellation is a terminal operation outcome,
+                // not an alert-worthy import failure.
             } catch {
                 presentedError = mapServiceError(error, action: "import image")
             }
         }
+    }
+
+    func cancelImport() {
+        importTask?.cancel()
     }
 
     func prepareImageRemoval() {

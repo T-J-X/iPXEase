@@ -94,6 +94,45 @@ struct BootPublicationTests {
         #expect(retained == Set([second.generationID, empty.generationID]))
     }
 
+    @Test("concurrent readers open one complete menu generation during activation")
+    func concurrentReadersSeeCompleteGenerations() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let firstImage = try fixture.makeReadyImage(name: "Concurrent first")
+        let secondImage = try fixture.makeReadyImage(name: "Concurrent second")
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        _ = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [firstImage]),
+            serverAddress: "192.0.2.11",
+            httpPort: 8080
+        )
+        let router = try HTTPAssetRouter(contentRoot: fixture.root)
+
+        let publicationTask = Task {
+            try await publisher.publish(
+                catalog: ImageCatalog(revision: 2, images: [secondImage]),
+                serverAddress: "192.0.2.11",
+                httpPort: 8080
+            )
+        }
+        var observedFirst = false
+        var observedSecond = false
+        for _ in 0..<512 {
+            let menu = try openPublishedText(router: router, uri: "/boot/menu.ipxe")
+            let hasFirst = menu.contains(firstImage.id.uuidString.lowercased())
+            let hasSecond = menu.contains(secondImage.id.uuidString.lowercased())
+            #expect(hasFirst != hasSecond)
+            observedFirst = observedFirst || hasFirst
+            observedSecond = observedSecond || hasSecond
+            await Task.yield()
+        }
+        _ = try await publicationTask.value
+        let activeMenu = try openPublishedText(router: router, uri: "/boot/menu.ipxe")
+        #expect(activeMenu.contains(secondImage.id.uuidString.lowercased()))
+        #expect(!activeMenu.contains(firstImage.id.uuidString.lowercased()))
+        #expect(observedFirst || observedSecond)
+    }
+
     @Test("every injected publication failure preserves the active bootable generation")
     func injectedFailuresRollback() async throws {
         for faultPoint in BootPublicationFaultPoint.allCases {
@@ -633,6 +672,16 @@ struct BootPublicationTests {
 }
 
 private struct InjectedPublicationFailure: Error {}
+
+private func openPublishedText(router: HTTPAssetRouter, uri: String) throws -> String {
+    guard case .file(let openFile, _) = try router.openRoute(uri: uri) else {
+        throw ServiceError.invalidConfiguration("Expected a published file route.")
+    }
+    let descriptor = try openFile.takeDescriptorOwnership()
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    let data = try handle.readToEnd() ?? Data()
+    return String(decoding: data, as: UTF8.self)
+}
 
 private enum PublicationCorruption: CaseIterable, Sendable {
     case script

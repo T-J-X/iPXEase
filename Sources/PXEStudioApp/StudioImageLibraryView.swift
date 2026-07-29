@@ -325,14 +325,25 @@ struct StudioImageLibraryView: View {
     }
 
     private var importButton: some View {
-        Button {
-            model.isShowingImporter = true
-        } label: {
-            Label(model.isImporting ? "Importing…" : "Import ISO", systemImage: "plus")
+        Group {
+            if model.isImporting {
+                Button(role: .cancel) {
+                    model.cancelImport()
+                } label: {
+                    Label("Cancel Import", systemImage: "xmark.circle")
+                }
+                .buttonStyle(.bordered)
+                .help("Cancel the current import and remove its uncommitted managed files")
+            } else {
+                Button {
+                    model.isShowingImporter = true
+                } label: {
+                    Label("Import ISO", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(StudioPalette.indigo)
+            }
         }
-        .buttonStyle(.borderedProminent)
-        .tint(StudioPalette.indigo)
-        .disabled(model.isImporting)
     }
 
     private var referencedOriginalText: String {

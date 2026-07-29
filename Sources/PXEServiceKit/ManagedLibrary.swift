@@ -39,6 +39,7 @@ public actor ManagedLibrary {
     private let mounter: (any DiskImageMounting)?
     private let mountLedger: DiskImageMountLedger
     private let faultInjector: @Sendable (ManagedLibraryFaultPoint) throws -> Void
+    private let availableCapacity: @Sendable (URL) throws -> Int64?
     private var cachedCatalog: ImageCatalog?
     private var startupReconciled = false
     private var catalogMutationInProgress = false
@@ -53,6 +54,22 @@ public actor ManagedLibrary {
         classifier: any ISOClassifying = BundledISOClassifier(),
         mounter: (any DiskImageMounting)? = HDIUtilDiskImageMounter(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in }
+    ) throws {
+        try self.init(
+            root: root,
+            classifier: classifier,
+            mounter: mounter,
+            faultInjector: faultInjector,
+            availableCapacity: Self.volumeAvailableCapacity
+        )
+    }
+
+    init(
+        root: URL,
+        classifier: any ISOClassifying = BundledISOClassifier(),
+        mounter: (any DiskImageMounting)? = HDIUtilDiskImageMounter(),
+        faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
+        availableCapacity: @escaping @Sendable (URL) throws -> Int64?
     ) throws {
         guard root.isFileURL, root.path.hasPrefix("/") else {
             throw ServiceError.invalidConfiguration("The managed library requires an absolute local path.")
@@ -74,10 +91,16 @@ public actor ManagedLibrary {
         self.classifier = classifier
         self.mounter = mounter
         self.faultInjector = faultInjector
+        self.availableCapacity = availableCapacity
         self.mountLedger = try DiskImageMountLedger(
             ledgerURL: canonicalState.appendingPathComponent("iso-mount.json"),
             allowedImagesRoot: canonicalImages
         )
+    }
+
+    private nonisolated static func volumeAvailableCapacity(at url: URL) throws -> Int64? {
+        try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
     }
 
     public func catalogSnapshot() async throws -> ImageCatalog {
@@ -195,13 +218,14 @@ public actor ManagedLibrary {
         case .removeImage: .removeImage
         }
         let hasRetryFailure = record.lastFailure?.isRetriable == true
+        let wasCancelled = record.terminalDisposition == .cancelled
         let phase: PXECore.CatalogOperationPhase = switch record.stage {
         case .requested: .queued
         case .publicationPending where hasRetryFailure,
              .cleanupPending where hasRetryFailure: .awaitingAction
         case .staged, .validated, .catalogCommitted, .publicationPending, .published, .cleanupPending: .running
         case .complete: .complete
-        case .failed: .failed
+        case .failed: wasCancelled ? .cancelled : .failed
         }
         let stageProgress: [LibraryOperationStage: Int64] = [
             .requested: 0,
@@ -214,6 +238,11 @@ public actor ManagedLibrary {
             .complete: 7,
             .failed: 7,
         ]
+        let failureCode: String? = switch phase {
+        case .failed: "libraryOperationFailed"
+        case .awaitingAction: "retryPending"
+        case .queued, .running, .complete, .cancelled: nil
+        }
         return PXECore.CatalogOperation(
             id: record.id,
             kind: kind,
@@ -225,9 +254,7 @@ public actor ManagedLibrary {
             progressCompleted: stageProgress[record.stage] ?? 0,
             progressTotal: 7,
             message: record.lastFailure?.message ?? record.history.last?.message,
-            failureCode: phase == .failed
-                ? "libraryOperationFailed"
-                : (phase == .awaitingAction ? "retryPending" : nil),
+            failureCode: failureCode,
             isRetryable: phase == .awaitingAction || record.lastFailure?.isRetriable == true
         )
     }
@@ -354,6 +381,7 @@ public actor ManagedLibrary {
             extractedBytes: 0,
             reserve: options.minimumFreeSpaceReserve
         )
+        try Task.checkCancellation()
         try await operationJournal.begin(LibraryOperationRecord(
             id: operationID,
             kind: .importImage,
@@ -366,6 +394,7 @@ public actor ManagedLibrary {
         try faultInjector(.requestedPersisted)
         var catalogCommitAttempted = false
         do {
+            try Task.checkCancellation()
             let digest = try await copyAndHash(
                 input: input,
                 destination: temporaryURL,
@@ -374,6 +403,7 @@ public actor ManagedLibrary {
             )
             try synchronizeDirectory(at: imagesDirectory)
             try faultInjector(.importCopySynchronized)
+            try Task.checkCancellation()
             var exactTargets = [try LibraryOperationTarget.capture(
                 role: .managedISO,
                 originalURL: temporaryURL,
@@ -389,6 +419,7 @@ public actor ManagedLibrary {
             try exactTargets[0].verifyCurrentTarget(at: destinationURL)
             try faultInjector(.importISOMoved)
             _ = try await operationJournal.transition(operationID, to: .staged)
+            try Task.checkCancellation()
 
             var catalog = try await catalogSnapshot()
             if let duplicate = catalog.images.first(where: { $0.sha256 == digest && $0.byteCount == totalBytes }) {
@@ -497,6 +528,7 @@ public actor ManagedLibrary {
         }
         _ = try await operationJournal.transition(operationID, to: .validated, targets: exactTargets)
         try faultInjector(.validatedPersisted)
+        try Task.checkCancellation()
 
         if let preferredName = options.preferredDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
            !preferredName.isEmpty {
@@ -544,6 +576,7 @@ public actor ManagedLibrary {
         }
 
         await progress?(ImportProgress(phase: .cataloging, bytesCopied: totalBytes, totalBytes: totalBytes))
+        try Task.checkCancellation()
         catalog.revision &+= 1
         catalog.images.append(image)
         if publicationRequired {
@@ -644,10 +677,14 @@ public actor ManagedLibrary {
                 try removeImportedTargets(record.targets)
                 try removeImportWorkingPaths(record)
                 try faultInjector(.cleanupCompleted)
-                _ = try await operationJournal.recordFailure(
-                    operationID,
-                    message: error.localizedDescription
-                )
+                if error is CancellationError {
+                    _ = try await operationJournal.recordCancellation(operationID)
+                } else {
+                    _ = try await operationJournal.recordFailure(
+                        operationID,
+                        message: error.localizedDescription
+                    )
+                }
             } catch let cleanupError {
                 _ = try? await operationJournal.noteRetry(
                     operationID,
@@ -795,6 +832,7 @@ public actor ManagedLibrary {
         }
         let image = catalog.images[index]
         let stagingRoot = root.appendingPathComponent(".RemovalStaging/\(operationID.uuidString)", isDirectory: true)
+        try Task.checkCancellation()
         try await operationJournal.begin(LibraryOperationRecord(
             id: operationID,
             kind: .removeImage,
@@ -808,6 +846,7 @@ public actor ManagedLibrary {
         try faultInjector(.requestedPersisted)
         var catalogCommitAttempted = false
         do {
+            try Task.checkCancellation()
             let exactTargets = try prepareRemovalTargets(
                 pending.targets,
                 image: image,
@@ -819,12 +858,15 @@ public actor ManagedLibrary {
                 expectedCatalogRevision: catalog.revision &+ 1
             )
             try faultInjector(.removalTargetsPrepared)
+            try Task.checkCancellation()
             try stageRemovalTargets(exactTargets)
             _ = try await operationJournal.transition(operationID, to: .staged)
             try exactTargets.forEach { try $0.verifyCurrentTarget(at: URL(fileURLWithPath: $0.stagedPath)) }
             try faultInjector(.removalTargetsStaged)
+            try Task.checkCancellation()
             _ = try await operationJournal.transition(operationID, to: .validated)
             try faultInjector(.validatedPersisted)
+            try Task.checkCancellation()
 
             if pending.targets.contains(.catalogRecord) {
                 catalog.images.remove(at: index)
@@ -898,10 +940,14 @@ public actor ManagedLibrary {
                     _ = try await operationJournal.transition(operationID, to: .cleanupPending)
                 }
                 if let record { try restoreRemovalTargets(record.targets) }
-                _ = try await operationJournal.recordFailure(
-                    operationID,
-                    message: error.localizedDescription
-                )
+                if error is CancellationError {
+                    _ = try await operationJournal.recordCancellation(operationID)
+                } else {
+                    _ = try await operationJournal.recordFailure(
+                        operationID,
+                        message: error.localizedDescription
+                    )
+                }
             } catch let recoveryError {
                 _ = try? await operationJournal.noteRetry(
                     operationID,
@@ -1114,11 +1160,13 @@ public actor ManagedLibrary {
         if record.stage == .failed {
             guard !commitVisible else {
                 throw ServiceError.catalogCorrupt(
-                    "A failed import journal record conflicts with a committed catalog image."
+                    "A terminal pre-commit import journal record conflicts with a committed catalog image."
                 )
             }
             throw ServiceError.importFailed(
-                "The previous import attempt with this command ID failed before commit; submit a new command ID to retry."
+                record.terminalDisposition == .cancelled
+                    ? "The previous import with this command ID was cancelled before commit; submit a new command ID to retry."
+                    : "The previous import attempt with this command ID failed before commit; submit a new command ID to retry."
             )
         }
         if commitVisible,
@@ -1148,7 +1196,7 @@ public actor ManagedLibrary {
         if record.stage == .failed {
             guard !commitVisible else {
                 throw ServiceError.catalogCorrupt(
-                    "A failed removal journal record conflicts with a committed catalog mutation."
+                    "A terminal pre-commit removal journal record conflicts with a committed catalog mutation."
                 )
             }
             throw ServiceError.invalidConfiguration(
@@ -1442,9 +1490,8 @@ public actor ManagedLibrary {
     }
 
     private func ensureCapacity(for byteCount: Int64, reserve: Int64) throws {
-        let values = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         let required = try capacityReservation(isoBytes: byteCount, extractedBytes: 0, reserve: reserve)
-        if let available = values.volumeAvailableCapacityForImportantUsage,
+        if let available = try availableCapacity(root),
            available < required {
             throw ServiceError.importFailed("Not enough free space to copy this ISO while preserving the configured reserve.")
         }
@@ -1455,9 +1502,8 @@ public actor ManagedLibrary {
         reserve: Int64,
         purpose: String
     ) throws {
-        let values = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         let required = try capacityReservation(isoBytes: byteCount, extractedBytes: 0, reserve: reserve)
-        if let available = values.volumeAvailableCapacityForImportantUsage,
+        if let available = try availableCapacity(root),
            available < required {
             throw ServiceError.importFailed(
                 "Not enough free space to \(purpose) while preserving the configured reserve."

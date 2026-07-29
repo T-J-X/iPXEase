@@ -340,6 +340,38 @@ struct RemovalTests {
         #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
     }
+
+    @Test("cancelling a removal before commit restores bytes and records cancellation")
+    func cancelledRemovalRestoresFiles() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let operationID = UUID()
+        let library = try ManagedLibrary(
+            root: fixture.root,
+            mounter: nil,
+            faultInjector: { point in
+                if point == .removalTargetsStaged { throw CancellationError() }
+            }
+        )
+        let preflight = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.catalogRecord, .managedISOCopy, .extractedAssets]),
+            activeWorkCount: 0
+        )
+
+        await #expect(throws: CancellationError.self) {
+            try await library.executeRemoval(
+                confirmationToken: try #require(preflight.confirmationToken),
+                operationID: operationID,
+                activeWorkCount: 0
+            )
+        }
+
+        #expect(await library.operationRecord(operationID)?.terminalDisposition == .cancelled)
+        #expect(try await library.catalogSnapshot().images.map(\.id) == [fixture.image.id])
+        #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+    }
 }
 
 private enum RemovalFault: Error {

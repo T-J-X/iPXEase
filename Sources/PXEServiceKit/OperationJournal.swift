@@ -16,6 +16,10 @@ public enum LibraryOperationStage: String, Codable, CaseIterable, Hashable, Send
     public var isTerminal: Bool { self == .complete || self == .failed }
 }
 
+public enum LibraryOperationTerminalDisposition: String, Codable, Hashable, Sendable {
+    case cancelled
+}
+
 public enum LibraryOperationKind: String, Codable, Hashable, Sendable {
     case importImage
     case removeImage
@@ -362,6 +366,10 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
     public var publicationReceipt: LibraryOperationPublicationReceipt?
     public var reservedCapacityBytes: Int64
     public var lastFailure: LibraryOperationFailure?
+    /// An additive terminal marker keeps the durable stage backward-decodable:
+    /// older binaries see a safe pre-commit failure, while newer binaries can
+    /// distinguish user cancellation from an operational failure.
+    public var terminalDisposition: LibraryOperationTerminalDisposition?
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -397,6 +405,7 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
         self.publicationReceipt = publicationReceipt
         self.reservedCapacityBytes = max(0, reservedCapacityBytes)
         self.lastFailure = nil
+        self.terminalDisposition = nil
     }
 
     public var isPostCommit: Bool {
@@ -532,7 +541,10 @@ public actor LibraryOperationJournal {
             occurredAt: record.updatedAt,
             message: message
         ))
-        if nextStage != .failed { record.lastFailure = nil }
+        if nextStage != .failed {
+            record.lastFailure = nil
+            record.terminalDisposition = nil
+        }
         recordsByID[operationID] = record
         try persistResolvingOutcome()
         return record
@@ -590,6 +602,39 @@ public actor LibraryOperationJournal {
             occurredAt: record.updatedAt,
             isRetriable: postCommit
         )
+        record.terminalDisposition = nil
+        recordsByID[operationID] = record
+        try persistResolvingOutcome()
+        return record
+    }
+
+    @discardableResult
+    public func recordCancellation(
+        _ operationID: UUID,
+        message: String = "The operation was cancelled before commit.",
+        at date: Date = Date()
+    ) throws -> LibraryOperationRecord {
+        guard var record = recordsByID[operationID] else {
+            throw LibraryOperationJournalError.missingOperation(operationID)
+        }
+        guard !record.stage.isTerminal,
+              !record.isPostCommit,
+              Self.canTransition(from: record.stage, to: .failed) else {
+            throw LibraryOperationJournalError.invalidTransition(from: record.stage, to: .failed)
+        }
+        record.stage = .failed
+        record.updatedAt = max(date, record.updatedAt)
+        record.history.append(LibraryOperationStageEvent(
+            stage: .failed,
+            occurredAt: record.updatedAt,
+            message: message
+        ))
+        record.lastFailure = LibraryOperationFailure(
+            message: String(message.prefix(4_096)),
+            occurredAt: record.updatedAt,
+            isRetriable: false
+        )
+        record.terminalDisposition = .cancelled
         recordsByID[operationID] = record
         try persistResolvingOutcome()
         return record
@@ -729,6 +774,12 @@ public actor LibraryOperationJournal {
            record.publicationReceipt == nil {
             throw LibraryOperationJournalError.invalidRecord(
                 "A published operation is missing its generation receipt."
+            )
+        }
+        if record.terminalDisposition == .cancelled,
+           (record.stage != .failed || record.isPostCommit || record.lastFailure?.isRetriable != false) {
+            throw LibraryOperationJournalError.invalidRecord(
+                "A cancelled operation must be a non-retriable pre-commit terminal record."
             )
         }
         if crossedPublication, record.publicationRequired,
