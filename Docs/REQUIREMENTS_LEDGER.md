@@ -4,6 +4,11 @@
 **Evidence baseline:** `3070c70283e575a536afbadbd01bba6700c3a8ff`
 **Purpose:** authoritative scope and acceptance ledger for later implementation chats
 
+Current implementation state and execution order are maintained in
+[`MASTER_PLAN_PXE_STUDIO_2026-07-29.md`](MASTER_PLAN_PXE_STUDIO_2026-07-29.md).
+This ledger defines requirements; it does not prove that a requirement is
+implemented or verified.
+
 ## Requirement language
 
 - **Must** is required for the applicable release or gate.

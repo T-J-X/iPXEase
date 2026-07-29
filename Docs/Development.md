@@ -19,10 +19,14 @@ Use Swift Package Manager for the fastest compile/test cycle:
 swift package resolve
 swift build
 swift test
-PXE_STUDIO_DEMO_MODE=1 swift run PXEStudio
+swift run PXEStudio
 ```
 
-The demo adapter is deliberately incapable of network mutation. Debug builds use it by default. `PXE_STUDIO_SERVICE_MODE=production` selects the real helper adapter and stateful daemon XPC runtime for signed integration work.
+All ordinary app launches use `ProductionStudioService`; obsolete demo/service-mode
+environment variables are intentionally ignored and covered by production
+composition tests. Launching the app alone does not start the data plane. Use Start
+only on the controlled test network and rely on test targets—not the shipping
+application—for fixture-backed states.
 
 Run the complete repository gate before handing off a change:
 

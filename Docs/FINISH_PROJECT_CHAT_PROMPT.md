@@ -1,5 +1,9 @@
 # Paste this into the next Codex chat
 
+> **Superseded:** use
+> [`NEXT_CHAT_PROMPT_2026-07-29.md`](NEXT_CHAT_PROMPT_2026-07-29.md). This prompt
+> names stale branches, worktrees, baselines, and starting phases.
+
 You are finishing the PXE Studio project in /Users/terry/Documents/PXE. Work as the
 primary implementation agent and keep going phase by phase while safe in-scope
 repository work remains.

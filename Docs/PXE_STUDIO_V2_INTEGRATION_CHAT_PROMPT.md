@@ -1,5 +1,10 @@
 # PXE Studio integration/verification chat prompt
 
+> **Superseded:** use
+> [`NEXT_CHAT_PROMPT_2026-07-29.md`](NEXT_CHAT_PROMPT_2026-07-29.md). The prompt
+> below names historical branches and worktrees and must not be pasted as current
+> instructions.
+
 Copy the following into a new Codex chat:
 
 ```text

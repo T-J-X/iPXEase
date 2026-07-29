@@ -1,0 +1,572 @@
+# PXE Studio — canonical recovery and completion plan
+
+**Status:** canonical execution plan
+
+**Plan date:** 2026-07-29
+
+**Product scope:** personal, native macOS PXE appliance for Terry's own controlled LAN
+
+**Canonical branch at handoff:** `master`, after fast-forwarding `codex/master-plan-2026-07-29`
+
+**Recovery baseline before this document:** `c56944e`
+
+**Last proven-good implementation tree:** `05d5b1c` plus the deterministic XcodeGen repair in `e16e562`
+
+**Release principle:** no claim without retained evidence; no fabricated production state
+
+This document replaces
+[`MASTER_PLAN_IVENTOY_KILLER_2026-07-28.md`](MASTER_PLAN_IVENTOY_KILLER_2026-07-28.md)
+as the source of truth for future implementation work. The paste-ready continuation
+prompt is [`NEXT_CHAT_PROMPT_2026-07-29.md`](NEXT_CHAT_PROMPT_2026-07-29.md).
+Earlier audits, handoffs, reports, and plans remain historical evidence only.
+
+---
+
+## 1. Executive decision
+
+The user's belief is substantially correct only when the two different meanings of
+"Phase 0" are separated:
+
+- **S0 — truthful software baseline:** passed locally.
+- **S1 — authenticated XPC v2 and service identity:** passed locally.
+- **Q1 — physical IPv4 feasibility test:** not executed. It has no packet capture,
+  run record, screenshot set, or cleanup evidence.
+
+Anti Gravity work after S1 was not safe to build upon. Three commits mixed useful
+intent with generated logs, one-off rewrite/key scripts, placeholder signing
+material, weakened assertions, stale APIs, compile failures, and unsupported
+Ready/telemetry claims. They are preserved in Git history but reverted in reverse
+order:
+
+| Suspect commit | Recovery commit | Decision |
+|---|---|---|
+| `3d5ef30` | `8e6a18c` | Reverted mixed protocol/catalog/service hardening and debris |
+| `6356cc7` | `ca41d70` | Reverted incomplete Phase 3 journal migration |
+| `127942f` | `c56944e` | Reverted incomplete Phase 2 catalog migration |
+
+Do not merge or cherry-pick those suspect commits wholesale. Rebuild their desired
+features from the requirements, tests, and current source in small semantic slices.
+
+The recovered committed tree at `c56944e` is byte-for-byte equal to `05d5b1c`.
+Commit `e16e562` then regenerates the Xcode project from `project.yml`, adding the
+Phase 1 identity source and tests that the checked-in project had omitted.
+
+---
+
+## 2. Evidence snapshot on 2026-07-29
+
+### 2.1 Proven now
+
+- Swift package tests: **165/165 passed**.
+  - `PXECoreTests`: 33
+  - `PXEServiceKitTests`: 118
+  - `PXEStudioAppTests`: 12
+  - `PXEStudioIntegrationTests`: 2
+- Xcode Debug application: **arm64 build succeeded** with code signing disabled.
+- Production content guard: **passed** against the built app executable.
+- XcodeGen repeatability: a second generation produced the same project hash.
+- Application composition: `StudioServiceEnvironment.makeDefault(...)` always
+  selects `ProductionStudioService`, including when obsolete demo environment
+  variables are supplied.
+- Repository does not currently earn VM, physical-client, Secure Boot,
+  Developer ID, notarization, universal-build, Windows-installation, Nobara, or
+  soak-test claims.
+
+### 2.2 Toolchain caveat
+
+The host is an Apple M4 Pro Mac with 24 GB memory running macOS 27 beta 4. The
+selected `/Applications/Xcode-27-beta-3.app` has an `xcrun` architecture mismatch
+on this host. Direct Swift and Xcode binaries work when their SDK and runtime
+paths are supplied, which is how this recovery was validated. Before sustained UI
+or release work, install and select Apple's
+[Xcode 27 beta 4 (27A5228h)](https://developer.apple.com/news/releases/?id=04082026b),
+released alongside macOS 27 beta 4 on 2026-07-20.
+
+### 2.3 Reproduction commands for the recovered environment
+
+Swift tests:
+
+```sh
+SDKROOT=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk \
+DYLD_FRAMEWORK_PATH="$PWD/.build/out/Products/Debug:/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks" \
+DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/lib \
+/Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift test --parallel
+```
+
+Xcode Debug arm64 build:
+
+```sh
+SDKROOT=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk \
+DYLD_FRAMEWORK_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks \
+DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/lib \
+/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/bin/xcodebuild \
+  -project PXEStudio.xcodeproj \
+  -scheme "PXE Studio" \
+  -configuration Debug \
+  -derivedDataPath .build/xcode-rebaseline-arm64 \
+  build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+```
+
+Production composition:
+
+```sh
+Scripts/verify-production-app-content.sh \
+  "$PWD/.build/xcode-rebaseline-arm64/Build/Products/Debug/PXE Studio.app"
+```
+
+These are recovery commands, not the desired permanent toolchain. Once Xcode is
+aligned with the host, `make check` is again the preferred complete local gate.
+
+---
+
+## 3. Evidence language
+
+Every phase, recipe, UI badge, and handoff must use one of these states:
+
+| State | Meaning |
+|---|---|
+| `FOUNDATION_PRESENT` | Useful precursor code exists, but the phase contract is incomplete. |
+| `IMPLEMENTED_LOCAL` | Required code exists and relevant deterministic local tests pass. |
+| `GATE_PASSED_LOCAL` | The complete local phase gate, including build and negative cases, passed. |
+| `VM_VERIFIED` | The declared VM, firmware, media digest, topology, and entrypoint passed with retained evidence. |
+| `PHYSICAL_VERIFIED` | The declared physical client path passed with retained PCAP/runtime/cleanup evidence. |
+| `EXTERNAL_BLOCKED` | A named external prerequisite is unavailable; independent repository work may continue. |
+| `FAILED` | Evidence shows the declared gate failed. |
+
+Do not collapse these levels. In particular:
+
+- local tests are not a VM boot;
+- a VM boot is not a physical ASUS boot;
+- one verified distribution/release is not support for its derivatives;
+- a signed first-stage binary is not Secure Boot chain proof;
+- an ISO filename or digest is not compatibility evidence.
+
+---
+
+## 4. Production truth and no-dummy-data contract
+
+The shipping application may display only:
+
+1. real state observed through the production daemon/service contracts;
+2. deterministic state derived from real user-owned media and configuration;
+3. honest empty, unavailable, stale, unsupported, disconnected, or action-required
+   states.
+
+It must never invent images, clients, IP addresses, sessions, transfer speeds,
+health, checksums, firmware, compatibility, Secure Boot, success, or Ready state.
+
+Test fixtures remain allowed and necessary only when all of these are true:
+
+- they live in test support or a separately compiled, visibly labelled visual
+  harness;
+- the release application cannot link them;
+- archive scanning rejects known fixture symbols and values;
+- final product screenshots use the production composition with real state or
+  honest empty/disconnected state.
+
+No ISO bytes, publisher keys created for convenience, private signing keys,
+generated evidence, VM disks, packet captures containing secrets, or user media
+belong in Git.
+
+---
+
+## 5. Host, network, emulation, and media baseline
+
+### 5.1 Host and network
+
+- Apple Silicon host: M4 Pro, 24 GB.
+- Current physical Ethernet candidate: `en7`, USB 2.5 GbE.
+- Physical acceptance topology: one controlled layer-2 LAN/VLAN and exactly one
+  existing router DHCP authority.
+- PXE Studio stays ProxyDHCP-only. Never enable a competing full DHCP service.
+
+### 5.2 Emulator decision
+
+Use:
+
+- [UTM](https://mac.getutm.app/) for interactive x86-64 emulation and inspectable
+  QEMU configuration;
+- stable [QEMU 11.0.3](https://www.qemu.org/download/) for reproducible CLI/QMP
+  runs; do not use the 11.1.0 release candidate for acceptance;
+- SeaBIOS and OVMF paths separately;
+- `e1000` or `e1000e`, a fixed unique MAC, network boot first, and no user disk;
+- bridged networking to `en7` only on the controlled test LAN.
+
+Do not use QEMU user/shared/NAT networking for an acceptance result. It supplies
+its own DHCP/TFTP-capable network and can bypass or compete with the product path.
+See the official [UTM network modes](https://docs.getutm.app/settings-qemu/devices/network/network/)
+and [QEMU networking documentation](https://www.qemu.org/docs/master/system/devices/net.html).
+
+VMware Fusion cannot run x86 guests on Apple Silicon, and VirtualBox on Arm hosts
+requires Arm guests, so neither is suitable for this x86 ISO corpus.
+
+The user authorizes downloading and testing emulator software and official test
+media. Downloads must use official sources, be hash/signature verified where the
+publisher supports it, and remain outside Git.
+
+### 5.3 Existing ISO inventory
+
+Read-only inventory on 2026-07-29:
+
+| File | Bytes | SHA-256 | Current eligibility |
+|---|---:|---|---|
+| `en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso` | 5,144,817,664 | `4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a` | Real x64 ISO; provenance unverified; Windows E2E disabled |
+| `en-us_windows_11_consumer_editions_version_26h1_x64_dvd_5208fe5b.iso` | 6,706,413,568 | `eb248ee4681c83bb382066fac0ba5eeb876cc292c673d34add88cf15c2aca691` | Real x64 ISO; provenance unverified; Windows E2E disabled |
+| `Nobara-43-Official-2026-04-19.iso` | 7,125,409,792 | `806fc42e5247f828ad07571507564f476f375e4dcc75c7d69c7cead816b24f25` | Real x86-64 ISO; Nobara recipe/support absent |
+| `en-us_windows_11_iot_enterprise_version_25h2_x64_dvd_67098cd6.iso` | 7,318,016,000 | `2717211095e362c8005ae1ed36be771f27f2031545b065be1718b6fe717b6b12` | Real x64 ISO; provenance unverified; Windows E2E disabled |
+| `en-us_windows_11_business_editions_version_25h2_updated_july_2026_x64_dvd_7af2de2f.iso` | 8,725,317,632 | `340003e37027e373915b521de464f9bab579a341d7eeb058d41dab4390fe3716` | Real x64 ISO; provenance unverified; Windows E2E disabled |
+| `en-us_windows_11_consumer_editions_version_25h2_updated_july_2026_x64_dvd_ef10fcb2.iso` | 8,846,768,128 | `e24c57d27f3983910e367a3558f1b7165e3d3d61a8cdba44ec6d8f78822b84f3` | Real x64 ISO; provenance unverified; Windows E2E disabled |
+
+Next qualification media: official Ubuntu 24.04.4 Desktop AMD64 plus its
+`SHA256SUMS` and `SHA256SUMS.gpg`. Follow Canonical's
+[download](https://ubuntu.com/download/alternative-downloads) and
+[verification](https://ubuntu.com/tutorials/how-to-verify-ubuntu) procedures.
+
+---
+
+## 6. Rebaselined phase matrix
+
+| ID | Phase | State on 2026-07-29 | Gate required to advance |
+|---|---|---|---|
+| S0 | Truthful software baseline | `GATE_PASSED_LOCAL` | Preserve production-only composition and honest unavailable states |
+| S1 | XPC v2 and service identity | `GATE_PASSED_LOCAL` | Preserve typed negotiation, bounds, identity rejection, and app/daemon agreement |
+| S2 | Catalog v3 and authoritative persistence | `FOUNDATION_PRESENT` | Reimplement migration/schema/contracts; pass upgrade, rollback, and app/daemon tests |
+| S3 | Durable operations, events, sessions, telemetry | `FOUNDATION_PRESENT` | Authoritative durable journal and observed telemetry; no unavailable-to-zero coercion |
+| S4 | Import, validation, and atomic publication | `IMPLEMENTED_LOCAL` | Close cancellation, recovery, capacity, rollback, generation-atomic publication |
+| S5 | Persistent boot profiles | `FOUNDATION_PRESENT` | CRUD, ordering/defaults, firmware/arguments, durable app/daemon round trips |
+| S6 | Sources, discovery, categories, tags, bulk actions | `FOUNDATION_PRESENT` | Recursive/reconciling source model, durable taxonomy, per-target bulk outcomes |
+| S7 | Trusted recipes and Linux workflows | `FOUNDATION_PRESENT` | Signed/hash-pinned declarative packs, rollback, exact release evidence |
+| S8 | Official download providers | `FOUNDATION_PRESENT` | Provider trust, mirror resolution, resume/retry, hash/signature, import history |
+| S9 | Windows orchestration | `FOUNDATION_PRESENT` | WinPE injection/session/SMB cleanup and a qualified Windows entrypoint |
+| S10 | Secure Boot chain | `FOUNDATION_PRESENT` | Complete chain provenance and firmware-specific retained boot evidence |
+| S11 | Settings, helper lifecycle, update, release plumbing | `FOUNDATION_PRESENT` | Typed settings, helper repair/removal, signed updates, recovery tests |
+| S12 | Native Control Room UI | `FOUNDATION_PRESENT` | Selected real-state design implemented and accessibility/performance gates passed |
+| S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests |
+| Q0 | VM IPv4 feasibility | not started | SeaBIOS and OVMF paths to verified Ubuntu entrypoint with PCAP/evidence |
+| Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
+| Q2 | Compatibility qualification | not started | Evidence matrix per exact OS/release/firmware/recipe/build |
+| R0 | Personal alpha and release candidate | not started | Signed/notarized candidate, install/update/removal, soak, recovery |
+| X0 | Competitive expansion | deferred | Begin only after a trustworthy personal 1.0 |
+
+“Started” means precursor code exists. It does not mean a phase gate passed.
+
+---
+
+## 7. Phase contracts
+
+### S0 — truthful software baseline
+
+Keep closed. Required invariant:
+
+- production composition under every ordinary environment;
+- fixture symbols absent from the application archive;
+- removal/state/health contracts remain typed;
+- missing telemetry remains unavailable;
+- failed or interrupted publication cannot expose a false Ready generation.
+
+### S1 — XPC v2 and identity
+
+Keep closed. Required invariant:
+
+- explicit version negotiation and bounded request/response/event messages;
+- reciprocal app/helper identity checks;
+- unknown/newer/oversized/malformed messages fail closed;
+- app DTOs and daemon protocol evolve in the same commit;
+- generated Xcode project includes all S1 sources and tests.
+
+### S2 — catalog v3
+
+Rebuild first. Do not recover the old rewrite script or generated database.
+
+Deliver:
+
+- normalized schema for canonical images, observations, sources, operations,
+  profiles, sessions, recipes, providers, evidence, categories, and tags;
+- explicit versioned migrations with pre-migration backup and transactional
+  rollback;
+- rejection of unsupported future schemas;
+- byte-preserving upgrade fixtures from every supported schema;
+- daemon-authoritative CRUD and app integration;
+- no dual JSON/SQLite sources of truth.
+
+Close only when migration interruption, reopen, downgrade/rollback policy,
+duplicate reconciliation, and production app round trips pass.
+
+### S3 — operations, events, sessions, telemetry
+
+Build on S2, not beside it.
+
+- durable operation phases and recovery;
+- monotonic event cursor/replay with bounded retention;
+- real session lifecycle from observed boot/client events;
+- service-specific health from supervisors/listeners;
+- throughput only from measured transferred bytes over elapsed monotonic time;
+- unavailable/stale states when observation is absent;
+- app Activity, Sessions, menu bar, and diagnostics derived from the same stream.
+
+### S4–S6 — library control plane
+
+Finish safe import, source reconciliation, persistent profiles, taxonomy, and bulk
+operations as one authoritative model, but ship them in small commits:
+
+1. import and media validation;
+2. generation-atomic publication and rollback;
+3. profile persistence and typed arguments;
+4. source recursion/reconciliation and offline/missing semantics;
+5. categories/tags;
+6. bulk mutations with per-target results and selection preservation.
+
+No source disappearance or scan error may silently delete user records.
+
+### S7–S10 — boot capability
+
+Recipes are declarative data, never executable plugins. Each recipe declares:
+
+- exact distribution/release/architecture/firmware scope;
+- required layout and assets;
+- typed kernel arguments and source strategy;
+- bounded extraction/capacity/ownership/rollback;
+- provenance/signature/hash policy;
+- regression fixtures and retained boot-evidence references;
+- pack version, activation, rollback, and compatibility rules.
+
+Qualify Ubuntu first. Treat Nobara as its own unsupported derivative until its own
+recipe and evidence exist. Windows stays Action Required until WinPE preparation,
+SMB lifetime, boot entry, cleanup, and real entrypoint evidence pass. Secure Boot
+requires the entire loaded chain, not merely a signed shim.
+
+### S11 and R0 — lifecycle and release
+
+Before any release claim:
+
+- install/approve/repair/remove the helper on a clean compatible Mac;
+- prove no privileged listener before Start and complete cleanup after Stop/Quit;
+- finalize owner/admin authorization;
+- archive with Developer ID, notarize, staple, and pass Gatekeeper;
+- validate universal architecture or explicitly narrow the supported host scope;
+- test update signature/feed, rollback, interrupted update, and removal;
+- run the defined soak and recovery matrix.
+
+### S12 — native 2026 Control Room
+
+Keep SwiftUI/AppKit. Do not replace the application with React, Electron, a web
+view, or a generic dashboard template.
+
+The visual north star remains
+[`design/PXE_STUDIO_DESIGN_SYSTEM.md`](design/PXE_STUDIO_DESIGN_SYSTEM.md):
+
+- 65% quiet graphite/near-black navy working surface;
+- 25% peripheral cosmic violet/cyan atmosphere;
+- 10% semantic and primary-action color;
+- system Liquid Glass on navigation, toolbar, inspector chrome, grouped primary
+  controls, selection, and transient overlays;
+- stable low-chroma tables, logs, evidence, warnings, and destructive flows.
+
+Avoid particles, glowing card soup, full-window blue wash, decorative live
+metrics, fake topology, idle pulsing, and glass behind every block.
+
+The UI sequence is:
+
+1. Capture every current native screen in real empty/disconnected and available
+   states.
+2. Run `product-design:audit` against the existing design system and code.
+3. Produce exactly **three** grounded whole-screen directions with Product Design
+   ideation and ImageGen; do not invent data.
+4. Have Terry select one direction before changing the visual language.
+5. Lock one token set after side-by-side screenshot comparison; resolve the
+   current documentation/code color drift instead of adding more effects.
+6. Implement with native SwiftUI and the current Xcode SwiftUI skills.
+7. Compare reference and implementation at the same viewport/state; maintain a
+   visible mismatch ledger until resolved.
+
+Current design-token candidates must be reconciled rather than blended:
+
+| Role | Design document | Current code example |
+|---|---|---|
+| canvas | `#090C14` | `#0E1017` |
+| surface | `#11161F` | existing derived surfaces |
+| raised surface | `#181F2A` | existing derived surfaces |
+| indigo action | `#6553D6` | `#615CFA` |
+| cyan status | `#5AD5E7` | `#1CC7EB` |
+| mint success | `#4DD488` | `#33D6A8` |
+| destructive/error | `#FF6B63` | `#FA5C85` |
+
+Use Apple's current native guidance:
+
+- [Materials HIG](https://developer.apple.com/design/human-interface-guidelines/materials)
+- [SwiftUI and Liquid Glass at WWDC26](https://developer.apple.com/videos/play/wwdc2026/269/)
+- [`GlassEffectContainer`](https://developer.apple.com/documentation/swiftui/glasseffectcontainer)
+- [Accessibility HIG](https://developer.apple.com/design/human-interface-guidelines/accessibility/)
+- [SwiftUI performance](https://developer.apple.com/videos/play/wwdc2025/306/)
+
+Add a native non-interactive macOS 26 glass/material path and use macOS 27
+interactive glass where appropriate. Group adjacent glass effects for rendering
+efficiency. Remove custom backgrounds that fight system toolbar/sidebar material.
+
+UI acceptance:
+
+- Dark and Light appearances;
+- Increase Contrast and Reduce Transparency combinations;
+- Reduce Motion and Differentiate Without Color;
+- text contrast at least 4.5:1, non-text controls/focus at least 3:1;
+- full keyboard traversal, visible focus, menu shortcuts, VoiceOver grouping;
+- no hover-only action and no color-only status;
+- XCUI accessibility audits;
+- Instruments checks with SwiftUI, Time Profiler, and Hangs and Hitches;
+- production composition screenshots only.
+
+Web frontend, shadcn, React, Sites, and web-browser build skills are intentionally
+out of scope because this is a native macOS application. Figma-to-SwiftUI becomes
+relevant only if a Figma source is deliberately introduced.
+
+---
+
+## 8. VM and physical qualification matrix
+
+Every run records Git commit, app build identity, emulator version, complete QEMU
+arguments, firmware, NIC model/MAC, bridge/interface, media filename/bytes/digest,
+timestamps, console, PCAP, screenshots, outcome, and cleanup.
+
+| Gate | Firmware/NIC | Media | Terminal success |
+|---|---|---|---|
+| Q0-A | SeaBIOS + `e1000` | no installer required | DHCP lease remains router-owned; ProxyDHCP → `undionly.kpxe` → real menu |
+| Q0-B | OVMF + `e1000e`, Secure Boot off | no installer required | ProxyDHCP → EFI bootstrap/fallback → real menu |
+| Q0-C | OVMF + `e1000e`, Secure Boot off | verified Ubuntu 24.04.4 | kernel/initrd/source path reaches installer/live welcome |
+| Q1 | ASUS physical firmware path + `en7` | same verified Ubuntu digest | complete physical plan terminal success and cleanup |
+| Q2-Linux | declared firmware matrix | exact supported Linux recipe/release | intended installer/live entrypoint |
+| Q2-Windows | declared firmware matrix | exact qualified Windows media | intended WinPE/setup entrypoint with SMB cleanup |
+| Q2-SB | Secure Boot on | exact signed chain and recipe | intended entrypoint with full chain evidence |
+
+Use no writable VM disk, or only a disposable snapshot. Never install to or mutate
+a user disk. Stop services, unmount media, remove temporary shares, close captures,
+and preserve the required evidence after every run.
+
+The physical Q1 gate remains governed by
+[`PHASE0_PHYSICAL_IPV4_TEST_PLAN.md`](PHASE0_PHYSICAL_IPV4_TEST_PLAN.md).
+
+---
+
+## 9. Ordered execution
+
+Run work in these lanes, but merge only when dependencies are satisfied:
+
+```mermaid
+flowchart LR
+  S0["S0 truth ✓"] --> S1["S1 XPC v2 ✓"]
+  S1 --> S2["S2 catalog v3"]
+  S2 --> S3["S3 operations/events"]
+  S2 --> L["S4-S6 library/profile control plane"]
+  S3 --> B["S7-S10 boot capability"]
+  L --> B
+  B --> Q0["Q0 VM proof"]
+  Q0 --> Q1["Q1 physical proof"]
+  Q1 --> Q2["Q2 compatibility"]
+  Q2 --> R0["R0 personal release"]
+  S1 --> UI["S12 design concepts"]
+  S3 --> UI2["S12 production implementation"]
+  L --> UI2
+  UI --> UI2
+  UI2 --> R0
+```
+
+Immediate order:
+
+1. align Xcode 27 with macOS 27 and export Apple's current Xcode coding skills;
+2. re-run the full clean local gate;
+3. install UTM/QEMU from official sources and record exact versions/hashes;
+4. download and verify Ubuntu 24.04.4 without adding media to Git;
+5. implement S2 catalog v3 in small migrations/tests;
+6. in parallel, capture the current native UI and create exactly three real-state
+   whole-screen directions;
+7. close S2 before building S3 on its schema;
+8. exercise Q0 when the truthful Ubuntu recipe path is ready;
+9. run Q1 only on the controlled physical topology;
+10. continue through qualification and personal release.
+
+---
+
+## 10. Commit, review, and closure discipline
+
+Each implementation slice must:
+
+- begin from a clean, named branch;
+- inspect all worktrees before mutation;
+- use small semantic commits with tests;
+- update this plan's phase/evidence record in the same commit that closes a gate;
+- preserve unrelated user files, archives, media, and worktrees;
+- never clean/reset/delete another worktree;
+- never push unless Terry explicitly asks;
+- never make a support or completion claim from code presence alone.
+
+Every phase closure record contains:
+
+```text
+Phase:
+State:
+Commit(s):
+Exact tests/builds:
+Evidence directory:
+Observed terminal result:
+Negative cases:
+Rollback/recovery result:
+Unmet criteria:
+External blocker:
+Next executable action:
+```
+
+Recommended evidence location, outside the source tree when it contains large or
+sensitive artifacts:
+
+```text
+/Users/terry/Documents/PXE-Evidence/<date>/<gate>-<run-id>/
+```
+
+Commit only a small redacted manifest/reference when repository traceability is
+needed.
+
+---
+
+## 11. Definition of done for Terry's personal 1.0
+
+PXE Studio 1.0 is done only when:
+
+- all shipping state is real, derived, or honestly unavailable;
+- S0–S13 required contracts and tests pass;
+- a clean generated project and release archive build reproducibly;
+- the helper lifecycle, signing, notarization, Gatekeeper, install, update,
+  rollback, and uninstall paths pass on a compatible clean Mac;
+- Q0 and Q1 pass with verified Ubuntu media and retained evidence;
+- each advertised OS/release/firmware combination has its own Q2 evidence;
+- Windows and Secure Boot are either proven at their declared scope or clearly
+  labelled Action Required/unsupported;
+- the selected native UI is polished, accessible, performant, and fully backed by
+  production contracts;
+- a 24-hour bounded soak and crash/restart/recovery matrix passes;
+- documentation, in-app claims, recipe capability records, and retained evidence
+  agree.
+
+Competitive expansion can follow. It must not delay an honest, beautiful,
+reliable personal build.
+
+---
+
+## 12. Document authority
+
+Use documents in this order:
+
+1. this plan;
+2. [`REQUIREMENTS_LEDGER.md`](REQUIREMENTS_LEDGER.md) for product requirements;
+3. [`design/PXE_STUDIO_DESIGN_SYSTEM.md`](design/PXE_STUDIO_DESIGN_SYSTEM.md) for
+   the existing visual system;
+4. [`PHASE0_PHYSICAL_IPV4_TEST_PLAN.md`](PHASE0_PHYSICAL_IPV4_TEST_PLAN.md) for Q1;
+5. current source, tests, Git history, and newly retained evidence.
+
+These are historical and must not override current status:
+
+- `MASTER_PLAN_IVENTOY_KILLER_2026-07-28.md`;
+- `FINISH_PROJECT_CHAT_PROMPT.md`;
+- `MASTER_HANDOFF_PXE_STUDIO_V2.md`;
+- `PXE_STUDIO_V2_INTEGRATION_CHAT_PROMPT.md`;
+- `PXE_STUDIO_IMPLEMENTATION_AUDIT.md`;
+- `INTEGRATION_REPORT_2026-07-26.md`.

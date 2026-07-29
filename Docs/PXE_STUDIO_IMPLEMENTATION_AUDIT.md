@@ -1,5 +1,11 @@
 # PXE Studio implementation audit
 
+> **Frozen historical audit (2026-07-26):** this file intentionally preserves the
+> audited baseline, including its then-current demo composition. It is not a live
+> status report. Use
+> [`MASTER_PLAN_PXE_STUDIO_2026-07-29.md`](MASTER_PLAN_PXE_STUDIO_2026-07-29.md)
+> for current state.
+
 **Audit date:** 2026-07-26
 **Audit worktree:** `/Users/terry/Documents/PXE-audit`
 **Branch:** `codex/audit-handoff-20260726`

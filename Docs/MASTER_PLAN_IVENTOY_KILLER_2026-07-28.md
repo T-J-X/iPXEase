@@ -1,6 +1,11 @@
 # PXE Studio — Master Completion Plan
 
-Status: canonical execution plan
+> **Historical plan:** superseded on 2026-07-29 by
+> [`MASTER_PLAN_PXE_STUDIO_2026-07-29.md`](MASTER_PLAN_PXE_STUDIO_2026-07-29.md).
+> Preserve this file for provenance; do not use its baseline, phase ledger, or
+> completion claims as current state.
+
+Status: historical execution plan
 
 Plan date: 2026-07-28
 

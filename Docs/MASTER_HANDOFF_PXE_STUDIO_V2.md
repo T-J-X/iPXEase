@@ -1,5 +1,10 @@
 # PXE Studio V2 master handoff
 
+> **Historical handoff (2026-07-26):** paths, branches, build counts, demo
+> composition, and phase status below describe that audit baseline. Use
+> [`MASTER_PLAN_PXE_STUDIO_2026-07-29.md`](MASTER_PLAN_PXE_STUDIO_2026-07-29.md)
+> for current execution truth.
+
 **Handoff date:** 2026-07-26
 **Audit branch:** `codex/audit-handoff-20260726`
 **Audit worktree:** `/Users/terry/Documents/PXE-audit`

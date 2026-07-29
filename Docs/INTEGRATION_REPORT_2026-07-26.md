@@ -1,5 +1,10 @@
 # PXE Studio Integration Report
 
+> **Historical evidence (2026-07-26):** this report describes an earlier tree and
+> is not a current completion record. Use
+> [`MASTER_PLAN_PXE_STUDIO_2026-07-29.md`](MASTER_PLAN_PXE_STUDIO_2026-07-29.md)
+> for current phase state.
+
 ## 1) Integration branch
 - `codex/integration-20260726`
 
