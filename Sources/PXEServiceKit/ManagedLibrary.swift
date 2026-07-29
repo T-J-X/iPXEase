@@ -65,7 +65,7 @@ public actor ManagedLibrary {
     public let imagesDirectory: URL
     public let assetsDirectory: URL
     public let operationJournalURL: URL
-    public let catalogStore: CatalogStore
+    private let catalogStore: CatalogStore
     private let operationJournal: LibraryOperationJournal
     private let classifier: any ISOClassifying
     private let mounter: (any DiskImageMounting)?
@@ -127,14 +127,12 @@ public actor ManagedLibrary {
         var catalog = CatalogSnapshot(images: images)
         var changed = false
         let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
-        let manifest = try await RecipeManager.shared.manifest()
         for index in catalog.images.indices where catalog.images[index].state == .ready {
             let assessment = BootReadinessValidator().assess(
                 image: catalog.images[index].legacyBootImage(),
                 libraryRoot: root,
                 endpoint: endpoint,
-                requireRecordedIntegrity: true,
-                manifest: manifest
+                requireRecordedIntegrity: true
             )
             guard !assessment.isReady else { continue }
             catalog.images[index].state = .actionRequired
@@ -465,13 +463,11 @@ public actor ManagedLibrary {
         )
         if inspectionMessage == nil, classification.family != .unknown {
             let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
-            let manifest = try await RecipeManager.shared.manifest()
             let readiness = BootReadinessValidator().assess(
                 image: image,
                 libraryRoot: root,
                 endpoint: endpoint,
-                requireRecordedIntegrity: false,
-                manifest: manifest
+                requireRecordedIntegrity: false
             )
             if readiness.isReady {
                 image.state = .ready

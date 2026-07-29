@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import PXECore
-@testable import PXECore
 import Testing
 @testable import PXEServiceKit
 
@@ -23,7 +22,7 @@ struct RemovalTests {
             client: client
         )
         _ = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
-            catalog: try await ManagedLibrary(root: fixture.root, mounter: nil).catalogSnapshot().legacyCatalog(),
+            catalog: try await CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3")).load(),
             serverAddress: "192.0.2.1",
             httpPort: 8080,
             operationID: UUID(),
@@ -135,6 +134,7 @@ struct RemovalTests {
         )
         let preflight = ImageRemovalPreflight(
             imageID: UUID(),
+            catalogRevision: 4,
             resolvedTargets: [],
             blockers: ["blocked"]
         )
@@ -164,7 +164,7 @@ struct RemovalTests {
         }
 
         var wrongKind = valid
-        wrongKind.commandID = UUID()
+        wrongKind.kind = .removeImage
         #expect(throws: DaemonXPCContractError.self) {
             try wrongKind.validate(for: request)
         }
@@ -307,7 +307,7 @@ struct RemovalTests {
 
         let retained = try #require(try await library.catalogSnapshot().images.first)
         #expect(retained.state == .actionRequired)
-        #expect(true)
+        #expect(retained.extractedAssetIntegrityState == .failed)
         #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
         #expect(!FileManager.default.fileExists(atPath: fixture.assets.path))
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
@@ -416,25 +416,8 @@ private func makeRemovalFixture() async throws -> (
             .init(relativePath: "casper/initrd", byteCount: Int64(initrdData.count), sha256: removalSHA256(initrdData)),
         ]
     )
-    let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
-    let canonical = CanonicalImage(
-        id: image.id,
-        contentSHA256: image.sha256,
-        byteCount: image.byteCount,
-        displayName: image.classification.displayName,
-        classification: OperatingSystemDescriptor(family: .ubuntu, name: "Ubuntu", release: "24.04.2", architecture: .x86_64),
-        state: BootImageStatus(rawValue: image.state.rawValue) ?? .ready,
-        statusMessage: nil,
-        importedAt: image.importedAt,
-        updatedAt: image.importedAt,
-        locations: []
-    )
-    try await store.saveCanonicalImage(canonical)
-    let location = ImageLocation(
-        id: UUID(), canonicalImageID: image.id, ownership: .managed, relativePath: "Images/\(image.storedFilename)",
-        bookmarkData: nil, bookmarkSHA256: nil, volumeIdentifierHint: nil, isAvailable: true, verifiedAt: image.importedAt, createdAt: image.importedAt
-    )
-    try await store.addLocation(location)
+    try await CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        .save(ImageCatalog(revision: 10, images: [image]))
     return (root, image, iso, assets, userSource)
 }
 

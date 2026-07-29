@@ -6,12 +6,6 @@ public enum RecipeBootStrategy: String, Codable, CaseIterable, Hashable, Sendabl
     case customIPXE
 }
 
-public enum PayloadDeliveryStrategy: String, Codable, CaseIterable, Hashable, Sendable {
-    case extractAssets
-    case serveISODirectly
-    case copyRootFS
-}
-
 public struct RecipeAssetRule: Codable, Hashable, Sendable {
     public var role: String
     public var kind: BootAssetKind
@@ -59,7 +53,6 @@ public struct BootRecipe: Codable, Hashable, Sendable, Identifiable {
     public var secureBootPolicy: SecureBootPolicy
     public var validatedReleasePatterns: [String]
     public var strategy: RecipeBootStrategy
-    public var payloadDelivery: PayloadDeliveryStrategy
     public var detection: RecipeDetectionRule
     public var assets: [RecipeAssetRule]
     public var kernelArguments: [String]
@@ -75,7 +68,6 @@ public struct BootRecipe: Codable, Hashable, Sendable, Identifiable {
         secureBootPolicy: SecureBootPolicy,
         validatedReleasePatterns: [String] = [],
         strategy: RecipeBootStrategy,
-        payloadDelivery: PayloadDeliveryStrategy = .extractAssets,
         detection: RecipeDetectionRule,
         assets: [RecipeAssetRule],
         kernelArguments: [String] = [],
@@ -90,7 +82,6 @@ public struct BootRecipe: Codable, Hashable, Sendable, Identifiable {
         self.secureBootPolicy = secureBootPolicy
         self.validatedReleasePatterns = validatedReleasePatterns
         self.strategy = strategy
-        self.payloadDelivery = payloadDelivery
         self.detection = detection
         self.assets = assets
         self.kernelArguments = kernelArguments
@@ -357,4 +348,83 @@ private enum Glob {
     }
 }
 
-
+public extension BootRecipeManifest {
+    static let builtIn = BootRecipeManifest(recipes: [
+        BootRecipe(
+            id: "org.pxestudio.ubuntu.lts",
+            displayName: "Ubuntu LTS Desktop and Server",
+            family: .ubuntu,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: ["24.04*", "26.04*"],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*ubuntu*"],
+                requiredPathPatterns: ["casper/vmlinuz", "casper/initrd*"],
+                optionalPathPatterns: ["boot/grub/efi.img", ".disk/info"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["casper/vmlinuz"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["casper/initrd", "casper/initrd.lz", "casper/initrd.gz"]),
+            ],
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            priority: 100,
+            notes: "Validated for current and previous Ubuntu LTS desktop and live-server media."
+        ),
+        BootRecipe(
+            id: "org.pxestudio.debian.stable",
+            displayName: "Debian stable netinst and live",
+            family: .debian,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: ["12*", "13*"],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["*debian*"],
+                optionalPathPatterns: ["isolinux/menu.cfg", "boot/grub/grub.cfg"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["install.amd/vmlinuz", "live/vmlinuz*"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["install.amd/initrd.gz", "live/initrd*"]),
+            ],
+            kernelArguments: ["ip=dhcp"],
+            priority: 90,
+            notes: "Supports Debian stable netinst (install.amd) and amd64 live layouts."
+        ),
+        BootRecipe(
+            id: "org.pxestudio.fedora",
+            displayName: "Fedora Workstation and Server",
+            family: .fedora,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: ["43*", "44*"],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["Fedora-*"],
+                requiredPathPatterns: ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["images/pxeboot/vmlinuz"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["images/pxeboot/initrd.img"]),
+            ],
+            kernelArguments: ["ip=dhcp"],
+            priority: 90,
+            notes: "The shared images/pxeboot layout covers Workstation and Server media."
+        ),
+        BootRecipe(
+            id: "org.pxestudio.archlinux",
+            displayName: "Arch Linux monthly ISO",
+            family: .archLinux,
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: ["2026.*"],
+            strategy: .linuxKernel,
+            detection: RecipeDetectionRule(
+                volumeLabelPatterns: ["ARCH_*"],
+                requiredPathPatterns: ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"]
+            ),
+            assets: [
+                RecipeAssetRule(role: "kernel", kind: .kernel, candidatePaths: ["arch/boot/x86_64/vmlinuz-linux"]),
+                RecipeAssetRule(role: "initrd", kind: .initrd, candidatePaths: ["arch/boot/x86_64/initramfs-linux.img"]),
+            ],
+            kernelArguments: ["ip=dhcp"],
+            priority: 90
+        ),
+    ])
+}

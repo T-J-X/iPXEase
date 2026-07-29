@@ -5,8 +5,6 @@ public enum OperatingSystemFamily: String, Codable, CaseIterable, Hashable, Send
     case debian
     case fedora
     case archLinux
-    case rhel
-    case suse
     case windows
     case custom
     case unknown

@@ -198,10 +198,10 @@ struct StudioOverviewView: View {
     private var statusDetail: String {
         switch model.snapshot.phase {
         case .offline: Self.offlineStatusDetail
-        case .starting: model.lastCommandLabel ?? model.snapshot.statusMessage ?? "PXE Studio is checking the interface, ports, and service dependencies."
-        case .online: model.snapshot.statusMessage ?? "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
+        case .starting: model.lastCommandLabel ?? "PXE Studio is checking the interface, ports, and service dependencies."
+        case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
         case .stopping: "Listeners and temporary shares are being closed."
-        case .degraded: model.snapshot.statusMessage ?? "Open Diagnostics for evidence and safe remediation before retrying."
+        case .degraded: "Open Diagnostics for evidence and safe remediation before retrying."
         }
     }
 

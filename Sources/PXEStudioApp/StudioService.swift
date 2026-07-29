@@ -403,12 +403,11 @@ final class ProductionStudioService: StudioServiceFacade {
             activity: snapshot.activity,
             diagnostics: adaptDiagnostics(backend.diagnostics),
             authoritativeActiveWorkCount: backend.activeTransferCount.value,
-            libraryBytes: backend.images.reduce(0) { $0 + $1.byteCount },
-            revision: Int(backend.revision),
+            libraryBytes: images.reduce(0) { $0 + $1.sizeBytes },
+            revision: Int(clamping: backend.revision),
             generatedAt: backend.updatedAt,
             staleAfter: backend.staleAfter,
-            connectionChangedAt: now,
-            statusMessage: backend.statusMessage
+            connectionChangedAt: now
         )
         if now.timeIntervalSince(backend.updatedAt) > backend.staleAfter {
             adapted.markConnectionStale(at: now)

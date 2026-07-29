@@ -32,8 +32,7 @@ public struct BootReadinessValidator: Sendable {
         image: ManagedBootImage,
         libraryRoot: URL,
         endpoint: PXECore.HTTPServerEndpoint,
-        requireRecordedIntegrity: Bool,
-        manifest: PXECore.BootRecipeManifest
+        requireRecordedIntegrity: Bool
     ) -> BootReadinessAssessment {
         switch image.classification.family {
         case .windows10, .windows11:
@@ -44,11 +43,10 @@ public struct BootReadinessValidator: Sendable {
         guard !image.classification.supportedFirmware.contains(.secureBootX64) else {
             return failed("Secure Boot remains Action Required until the complete payload chain passes trust and release-matrix qualification.")
         }
-
         guard image.classification.family != .unknown,
               image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID,
-              let recipe = manifest.recipes.first(where: { $0.id == recipeID }),
+              let recipe = PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID }),
               image.classification.kernelArguments == recipe.kernelArguments,
               !image.classification.requiredRelativePaths.isEmpty else {
             return failed("A validated recipe, release, and complete boot layout are required.")
@@ -120,8 +118,7 @@ public struct BootReadinessValidator: Sendable {
             guard let entry = try BootImageScriptFactory.makeBootEntry(
                 image,
                 endpoint: endpoint,
-                libraryRoot: libraryRoot,
-                manifest: manifest
+                libraryRoot: libraryRoot
             ) else {
                 return failed("The validated recipe could not produce a complete boot entry.")
             }
@@ -157,8 +154,6 @@ public struct BootReadinessValidator: Sendable {
         case .debian: "Debian"
         case .fedora: "Fedora-"
         case .archLinux: "ARCH_"
-        case .rhel: "RHEL"
-        case .suse: "openSUSE"
         case .windows10, .windows11: "Windows"
         case .unknown: "Unknown"
         }
@@ -226,30 +221,27 @@ enum BootImageScriptFactory {
     static func makeBootEntry(
         _ image: ManagedBootImage,
         endpoint: PXECore.HTTPServerEndpoint,
-        libraryRoot: URL,
-        manifest: PXECore.BootRecipeManifest
+        libraryRoot: URL
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID,
-              let recipe = manifest.recipes.first(where: { $0.id == recipeID }),
+              let recipe = PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID }),
               image.classification.kernelArguments == recipe.kernelArguments else { return nil }
         let assetPrefix = "assets/\(image.id.uuidString)/"
         let paths = image.classification.requiredRelativePaths
         switch image.classification.family {
-        case .ubuntu, .debian, .fedora, .archLinux, .rhel, .suse:
-            guard let kernel = paths.first(where: { $0.lowercased().contains("vmlinuz") || $0.lowercased().contains("linux") }),
-                  let initrd = paths.first(where: { $0.lowercased().contains("initrd") || $0.lowercased().contains("initramfs") }) else { return nil }
+        case .ubuntu, .debian, .fedora, .archLinux:
+            guard let kernel = paths.first(where: { $0.lowercased().contains("vmlinuz") }),
+                  let initrd = paths.first(where: { $0.lowercased().contains("initrd") }) else { return nil }
             let sourceISO = endpoint.url(for: try PXECore.ManagedRelativePath("assets/\(image.id.uuidString)/source.iso"))
             var arguments = recipe.kernelArguments
             switch image.classification.family {
             case .ubuntu: arguments.append("url=\(sourceISO)")
-            case .fedora, .rhel:
+            case .fedora:
                 let treeInfo = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)/tree/.treeinfo")
                 guard FileManager.default.isReadableFile(atPath: treeInfo.path) else { return nil }
                 arguments.append("inst.stage2=\(endpoint.origin)/assets/\(image.id.uuidString)/tree/")
             case .archLinux: arguments.append("archiso_http_srv=\(endpoint.origin)/assets/\(image.id.uuidString)")
-            case .suse:
-                arguments.append("install=\(endpoint.origin)/assets/\(image.id.uuidString)/tree/")
             default: break
             }
             return try PXECore.IPXEBootEntry(

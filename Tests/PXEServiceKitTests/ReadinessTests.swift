@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import PXECore
-@testable import PXECore
 import Testing
 @testable import PXEServiceKit
 
@@ -156,25 +155,12 @@ struct ReadinessTests {
         let fixture = try makeReadyFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         var legacy = fixture.image
-        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
-        let canonical = PXECore.CanonicalImage(
-            id: legacy.id,
-            contentSHA256: legacy.sha256,
-            byteCount: legacy.byteCount,
-            displayName: legacy.classification.displayName,
-            classification: PXECore.OperatingSystemDescriptor(family: .ubuntu, name: "Test", release: "1", architecture: .x86_64),
-            state: PXECore.BootImageStatus(rawValue: legacy.state.rawValue) ?? .importing,
-            statusMessage: nil,
-            importedAt: legacy.importedAt,
-            updatedAt: legacy.importedAt,
-            locations: []
-        )
-        try await store.saveCanonicalImage(canonical)
-        let location = PXECore.ImageLocation(
-            id: UUID(), canonicalImageID: legacy.id, ownership: .managed, relativePath: "Images/\(legacy.storedFilename)",
-            bookmarkData: nil, bookmarkSHA256: nil, volumeIdentifierHint: nil, isAvailable: true, verifiedAt: legacy.importedAt, createdAt: legacy.importedAt
-        )
-        try await store.addLocation(location)
+        legacy.sourceIntegrityState = nil
+        legacy.sourceIntegrity = nil
+        legacy.extractedAssetIntegrityState = nil
+        legacy.extractedAssetIntegrity = nil
+        try await CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+            .save(ImageCatalog(images: [legacy]))
 
         let library = try ManagedLibrary(root: fixture.root, mounter: nil)
         let loaded = try #require(try await library.catalogSnapshot().images.first)
@@ -194,7 +180,7 @@ struct ReadinessTests {
         let library = try ManagedLibrary(root: root.appendingPathComponent("Library"), mounter: nil)
 
         await #expect(throws: ServiceError.self) {
-            try await library.importLibraryImage(
+            try await library.importISO(
                 fromReadOnlyFileHandle: input,
                 originalFilename: "growing.iso",
                 options: ImportOptions(minimumFreeSpaceReserve: 0),

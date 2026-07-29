@@ -1,16 +1,32 @@
 warning: 'pxe': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
-warning: 'swift-nio': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
 warning: 'sparkle': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
-warning: 'swift-system': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
-warning: 'swift-atomics': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-nio': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
 warning: 'swift-collections': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-atomics': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
+warning: 'swift-system': ld: warning: building for macOS-12.0, but linking with dylib '@rpath/libPackageDescription.dylib' which was built for newer version 14.0
 Building for debugging...
 [Computing dependencies]
+[Constructing description]
 [Pre-planning 1 / 1041]
 [Planning deferred tasks]
-[1 / 16] PXEStudio-product
-[3 / 22] PXEServiceKit
-[11 / 30] PXEServiceKit
+[1 / 1]
+[3 / 17] PXEServiceKit
+[8 / 22] PXEServiceKit
+/Users/terry/Documents/PXE/Sources/PXEServiceKit/CatalogStore.swift:269:17: [1;33mwarning: [1;39mresult of call to 'bind(_:at:to:)' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m267 |[0;0m                 sqlite3_bind_double(statement, 6, record.updatedAt.timeIntervalSince1970)
+ [0;36m268 |[0;0m                 sqlite3_bind_int64(statement, 7, record.reservedCapacityBytes)
+ [0;36m269 |[0;0m                 bind(payload, at: 8, to: statement)
+     [0;36m|[0;0m                 `- [1;33mwarning: [1;39mresult of call to 'bind(_:at:to:)' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
+ [0;36m270 |[0;0m 
+ [0;36m271 |[0;0m                 if sqlite3_step(statement) != SQLITE_DONE {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[19 / 36] PXEServiceKit
+[25 / 42] PXEStudioApp
+[40 / 72] PXEStudioDaemon-product
+[42 / 72] PXEStudioDaemon-product
+[45 / 72] PXEStudioApp
+[46 / 72] PXEStudioApp
 /Users/terry/Documents/PXE/Sources/PXEServiceKit/ManagedLibrary.swift:189:23: [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
  [0;36m187 |[0;0m         let (images, _) = try await catalogStore.listCanonicalImages(limit: 1000)
  [0;36m188 |[0;0m         let catalog = CatalogSnapshot(images: images)
@@ -36,30 +52,14 @@ Building for debugging...
  [0;36m216 |[0;0m         }
 
 [#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
-/Users/terry/Documents/PXE/Sources/PXEServiceKit/CatalogStore.swift:269:17: [1;33mwarning: [1;39mresult of call to 'bind(_:at:to:)' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
- [0;36m267 |[0;0m                 sqlite3_bind_double(statement, 6, record.updatedAt.timeIntervalSince1970)
- [0;36m268 |[0;0m                 sqlite3_bind_int64(statement, 7, record.reservedCapacityBytes)
- [0;36m269 |[0;0m                 bind(payload, at: 8, to: statement)
-     [0;36m|[0;0m                 `- [1;33mwarning: [1;39mresult of call to 'bind(_:at:to:)' is unused[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/no-usage\NoUsage]8;;\]
- [0;36m270 |[0;0m 
- [0;36m271 |[0;0m                 if sqlite3_step(statement) != SQLITE_DONE {
-
-[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
-[21 / 38] PXEServiceKit
-[24 / 41] PXEServiceKit
-[26 / 41] PXEServiceKit
-[27 / 42] PXEHTTPServer
-[46 / 79] PXEStudioApp
-[53 / 79] PXEStudioDaemon-product
-[55 / 79] PXEStudioApp
-[56 / 79] PXEStudioApp
-[59 / 80] PXEStudioDaemon-product
-[63 / 80] PXEStudioApp
-[68 / 80] PXEStudio-product
-[70 / 80] PXEStudio-product
-[72 / 80] PXEHTTPServer-product
-[76 / 82] PXEStudioDaemon
-[83 / 87] PXEHTTPServer-product
-[84 / 88] PXEStudio-product
-[87 / 87] PXEStudio-product
-Build complete! (4.92 secs)
+[52 / 72] PXEStudioApp
+[56 / 72] PXEStudio-product
+[59 / 72] PXEStudio-product
+[64 / 77] PXEStudioDaemon
+[67 / 78] PXEStudioDaemon-product
+[75 / 79] PXEServiceKit-product
+[75 / 80] PXEStudioApp
+[78 / 80] PXEStudioDaemon-product
+[80 / 82] PXEStudio-product
+[82 / 82] PXEStudio-product
+Build complete! (5.25 secs)

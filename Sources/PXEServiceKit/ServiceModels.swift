@@ -42,8 +42,6 @@ public enum OperatingSystemFamily: String, Codable, Sendable, CaseIterable {
     case debian
     case fedora
     case archLinux
-    case rhel
-    case suse
     case windows10
     case windows11
     case unknown
