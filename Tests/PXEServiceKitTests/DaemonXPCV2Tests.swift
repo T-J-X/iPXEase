@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Daemon XPC v5 contract")
+@Suite("Daemon XPC v6 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -75,6 +75,36 @@ struct DaemonXPCV2Tests {
             recordIdentifier: profile.id.uuidString,
             action: .upsert
         )))
+    }
+
+    @Test("profile deletion and ordering preserve optimistic revisions over XPC")
+    func profileRevisionMutationRoundTrip() throws {
+        let timestamp = Date(timeIntervalSince1970: 2_000_000_150)
+        let firstID = UUID(uuidString: "7B0DF2B5-C8EB-4B98-B519-748C26BEE07E")!
+        let secondID = UUID(uuidString: "CD9A55C5-7C5D-40F6-B014-23A8A3F48065")!
+        let payloads: [DaemonXPCRequestPayload] = [
+            .mutateCatalogMetadata(.init(mutation: .removeProfile(.init(
+                id: firstID,
+                expectedRevision: 11
+            )))),
+            .mutateCatalogMetadata(.init(mutation: .reorderProfiles(.init(entries: [
+                .init(id: secondID, expectedRevision: 8),
+                .init(id: firstID, expectedRevision: 11),
+            ])))),
+        ]
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        for payload in payloads {
+            let request = DaemonXPCRequest(
+                issuedAt: timestamp,
+                deadline: timestamp.addingTimeInterval(30),
+                payload: payload
+            )
+            let decoded = try decoder.decode(DaemonXPCRequest.self, from: encoder.encode(request))
+            #expect(decoded == request)
+            try decoded.validate(at: timestamp)
+        }
     }
 
     @Test("maximum valid metadata pages remain below the XPC envelope cap")

@@ -22,6 +22,9 @@ protocol StudioServiceFacade: AnyObject {
     func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing
     func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot
     func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot
+    func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot
+    func removeProfile(id: UUID, expectedRevision: UInt64) async throws -> StudioSnapshot
+    func reorderProfiles(_ order: PXECore.BootProfileOrder) async throws -> StudioSnapshot
     func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
     func heartbeat() async throws -> StudioSnapshot
     func prepareForApplicationTermination()
@@ -286,6 +289,24 @@ final class ProductionStudioService: StudioServiceFacade {
         profile.isDefault = true
         profile.updatedAt = Date()
         _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refreshSnapshot()
+    }
+
+    func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot {
+        _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refreshSnapshot()
+    }
+
+    func removeProfile(id: UUID, expectedRevision: UInt64) async throws -> StudioSnapshot {
+        _ = try await mutateCatalogMetadata(.removeProfile(.init(
+            id: id,
+            expectedRevision: expectedRevision
+        )))
+        return try await refreshSnapshot()
+    }
+
+    func reorderProfiles(_ order: PXECore.BootProfileOrder) async throws -> StudioSnapshot {
+        _ = try await mutateCatalogMetadata(.reorderProfiles(order))
         return try await refreshSnapshot()
     }
 
@@ -825,8 +846,15 @@ final class ProductionStudioService: StudioServiceFacade {
                     imageID: profile.imageID,
                     isEnabled: profile.isEnabled,
                     isDefault: profile.isDefault,
-                    timeoutSeconds: 8,
-                    firmware: profile.allowedFirmware.map(\.rawValue).joined(separator: " + ")
+                    timeoutSeconds: profile.timeoutSeconds,
+                    firmware: profile.allowedFirmware.map(\.rawValue).joined(separator: " + "),
+                    sortOrder: profile.sortOrder,
+                    allowedFirmware: profile.allowedFirmware,
+                    kernelArguments: profile.kernelArguments,
+                    customScript: profile.customScript,
+                    revision: profile.revision,
+                    createdAt: profile.createdAt,
+                    updatedAt: profile.updatedAt
                 )
             },
             sessions: sessions,
@@ -940,6 +968,8 @@ final class ProductionStudioService: StudioServiceFacade {
                 case .uefiX64: "UEFI"
                 }
             },
+            supportedFirmware: image.supportedFirmware,
+            kernelArguments: image.kernelArguments ?? [],
             checksum: image.sha256,
             importedAt: image.importedAt,
             note: notes.isEmpty ? nil : notes.joined(separator: " ")

@@ -7,6 +7,178 @@ import Testing
 
 @Suite("Atomic boot publication", .serialized)
 struct BootPublicationTests {
+    @Test("persistent profiles author exact menu order, default, timeout, and typed scripts")
+    func profileAuthoredPublication() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let ubuntu = try fixture.makeReadyImage(name: "Ubuntu image")
+        let recovery = try fixture.makeReadyImage(name: "Recovery image")
+        let recoveryProfile = PXECore.BootProfile(
+            name: "Recovery first",
+            imageID: recovery.id,
+            isDefault: true,
+            sortOrder: 0,
+            timeoutSeconds: 13,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper", "quiet"]
+        )
+        let installProfile = PXECore.BootProfile(
+            name: "Install Ubuntu",
+            imageID: ubuntu.id,
+            sortOrder: 1,
+            allowedFirmware: [.legacyBIOS, .uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        )
+        let hiddenProfile = PXECore.BootProfile(
+            name: "Hidden",
+            imageID: ubuntu.id,
+            isEnabled: false,
+            sortOrder: 2,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        )
+        let endpoint = try PXECore.HTTPServerEndpoint(
+            address: PXECore.IPv4Address("192.0.2.60"),
+            port: 8080
+        )
+
+        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+            catalog: ImageCatalog(revision: 9, images: [ubuntu, recovery]),
+            profiles: [installProfile, hiddenProfile, recoveryProfile],
+            serverAddress: endpoint.address.rawValue,
+            httpPort: endpoint.port
+        )
+        let menu = try String(
+            contentsOf: publication.generationURL.appendingPathComponent("menu.ipxe"),
+            encoding: .utf8
+        )
+        let recoveryID = "profile-\(recoveryProfile.id.uuidString.lowercased())"
+        let installID = "profile-\(installProfile.id.uuidString.lowercased())"
+        let expectedMenu = try PXECore.IPXEScriptRenderer.renderMenu(
+            endpoint: endpoint,
+            entries: [
+                try PXECore.IPXEMenuEntry(
+                    id: recoveryID,
+                    title: recoveryProfile.name,
+                    subtitle: recovery.classification.version,
+                    scriptPath: PXECore.ManagedRelativePath(
+                        "boot/profile/\(recoveryProfile.id.uuidString).ipxe"
+                    )
+                ),
+                try PXECore.IPXEMenuEntry(
+                    id: installID,
+                    title: installProfile.name,
+                    subtitle: ubuntu.classification.version,
+                    scriptPath: PXECore.ManagedRelativePath(
+                        "boot/profile/\(installProfile.id.uuidString).ipxe"
+                    )
+                ),
+            ],
+            title: "PXE Studio",
+            defaultEntryID: recoveryID,
+            timeoutMilliseconds: 13_000
+        )
+        #expect(menu == expectedMenu)
+        #expect(!menu.contains(hiddenProfile.id.uuidString.lowercased()))
+
+        let recoveryScript = try String(
+            contentsOf: publication.generationURL.appendingPathComponent(
+                "Profiles/\(recoveryProfile.id.uuidString).ipxe"
+            ),
+            encoding: .utf8
+        )
+        #expect(recoveryScript.contains(" quiet ") || recoveryScript.contains(" quiet\n"))
+        let manifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(manifest.profileIDs == [recoveryProfile.id, installProfile.id])
+        #expect(Set(manifest.imageIDs) == [ubuntu.id, recovery.id])
+        #expect(manifest.scripts.allSatisfy {
+            $0.route == "/boot/menu.ipxe" || $0.route.hasPrefix("/boot/profile/")
+        })
+        try assertSealedGeneration(publication)
+    }
+
+    @Test("invalid profile policy never replaces the active generation")
+    func invalidProfilePolicyPreservesActiveGeneration() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Stable profile image")
+        let stableProfile = PXECore.BootProfile(
+            name: "Stable",
+            imageID: image.id,
+            isDefault: true,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        )
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let stable = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            profiles: [stableProfile],
+            serverAddress: "192.0.2.61",
+            httpPort: 8080
+        )
+        let stableDigest = try publicationDigest(stable.generationURL.appendingPathComponent("menu.ipxe"))
+        let duplicateDefault = PXECore.BootProfile(
+            name: "Conflicting default",
+            imageID: image.id,
+            isDefault: true,
+            sortOrder: 1,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        )
+
+        await #expect(throws: ServiceError.self) {
+            try await publisher.publish(
+                catalog: ImageCatalog(revision: 2, images: [image]),
+                profiles: [stableProfile, duplicateDefault],
+                serverAddress: "192.0.2.61",
+                httpPort: 8080
+            )
+        }
+        #expect(try activeGenerationID(in: fixture.root) == stable.generationID)
+        #expect(try publicationDigest(stable.generationURL.appendingPathComponent("menu.ipxe")) == stableDigest)
+        #expect(try generationIDs(in: fixture.root) == [stable.generationID])
+    }
+
+    @Test("disabled stale profiles do not block the enabled client menu")
+    func disabledStaleProfileDoesNotBlockPublication() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Enabled profile image")
+        let enabled = PXECore.BootProfile(
+            name: "Enabled",
+            imageID: image.id,
+            isDefault: true,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        )
+        let disabled = PXECore.BootProfile(
+            name: "Retained disabled draft",
+            imageID: UUID(),
+            isEnabled: false,
+            sortOrder: 1,
+            allowedFirmware: [.legacyBIOS],
+            customScript: "#!ipxe\nexit"
+        )
+
+        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            profiles: [disabled, enabled],
+            serverAddress: "192.0.2.62",
+            httpPort: 8080
+        )
+        let manifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(manifest.profileIDs == [enabled.id])
+        #expect(manifest.imageIDs == [image.id])
+        #expect(!manifest.scripts.contains { $0.route.contains(disabled.id.uuidString) })
+        try assertSealedGeneration(publication)
+    }
+
     @Test("complete immutable generations switch atomically and revoke removed routes")
     func completeGenerationSwitch() async throws {
         let fixture = try PublicationFixture()

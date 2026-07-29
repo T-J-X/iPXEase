@@ -15,8 +15,14 @@ final class StudioServiceStub: StudioServiceFacade {
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
     var defaultProfileResults: [Result<StudioSnapshot, any Error>] = []
+    var upsertProfileResults: [Result<StudioSnapshot, any Error>] = []
+    var removeProfileResults: [Result<StudioSnapshot, any Error>] = []
+    var reorderProfileResults: [Result<StudioSnapshot, any Error>] = []
     var profileEnabledCalls: [(UUID, Bool)] = []
     var defaultProfileCalls: [UUID] = []
+    var upsertProfileCalls: [PXECore.BootProfile] = []
+    var removeProfileCalls: [PXECore.BootProfileDeletion] = []
+    var reorderProfileCalls: [PXECore.BootProfileOrder] = []
     var importImageHandler: ((URL) async throws -> StudioSnapshot)?
     var importedURLs: [URL] = []
 
@@ -68,6 +74,24 @@ final class StudioServiceStub: StudioServiceFacade {
         defaultProfileCalls.append(id)
         guard !defaultProfileResults.isEmpty else { return initialSnapshot }
         return try defaultProfileResults.removeFirst().get()
+    }
+
+    func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot {
+        upsertProfileCalls.append(profile)
+        guard !upsertProfileResults.isEmpty else { return initialSnapshot }
+        return try upsertProfileResults.removeFirst().get()
+    }
+
+    func removeProfile(id: UUID, expectedRevision: UInt64) async throws -> StudioSnapshot {
+        removeProfileCalls.append(.init(id: id, expectedRevision: expectedRevision))
+        guard !removeProfileResults.isEmpty else { return initialSnapshot }
+        return try removeProfileResults.removeFirst().get()
+    }
+
+    func reorderProfiles(_ order: PXECore.BootProfileOrder) async throws -> StudioSnapshot {
+        reorderProfileCalls.append(order)
+        guard !reorderProfileResults.isEmpty else { return initialSnapshot }
+        return try reorderProfileResults.removeFirst().get()
     }
 
     func runDiagnostics(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }

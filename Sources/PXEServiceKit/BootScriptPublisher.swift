@@ -149,6 +149,7 @@ public actor BootScriptPublisher {
     @discardableResult
     public func publish(
         catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile]? = nil,
         serverAddress: String,
         httpPort: Int,
         operationID: UUID? = nil,
@@ -171,7 +172,7 @@ public actor BootScriptPublisher {
             to: initialPointers.active,
             retaining: Set([initialPointers.previous].compactMap { $0 })
         )
-        let catalogSHA256 = try catalogDigest(catalog)
+        let catalogSHA256 = try publicationInputDigest(catalog: catalog, profiles: profiles)
         let activeSnapshot = initialPointers.active.flatMap { try? store.snapshot(for: $0) }
         let compatiblePriorID: UUID?
         if let activeSnapshot,
@@ -189,48 +190,53 @@ public actor BootScriptPublisher {
         if let operationID,
            let activeSnapshot,
            activeSnapshot.manifest.operationID == operationID {
-            guard activeSnapshot.manifest.catalogSHA256 == catalogSHA256,
-                  activeSnapshot.manifest.endpoint == endpoint else {
+            let isLegacyProfileUpgrade = profiles != nil && activeSnapshot.manifest.profileIDs == nil
+            guard isLegacyProfileUpgrade || (
+                activeSnapshot.manifest.catalogSHA256 == catalogSHA256
+                    && activeSnapshot.manifest.endpoint == endpoint
+            ) else {
                 throw ServiceError.invalidConfiguration(
                     "A boot publication operation ID was reused for different catalog content or endpoint."
                 )
             }
-            try validateGeneration(
-                at: activeSnapshot.generationURL,
-                expectedManifest: activeSnapshot.manifest,
-                catalog: nil,
-                revalidateCatalog: false
-            )
-            let safePreviousID: UUID?
-            if let identifier = initialPointers.previous,
-               let previousSnapshot = try? store.snapshot(for: identifier),
-               (try? validateGeneration(
-                    at: previousSnapshot.generationURL,
-                    expectedManifest: previousSnapshot.manifest,
+            if !isLegacyProfileUpgrade {
+                try validateGeneration(
+                    at: activeSnapshot.generationURL,
+                    expectedManifest: activeSnapshot.manifest,
                     catalog: nil,
                     revalidateCatalog: false
-               )) != nil {
-                safePreviousID = identifier
-            } else {
-                safePreviousID = nil
+                )
+                let safePreviousID: UUID?
+                if let identifier = initialPointers.previous,
+                   let previousSnapshot = try? store.snapshot(for: identifier),
+                   (try? validateGeneration(
+                        at: previousSnapshot.generationURL,
+                        expectedManifest: previousSnapshot.manifest,
+                        catalog: nil,
+                        revalidateCatalog: false
+                   )) != nil {
+                    safePreviousID = identifier
+                } else {
+                    safePreviousID = nil
+                }
+                if safePreviousID != initialPointers.previous {
+                    try store.replacePointer(named: BootPublicationStore.previousPointerName, with: nil)
+                }
+                var retained = Set([activeSnapshot.manifest.generationID])
+                if let safePreviousID { retained.insert(safePreviousID) }
+                // A prior attempt can durably activate this operation and then
+                // terminate before its best-effort pruning pass. Replaying the
+                // operation is the safe opportunity to finish that bounded
+                // cleanup without rebuilding or re-reading live payload bytes.
+                try? store.cleanupGenerations(keeping: retained)
+                return BootPublication(
+                    generationID: activeSnapshot.manifest.generationID,
+                    previousGenerationID: safePreviousID,
+                    catalogRevision: activeSnapshot.manifest.catalogRevision,
+                    endpoint: activeSnapshot.manifest.endpoint,
+                    generationURL: activeSnapshot.generationURL
+                )
             }
-            if safePreviousID != initialPointers.previous {
-                try store.replacePointer(named: BootPublicationStore.previousPointerName, with: nil)
-            }
-            var retained = Set([activeSnapshot.manifest.generationID])
-            if let safePreviousID { retained.insert(safePreviousID) }
-            // A prior attempt can durably activate this operation and then
-            // terminate before its best-effort pruning pass. Replaying the
-            // operation is the safe opportunity to finish that bounded
-            // cleanup without rebuilding or re-reading live payload bytes.
-            try? store.cleanupGenerations(keeping: retained)
-            return BootPublication(
-                generationID: activeSnapshot.manifest.generationID,
-                previousGenerationID: safePreviousID,
-                catalogRevision: activeSnapshot.manifest.catalogRevision,
-                endpoint: activeSnapshot.manifest.endpoint,
-                generationURL: activeSnapshot.generationURL
-            )
         }
         try ensureSnapshotCapacity(
             for: catalog,
@@ -245,6 +251,7 @@ public actor BootScriptPublisher {
         do {
             let manifest = try buildGeneration(
                 catalog: catalog,
+                profiles: profiles,
                 endpoint: endpoint,
                 generationID: generationID,
                 operationID: operationID,
@@ -394,6 +401,7 @@ public actor BootScriptPublisher {
 
     private func buildGeneration(
         catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile]?,
         endpoint: PXECore.HTTPServerEndpoint,
         generationID: UUID,
         operationID: UUID?,
@@ -409,8 +417,70 @@ public actor BootScriptPublisher {
         var scripts: [BootGenerationScript] = []
         var assets: [BootGenerationAsset] = []
         var imageIDs: [UUID] = []
+        var profileIDs: [UUID]?
+        var defaultEntryID: String?
+        var timeoutMilliseconds = 8_000
 
-        for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
+        if let profiles {
+            let profilePlan = try validatedProfilePlan(profiles, catalog: catalog)
+            profileIDs = profilePlan.map(\.id)
+            if !profilePlan.isEmpty {
+                try createPrivateDirectory(
+                    at: stagingURL.appendingPathComponent("Profiles", isDirectory: true)
+                )
+            }
+            let imageByID = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
+            var collectedImageIDs: Set<UUID> = []
+            for profile in profilePlan {
+                guard let image = imageByID[profile.imageID] else {
+                    throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
+                }
+                let readiness = BootReadinessValidator().assess(
+                    image: image,
+                    libraryRoot: libraryRoot,
+                    endpoint: endpoint,
+                    requireRecordedIntegrity: true
+                )
+                let entryID = "profile-\(profile.id.uuidString.lowercased())"
+                guard readiness.isReady,
+                      let bootEntry = try BootImageScriptFactory.makeBootEntry(
+                          image,
+                          endpoint: endpoint,
+                          libraryRoot: libraryRoot,
+                          id: entryID,
+                          title: profile.name,
+                          kernelArguments: profile.kernelArguments
+                      ) else {
+                    throw ServiceError.invalidConfiguration(
+                        "Boot profile \(profile.name) does not resolve to a publishable Ready image."
+                    )
+                }
+                if collectedImageIDs.insert(image.id).inserted {
+                    assets.append(contentsOf: try collectAssets(for: image, generationRoot: stagingURL))
+                    imageIDs.append(image.id)
+                }
+                let filename = "\(profile.id.uuidString).ipxe"
+                let relativePath = "Profiles/\(filename)"
+                let route = "/boot/profile/\(filename)"
+                scripts.append(try writeScript(
+                    PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry),
+                    route: route,
+                    relativePath: relativePath,
+                    generationRoot: stagingURL
+                ))
+                menuEntries.append(try PXECore.IPXEMenuEntry(
+                    id: entryID,
+                    title: profile.name,
+                    subtitle: image.classification.version,
+                    scriptPath: PXECore.ManagedRelativePath("boot/profile/\(filename)")
+                ))
+                if profile.isDefault {
+                    defaultEntryID = entryID
+                    timeoutMilliseconds = profile.timeoutSeconds * 1_000
+                }
+            }
+        } else {
+            for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
             let readiness = BootReadinessValidator().assess(
                 image: image,
                 libraryRoot: libraryRoot,
@@ -443,13 +513,16 @@ public actor BootScriptPublisher {
                 subtitle: image.classification.version,
                 scriptPath: PXECore.ManagedRelativePath("boot/image/\(filename)")
             ))
+            }
+            defaultEntryID = menuEntries.first?.id
         }
 
         let menu = try PXECore.IPXEScriptRenderer.renderMenu(
             endpoint: endpoint,
             entries: menuEntries,
             title: "PXE Studio",
-            defaultEntryID: menuEntries.first?.id
+            defaultEntryID: defaultEntryID,
+            timeoutMilliseconds: timeoutMilliseconds
         )
         scripts.append(try writeScript(
             menu,
@@ -472,6 +545,7 @@ public actor BootScriptPublisher {
             catalogSHA256: catalogSHA256,
             endpoint: endpoint,
             imageIDs: imageIDs,
+            profileIDs: profileIDs,
             scripts: scripts,
             assets: assets
         )
@@ -492,12 +566,66 @@ public actor BootScriptPublisher {
         return manifest
     }
 
-    private func catalogDigest(_ catalog: ImageCatalog) throws -> String {
+    private func publicationInputDigest(
+        catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile]?
+    ) throws -> String {
+        struct PublicationInput: Encodable {
+            var catalog: ImageCatalog
+            var profiles: [PXECore.BootProfile]?
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(catalog)
+        let data = try encoder.encode(PublicationInput(catalog: catalog, profiles: profiles))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func validatedProfilePlan(
+        _ profiles: [PXECore.BootProfile],
+        catalog: ImageCatalog
+    ) throws -> [PXECore.BootProfile] {
+        guard profiles.count <= 10_000,
+              Set(profiles.map(\.id)).count == profiles.count else {
+            throw ServiceError.invalidConfiguration("The boot profile catalog is duplicated or exceeds its bound.")
+        }
+        let images = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
+        let enabled = profiles.filter(\.isEnabled).sorted {
+            if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+            let nameOrder = $0.name.localizedCaseInsensitiveCompare($1.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        guard enabled.filter(\.isDefault).count == (enabled.isEmpty ? 0 : 1) else {
+            throw ServiceError.invalidConfiguration(
+                "Enabled boot profiles must contain exactly one default entry."
+            )
+        }
+        for profile in profiles {
+            try profile.validateForPersistence()
+        }
+        for profile in enabled {
+            guard let image = images[profile.imageID], image.state == .ready else {
+                throw ServiceError.invalidConfiguration("A boot profile references an image that is not Ready.")
+            }
+            guard profile.customScript == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "Custom iPXE profile scripts are not enabled in the production publisher."
+                )
+            }
+            let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
+                switch firmware {
+                case .bios: .legacyBIOS
+                case .uefiX64, .secureBootX64: .uefiX64
+                }
+            })
+            guard Set(profile.allowedFirmware).isSubset(of: supported) else {
+                throw ServiceError.invalidConfiguration(
+                    "A boot profile enables firmware that its image has not validated."
+                )
+            }
+        }
+        return enabled
     }
 
     private func ensureSnapshotCapacity(
@@ -1022,15 +1150,25 @@ public actor BootScriptPublisher {
 
     private func validateManifestRoutes(_ manifest: BootGenerationManifest) throws {
         let imageIDs = Set(manifest.imageIDs)
+        let profileIDs = manifest.profileIDs.map { Set($0) }
+        let hasUniqueProfileIDs = manifest.profileIDs.map { Set($0).count == $0.count } ?? true
         guard imageIDs.count == manifest.imageIDs.count,
+              hasUniqueProfileIDs,
               manifest.catalogSHA256.count == 64,
               manifest.catalogSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
             throw ServiceError.invalidConfiguration("A boot generation contains duplicate image identifiers.")
         }
 
-        let expectedScriptRoutes = Set(
-            ["/boot/menu.ipxe"] + imageIDs.map { "/boot/image/\($0.uuidString).ipxe" }
-        )
+        let expectedScriptRoutes: Set<String>
+        if let profileIDs {
+            expectedScriptRoutes = Set(
+                ["/boot/menu.ipxe"] + profileIDs.map { "/boot/profile/\($0.uuidString).ipxe" }
+            )
+        } else {
+            expectedScriptRoutes = Set(
+                ["/boot/menu.ipxe"] + imageIDs.map { "/boot/image/\($0.uuidString).ipxe" }
+            )
+        }
         guard Set(manifest.scripts.map(\.route)) == expectedScriptRoutes else {
             throw ServiceError.invalidConfiguration("The boot-generation script routes do not match its image set.")
         }
@@ -1038,6 +1176,12 @@ public actor BootScriptPublisher {
             let expectedPath: String
             if script.route == "/boot/menu.ipxe" {
                 expectedPath = "menu.ipxe"
+            } else if script.route.hasPrefix("/boot/profile/") {
+                let filename = String(script.route.dropFirst("/boot/profile/".count))
+                guard profileIDs != nil else {
+                    throw ServiceError.invalidConfiguration("A legacy generation contains a profile route.")
+                }
+                expectedPath = "Profiles/\(filename)"
             } else {
                 let filename = String(script.route.dropFirst("/boot/image/".count))
                 expectedPath = "Images/\(filename)"

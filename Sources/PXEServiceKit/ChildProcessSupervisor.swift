@@ -143,8 +143,7 @@ public actor ChildProcessSupervisor {
                 throw ServiceError.invalidConfiguration("The child process working directory is invalid.")
             }
         }
-        if let previous = process {
-            previous.waitUntilExit()
+        if process != nil {
             await finishOutputCapture()
             if let ownershipLedgerURL { try? OwnedProcessLedger.remove(at: ownershipLedgerURL) }
             process = nil
@@ -200,7 +199,6 @@ public actor ChildProcessSupervisor {
             }
             try await Task.sleep(for: .milliseconds(100))
             guard child.isRunning else {
-                child.waitUntilExit()
                 await finishOutputCapture()
                 if let ledgerURL = configuration.ownershipLedgerURL {
                     try? OwnedProcessLedger.remove(at: ledgerURL)
@@ -274,7 +272,6 @@ public actor ChildProcessSupervisor {
                 message: "Child process did not exit after SIGKILL."
             )
         }
-        process.waitUntilExit()
         if let ledgerURL = ownershipLedgerURL { try OwnedProcessLedger.remove(at: ledgerURL) }
         await finishOutputCapture()
         self.process = nil

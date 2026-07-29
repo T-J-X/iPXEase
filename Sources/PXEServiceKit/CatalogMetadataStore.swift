@@ -68,6 +68,7 @@ extension CatalogStore {
 
     private static var maximumMetadataMembershipsPerImage: Int { 4_096 }
     private static var maximumMetadataRecords: Int64 { 250_000 }
+    private static var maximumProfileRevision: UInt64 { UInt64(Int64.max) }
 
     public func catalogMetadataSnapshot() throws -> PXECore.CatalogMetadataSnapshot {
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return .init() }
@@ -222,7 +223,8 @@ extension CatalogStore {
         case .upsertOperation(let record): try upsertOperation(record, into: database)
         case .removeOperation(let id): try deleteID(id.uuidString, from: "catalog_operation", database: database)
         case .upsertProfile(let profile): try upsertProfile(profile, into: database)
-        case .removeProfile(let id): try deleteID(id.uuidString, from: "boot_profile", database: database)
+        case .removeProfile(let deletion): try removeProfile(deletion, from: database)
+        case .reorderProfiles(let order): try reorderProfiles(order, in: database)
         case .upsertSession(let session): try upsertSession(session, into: database)
         case .removeSession(let id): try deleteID(id.uuidString, from: "client_session", database: database)
         case .upsertRecipe(let recipe): try upsertRecipe(recipe, into: database)
@@ -296,10 +298,40 @@ extension CatalogStore {
 
     private func upsertProfile(_ profile: PXECore.BootProfile, into database: OpaquePointer) throws {
         try requireRecord(profile.imageID.uuidString, table: "canonical_image", field: "profile image", database: database)
+        try validateEnabledProfilePublicationPolicy(profile, database: database)
         try enforceInsertCapacity(table: "boot_profile", id: profile.id.uuidString, database: database)
+        let currentRevision = try profileRevision(profile.id, database: database)
+        let storedRevision: UInt64
+        if let currentRevision {
+            guard currentRevision == profile.revision else {
+                throw ServiceError.invalidConfiguration(
+                    "The boot profile changed before this edit was committed. Refresh and try again."
+                )
+            }
+            guard currentRevision < Self.maximumProfileRevision else {
+                throw ServiceError.invalidConfiguration("The boot profile revision cannot advance further.")
+            }
+            storedRevision = currentRevision + 1
+        } else {
+            guard profile.revision == 1 else {
+                throw ServiceError.invalidConfiguration("A new boot profile must begin at revision 1.")
+            }
+            storedRevision = 1
+        }
         if profile.isDefault {
+            if let previousDefaultID = try defaultProfileID(excluding: profile.id, database: database),
+               let previousDefaultRevision = try profileRevision(previousDefaultID, database: database),
+               previousDefaultRevision >= Self.maximumProfileRevision {
+                throw ServiceError.invalidConfiguration("The previous default profile revision cannot advance further.")
+            }
             try withStatement(
-                "UPDATE boot_profile SET is_default = 0, updated_at = MAX(updated_at, ?) WHERE is_default = 1 AND id <> ?",
+                """
+                UPDATE boot_profile
+                SET is_default = 0,
+                    updated_at = MAX(updated_at, ?),
+                    revision = CAST(CAST(revision AS INTEGER) + 1 AS TEXT)
+                WHERE is_default = 1 AND id <> ?
+                """,
                 database: database,
                 context: "clear the previous default profile",
                 operation: .write
@@ -313,12 +345,15 @@ extension CatalogStore {
         }
         let sql = """
             INSERT INTO boot_profile(
-                id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at,
+                sort_order, timeout_seconds, revision
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 canonical_image_id = excluded.canonical_image_id, name = excluded.name,
                 enabled = excluded.enabled, is_default = excluded.is_default,
-                custom_script = excluded.custom_script, updated_at = excluded.updated_at
+                custom_script = excluded.custom_script, updated_at = excluded.updated_at,
+                sort_order = excluded.sort_order, timeout_seconds = excluded.timeout_seconds,
+                revision = excluded.revision
             """
         try withStatement(sql, database: database, context: "write a boot profile", operation: .write) { statement in
             guard sqlite3_bind_text(statement, 1, profile.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
@@ -329,12 +364,71 @@ extension CatalogStore {
                   bind(profile.customScript, at: 6, to: statement) == SQLITE_OK,
                   sqlite3_bind_double(statement, 7, profile.createdAt.timeIntervalSince1970) == SQLITE_OK,
                   sqlite3_bind_double(statement, 8, profile.updatedAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 9, Int64(profile.sortOrder)) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 10, Int64(profile.timeoutSeconds)) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 11, String(storedRevision), -1, sqliteTransient) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a boot profile", operation: .write)
             }
         }
         try replaceProfileFirmware(profile.allowedFirmware, profileID: profile.id, database: database)
         try replaceProfileArguments(profile.kernelArguments, profileID: profile.id, database: database)
+        try normalizeProfileOrder(in: database)
+        try normalizeProfileDefault(in: database)
+    }
+
+    private func validateEnabledProfilePublicationPolicy(
+        _ profile: PXECore.BootProfile,
+        database: OpaquePointer
+    ) throws {
+        guard profile.isEnabled else { return }
+        guard profile.customScript == nil else {
+            throw ServiceError.invalidConfiguration(
+                "Custom iPXE profile scripts are not enabled in the production publisher."
+            )
+        }
+        var imageState: ManagedImageState?
+        try withBoundStatement(
+            "SELECT state FROM canonical_image WHERE id = ?",
+            value: profile.imageID.uuidString,
+            database: database,
+            context: "read the boot profile image state"
+        ) { statement in
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  let rawState = text(at: 0, from: statement),
+                  let state = ManagedImageState(rawValue: rawState),
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw corrupt("The boot profile image state is invalid.")
+            }
+            imageState = state
+        }
+        guard imageState == .ready else {
+            throw ServiceError.invalidConfiguration("An enabled boot profile must reference a Ready image.")
+        }
+
+        var supported: Set<PXECore.FirmwareMode> = []
+        try withBoundStatement(
+            "SELECT firmware FROM image_firmware WHERE canonical_image_id = ? ORDER BY firmware",
+            value: profile.imageID.uuidString,
+            database: database,
+            context: "read boot profile image firmware"
+        ) { statement in
+            try readRows(from: statement, database: database, context: "read boot profile image firmware") {
+                guard let rawFirmware = text(at: 0, from: statement),
+                      let firmware = FirmwareKind(rawValue: rawFirmware) else {
+                    throw corrupt("The boot profile image firmware is invalid.")
+                }
+                switch firmware {
+                case .bios: supported.insert(.legacyBIOS)
+                case .uefiX64, .secureBootX64: supported.insert(.uefiX64)
+                }
+            }
+        }
+        guard Set(profile.allowedFirmware).isSubset(of: supported) else {
+            throw ServiceError.invalidConfiguration(
+                "An enabled boot profile cannot advertise firmware its image has not validated."
+            )
+        }
     }
 
     func ensureInitialProfile(for image: ManagedBootImage, in database: OpaquePointer) throws {
@@ -368,11 +462,20 @@ extension CatalogStore {
             on: database,
             operation: .write
         )
+        let nextSortOrder = try scalarInt64(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM boot_profile",
+            on: database,
+            operation: .write
+        )
+        guard nextSortOrder >= 0, nextSortOrder < 10_000 else {
+            throw ServiceError.invalidConfiguration("The boot profile order exceeds its supported bound.")
+        }
         try upsertProfile(
             PXECore.BootProfile(
                 name: name,
                 imageID: image.id,
                 isDefault: defaultCount == 0,
+                sortOrder: Int(nextSortOrder),
                 allowedFirmware: firmware,
                 kernelArguments: image.classification.kernelArguments ?? [],
                 createdAt: image.importedAt,
@@ -380,6 +483,322 @@ extension CatalogStore {
             ),
             into: database
         )
+    }
+
+    /// Schema 2 -> 3 migration helper. Schema 3 profiles predate durable policy
+    /// columns, so this insert must remain limited to the original table shape;
+    /// schema 3 -> 4 backfills order, timeout, and revision immediately after.
+    func ensureSchemaThreeInitialProfile(
+        for image: ManagedBootImage,
+        in database: OpaquePointer
+    ) throws {
+        guard image.state == .ready else { return }
+        let firmware = Set(image.classification.supportedFirmware.compactMap { value -> PXECore.FirmwareMode? in
+            switch value {
+            case .bios: .legacyBIOS
+            case .uefiX64, .secureBootX64: .uefiX64
+            }
+        }).sorted { $0.rawValue < $1.rawValue }
+        guard !firmware.isEmpty else {
+            throw ServiceError.invalidConfiguration("A ready image requires firmware evidence before profile creation.")
+        }
+        let existingCount = try boundScalarInt64(
+            "SELECT count(*) FROM boot_profile WHERE canonical_image_id = ?",
+            value: image.id.uuidString,
+            database: database
+        )
+        guard existingCount == 0 else { return }
+        let baseName = boundedUTF8Prefix(image.classification.displayName, maximumBytes: 100)
+        let nameCount = try boundScalarInt64(
+            "SELECT count(*) FROM boot_profile WHERE name = ? COLLATE NOCASE",
+            value: baseName,
+            database: database
+        )
+        let name = nameCount == 0 ? baseName : "\(baseName) \(image.id.uuidString.prefix(8))"
+        let defaultCount = try scalarInt64(
+            "SELECT count(*) FROM boot_profile WHERE is_default = 1",
+            on: database,
+            operation: .write
+        )
+        let profile = PXECore.BootProfile(
+            name: name,
+            imageID: image.id,
+            isDefault: defaultCount == 0,
+            allowedFirmware: firmware,
+            kernelArguments: image.classification.kernelArguments ?? [],
+            createdAt: image.importedAt,
+            updatedAt: image.importedAt
+        )
+        try enforceInsertCapacity(table: "boot_profile", id: profile.id.uuidString, database: database)
+        let sql = """
+            INSERT INTO boot_profile(
+                id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        try withStatement(sql, database: database, context: "write a schema 3 boot profile", operation: .write) { statement in
+            guard sqlite3_bind_text(statement, 1, profile.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 2, profile.imageID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 3, profile.name, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 4, profile.isEnabled ? 1 : 0) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 5, profile.isDefault ? 1 : 0) == SQLITE_OK,
+                  bind(profile.customScript, at: 6, to: statement) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 7, profile.createdAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 8, profile.updatedAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "write a schema 3 boot profile", operation: .write)
+            }
+        }
+        try replaceProfileFirmware(profile.allowedFirmware, profileID: profile.id, database: database)
+        try replaceProfileArguments(profile.kernelArguments, profileID: profile.id, database: database)
+    }
+
+    private func removeProfile(
+        _ deletion: PXECore.BootProfileDeletion,
+        from database: OpaquePointer
+    ) throws {
+        guard let revision = try profileRevision(deletion.id, database: database) else {
+            throw ServiceError.invalidConfiguration("The selected boot profile no longer exists.")
+        }
+        guard revision == deletion.expectedRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The boot profile changed before it was removed. Refresh and try again."
+            )
+        }
+        try deleteID(deletion.id.uuidString, from: "boot_profile", database: database)
+        try normalizeProfileOrder(in: database)
+        try normalizeProfileDefault(in: database)
+    }
+
+    private func reorderProfiles(
+        _ order: PXECore.BootProfileOrder,
+        in database: OpaquePointer
+    ) throws {
+        let storedCount = try scalarInt64(
+            "SELECT count(*) FROM boot_profile",
+            on: database,
+            operation: .write
+        )
+        guard storedCount == Int64(order.entries.count) else {
+            throw ServiceError.invalidConfiguration(
+                "The boot profile list changed before it was reordered. Refresh and try again."
+            )
+        }
+        for entry in order.entries {
+            guard let storedRevision = try profileRevision(entry.id, database: database),
+                  storedRevision == entry.expectedRevision else {
+                throw ServiceError.invalidConfiguration(
+                    "A boot profile changed before the order was committed. Refresh and try again."
+                )
+            }
+            guard storedRevision < Self.maximumProfileRevision else {
+                throw ServiceError.invalidConfiguration("A boot profile revision cannot advance further.")
+            }
+        }
+        let sql = """
+            UPDATE boot_profile
+            SET sort_order = ?, updated_at = ?,
+                revision = CAST(CAST(revision AS INTEGER) + 1 AS TEXT)
+            WHERE id = ?
+            """
+        let timestamp = Date().timeIntervalSince1970
+        try withStatement(sql, database: database, context: "reorder boot profiles", operation: .write) { statement in
+            for (sortOrder, entry) in order.entries.enumerated() {
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+                guard sqlite3_bind_int64(statement, 1, Int64(sortOrder)) == SQLITE_OK,
+                      sqlite3_bind_double(statement, 2, timestamp) == SQLITE_OK,
+                      sqlite3_bind_text(statement, 3, entry.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE,
+                      sqlite3_changes(database) == 1 else {
+                    throw currentSQLiteError(database, context: "reorder boot profiles", operation: .write)
+                }
+            }
+        }
+    }
+
+    private func normalizeProfileOrder(in database: OpaquePointer) throws {
+        let profiles = try profilesInOrder(database: database)
+        let timestamp = Date().timeIntervalSince1970
+        let sql = """
+            UPDATE boot_profile
+            SET sort_order = ?, updated_at = MAX(updated_at, ?),
+                revision = CAST(CAST(revision AS INTEGER) + 1 AS TEXT)
+            WHERE id = ? AND sort_order <> ?
+            """
+        try withStatement(sql, database: database, context: "normalize boot profile order", operation: .write) { statement in
+            for (sortOrder, profile) in profiles.enumerated() {
+                guard profile.sortOrder == sortOrder || profile.revision < Self.maximumProfileRevision else {
+                    throw ServiceError.invalidConfiguration("A boot profile revision cannot advance further.")
+                }
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+                guard sqlite3_bind_int64(statement, 1, Int64(sortOrder)) == SQLITE_OK,
+                      sqlite3_bind_double(statement, 2, timestamp) == SQLITE_OK,
+                      sqlite3_bind_text(statement, 3, profile.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                      sqlite3_bind_int64(statement, 4, Int64(sortOrder)) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE,
+                      sqlite3_changes(database) <= 1 else {
+                    throw currentSQLiteError(database, context: "normalize boot profile order", operation: .write)
+                }
+            }
+        }
+    }
+
+    private func normalizeProfileDefault(in database: OpaquePointer) throws {
+        let enabledCount = try scalarInt64(
+            "SELECT count(*) FROM boot_profile WHERE enabled = 1",
+            on: database,
+            operation: .write
+        )
+        if enabledCount == 0 {
+            if let currentDefaultID = try defaultProfileID(excluding: nil, database: database) {
+                guard let revision = try profileRevision(currentDefaultID, database: database),
+                      revision < Self.maximumProfileRevision else {
+                    throw ServiceError.invalidConfiguration("The default profile revision cannot advance further.")
+                }
+                try withStatement(
+                    """
+                    UPDATE boot_profile
+                    SET is_default = 0, updated_at = MAX(updated_at, ?),
+                        revision = CAST(CAST(revision AS INTEGER) + 1 AS TEXT)
+                    WHERE id = ?
+                    """,
+                    database: database,
+                    context: "clear the disabled default boot profile",
+                    operation: .write
+                ) { statement in
+                    guard sqlite3_bind_double(statement, 1, Date().timeIntervalSince1970) == SQLITE_OK,
+                          sqlite3_bind_text(statement, 2, currentDefaultID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                          sqlite3_step(statement) == SQLITE_DONE,
+                          sqlite3_changes(database) == 1 else {
+                        throw currentSQLiteError(database, context: "clear the disabled default boot profile", operation: .write)
+                    }
+                }
+            }
+            return
+        }
+        let defaultCount = try scalarInt64(
+            "SELECT count(*) FROM boot_profile WHERE enabled = 1 AND is_default = 1",
+            on: database,
+            operation: .write
+        )
+        guard defaultCount <= 1 else {
+            throw ServiceError.catalogCorrupt("The boot profile catalog contains multiple defaults.")
+        }
+        guard defaultCount == 0 else { return }
+        guard let replacementID = try firstEnabledProfileID(database: database),
+              let replacementRevision = try profileRevision(replacementID, database: database),
+              replacementRevision < Self.maximumProfileRevision else {
+            throw ServiceError.invalidConfiguration("The replacement default profile revision cannot advance further.")
+        }
+        let sql = """
+            UPDATE boot_profile
+            SET is_default = 1,
+                updated_at = MAX(updated_at, ?),
+                revision = CAST(CAST(revision AS INTEGER) + 1 AS TEXT)
+            WHERE id = ?
+            """
+        try withStatement(sql, database: database, context: "select the default boot profile", operation: .write) { statement in
+            guard sqlite3_bind_double(statement, 1, Date().timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 2, replacementID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "select the default boot profile", operation: .write)
+            }
+        }
+    }
+
+    private func profilesInOrder(
+        database: OpaquePointer
+    ) throws -> [(id: UUID, sortOrder: Int, revision: UInt64)] {
+        var result: [(id: UUID, sortOrder: Int, revision: UInt64)] = []
+        try withStatement(
+            "SELECT id, sort_order, revision FROM boot_profile ORDER BY sort_order, name COLLATE NOCASE, id",
+            database: database,
+            context: "read boot profile order",
+            operation: .read
+        ) { statement in
+            try readRows(from: statement, database: database, context: "read boot profile order") {
+                guard let id = requiredUUID(at: 0, from: statement),
+                      let revisionText = text(at: 2, from: statement),
+                      let revision = UInt64(revisionText),
+                      (1...Self.maximumProfileRevision).contains(revision),
+                      String(revision) == revisionText else {
+                    throw corrupt("A boot profile order row is invalid.")
+                }
+                result.append((id, Int(sqlite3_column_int64(statement, 1)), revision))
+            }
+        }
+        return result
+    }
+
+    private func defaultProfileID(
+        excluding excludedID: UUID?,
+        database: OpaquePointer
+    ) throws -> UUID? {
+        let sql = excludedID == nil
+            ? "SELECT id FROM boot_profile WHERE is_default = 1 LIMIT 1"
+            : "SELECT id FROM boot_profile WHERE is_default = 1 AND id <> ? LIMIT 1"
+        var result: UUID?
+        try withStatement(sql, database: database, context: "read the default boot profile", operation: .read) { statement in
+            if let excludedID {
+                guard sqlite3_bind_text(statement, 1, excludedID.uuidString, -1, sqliteTransient) == SQLITE_OK else {
+                    throw currentSQLiteError(database, context: "bind the excluded default boot profile", operation: .read)
+                }
+            }
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { return }
+            guard status == SQLITE_ROW,
+                  let id = requiredUUID(at: 0, from: statement),
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw corrupt("The default boot profile identifier is invalid.")
+            }
+            result = id
+        }
+        return result
+    }
+
+    private func firstEnabledProfileID(database: OpaquePointer) throws -> UUID? {
+        var result: UUID?
+        try withStatement(
+            "SELECT id FROM boot_profile WHERE enabled = 1 ORDER BY sort_order, name COLLATE NOCASE, id LIMIT 1",
+            database: database,
+            context: "read the first enabled boot profile",
+            operation: .read
+        ) { statement in
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { return }
+            guard status == SQLITE_ROW,
+                  let id = requiredUUID(at: 0, from: statement),
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw corrupt("The first enabled boot profile identifier is invalid.")
+            }
+            result = id
+        }
+        return result
+    }
+
+    private func profileRevision(_ id: UUID, database: OpaquePointer) throws -> UInt64? {
+        var result: UInt64?
+        try withBoundStatement(
+            "SELECT revision FROM boot_profile WHERE id = ?",
+            value: id.uuidString,
+            database: database,
+            context: "read boot profile revision"
+        ) { statement in
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { return }
+            guard status == SQLITE_ROW,
+                  let revisionText = text(at: 0, from: statement),
+                  let revision = UInt64(revisionText),
+                  (1...Self.maximumProfileRevision).contains(revision),
+                  String(revision) == revisionText,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw corrupt("A boot profile revision is invalid.")
+            }
+            result = revision
+        }
+        return result
     }
 
     private func boundedUTF8Prefix(_ value: String, maximumBytes: Int) -> String {
@@ -844,8 +1263,9 @@ extension CatalogStore {
         offset: Int = 0
     ) throws -> [PXECore.BootProfile] {
         let sql = """
-            SELECT id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at
-            FROM boot_profile ORDER BY is_default DESC, name COLLATE NOCASE, id
+            SELECT id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at,
+                   sort_order, timeout_seconds, revision
+            FROM boot_profile ORDER BY sort_order, name COLLATE NOCASE, id
             """
         var result: [PXECore.BootProfile] = []
         try withPageStatement(sql, limit: limit, offset: offset, database: database, context: "read boot profiles") { statement in
@@ -856,7 +1276,11 @@ extension CatalogStore {
                       let enabled = requiredBool(at: 3, from: statement),
                       let isDefault = requiredBool(at: 4, from: statement),
                       let createdAt = requiredDate(at: 6, from: statement),
-                      let updatedAt = requiredDate(at: 7, from: statement) else {
+                      let updatedAt = requiredDate(at: 7, from: statement),
+                      let revisionText = text(at: 10, from: statement),
+                      let revision = UInt64(revisionText),
+                      revision > 0,
+                      String(revision) == revisionText else {
                     throw corrupt("A boot profile row is invalid.")
                 }
                 let profile = PXECore.BootProfile(
@@ -865,9 +1289,12 @@ extension CatalogStore {
                     imageID: imageID,
                     isEnabled: enabled,
                     isDefault: isDefault,
+                    sortOrder: Int(sqlite3_column_int64(statement, 8)),
+                    timeoutSeconds: Int(sqlite3_column_int64(statement, 9)),
                     allowedFirmware: try readProfileFirmware(profileID: id, database: database),
                     kernelArguments: try readProfileArguments(profileID: id, database: database),
                     customScript: text(at: 5, from: statement),
+                    revision: revision,
                     createdAt: createdAt,
                     updatedAt: updatedAt
                 )

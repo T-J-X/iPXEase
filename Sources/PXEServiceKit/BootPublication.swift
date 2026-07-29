@@ -67,6 +67,9 @@ struct BootGenerationManifest: Codable, Sendable, Equatable {
     let catalogSHA256: String
     let endpoint: PXECore.HTTPServerEndpoint
     let imageIDs: [UUID]
+    /// Nil identifies a legacy image-derived generation. An empty array is a
+    /// profile-authored generation with an intentionally empty client menu.
+    let profileIDs: [UUID]?
     let scripts: [BootGenerationScript]
     let assets: [BootGenerationAsset]
 }

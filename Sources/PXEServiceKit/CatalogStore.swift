@@ -7,12 +7,13 @@ import SQLite3
 ///
 /// ISO bytes and extracted assets remain ordinary files in the managed library.
 /// SQLite stores normalized, authoritative catalog metadata. Schema 1 and 2
-/// databases used a Codable document blob; schema 3 migrates that document once
-/// and removes the blob table so there is only one source of truth.
+/// databases used a Codable document blob; schema 3 migrated that document once
+/// and removed the blob table. Schema 4 adds durable boot-profile policy and
+/// ordering without reintroducing a second source of truth.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 3
+    private static let databaseSchemaVersion: Int32 = 4
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -666,6 +667,10 @@ public actor CatalogStore {
             try migrateFromVersionTwo(database, operation: operation)
             migratedVersion = 3
         }
+        if migratedVersion == 3 {
+            try migrateFromVersionThree(database, operation: operation)
+            migratedVersion = 4
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -1215,6 +1220,65 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionThree(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            "ALTER TABLE boot_profile ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0 AND sort_order < 10000)",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "ALTER TABLE boot_profile ADD COLUMN timeout_seconds INTEGER NOT NULL DEFAULT 8 CHECK (timeout_seconds BETWEEN 0 AND 300)",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "ALTER TABLE boot_profile ADD COLUMN revision TEXT NOT NULL DEFAULT '1' CHECK (length(revision) > 0)",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            UPDATE boot_profile
+            SET sort_order = (
+                SELECT count(*)
+                FROM boot_profile AS earlier
+                WHERE earlier.is_default > boot_profile.is_default
+                   OR (
+                       earlier.is_default = boot_profile.is_default
+                       AND (
+                           earlier.name COLLATE NOCASE < boot_profile.name COLLATE NOCASE
+                           OR (
+                               earlier.name COLLATE NOCASE = boot_profile.name COLLATE NOCASE
+                               AND earlier.id < boot_profile.id
+                           )
+                       )
+                   )
+            )
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE INDEX boot_profile_order ON boot_profile(sort_order, name COLLATE NOCASE, id)",
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 4 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 4", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -1468,7 +1532,7 @@ public actor CatalogStore {
                 try insertMigrationObservation(observed, canonicalImageID: primary.id, into: database)
             }
             try replaceImageChildren(for: primary, in: database)
-            try ensureInitialProfile(for: primary, in: database)
+            try ensureSchemaThreeInitialProfile(for: primary, in: database)
         }
     }
 
@@ -2032,6 +2096,7 @@ public actor CatalogStore {
             ],
             "boot_profile": [
                 "id", "canonical_image_id", "name", "enabled", "is_default", "custom_script", "created_at", "updated_at",
+                "sort_order", "timeout_seconds", "revision",
             ],
             "boot_profile_firmware": ["profile_id", "firmware"],
             "boot_profile_kernel_argument": ["profile_id", "ordinal", "argument"],
@@ -2069,7 +2134,7 @@ public actor CatalogStore {
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 3 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 4 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -2077,17 +2142,61 @@ public actor CatalogStore {
               try indexExists("image_location_primary", in: database),
               try indexExists("image_observation_image_time", in: database),
               try indexExists("catalog_operation_updated", in: database),
+              try indexExists("boot_profile_order", in: database),
               try indexExists("library_source_bookmark_digest", in: database),
               try indexExists("discovered_library_image_source_path", in: database),
               try indexExists("discovered_library_image_filename", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 3 is missing a required table or index.")
+            throw ServiceError.catalogCorrupt("SQLite schema 4 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 3 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 4 must contain exactly one catalog metadata row.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*) FROM boot_profile
+            WHERE revision = ''
+               OR revision GLOB '*[^0-9]*'
+               OR (length(revision) > 1 AND substr(revision, 1, 1) = '0')
+               OR length(revision) > 19
+               OR (length(revision) = 19 AND revision > '9223372036854775807')
+               OR CAST(revision AS INTEGER) < 1
+               OR (is_default = 1 AND enabled = 0)
+            """,
+            on: database,
+            operation: .read
+        ) == 0,
+        try scalarInt32(
+            """
+            SELECT CASE
+                WHEN (SELECT count(*) FROM boot_profile WHERE enabled = 1) = 0
+                    THEN (SELECT count(*) FROM boot_profile WHERE is_default = 1)
+                ELSE ABS((SELECT count(*) FROM boot_profile WHERE enabled = 1 AND is_default = 1) - 1)
+            END
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 4 contains an invalid boot profile default or revision.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT CASE
+                WHEN count(*) = 0 THEN 0
+                WHEN min(sort_order) = 0
+                 AND max(sort_order) = count(*) - 1
+                 AND count(DISTINCT sort_order) = count(*) THEN 0
+                ELSE 1
+            END
+            FROM boot_profile
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 4 contains a non-contiguous boot profile order.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

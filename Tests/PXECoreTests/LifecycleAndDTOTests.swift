@@ -198,4 +198,29 @@ struct ServiceDTOTests {
         #expect(throughput.activeTFTPTransfers == nil)
         #expect(ThroughputSnapshot(activeTFTPTransfers: -2).activeTFTPTransfers == 0)
     }
+
+    @Test("legacy boot profiles decode with durable policy defaults")
+    func legacyBootProfilePolicyDefaults() throws {
+        let profile = BootProfile(
+            name: "Legacy profile",
+            imageID: UUID(),
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp"]
+        )
+        var object = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any]
+        )
+        object.removeValue(forKey: "sortOrder")
+        object.removeValue(forKey: "timeoutSeconds")
+        object.removeValue(forKey: "revision")
+        let decoded = try JSONDecoder().decode(
+            BootProfile.self,
+            from: JSONSerialization.data(withJSONObject: object)
+        )
+        #expect(decoded.sortOrder == 0)
+        #expect(decoded.timeoutSeconds == 8)
+        #expect(decoded.revision == 1)
+        #expect(decoded.allowedFirmware == [.uefiX64])
+        #expect(decoded.kernelArguments == ["ip=dhcp"])
+    }
 }

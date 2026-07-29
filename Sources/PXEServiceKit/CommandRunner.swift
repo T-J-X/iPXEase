@@ -91,7 +91,6 @@ public actor FoundationCommandRunner: CommandRunning {
                 try Self.terminateAndReap(process, executable: executable)
                 throw ServiceError.commandTimedOut(executable: executable.path)
             }
-            process.waitUntilExit()
             cancellation.clear()
             try stdoutHandle.synchronize()
             try stderrHandle.synchronize()
@@ -114,7 +113,6 @@ public actor FoundationCommandRunner: CommandRunning {
 
     private nonisolated static func terminateAndReap(_ process: Process, executable: URL) throws {
         guard process.isRunning else {
-            process.waitUntilExit()
             return
         }
         let pid = process.processIdentifier
@@ -140,7 +138,6 @@ public actor FoundationCommandRunner: CommandRunning {
         guard !process.isRunning else {
             throw ServiceError.commandFailed(executable: executable.path, status: -1, message: "Child PID \(pid) survived SIGKILL.")
         }
-        process.waitUntilExit()
     }
 
     private nonisolated static func wait(_ process: Process, seconds: TimeInterval) {

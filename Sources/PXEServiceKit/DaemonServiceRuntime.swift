@@ -531,9 +531,11 @@ public actor DaemonServiceRuntime {
         self.publisher = publisher
         let catalog = try await library.catalogSnapshot()
         _ = try await library.reconcileOperations(publish: { catalog, record in
-            try await Self.publishOperation(
+            let profiles = try await library.catalogMetadataSnapshot().profiles
+            return try await Self.publishOperation(
                 publisher: publisher,
                 catalog: catalog,
+                profiles: profiles,
                 operationID: record.id,
                 serverAddress: payload.address,
                 httpPort: payload.httpPort,
@@ -548,6 +550,7 @@ public actor DaemonServiceRuntime {
         _ = try await Self.publishOperation(
             publisher: publisher,
             catalog: catalog,
+            profiles: try await library.catalogMetadataSnapshot().profiles,
             operationID: operationID,
             serverAddress: payload.address,
             httpPort: payload.httpPort,
@@ -866,6 +869,18 @@ public actor DaemonServiceRuntime {
         let library = try ensureManagedLibrary()
         let receipt = try await library.applyCatalogMetadataMutation(mutation)
         _ = await recordServiceEvent(.snapshotChanged(revision: revision &+ receipt.revision))
+        if Self.catalogMutationRequiresPublication(mutation),
+           let context = try await publicationContext(for: library) {
+            _ = try await Self.publishOperation(
+                publisher: context.publisher,
+                catalog: try await library.catalogSnapshot(),
+                profiles: try await library.catalogMetadataSnapshot().profiles,
+                operationID: operationID,
+                serverAddress: context.serverAddress,
+                httpPort: context.httpPort,
+                libraryRoot: library.root
+            )
+        }
         return receipt
     }
 
@@ -876,7 +891,8 @@ public actor DaemonServiceRuntime {
         case .upsertOperation(let value): "catalog-operation:\(value.id.uuidString)"
         case .removeOperation(let id): "catalog-operation:\(id.uuidString)"
         case .upsertProfile(let value): "boot-profile:\(value.id.uuidString)"
-        case .removeProfile(let id): "boot-profile:\(id.uuidString)"
+        case .removeProfile(let deletion): "boot-profile:\(deletion.id.uuidString)"
+        case .reorderProfiles: "boot-profile-order"
         case .upsertSession(let value): "client-session:\(value.id.uuidString)"
         case .removeSession(let id): "client-session:\(id.uuidString)"
         case .upsertRecipe(let value): "boot-recipe:\(value.id)"
@@ -904,6 +920,17 @@ public actor DaemonServiceRuntime {
             false
         default:
             true
+        }
+    }
+
+    private nonisolated static func catalogMutationRequiresPublication(
+        _ mutation: PXECore.CatalogMetadataMutation
+    ) -> Bool {
+        switch mutation {
+        case .upsertProfile, .removeProfile, .reorderProfiles:
+            true
+        default:
+            false
         }
     }
 
@@ -1047,9 +1074,11 @@ public actor DaemonServiceRuntime {
         }
         let libraryRoot = library.root
         let remaining = try await library.reconcileOperations(publish: { catalog, record in
-            try await Self.publishOperation(
+            let profiles = try await library.catalogMetadataSnapshot().profiles
+            return try await Self.publishOperation(
                 publisher: context.publisher,
                 catalog: catalog,
+                profiles: profiles,
                 operationID: record.id,
                 serverAddress: context.serverAddress,
                 httpPort: context.httpPort,
@@ -1101,6 +1130,7 @@ public actor DaemonServiceRuntime {
     private nonisolated static func publishOperation(
         publisher: BootScriptPublisher,
         catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile],
         operationID: UUID,
         serverAddress: String,
         httpPort: Int,
@@ -1108,6 +1138,7 @@ public actor DaemonServiceRuntime {
     ) async throws -> LibraryOperationPublicationReceipt {
         let publication = try await publisher.publish(
             catalog: catalog,
+            profiles: profiles,
             serverAddress: serverAddress,
             httpPort: httpPort,
             operationID: operationID
@@ -1789,11 +1820,7 @@ public actor DaemonServiceRuntime {
             _ = try await reconcileLibraryOperationsIfRequired(library)
             try await hydrateTelemetrySessionsIfNeeded(library: library)
             await expireInactiveTelemetrySessions(at: observedAt)
-            let page = try await library.catalogMetadataPage(.init(kind: .profiles))
-            guard case .profiles(let values) = page.values else {
-                throw ServiceError.catalogCorrupt("The catalog returned the wrong metadata page kind.")
-            }
-            profiles = values
+            profiles = try await library.catalogMetadataSnapshot().profiles
             catalog = try await library.catalogSnapshot()
         } else {
             catalog = ImageCatalog()
@@ -1915,6 +1942,7 @@ public actor DaemonServiceRuntime {
             relativeISOPath: try PXECore.ManagedRelativePath("Images/\(image.storedFilename)"),
             assets: assets,
             supportedFirmware: firmware,
+            kernelArguments: image.classification.kernelArguments,
             secureBootPolicy: .unsupported
         )
     }

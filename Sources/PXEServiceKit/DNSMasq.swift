@@ -275,8 +275,7 @@ public actor DNSMasqSupervisor {
     /// Explicitly starts dnsmasq in the foreground. The caller is responsible for authorization.
     public func start(_ configuration: ProxyDHCPConfiguration) async throws {
         guard !isRunning else { throw ServiceError.serviceAlreadyRunning }
-        if let previousProcess = process {
-            previousProcess.waitUntilExit()
+        if process != nil {
             await finishOutputCapture()
             if let ownershipLedgerURL { try? OwnedProcessLedger.remove(at: ownershipLedgerURL) }
             process = nil
@@ -348,7 +347,6 @@ public actor DNSMasqSupervisor {
             // service as running.
             try await Task.sleep(for: .milliseconds(500))
             guard newProcess.isRunning else {
-                newProcess.waitUntilExit()
                 await finishOutputCapture()
                 if let ownershipLedgerURL { try? OwnedProcessLedger.remove(at: ownershipLedgerURL) }
                 process = nil
@@ -411,7 +409,6 @@ public actor DNSMasqSupervisor {
         guard !process.isRunning else {
             throw ServiceError.commandFailed(executable: executableURL.path, status: -1, message: "dnsmasq did not exit after SIGKILL.")
         }
-        process.waitUntilExit()
         if let ownershipLedgerURL { try OwnedProcessLedger.remove(at: ownershipLedgerURL) }
         await finishOutputCapture()
         self.process = nil

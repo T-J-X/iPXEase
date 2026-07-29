@@ -1,7 +1,10 @@
+import PXECore
 import SwiftUI
 
 struct StudioBootProfilesView: View {
     @Environment(StudioAppModel.self) private var model
+    @State private var editorContext: StudioProfileEditorContext?
+    @State private var profilePendingDeletion: StudioBootProfile?
 
     var body: some View {
         @Bindable var model = model
@@ -17,7 +20,7 @@ struct StudioBootProfilesView: View {
                 if !model.canEditProfiles {
                     StudioNotice(
                         title: "Profiles are read-only",
-                        detail: "The production helper publishes Ready images automatically. Persistent ordering, enable/disable, edit, duplicate, and delete contracts are not available yet.",
+                        detail: "This service connection does not expose profile mutations. Connect to the current privileged helper to edit persistent profiles.",
                         symbol: "lock.fill",
                         tint: StudioPalette.indigo
                     )
@@ -42,6 +45,34 @@ struct StudioBootProfilesView: View {
             .padding(StudioSpacing.xLarge)
         }
         .navigationTitle("Boot Profiles")
+        .sheet(item: $editorContext) { context in
+            StudioProfileEditor(
+                profile: context.profile,
+                images: model.snapshot.images.filter {
+                    $0.readiness == .ready || $0.id == context.profile.imageID
+                }
+            ) { profile in
+                model.saveProfile(profile)
+            }
+        }
+        .confirmationDialog(
+            "Delete this boot profile?",
+            isPresented: Binding(
+                get: { profilePendingDeletion != nil },
+                set: { if !$0 { profilePendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Profile", role: .destructive) {
+                if let profilePendingDeletion {
+                    model.deleteProfile(profilePendingDeletion)
+                }
+                profilePendingDeletion = nil
+            }
+            Button("Cancel", role: .cancel) { profilePendingDeletion = nil }
+        } message: {
+            Text("The profile leaves the client menu immediately. Imported media is retained.")
+        }
     }
 
     private func profileList(selection: Binding<UUID?>) -> some View {
@@ -84,13 +115,26 @@ struct StudioBootProfilesView: View {
                 .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
             }
 
-            Button {
-                model.destination = .images
-                model.isShowingImporter = true
-            } label: {
-                Label("Import ISO for a Profile", systemImage: "plus")
+            HStack {
+                Button {
+                    if let profile = newProfile() {
+                        editorContext = StudioProfileEditorContext(profile: profile)
+                    }
+                } label: {
+                    Label("New Profile", systemImage: "plus")
+                }
+                .disabled(!model.canEditProfiles || readyImages.isEmpty)
+                .help(readyImages.isEmpty
+                    ? "Import and validate media before creating a profile"
+                    : "Create a persistent profile from a Ready image")
+
+                Button {
+                    model.destination = .images
+                    model.isShowingImporter = true
+                } label: {
+                    Label("Import ISO", systemImage: "square.and.arrow.down")
+                }
             }
-            .help("Import and validate media; profile creation depends on the service contract")
         }
     }
 
@@ -137,7 +181,7 @@ struct StudioBootProfilesView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
             .disabled(!model.canEditProfiles)
-            .help(model.canEditProfiles ? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry") : "Persistent profile editing is unavailable in the production helper")
+            .help(model.canEditProfiles ? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry") : "This service connection is read-only")
 
             Menu { profileCommands(profile) } label: {
                 Image(systemName: "ellipsis")
@@ -162,7 +206,30 @@ struct StudioBootProfilesView: View {
         }
         .disabled(!model.canEditProfiles)
         Divider()
-        Label("Duplicate, edit, and delete are unavailable", systemImage: "lock.fill")
+        Button("Edit…", systemImage: "pencil") {
+            if let core = coreProfile(profile) {
+                editorContext = StudioProfileEditorContext(profile: core)
+            }
+        }
+        .disabled(!model.canEditProfiles)
+        Button("Duplicate…", systemImage: "plus.square.on.square") {
+            if var copy = coreProfile(profile) {
+                copy.id = UUID()
+                copy.name = "Copy of \(copy.name)"
+                copy.isDefault = false
+                copy.sortOrder = model.snapshot.profiles.count
+                copy.revision = 1
+                copy.createdAt = Date()
+                copy.updatedAt = copy.createdAt
+                editorContext = StudioProfileEditorContext(profile: copy)
+            }
+        }
+        .disabled(!model.canEditProfiles)
+        Divider()
+        Button("Delete…", systemImage: "trash", role: .destructive) {
+            profilePendingDeletion = profile
+        }
+        .disabled(!model.canEditProfiles)
     }
 
     private var bootMenuPreview: some View {
@@ -228,7 +295,7 @@ struct StudioBootProfilesView: View {
                 Label(
                     model.canEditProfiles
                         ? "Profile changes are committed by the privileged helper and survive restart."
-                        : "Persistent profile editing is unavailable.",
+                        : "This service connection is read-only.",
                     systemImage: "checkmark.shield"
                 )
                 .font(StudioTypography.caption)
@@ -254,6 +321,186 @@ struct StudioBootProfilesView: View {
         case .actionRequired: return ("Review", "exclamationmark.triangle.fill", StudioPalette.amber)
         case .importing: return ("Verifying", "clock.fill", StudioPalette.cyan)
         case .unsupported: return ("Unsupported", "nosign", StudioPalette.rose)
+        }
+    }
+
+    private var readyImages: [StudioBootImage] {
+        model.snapshot.images.filter { $0.readiness == .ready }
+    }
+
+    private func newProfile() -> PXECore.BootProfile? {
+        guard let image = readyImages.first else { return nil }
+        return PXECore.BootProfile(
+            name: image.name,
+            imageID: image.id,
+            isDefault: !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
+            sortOrder: model.snapshot.profiles.count,
+            timeoutSeconds: 8,
+            allowedFirmware: image.supportedFirmware,
+            kernelArguments: image.kernelArguments
+        )
+    }
+
+    private func coreProfile(_ profile: StudioBootProfile) -> PXECore.BootProfile? {
+        guard let imageID = profile.imageID else { return nil }
+        return PXECore.BootProfile(
+            id: profile.id,
+            name: profile.name,
+            imageID: imageID,
+            isEnabled: profile.isEnabled,
+            isDefault: profile.isDefault,
+            sortOrder: profile.sortOrder,
+            timeoutSeconds: profile.timeoutSeconds,
+            allowedFirmware: profile.allowedFirmware,
+            kernelArguments: profile.kernelArguments,
+            customScript: profile.customScript,
+            revision: profile.revision,
+            createdAt: profile.createdAt,
+            updatedAt: profile.updatedAt
+        )
+    }
+}
+
+private struct StudioProfileEditorContext: Identifiable {
+    let id = UUID()
+    var profile: PXECore.BootProfile
+}
+
+private struct StudioProfileEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var profile: PXECore.BootProfile
+    @State private var argumentsText: String
+    let images: [StudioBootImage]
+    let onSave: (PXECore.BootProfile) -> Void
+
+    init(
+        profile: PXECore.BootProfile,
+        images: [StudioBootImage],
+        onSave: @escaping (PXECore.BootProfile) -> Void
+    ) {
+        _profile = State(initialValue: profile)
+        _argumentsText = State(initialValue: profile.kernelArguments.joined(separator: "\n"))
+        self.images = images
+        self.onSave = onSave
+    }
+
+    private var selectedImage: StudioBootImage? {
+        images.first { $0.id == profile.imageID }
+    }
+
+    private var canSave: Bool {
+        !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && selectedImage != nil
+            && (!profile.isEnabled || selectedImage?.readiness == .ready)
+            && !profile.allowedFirmware.isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Profile") {
+                    TextField("Name", text: $profile.name)
+                    Picker("Boot image", selection: $profile.imageID) {
+                        ForEach(images) { image in
+                            Text("\(image.name) — \(image.release)").tag(image.id)
+                        }
+                    }
+                    if let selectedImage, selectedImage.readiness != .ready {
+                        Label(
+                            "This image is not Ready. Keep the profile disabled or choose a Ready image.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(StudioPalette.amber)
+                    }
+                    Toggle("Enabled", isOn: $profile.isEnabled)
+                    Toggle("Default client entry", isOn: $profile.isDefault)
+                        .disabled(!profile.isEnabled)
+                    Stepper(
+                        "Default timeout: \(profile.timeoutSeconds) seconds",
+                        value: $profile.timeoutSeconds,
+                        in: 0...300
+                    )
+                }
+
+                Section("Firmware") {
+                    ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
+                        Toggle(firmwareLabel(mode), isOn: firmwareBinding(mode))
+                            .disabled(!(selectedImage?.supportedFirmware.contains(mode) ?? false))
+                    }
+                }
+
+                Section {
+                    TextEditor(text: $argumentsText)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 140)
+                } header: {
+                    Text("Kernel arguments")
+                } footer: {
+                    Text("One typed argument per line. Empty lines are ignored; the helper validates and renders the final iPXE script.")
+                }
+
+                if profile.customScript != nil {
+                    Section {
+                        Label(
+                            "Custom iPXE scripts are not enabled in the production publisher. Saving removes the legacy script and keeps the typed profile fields.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(StudioPalette.amber)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Boot Profile")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        profile.kernelArguments = argumentsText
+                            .split(whereSeparator: \.isNewline)
+                            .map { String($0).trimmingCharacters(in: .whitespaces) }
+                            .filter { !$0.isEmpty }
+                        profile.customScript = nil
+                        profile.updatedAt = Date()
+                        onSave(profile)
+                        dismiss()
+                    }
+                    .disabled(!canSave)
+                }
+            }
+            .onChange(of: profile.imageID) { _, imageID in
+                guard let image = images.first(where: { $0.id == imageID }) else { return }
+                profile.allowedFirmware = image.supportedFirmware
+                profile.kernelArguments = image.kernelArguments
+                argumentsText = image.kernelArguments.joined(separator: "\n")
+            }
+            .onChange(of: profile.isEnabled) { _, enabled in
+                if !enabled { profile.isDefault = false }
+            }
+        }
+        .frame(minWidth: 520, minHeight: 570)
+    }
+
+    private func firmwareBinding(_ mode: PXECore.FirmwareMode) -> Binding<Bool> {
+        Binding(
+            get: { profile.allowedFirmware.contains(mode) },
+            set: { enabled in
+                if enabled {
+                    if !profile.allowedFirmware.contains(mode) { profile.allowedFirmware.append(mode) }
+                } else {
+                    profile.allowedFirmware.removeAll { $0 == mode }
+                }
+                profile.allowedFirmware.sort { $0.rawValue < $1.rawValue }
+            }
+        )
+    }
+
+    private func firmwareLabel(_ mode: PXECore.FirmwareMode) -> String {
+        switch mode {
+        case .legacyBIOS: "Legacy BIOS"
+        case .uefiX64: "UEFI x86-64"
         }
     }
 }
