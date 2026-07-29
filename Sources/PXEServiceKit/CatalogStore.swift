@@ -12,7 +12,7 @@ import SQLite3
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 4
+    private static let databaseSchemaVersion: Int32 = 3
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let legacyFilename = "catalog.json"
     private static let legacyBackupFilename = "catalog.json.migrated-backup"
@@ -196,86 +196,6 @@ public actor CatalogStore {
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "update location availability", operation: .write)
             }
-        }
-    }
-
-
-    // MARK: - Operations
-
-    public func loadOperations() throws -> [UUID: LibraryOperationRecord] {
-        guard FileManager.default.fileExists(atPath: catalogURL.path) else { return [:] }
-        return try withDatabase(allowCreate: false) { database in
-            try configureAndMigrate(database, operation: .read)
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(database, "SELECT id, image_id, kind, stage, requested_at, updated_at, reserved_capacity_bytes, payload FROM operations", -1, &statement, nil) == SQLITE_OK, let statement else {
-                throw currentSQLiteError(database, context: "read operations", operation: .read)
-            }
-            defer { sqlite3_finalize(statement) }
-
-            var records: [UUID: LibraryOperationRecord] = [:]
-            while sqlite3_step(statement) == SQLITE_ROW {
-                guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
-                      let payloadData = data(at: 7, from: statement) else {
-                    continue
-                }
-                do {
-                    let decoder = JSONDecoder()
-                    decoder.dateDecodingStrategy = .millisecondsSince1970
-                    let record = try decoder.decode(LibraryOperationRecord.self, from: payloadData)
-                    records[id] = record
-                } catch {
-                    // Ignore corrupt individual records in the DB
-                }
-            }
-            return records
-        }
-    }
-
-    public func overwriteOperations(_ records: [UUID: LibraryOperationRecord]) throws {
-        try prepareForRelationalMutation()
-        try withDatabase(allowCreate: true) { database in
-            try configureAndMigrate(database, operation: .write)
-            var committed = false
-            try execute("BEGIN EXCLUSIVE", on: database, operation: .write)
-            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
-
-            // Delete all existing operations
-            try execute("DELETE FROM operations", on: database, operation: .write)
-
-            let sql = """
-                INSERT INTO operations(
-                    id, image_id, kind, stage, requested_at, updated_at, reserved_capacity_bytes, payload
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                """
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-                throw currentSQLiteError(database, context: "prepare operation insert", operation: .write)
-            }
-            defer { sqlite3_finalize(statement) }
-
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .millisecondsSince1970
-
-            for record in records.values {
-                let payload = try encoder.encode(record)
-                
-                sqlite3_bind_text(statement, 1, record.id.uuidString, -1, sqliteTransient)
-                sqlite3_bind_text(statement, 2, record.imageID.uuidString, -1, sqliteTransient)
-                sqlite3_bind_text(statement, 3, record.kind.rawValue, -1, sqliteTransient)
-                sqlite3_bind_text(statement, 4, record.stage.rawValue, -1, sqliteTransient)
-                sqlite3_bind_double(statement, 5, record.requestedAt.timeIntervalSince1970)
-                sqlite3_bind_double(statement, 6, record.updatedAt.timeIntervalSince1970)
-                sqlite3_bind_int64(statement, 7, record.reservedCapacityBytes)
-                bind(payload, at: 8, to: statement)
-
-                if sqlite3_step(statement) != SQLITE_DONE {
-                    throw currentSQLiteError(database, context: "insert operation", operation: .write)
-                }
-                sqlite3_reset(statement)
-            }
-
-            try execute("COMMIT", on: database, operation: .write)
-            committed = true
         }
     }
 
@@ -756,11 +676,6 @@ public actor CatalogStore {
             try migrateFromVersionTwo(database, operation: operation)
             migratedVersion = 3
         }
-        if migratedVersion == 3 {
-            try backupBeforeMigration(database, targetVersion: 4)
-            try migrateFromVersionThree(database, operation: operation)
-            migratedVersion = 4
-        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -1064,126 +979,6 @@ public actor CatalogStore {
                 }
             }
         }
-    }
-
-    private func migrateFromVersionThree(
-        _ database: OpaquePointer,
-        operation: DatabaseOperation
-    ) throws {
-        var committed = false
-        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
-        defer {
-            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
-        }
-        try execute(
-            """
-            CREATE TABLE operations (
-                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
-                image_id TEXT NOT NULL CHECK (length(image_id) = 36),
-                kind TEXT NOT NULL,
-                stage TEXT NOT NULL,
-                requested_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                reserved_capacity_bytes INTEGER NOT NULL,
-                payload BLOB NOT NULL
-            ) WITHOUT ROWID
-            """,
-            on: database,
-            operation: operation
-        )
-        try execute(
-            """
-            CREATE TABLE operation_phases (
-                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
-                operation_id TEXT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
-                phase TEXT NOT NULL,
-                phase_started_at REAL NOT NULL,
-                outcome TEXT NOT NULL,
-                error_context TEXT
-            ) WITHOUT ROWID
-            """,
-            on: database,
-            operation: operation
-        )
-        try execute(
-            "CREATE INDEX operation_phases_operation_id ON operation_phases(operation_id)",
-            on: database,
-            operation: operation
-        )
-        try execute(
-            """
-            CREATE TABLE audit_events (
-                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
-                sequence INTEGER NOT NULL UNIQUE,
-                timestamp REAL NOT NULL,
-                action TEXT NOT NULL,
-                identity TEXT NOT NULL,
-                outcome TEXT NOT NULL,
-                resource_id TEXT,
-                context TEXT
-            ) WITHOUT ROWID
-            """,
-            on: database,
-            operation: operation
-        )
-        try execute(
-            """
-            CREATE TABLE client_sessions (
-                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
-                mac_address TEXT NOT NULL,
-                ip_address TEXT,
-                architecture TEXT,
-                first_seen REAL NOT NULL,
-                last_seen REAL NOT NULL,
-                state TEXT NOT NULL
-            ) WITHOUT ROWID
-            """,
-            on: database,
-            operation: operation
-        )
-        try execute(
-            """
-            CREATE TABLE session_events (
-                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
-                session_id TEXT NOT NULL REFERENCES client_sessions(id) ON DELETE CASCADE,
-                timestamp REAL NOT NULL,
-                kind TEXT NOT NULL,
-                message TEXT NOT NULL
-            ) WITHOUT ROWID
-            """,
-            on: database,
-            operation: operation
-        )
-        try execute(
-            "CREATE INDEX session_events_session_id ON session_events(session_id)",
-            on: database,
-            operation: operation
-        )
-        try execute(
-            """
-            CREATE TABLE transfer_samples (
-                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
-                session_id TEXT NOT NULL REFERENCES client_sessions(id) ON DELETE CASCADE,
-                timestamp REAL NOT NULL,
-                bytes_transferred INTEGER NOT NULL,
-                role TEXT NOT NULL
-            ) WITHOUT ROWID
-            """,
-            on: database,
-            operation: operation
-        )
-        try execute(
-            "CREATE INDEX transfer_samples_session_id ON transfer_samples(session_id)",
-            on: database,
-            operation: operation
-        )
-        
-        if failMigrationToVersion == 4 {
-            throw ServiceError.importFailed("Injected catalog migration failure.")
-        }
-        try execute("PRAGMA user_version = 4", on: database, operation: operation)
-        try execute("COMMIT", on: database, operation: operation)
-        committed = true
     }
 
     /// Creates a consistent hot backup of the database before a migration step.
@@ -1632,28 +1427,10 @@ public actor CatalogStore {
                 "id", "canonical_image_id", "ownership", "relative_path", "bookmark",
                 "bookmark_sha256", "volume_identifier_hint", "is_available", "verified_at", "created_at",
             ],
-            "operations": [
-                "id", "image_id", "kind", "stage", "requested_at", "updated_at", "reserved_capacity_bytes", "payload",
-            ],
-            "operation_phases": [
-                "id", "operation_id", "phase", "phase_started_at", "outcome", "error_context",
-            ],
-            "audit_events": [
-                "id", "sequence", "timestamp", "action", "identity", "outcome", "resource_id", "context",
-            ],
-            "client_sessions": [
-                "id", "mac_address", "ip_address", "architecture", "first_seen", "last_seen", "state",
-            ],
-            "session_events": [
-                "id", "session_id", "timestamp", "kind", "message",
-            ],
-            "transfer_samples": [
-                "id", "session_id", "timestamp", "bytes_transferred", "role",
-            ],
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema \(Self.databaseSchemaVersion) has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 3 has an incomplete \(table) table.")
             }
         }
         guard try indexExists("library_source_bookmark_digest", in: database),
@@ -1661,11 +1438,8 @@ public actor CatalogStore {
               try indexExists("discovered_library_image_filename", in: database),
               try indexExists("canonical_image_sha256", in: database),
               try indexExists("image_location_canonical", in: database),
-              try indexExists("image_location_managed_path", in: database),
-              try indexExists("operation_phases_operation_id", in: database),
-              try indexExists("session_events_session_id", in: database),
-              try indexExists("transfer_samples_session_id", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema \(Self.databaseSchemaVersion) is missing a required index.")
+              try indexExists("image_location_managed_path", in: database) else {
+            throw ServiceError.catalogCorrupt("SQLite schema 3 is missing a required index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM pragma_foreign_key_list('discovered_library_image') " +
@@ -1673,7 +1447,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema \(Self.databaseSchemaVersion) is missing source cascade ownership.")
+            throw ServiceError.catalogCorrupt("SQLite schema 3 is missing source cascade ownership.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM pragma_foreign_key_list('image_location') " +
@@ -1681,7 +1455,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema \(Self.databaseSchemaVersion) is missing image location cascade ownership.")
+            throw ServiceError.catalogCorrupt("SQLite schema 3 is missing image location cascade ownership.")
         }
         guard try scalarInt32("SELECT count(*) FROM pragma_foreign_key_check", on: database, operation: .read) == 0 else {
             throw ServiceError.catalogCorrupt("SQLite database violates foreign-key ownership.")
