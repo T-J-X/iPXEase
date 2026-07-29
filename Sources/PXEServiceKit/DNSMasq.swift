@@ -200,6 +200,8 @@ public actor DNSMasqSupervisor {
     private let runner: any CommandRunning
     private let ownershipLedgerURL: URL?
     private let logSink: PrivateBoundedLogSink?
+    private let observationHandler: (@Sendable (DNSMasqRuntimeObservation) -> Void)?
+    private let observationParser = DNSMasqRuntimeObservationParser()
     private var process: Process?
     private var outputPipe: Pipe?
     private var outputIngress: BoundedDNSMasqOutputIngress?
@@ -215,13 +217,15 @@ public actor DNSMasqSupervisor {
         configurationURL: URL,
         ownershipLedgerURL: URL? = nil,
         runner: any CommandRunning = FoundationCommandRunner(),
-        logSink: PrivateBoundedLogSink? = nil
+        logSink: PrivateBoundedLogSink? = nil,
+        observationHandler: (@Sendable (DNSMasqRuntimeObservation) -> Void)? = nil
     ) {
         self.executableURL = executableURL
         self.configurationURL = configurationURL
         self.ownershipLedgerURL = ownershipLedgerURL
         self.runner = runner
         self.logSink = logSink
+        self.observationHandler = observationHandler
     }
 
     public var isRunning: Bool { process?.isRunning == true }
@@ -446,6 +450,13 @@ public actor DNSMasqSupervisor {
     }
 
     private func appendOutput(_ text: String) async {
+        if let observationHandler {
+            for line in text.split(whereSeparator: { $0.isNewline }).prefix(128) {
+                if let observation = observationParser.parse(String(line)) {
+                    observationHandler(observation)
+                }
+            }
+        }
         let redacted = PrivateBoundedLogSink.redact(text)
         recentOutput.append(redacted)
         if recentOutput.utf8.count > 256 * 1_024 {

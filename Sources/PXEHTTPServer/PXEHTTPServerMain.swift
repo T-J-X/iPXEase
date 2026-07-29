@@ -12,16 +12,18 @@ struct PXEHTTPServerMain {
                 return
             }
             try dropPrivilegesIfRequested(userID: options.userID, groupID: options.groupID)
+            let telemetryOutput = BoundedHTTPTelemetryOutput()
             let server = try PXEHTTPServer(configuration: HTTPServerConfiguration(
                 host: options.host,
                 port: options.port,
                 contentRoot: options.root,
                 maximumConnections: options.maximumConnections
-            ))
+            ), telemetrySink: { telemetryOutput.emit($0) })
             try await server.start()
             print("PXE Studio HTTP server listening on \(options.host):\(options.port)")
             await waitForTerminationSignal()
             try await server.stop()
+            await telemetryOutput.flush()
         } catch {
             FileHandle.standardError.write(Data("PXEHTTPServer: \(error.localizedDescription)\n".utf8))
             exit(EXIT_FAILURE)
@@ -118,6 +120,78 @@ struct PXEHTTPServerMain {
             termSource.setEventHandler(handler: handler)
             intSource.resume()
             termSource.resume()
+        }
+    }
+}
+
+private final class BoundedHTTPTelemetryOutput: @unchecked Sendable {
+    private static let maximumPendingRecords = 256
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "dev.pxestudio.http-telemetry-output")
+    private var pending: [Data] = []
+    private var droppedRecordCount = 0
+    private var isDraining = false
+
+    func emit(_ record: HTTPTransferTelemetryRecord) {
+        guard let encoded = Self.encode(record) else { return }
+        let shouldDrain = lock.withLock { () -> Bool in
+            if pending.count >= Self.maximumPendingRecords {
+                droppedRecordCount += 1
+                return false
+            }
+            if droppedRecordCount > 0,
+               pending.count < Self.maximumPendingRecords - 1,
+               let gap = Self.encode(HTTPTransferTelemetryRecord(
+                   phase: .gap,
+                   droppedRecordCount: droppedRecordCount
+               )) {
+                pending.append(gap)
+                droppedRecordCount = 0
+            }
+            pending.append(encoded)
+            guard !isDraining else { return false }
+            isDraining = true
+            return true
+        }
+        if shouldDrain { queue.async { [self] in drain() } }
+    }
+
+    func flush() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                drain()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func drain() {
+        while true {
+            let next = lock.withLock { () -> Data? in
+                guard !pending.isEmpty else {
+                    isDraining = false
+                    return nil
+                }
+                return pending.removeFirst()
+            }
+            guard let next else { return }
+            FileHandle.standardOutput.write(next)
+        }
+    }
+
+    private static func encode(_ record: HTTPTransferTelemetryRecord) -> Data? {
+        do {
+            try record.validate()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let payload = try encoder.encode(record)
+            guard payload.count <= HTTPTransferTelemetryRecord.maximumEncodedBytes else { return nil }
+            var line = Data(HTTPTransferTelemetryRecord.linePrefix.utf8)
+            line.append(payload)
+            line.append(0x0A)
+            return line
+        } catch {
+            return nil
         }
     }
 }
