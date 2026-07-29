@@ -221,7 +221,10 @@ enum BootImageScriptFactory {
     static func makeBootEntry(
         _ image: ManagedBootImage,
         endpoint: PXECore.HTTPServerEndpoint,
-        libraryRoot: URL
+        libraryRoot: URL,
+        id: String? = nil,
+        title: String? = nil,
+        kernelArguments: [String]? = nil
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID,
@@ -234,7 +237,7 @@ enum BootImageScriptFactory {
             guard let kernel = paths.first(where: { $0.lowercased().contains("vmlinuz") }),
                   let initrd = paths.first(where: { $0.lowercased().contains("initrd") }) else { return nil }
             let sourceISO = endpoint.url(for: try PXECore.ManagedRelativePath("assets/\(image.id.uuidString)/source.iso"))
-            var arguments = recipe.kernelArguments
+            var arguments = kernelArguments ?? recipe.kernelArguments
             switch image.classification.family {
             case .ubuntu: arguments.append("url=\(sourceISO)")
             case .fedora:
@@ -245,8 +248,8 @@ enum BootImageScriptFactory {
             default: break
             }
             return try PXECore.IPXEBootEntry(
-                id: "image-\(image.id.uuidString.lowercased())",
-                title: image.classification.displayName,
+                id: id ?? "image-\(image.id.uuidString.lowercased())",
+                title: title ?? image.classification.displayName,
                 payload: .linux(
                     kernel: PXECore.ManagedRelativePath(assetPrefix + kernel),
                     initrds: [PXECore.ManagedRelativePath(assetPrefix + initrd)],

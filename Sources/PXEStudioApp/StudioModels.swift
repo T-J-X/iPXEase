@@ -82,6 +82,8 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var readiness: StudioImageReadiness
     var secureBoot: Bool
     var firmwareModes: [String] = []
+    var supportedFirmware: [PXECore.FirmwareMode] = []
+    var kernelArguments: [String] = []
     var checksum: String
     var importedAt: Date
     var note: String?
@@ -105,6 +107,13 @@ struct StudioBootProfile: Identifiable, Hashable, Sendable {
     var isDefault: Bool
     var timeoutSeconds: Int
     var firmware: String
+    var sortOrder: Int = 0
+    var allowedFirmware: [PXECore.FirmwareMode] = []
+    var kernelArguments: [String] = []
+    var customScript: String? = nil
+    var revision: UInt64 = 1
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
 }
 
 enum StudioSessionStage: String, Sendable {

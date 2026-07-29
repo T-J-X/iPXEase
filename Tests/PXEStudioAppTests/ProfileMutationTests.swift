@@ -105,6 +105,76 @@ struct ProfileMutationTests {
         #expect(model.snapshot.revision == initial.revision)
         #expect(model.presentedError?.contains("rejected") == true)
     }
+
+    @Test("profile CRUD and reorder use revision-bound daemon mutations")
+    func profileCRUDAndOrderingUseDaemon() async throws {
+        let imageID = UUID()
+        let firstID = UUID()
+        let secondID = UUID()
+        var initial = StudioSnapshot.empty
+        initial.profiles = [
+            StudioBootProfile(
+                id: firstID,
+                name: "First",
+                subtitle: "Ubuntu",
+                imageID: imageID,
+                isEnabled: true,
+                isDefault: true,
+                timeoutSeconds: 8,
+                firmware: "uefiX64",
+                revision: 3
+            ),
+            StudioBootProfile(
+                id: secondID,
+                name: "Second",
+                subtitle: "Ubuntu recovery",
+                imageID: imageID,
+                isEnabled: true,
+                isDefault: false,
+                timeoutSeconds: 5,
+                firmware: "legacyBIOS",
+                sortOrder: 1,
+                revision: 7
+            ),
+        ]
+        var reordered = initial
+        reordered.profiles.reverse()
+        var saved = initial
+        saved.profiles[0].name = "Renamed"
+        var deleted = initial
+        deleted.profiles.removeLast()
+
+        let service = StudioServiceStub()
+        service.initialSnapshot = initial
+        service.supportsProfileEditing = true
+        service.reorderProfileResults = [.success(reordered)]
+        service.upsertProfileResults = [.success(saved)]
+        service.removeProfileResults = [.success(deleted)]
+        let model = StudioAppModel(service: service)
+
+        model.moveProfile(firstID, direction: 1)
+        await waitForProfileCommand(model)
+        #expect(service.reorderProfileCalls.count == 1)
+        #expect(service.reorderProfileCalls[0].entries.map(\.id) == [secondID, firstID])
+        #expect(service.reorderProfileCalls[0].entries.map(\.expectedRevision) == [7, 3])
+        #expect(model.snapshot.profiles == reordered.profiles)
+
+        let core = BootProfile(
+            id: firstID,
+            name: "Renamed",
+            imageID: imageID,
+            revision: 3
+        )
+        model.saveProfile(core)
+        await waitForProfileCommand(model)
+        #expect(service.upsertProfileCalls == [core])
+        #expect(model.snapshot.profiles == saved.profiles)
+
+        model.deleteProfile(initial.profiles[1])
+        await waitForProfileCommand(model)
+        #expect(service.removeProfileCalls == [.init(id: secondID, expectedRevision: 7)])
+        #expect(model.snapshot.profiles == deleted.profiles)
+    }
 }
 
 @MainActor

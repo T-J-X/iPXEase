@@ -633,6 +633,7 @@ struct ManagementAuthorizationTests {
         #expect(mutated.kind == .profiles)
         #expect(mutated.recordIdentifier == profile.id.uuidString)
         #expect(mutated.action == .upsert)
+        profile.revision += 1
 
         let snapshotResponse = await runtime.handle(
             DaemonXPCRequest(payload: .snapshot(.init())),

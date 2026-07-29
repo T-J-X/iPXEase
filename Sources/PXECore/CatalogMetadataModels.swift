@@ -589,11 +589,56 @@ public struct CatalogMetadataMutationReceipt: Codable, Hashable, Sendable {
     }
 }
 
+public struct BootProfileDeletion: Codable, Hashable, Sendable {
+    public var id: UUID
+    public var expectedRevision: UInt64
+
+    public init(id: UUID, expectedRevision: UInt64) {
+        self.id = id
+        self.expectedRevision = expectedRevision
+    }
+
+    public func validateForPersistence() throws {
+        guard (1...CatalogMetadataValidation.maximumSQLiteRevision).contains(expectedRevision) else {
+            throw CatalogMetadataContractError.invalid("The boot profile deletion revision is invalid.")
+        }
+    }
+}
+
+public struct BootProfileOrderEntry: Codable, Hashable, Sendable {
+    public var id: UUID
+    public var expectedRevision: UInt64
+
+    public init(id: UUID, expectedRevision: UInt64) {
+        self.id = id
+        self.expectedRevision = expectedRevision
+    }
+}
+
+public struct BootProfileOrder: Codable, Hashable, Sendable {
+    public var entries: [BootProfileOrderEntry]
+
+    public init(entries: [BootProfileOrderEntry]) {
+        self.entries = entries
+    }
+
+    public func validateForPersistence() throws {
+        guard entries.count <= 10_000,
+              Set(entries.map(\.id)).count == entries.count,
+              entries.allSatisfy({
+                  (1...CatalogMetadataValidation.maximumSQLiteRevision).contains($0.expectedRevision)
+              }) else {
+            throw CatalogMetadataContractError.invalid("The boot profile order is invalid.")
+        }
+    }
+}
+
 public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
     case upsertOperation(CatalogOperation)
     case removeOperation(UUID)
     case upsertProfile(BootProfile)
-    case removeProfile(UUID)
+    case removeProfile(BootProfileDeletion)
+    case reorderProfiles(BootProfileOrder)
     case upsertSession(ClientSession)
     case removeSession(UUID)
     case upsertRecipe(CatalogRecipe)
@@ -613,6 +658,8 @@ public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
         switch self {
         case .upsertOperation(let record): try record.validateForPersistence()
         case .upsertProfile(let profile): try profile.validateForPersistence()
+        case .removeProfile(let deletion): try deletion.validateForPersistence()
+        case .reorderProfiles(let order): try order.validateForPersistence()
         case .upsertSession(let session): try session.validateForPersistence()
         case .upsertRecipe(let recipe): try recipe.validateForPersistence()
         case .upsertProvider(let provider): try provider.validateForPersistence()
@@ -627,7 +674,7 @@ public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
             }
         case .removeRecipe(let id), .removeProvider(let id):
             try CatalogMetadataValidation.text(id, field: "catalog record identifier", maximumBytes: 255)
-        case .removeOperation, .removeProfile, .removeSession,
+        case .removeOperation, .removeSession,
              .removeEvidence, .removeCategory, .removeTag:
             break
         }
@@ -638,7 +685,8 @@ public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
         case .upsertOperation(let value): (.operations, value.id.uuidString, .upsert)
         case .removeOperation(let id): (.operations, id.uuidString, .remove)
         case .upsertProfile(let value): (.profiles, value.id.uuidString, .upsert)
-        case .removeProfile(let id): (.profiles, id.uuidString, .remove)
+        case .removeProfile(let deletion): (.profiles, deletion.id.uuidString, .remove)
+        case .reorderProfiles: (.profiles, "profile-order", .replace)
         case .upsertSession(let value): (.sessions, value.id.uuidString, .upsert)
         case .removeSession(let id): (.sessions, id.uuidString, .remove)
         case .upsertRecipe(let value): (.recipes, value.id, .upsert)
@@ -698,7 +746,11 @@ public extension BootProfile {
         try CatalogMetadataValidation.text(name, field: "boot profile name", maximumBytes: 120)
         guard !allowedFirmware.isEmpty,
               Set(allowedFirmware).count == allowedFirmware.count,
+              sortOrder >= 0,
+              sortOrder < 10_000,
+              (0...300).contains(timeoutSeconds),
               kernelArguments.count <= 64,
+              (1...CatalogMetadataValidation.maximumSQLiteRevision).contains(revision),
               !isDefault || isEnabled else {
             throw CatalogMetadataContractError.invalid("The boot profile has invalid firmware, arguments, or default state.")
         }
@@ -745,6 +797,8 @@ public extension ClientSession {
 }
 
 private enum CatalogMetadataValidation {
+    static let maximumSQLiteRevision = UInt64(Int64.max)
+
     static func text(
         _ value: String,
         field: String,

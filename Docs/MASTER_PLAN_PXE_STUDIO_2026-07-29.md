@@ -236,7 +236,7 @@ Next qualification media: official Ubuntu 24.04.4 Desktop AMD64 plus its
 | S2 | Catalog v3 and authoritative persistence | `GATE_PASSED_LOCAL` | Preserve normalized single truth, bounded v4 paging, migrations, authorization freshness, and app/daemon round trips; see `Docs/validation/S2_CATALOG_V3_2026-07-29.md` |
 | S3 | Durable operations, events, sessions, telemetry | `GATE_PASSED_LOCAL` | Preserve durable replay, observed sessions/throughput, explicit gaps/staleness, owner-bound sensitive reads, and bounded projections; see `Docs/validation/S3_OPERATIONS_EVENTS_TELEMETRY_2026-07-29.md` |
 | S4 | Import, validation, and atomic publication | `GATE_PASSED_LOCAL` | Preserve pre-commit cancellation rollback, capacity admission, restart recovery, backward-decodable journal records, and generation-atomic publication; see `Docs/validation/S4_IMPORT_ATOMIC_PUBLICATION_2026-07-29.md` |
-| S5 | Persistent boot profiles | `FOUNDATION_PRESENT` | CRUD, ordering/defaults, firmware/arguments, durable app/daemon round trips |
+| S5 | Persistent boot profiles | `GATE_PASSED_LOCAL` | Preserve revision-bound CRUD/reordering, exactly one durable default, typed firmware/arguments, profile-authored atomic publication, and app/daemon round trips; see `Docs/validation/S5_PERSISTENT_BOOT_PROFILES_2026-07-29.md` |
 | S6 | Sources, discovery, categories, tags, bulk actions | `FOUNDATION_PRESENT` | Recursive/reconciling source model, durable taxonomy, per-target bulk outcomes |
 | S7 | Trusted recipes and Linux workflows | `FOUNDATION_PRESENT` | Signed/hash-pinned declarative packs, rollback, exact release evidence |
 | S8 | Official download providers | `FOUNDATION_PRESENT` | Provider trust, mirror resolution, resume/retry, hash/signature, import history |

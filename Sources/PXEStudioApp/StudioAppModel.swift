@@ -127,7 +127,7 @@ final class StudioAppModel {
     var serviceModeDescription: String { service.modeDescription }
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
     var canEditProfiles: Bool { service.supportsProfileEditing }
-    var canReorderProfiles: Bool { false }
+    var canReorderProfiles: Bool { service.supportsProfileEditing }
     var isOnline: Bool { snapshot.phase == .online }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
@@ -687,25 +687,85 @@ final class StudioAppModel {
         }
     }
 
+    func saveProfile(_ profile: PXECore.BootProfile) {
+        guard canEditProfiles, !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Saving boot profile…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                snapshot = try await service.upsertProfile(profile)
+                selectedProfileID = profile.id
+            } catch {
+                presentedError = mapServiceError(error, action: "save the boot profile")
+            }
+        }
+    }
+
+    func deleteProfile(_ profile: StudioBootProfile) {
+        guard canEditProfiles, !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Deleting boot profile…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                snapshot = try await service.removeProfile(
+                    id: profile.id,
+                    expectedRevision: profile.revision
+                )
+                selectedProfileID = snapshot.profiles.first?.id
+            } catch {
+                presentedError = mapServiceError(error, action: "delete the boot profile")
+            }
+        }
+    }
+
     func moveProfile(_ id: UUID, direction: Int) {
-        guard canReorderProfiles else { return }
+        guard canReorderProfiles, !isPerformingCommand else { return }
         guard let source = snapshot.profiles.firstIndex(where: { $0.id == id }) else { return }
         let destination = source + direction
         guard snapshot.profiles.indices.contains(destination) else { return }
-        snapshot.profiles.swapAt(source, destination)
-        snapshot.revision += 1
+        var ordered = snapshot.profiles
+        ordered.swapAt(source, destination)
+        commitProfileOrder(ordered)
     }
 
     func moveProfiles(fromOffsets offsets: IndexSet, toOffset destination: Int) {
-        guard canReorderProfiles, !offsets.isEmpty else { return }
-        let moved = offsets.sorted().map { snapshot.profiles[$0] }
+        guard canReorderProfiles, !isPerformingCommand, !offsets.isEmpty else { return }
+        var ordered = snapshot.profiles
+        let moved = offsets.sorted().map { ordered[$0] }
         for index in offsets.sorted(by: >) {
-            snapshot.profiles.remove(at: index)
+            ordered.remove(at: index)
         }
         let removedBeforeDestination = offsets.filter { $0 < destination }.count
-        let insertionIndex = max(0, min(snapshot.profiles.count, destination - removedBeforeDestination))
-        snapshot.profiles.insert(contentsOf: moved, at: insertionIndex)
-        snapshot.revision += 1
+        let insertionIndex = max(0, min(ordered.count, destination - removedBeforeDestination))
+        ordered.insert(contentsOf: moved, at: insertionIndex)
+        commitProfileOrder(ordered)
+    }
+
+    private func commitProfileOrder(_ profiles: [StudioBootProfile]) {
+        let order = PXECore.BootProfileOrder(entries: profiles.map {
+            .init(id: $0.id, expectedRevision: $0.revision)
+        })
+        isPerformingCommand = true
+        lastCommandLabel = "Reordering boot profiles…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                snapshot = try await service.reorderProfiles(order)
+            } catch {
+                presentedError = mapServiceError(error, action: "reorder boot profiles")
+            }
+        }
     }
 
     func refreshHelperStatus() {
