@@ -29,13 +29,14 @@ The target production flow is:
 4. Firmware downloads an architecture-appropriate bootstrap over TFTP.
 5. The first iPXE request is detected and chained to `http://<numeric-mac-ip>:8080/boot/menu.ipxe`; option 175 prevents a chainload loop.
 6. A selected image script requests its kernel/initrd or Windows WIM assets over HTTP.
-7. For the one exact LTSC qualification candidate, Windows PE maps the session-scoped read-only SMB source and launches interactive Setup through deterministic `install.bat` and `winpeshl.ini` files loaded by wimboot. The backend can publish this candidate for controlled qualification; the app does not advertise Windows as verified until the Q2 evidence gate passes.
+7. For signed Linux qualification, iPXE loads the exact kernel and initrd, installs the exact distribution shim through its `shim` command, then boots. This path is rendered only from audited payload records and remains Action Required until firmware and entrypoint evidence pass Q2-SB.
+8. For the one exact LTSC qualification candidate, Windows PE maps the session-scoped read-only SMB source and launches interactive Setup through deterministic `install.bat` and `winpeshl.ini` files loaded by wimboot. The backend can publish this candidate for controlled qualification; the app does not advertise Windows as verified until the Q2 evidence gate passes.
 
 ## Supported bootstrap modes
 
 - x86 legacy BIOS through `undionly.kpxe`
 - x86-64 UEFI through `snponly.efi` with `ipxe.efi` as a hardware fallback
-- x86-64 UEFI Secure Boot through the official iPXE signed shim bundle
+- x86-64 UEFI Secure Boot staging through the exact official iPXE 2.0.0 signed shim bundle; runtime activation is disabled pending a firmware-compatible first stage and retained Q2-SB evidence
 
 ARM64 clients, firmware Wi-Fi PXE, routed/VLAN PXE, and full-DHCP mode are intentionally outside v1.
 

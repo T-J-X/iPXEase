@@ -110,6 +110,15 @@ public enum IPXEBootPayload: Codable, Hashable, Sendable {
         initrds: [ManagedRelativePath],
         arguments: [String]
     )
+    /// A Linux path that asks signed iPXE to install the distribution's signed
+    /// shim before booting its signed kernel. Server-side integrity evidence and
+    /// retained firmware acceptance remain separate prerequisites.
+    case secureBootLinux(
+        kernel: ManagedRelativePath,
+        initrds: [ManagedRelativePath],
+        shim: ManagedRelativePath,
+        arguments: [String]
+    )
     case windows(
         wimboot: ManagedRelativePath,
         files: [WIMBootFile]
@@ -125,8 +134,11 @@ public struct IPXEBootEntry: Codable, Hashable, Sendable, Identifiable {
     public init(id: String, title: String, payload: IPXEBootPayload) throws {
         try IPXEScriptRenderer.validateIdentifier(id)
         try IPXEScriptRenderer.validateText(title)
-        if case .linux(_, let initrds, _) = payload, initrds.isEmpty {
-            throw IPXERenderError.missingInitialRAMDisk
+        switch payload {
+        case .linux(_, let initrds, _), .secureBootLinux(_, let initrds, _, _):
+            if initrds.isEmpty { throw IPXERenderError.missingInitialRAMDisk }
+        case .windows, .chain:
+            break
         }
         self.id = id
         self.title = title
@@ -208,19 +220,22 @@ public enum IPXEScriptRenderer {
         var lines = ["#!ipxe", "", "echo \(quote("Booting " + entry.title + "…"))"]
         switch entry.payload {
         case .linux(let kernel, let initrds, let arguments):
-            guard !initrds.isEmpty else { throw IPXERenderError.missingInitialRAMDisk }
-            for argument in arguments { try validateArgument(argument) }
-            let initrdNames = initrds.enumerated().map { index, path in
-                safeDestinationName(path.lastComponent, fallback: "initrd\(index)")
-            }
-            let renderedArguments = (["initrd=\(initrdNames.joined(separator: ","))"] + arguments)
-                .map(quoteArgument)
-                .joined(separator: " ")
-            lines.append("kernel \(endpoint.url(for: kernel)) \(renderedArguments) || goto failed")
-            for (initrd, name) in zip(initrds, initrdNames) {
-                lines.append("initrd --name \(name) \(endpoint.url(for: initrd)) || goto failed")
-            }
-            lines.append("boot || goto failed")
+            lines.append(contentsOf: try renderLinuxPayload(
+                endpoint: endpoint,
+                kernel: kernel,
+                initrds: initrds,
+                shim: nil,
+                arguments: arguments
+            ))
+
+        case .secureBootLinux(let kernel, let initrds, let shim, let arguments):
+            lines.append(contentsOf: try renderLinuxPayload(
+                endpoint: endpoint,
+                kernel: kernel,
+                initrds: initrds,
+                shim: shim,
+                arguments: arguments
+            ))
 
         case .windows(let wimboot, let files):
             lines.append("kernel \(endpoint.url(for: wimboot)) || goto failed")
@@ -245,6 +260,31 @@ public enum IPXEScriptRenderer {
         return lines.joined(separator: "\n")
     }
 
+    private static func renderLinuxPayload(
+        endpoint: HTTPServerEndpoint,
+        kernel: ManagedRelativePath,
+        initrds: [ManagedRelativePath],
+        shim: ManagedRelativePath?,
+        arguments: [String]
+    ) throws -> [String] {
+        guard !initrds.isEmpty else { throw IPXERenderError.missingInitialRAMDisk }
+        for argument in arguments { try validateArgument(argument) }
+        let initrdNames = initrds.enumerated().map { index, path in
+            safeDestinationName(path.lastComponent, fallback: "initrd\(index)")
+        }
+        let renderedArguments = (["initrd=\(initrdNames.joined(separator: ","))"] + arguments)
+            .joined(separator: " ")
+        var lines = ["kernel \(endpoint.url(for: kernel)) \(renderedArguments) || goto failed"]
+        for (initrd, name) in zip(initrds, initrdNames) {
+            lines.append("initrd --name \(name) \(endpoint.url(for: initrd)) || goto failed")
+        }
+        if let shim {
+            lines.append("shim \(endpoint.url(for: shim)) || goto failed")
+        }
+        lines.append("boot || goto failed")
+        return lines
+    }
+
     package static func validateIdentifier(_ identifier: String) throws {
         guard !identifier.isEmpty,
               identifier.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) }) else {
@@ -259,19 +299,28 @@ public enum IPXEScriptRenderer {
     }
 
     private static func validateArgument(_ argument: String) throws {
-        try validateText(argument)
+        guard isSafeKernelArgument(argument) else {
+            throw IPXERenderError.unsafeText(argument)
+        }
+    }
+
+    /// iPXE tokenizes commands on whitespace and treats standalone `;`, `&&`,
+    /// `||`, and `#...` tokens as control flow. It does not provide shell-style
+    /// quoting, so every typed kernel argument must already be one printable
+    /// ASCII token before it is rendered into a command line.
+    package static func isSafeKernelArgument(_ argument: String) -> Bool {
+        !argument.isEmpty
+            && argument.utf8.count <= 1_024
+            && argument.utf8.allSatisfy({ (0x21...0x7e).contains($0) })
+            && argument != ";"
+            && argument != "&&"
+            && argument != "||"
+            && !argument.hasPrefix("#")
     }
 
     private static func quote(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
-
-    private static func quoteArgument(_ argument: String) -> String {
-        guard argument.contains(where: { $0.isWhitespace || $0 == "\"" || $0 == "\\" }) else {
-            return argument
-        }
-        return quote(argument)
     }
 
     private static func safeDestinationName(_ name: String, fallback: String) -> String {

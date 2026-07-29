@@ -68,7 +68,7 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         guard !secureBootEnabled,
               !secureBootFilenames.contains(uefiBootstrap.lowercased()) else {
             throw ServiceError.invalidConfiguration(
-                "Secure Boot bootstraps are disabled until the complete payload chain passes qualification."
+                "Secure Boot bootstraps are disabled: the bundled iPXE 2.0.0 CA-2011 chain still requires compatible firmware db/dbx and complete Q2 payload evidence."
             )
         }
         let prefixLength = try Self.prefixLength(for: subnetMask)

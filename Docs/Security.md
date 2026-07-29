@@ -6,7 +6,7 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 
 - The configuration model supports proxyDHCP only; it does not define an address pool or router mutation.
 - dnsmasq is pinned by source and binary SHA-256, has optional DNS-facing features compiled out, and is rendered with DNS disabled, an explicit interface, proxy mode, and a read-only TFTP root.
-- iPXE and wimboot release bytes and boot-critical files are pinned by SHA-256. They are non-Mach-O boot payloads and are protected by those pins plus the signed outer app bundle seal.
+- iPXE and wimboot release bytes and boot-critical files are pinned by SHA-256. Secure Boot manifest schema 2 additionally binds the exact iPXE 2.0.0 release, staged filenames, file and Authenticode digests, embedded signer/issuer metadata, and activation state to compiled audited provenance. A manifest-only promotion to qualified is rejected.
 - HTTP accepts only `GET` and `HEAD`, implements bounded ranges and connection limits, and resolves content beneath one managed root. Absolute paths, traversal, NULs, and escaping symlinks are rejected.
 - Imported media is treated as untrusted input. External tools receive argument arrays and fixed executable paths rather than interpolated shell commands.
 - Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, expire, and are recorded in a ledger so only PXE Studio's shares are reconciled. Windows session cleanup removes the share before detaching its exact read-only ISO mount.
@@ -32,6 +32,8 @@ Imports use a security-scoped read-only ISO handle. The privileged helper valida
 
 PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected LAN. The Windows workflow deliberately accepts guest-readable SMB for Terry's trusted home-LAN product scope instead of delivering reusable credentials into WinPE. Opaque names reduce accidental discovery but are not authentication. A client on that LAN can read an active installation source until its session expires or the server stops; do not use this mode on an untrusted network.
 
+Secure Boot is a complete-chain and firmware-specific property, not a property of one signed file. The current official iPXE 2.0.0 first stage is signed through Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27. An isolated OVMF run with `SecureBoot=01` rejected that ISO before iPXE appeared. This result is consistent with a firmware trust-database incompatibility but does not by itself prove the exact rejection reason. PXE Studio therefore stages the audited bytes but keeps activation Action Required. For Ubuntu 24.04.4 the distribution shim and kernel have audited signatures; `casper/initrd` is not Authenticode signed and is protected only by exact server-side ISO/extracted-asset hashes on the trusted home LAN.
+
 ## Release security gates
 
 - Complete bounded event subscriptions, revision-conflict handling, and idempotency persistence across daemon restarts; the current request/reply transport and in-memory command cache are not the final release design.
@@ -44,4 +46,4 @@ PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected L
 - Review the app sandbox, temporary Mach-service exception, helper entitlements, Hardened Runtime, library validation, update feed, and Sparkle EdDSA key with release signing enabled.
 - Keep Sparkle automatic checks disabled until a production HTTPS appcast and public EdDSA key are configured.
 - Publish complete corresponding source/build materials for GPL payloads with every binary distribution.
-- Pass the VM/physical Secure Boot and complete Windows-install acceptance matrix before advertising those modes as supported.
+- Pass the exact VM/physical Secure Boot chain and complete Windows-install acceptance matrix before advertising those modes as supported. A Secure Boot result must retain firmware trust state, every loaded payload, the intended entrypoint, network evidence, and cleanup.

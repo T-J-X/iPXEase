@@ -57,9 +57,9 @@ Phase 1 identity source and tests that the checked-in project had omitted.
 
 ### 2.1 Proven now
 
-- Swift package tests: **278/278 passed** at the S9 checkpoint.
-  - `PXECoreTests`: 43
-  - `PXEServiceKitTests`: 208
+- Swift package tests: **282/282 passed** at the S10 checkpoint.
+  - `PXECoreTests`: 45
+  - `PXEServiceKitTests`: 210
   - `PXEStudioAppTests`: 25
   - `PXEStudioIntegrationTests`: 2
 - Xcode Debug application: **arm64 build succeeded** with code signing disabled.
@@ -242,7 +242,7 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S7 | Trusted recipes and Linux workflows | `GATE_PASSED_LOCAL` | Preserve declarative exact-byte trust, immutable versions, durable provenance, rollback/removal safety, honest Linux tiers, and official Ubuntu evidence; see `Docs/validation/S7_TRUSTED_RECIPE_PACKS_LINUX_2026-07-29.md` |
 | S8 | Official download providers | `GATE_SOFTWARE_PASSED_VISUAL_PENDING` | Preserve exact provider/job provenance, bounded resumable transport, verification-before-import, owner-gated XPC v9, and managed history; live screenshot inspection remains; see `Docs/validation/S8_OFFICIAL_DOWNLOAD_PROVIDERS_2026-07-29.md` |
 | S9 | Windows orchestration | `IMPLEMENTED_LOCAL` | Preserve exact media qualification, durable metadata, deterministic wimboot/WinPE staging, session-scoped read-only SMB ownership, share-before-unmount cleanup, and app-level Action Required truth; VM/physical Setup evidence remains under Q2; see `Docs/validation/S9_WINDOWS_ORCHESTRATION_2026-07-29.md` |
-| S10 | Secure Boot chain | `FOUNDATION_PRESENT` | Complete chain provenance and firmware-specific retained boot evidence |
+| S10 | Secure Boot chain | `EXTERNAL_BLOCKED` | Preserve exact iPXE/Ubuntu chain provenance and fail-closed activation; a CA-2011-compatible or newer trusted first stage plus complete Q2-SB evidence is external; see `Docs/validation/S10_SECURE_BOOT_CHAIN_2026-07-29.md` |
 | S11 | Settings, helper lifecycle, update, release plumbing | `FOUNDATION_PRESENT` | Typed settings, helper repair/removal, signed updates, recovery tests |
 | S12 | Native Control Room UI | `FOUNDATION_PRESENT` | Selected real-state design implemented and accessibility/performance gates passed |
 | S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests |
@@ -339,7 +339,11 @@ recipe and evidence exist. Exact LTSC media now has local WinPE preparation, SMB
 lifetime, boot entry, cleanup, and real-media import evidence. Windows stays
 Action Required in the app until VM and physical Setup entrypoint evidence pass;
 all other Windows digests remain unqualified. Secure Boot requires the entire
-loaded chain, not merely a signed shim.
+loaded chain, not merely a signed shim. S10 now pins the exact iPXE 2.0.0
+first-stage, signed SNP child, wimboot, Ubuntu distribution shim, kernel, and
+unsigned-initrd integrity facts. An isolated `SecureBoot=01` OVMF run rejected
+the current CA-2011-signed first stage, so activation stays Action Required until
+a compatible first stage and complete Q2-SB network/entrypoint evidence exist.
 
 ### S11 and R0 — lifecycle and release
 

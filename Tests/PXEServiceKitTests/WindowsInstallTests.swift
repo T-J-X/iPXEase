@@ -35,7 +35,18 @@ struct WindowsInstallTests {
         let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
         let catalog = ImageCatalog(revision: 9, images: [fixture.image])
         try await store.save(catalog)
-        #expect(try await store.load() == catalog)
+        let reloaded = try await store.load()
+        let reloadedImage = try #require(reloaded.images.first)
+        #expect(reloaded.schemaVersion == catalog.schemaVersion)
+        #expect(reloaded.revision == catalog.revision)
+        #expect(reloaded.images.count == catalog.images.count)
+        #expect(reloadedImage.id == fixture.image.id)
+        #expect(reloadedImage.importedAt == fixture.image.importedAt)
+        #expect(reloadedImage.classification == fixture.image.classification)
+        #expect(reloadedImage.state == fixture.image.state)
+        #expect(reloadedImage.sourceIntegrity == fixture.image.sourceIntegrity)
+        #expect(reloadedImage.extractedAssetIntegrity == fixture.image.extractedAssetIntegrity)
+        #expect(reloaded == catalog)
     }
 
     @Test("the retained exact LTSC ISO imports Ready with detached, integrity-bound boot assets")
@@ -297,7 +308,7 @@ private struct WindowsPublicationFixture {
             storedFilename: "\(imageID.uuidString).iso",
             byteCount: Int64(isoData.count),
             sha256: qualification.isoSHA256,
-            importedAt: Date(),
+            importedAt: Date(timeIntervalSince1970: 1_700_000_000),
             classification: qualification.classification(),
             state: .ready
         )

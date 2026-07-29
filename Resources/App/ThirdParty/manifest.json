@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "components": {
     "dnsmasq": {
       "version": "2.93",
@@ -47,6 +47,46 @@
       "releaseURL": "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot",
       "releaseSHA256": "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
       "binaryPath": "wimboot"
+    },
+    "secureBoot": {
+      "qualificationID": "ipxe-2.0.0-x86_64-sb-ca2011",
+      "activationState": "actionRequired",
+      "networkBootstrapFilename": "shimx64.efi",
+      "fallbackChildFilename": "ipxe.efi",
+      "firmwareTrustAnchor": "Microsoft Corporation UEFI CA 2011",
+      "firmwareTrustAnchorNotAfter": "2026-06-27T21:32:45Z",
+      "firstStage": {
+        "artifactKey": "secureBootShim",
+        "fileSHA256": "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885",
+        "authenticodeDigestSHA256": "bff12745e039fb28e7dff8b4888a6d48aa7b635fc031b5af3dc6b2c242805894",
+        "signerSubject": "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+        "signerIssuer": "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+        "signerNotAfter": "2026-05-15T18:47:47Z",
+        "signedAt": "2025-11-11T18:09:18Z"
+      },
+      "secondStage": {
+        "artifactKey": "secureBootSNP",
+        "fileSHA256": "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a",
+        "authenticodeDigestSHA256": "fd4537cd2b5bcec57f3b09489d73b0ce790b31ce08682e1367a6bc79b7359ded",
+        "signerSubject": "CN=iPXE Secure Boot Automatic Code Signing G1A",
+        "signerIssuer": "CN=iPXE Secure Boot Intermediate G1A",
+        "signerNotAfter": "2027-01-01T15:39:26Z",
+        "signedAt": "2026-03-06T16:10:05Z"
+      },
+      "wimboot": {
+        "artifactKey": "wimboot",
+        "fileSHA256": "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
+        "authenticodeDigestSHA256": "d2af9436c5160c4284e626fe357bf95edc567d4222f510aca9c3be1aedaeae76",
+        "signerSubject": "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+        "signerIssuer": "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+        "signerNotAfter": "2026-05-15T18:47:47Z",
+        "signedAt": "2025-11-25T18:58:35Z"
+      },
+      "limitations": [
+        "The first-stage firmware trust anchor is Microsoft Corporation UEFI CA 2011, which expired on 2026-06-27.",
+        "Firmware db/dbx compatibility and the complete OS payload chain require retained Q2 evidence.",
+        "TFTP and HTTP payload transport is intended only for the selected trusted home LAN."
+      ]
     }
   }
 }
