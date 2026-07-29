@@ -248,11 +248,211 @@ struct StudioSettingsView: View {
     }
 
     private var downloadsSettings: some View {
-        futureContractSettings(
-            title: "ISO downloads are not available",
-            detail: "No provider, catalogue, credential, queue, bandwidth, verification, or licence-acceptance contract exists in the current backend. Import media you already possess from Image Library.",
-            symbol: "arrow.down.circle"
-        )
+        Form {
+            Section("Official images") {
+                if model.isRefreshingDownloads, model.downloadListing.providers.isEmpty {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Loading signed provider manifests…").foregroundStyle(.secondary)
+                    }
+                } else if model.downloadListing.providers.isEmpty {
+                    ContentUnavailableView(
+                        "Official downloads unavailable",
+                        systemImage: "arrow.down.circle",
+                        description: Text(model.downloadFailure ?? "Enable the helper, establish the management owner, and refresh.")
+                    )
+                } else {
+                    ForEach(model.downloadListing.providers, id: \.providerID) { provider in
+                        ForEach(provider.artifacts) { artifact in
+                            downloadArtifactRow(provider: provider, artifact: artifact)
+                        }
+                    }
+                }
+            }
+
+            Section("Activity") {
+                if model.downloadListing.jobs.isEmpty {
+                    Text("No download history yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.downloadListing.jobs.sorted(by: { $0.createdAt > $1.createdAt })) { job in
+                        downloadJobRow(job)
+                    }
+                }
+            }
+
+            Section("Verification policy") {
+                HStack {
+                    Button("Refresh") { model.refreshDownloads() }
+                        .disabled(model.isRefreshingDownloads || model.isPerformingCommand)
+                    if model.isRefreshingDownloads {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    Text("Revision \(model.downloadListing.revision)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text("Downloads use credential-free HTTPS, bounded managed staging, strong ETag resume, exact byte counts, SHA-256 verification, and publisher-signature provenance. Unverified bytes never enter the Image Library.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .task {
+            await model.refreshDownloads()
+            while !Task.isCancelled {
+                let hasActiveWork = model.downloadListing.jobs.contains { !$0.state.isTerminal && $0.state != .paused }
+                try? await Task.sleep(for: .seconds(hasActiveWork ? 1 : 5))
+                guard !Task.isCancelled else { return }
+                await model.refreshDownloads()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func downloadArtifactRow(
+        provider: PXECore.DownloadProviderManifest,
+        artifact: PXECore.DownloadProviderArtifact
+    ) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                    Text(artifact.displayName).font(StudioTypography.sectionTitle)
+                    Text("\(artifact.architecture.rawValue) · \(ByteCountFormatter.string(fromByteCount: artifact.byteCount, countStyle: .file))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Label("Official", systemImage: "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.green)
+            }
+
+            Text(artifact.releaseNotes)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+
+            HStack {
+                Text(provider.publisher)
+                Text("SHA-256 \(artifact.sha256.prefix(12))…")
+                    .font(.caption.monospaced())
+                if let licenseURL = artifact.licenseURL {
+                    Link("Licence", destination: licenseURL)
+                }
+                Spacer()
+                Button("Download Only") {
+                    model.createDownload(provider: provider, artifact: artifact, automaticallyImport: false)
+                }
+                Button("Download & Import") {
+                    model.createDownload(provider: provider, artifact: artifact, automaticallyImport: true)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .font(.caption)
+            .disabled(model.isPerformingCommand || artifact.requiresUserInteraction)
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
+    }
+
+    @ViewBuilder
+    private func downloadJobRow(_ job: PXECore.DownloadJob) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                    Text(job.artifactDisplayName).font(StudioTypography.sectionTitle)
+                    Text(job.destinationMode == .managedLibrary ? "Managed library" : "Download only")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(downloadStateTitle(job.state))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(downloadStateColor(job.state))
+            }
+
+            if !job.state.isTerminal || job.state == .completed {
+                ProgressView(
+                    value: Double(job.receivedByteCount),
+                    total: Double(max(job.expectedByteCount, 1))
+                )
+                .accessibilityLabel("Download progress")
+                Text("\(ByteCountFormatter.string(fromByteCount: job.receivedByteCount, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: job.expectedByteCount, countStyle: .file))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            if let failure = job.failureMessage {
+                Label(failure, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if let latest = job.events.last?.message {
+                Text(latest)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                if job.verificationState == .verified {
+                    Label("SHA-256 verified", systemImage: "checkmark.shield.fill")
+                        .foregroundStyle(.green)
+                } else if job.receivedByteCount > 0, let etag = job.etag {
+                    Label("Resumable \(etag)", systemImage: "arrow.clockwise")
+                        .lineLimit(1)
+                }
+                Spacer()
+                downloadControls(job)
+            }
+            .font(.caption)
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
+    }
+
+    @ViewBuilder
+    private func downloadControls(_ job: PXECore.DownloadJob) -> some View {
+        switch job.state {
+        case .queued, .preflighting, .downloading:
+            Button("Pause") { model.controlDownload(job, action: .pause) }
+            Button("Cancel", role: .destructive) {
+                model.controlDownload(job, action: .cancel, keepReusablePartial: true)
+            }
+        case .verifying, .importing:
+            Text("Finalizing verified content…")
+                .foregroundStyle(.secondary)
+        case .paused, .interrupted:
+            Button("Resume") { model.controlDownload(job, action: .resume) }
+            Button("Cancel", role: .destructive) {
+                model.controlDownload(job, action: .cancel, keepReusablePartial: true)
+            }
+        case .failed, .cancelled:
+            Button("Retry") { model.controlDownload(job, action: .retry) }
+            Button("Remove History", role: .destructive) {
+                model.controlDownload(job, action: .removeHistory)
+            }
+        case .completed:
+            Button("Remove History", role: .destructive) {
+                model.controlDownload(job, action: .removeHistory)
+            }
+        }
+    }
+
+    private func downloadStateTitle(_ state: PXECore.DownloadJobState) -> String {
+        switch state {
+        case .preflighting: "Checking space"
+        case .downloading: "Downloading"
+        case .verifying: "Verifying"
+        case .importing: "Importing"
+        default: state.rawValue.capitalized
+        }
+    }
+
+    private func downloadStateColor(_ state: PXECore.DownloadJobState) -> Color {
+        switch state {
+        case .completed: .green
+        case .failed, .cancelled, .interrupted: .orange
+        default: .secondary
+        }
     }
 
     private var recipeSettings: some View {

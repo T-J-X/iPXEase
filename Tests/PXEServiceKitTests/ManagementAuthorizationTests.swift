@@ -781,6 +781,82 @@ struct ManagementAuthorizationTests {
         #expect(tagMemberships.map(\.imageID) == [imageID])
         #expect(tagMemberships.map(\.tagID) == [tag.id])
     }
+
+    @Test("official download listing and job creation are owner-gated and audited")
+    func downloadRuntimeGate() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policyURL = root.appendingPathComponent("State/management.sqlite3")
+        let store = ManagementPolicyStore(databaseURL: policyURL)
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            downloadTransport: RejectingDownloadTransport(),
+            managementPolicy: policy
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 120, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 121, effectiveUserIdentifier: 502)
+
+        let ownerless = await runtime.handle(
+            DaemonXPCRequest(payload: .listDownloads(.init())),
+            client: owner
+        )
+        #expect(ownerless.failure?.code == "authorizationRequired")
+
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data("approved".utf8)
+            ))),
+            client: owner
+        )
+        let rejected = await runtime.handle(
+            DaemonXPCRequest(payload: .listDownloads(.init())),
+            client: other
+        )
+        #expect(rejected.failure?.code == "managementOwnerMismatch")
+
+        let listedRequest = DaemonXPCRequest(payload: .listDownloads(.init()))
+        let listed = await runtime.handle(listedRequest, client: owner)
+        guard case .success(.downloadsListed(let listing)) = listed.result,
+              let provider = listing.providers.first,
+              let artifact = provider.artifacts.first else {
+            Issue.record("Expected the verified built-in download provider")
+            return
+        }
+        try listed.validate(for: listedRequest)
+
+        let createRequest = DaemonXPCRequest(payload: .createDownloadJob(.init(
+            providerID: provider.providerID,
+            providerVersion: provider.version,
+            artifactID: artifact.id,
+            automaticallyImport: false,
+            expectedRevision: listing.revision
+        )))
+        let created = await runtime.handle(createRequest, client: owner)
+        guard case .success(.downloadJobCreated(let result)) = created.result else {
+            Issue.record("Expected a typed download creation result: \(String(describing: created.failure))")
+            return
+        }
+        try created.validate(for: createRequest)
+        #expect(result.commandID == createRequest.commandID)
+        #expect(result.listing.jobs.contains(where: { $0.id == createRequest.commandID }))
+        #expect(try await store.auditLog().contains(where: {
+            $0.operationID == createRequest.commandID && $0.operation == .manageDownloads
+        }))
+    }
+}
+
+private struct RejectingDownloadTransport: DownloadTransport {
+    func transfer(
+        _: DownloadTransferRequest,
+        progress _: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DownloadTransferResult {
+        throw DownloadTransportError.invalidResponse("Synthetic offline transport.")
+    }
 }
 
 private struct FixedManagementVerifier: ManagementAuthorizationVerifying {

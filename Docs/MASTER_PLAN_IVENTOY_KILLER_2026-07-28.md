@@ -1840,7 +1840,7 @@ Update this table in the same commit that closes a gate.
 | Phase 5 boot profiles | Not started | |
 | Phase 6 source/library operations | Not started | |
 | Phase 7 recipes/Linux | Not started | |
-| Phase 8 downloads | Not started | |
+| Phase 8 downloads | Software complete; visual pending | `Docs/validation/S8_OFFICIAL_DOWNLOAD_PROVIDERS_2026-07-29.md`; 26 focused and 270 full-package tests pass; exact arm64 app passes production-content guard; live Downloads screenshot remains |
 | Phase 9 Windows | Not started | |
 | Phase 10 Secure Boot | Not started | |
 | Phase 11 lifecycle contracts | Not started | |

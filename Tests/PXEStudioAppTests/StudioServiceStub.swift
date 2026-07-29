@@ -19,6 +19,10 @@ final class StudioServiceStub: StudioServiceFacade {
     var recipePackActivationCalls: [RecipePackActivationRequest] = []
     var recipePackRollbackCalls: [RecipePackRollbackRequest] = []
     var recipePackRemovalCalls: [RecipePackRemovalRequest] = []
+    var downloadListingResults: [Result<DownloadListing, any Error>] = []
+    var downloadMutationResults: [Result<DownloadJobMutationResult, any Error>] = []
+    var downloadCreationCalls: [DownloadJobCreationRequest] = []
+    var downloadControlCalls: [DownloadJobControlRequest] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
     var bulkMetadataResults: [Result<PXECore.ImageMetadataBulkResult, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
@@ -56,6 +60,23 @@ final class StudioServiceStub: StudioServiceFacade {
     func listRecipePacks() async throws -> RecipePackListing {
         guard !recipePackListingResults.isEmpty else { return .init() }
         return try recipePackListingResults.removeFirst().get()
+    }
+
+    func listDownloads() async throws -> DownloadListing {
+        guard !downloadListingResults.isEmpty else { return .init() }
+        return try downloadListingResults.removeFirst().get()
+    }
+
+    func createDownloadJob(_ request: DownloadJobCreationRequest) async throws -> DownloadJobMutationResult {
+        downloadCreationCalls.append(request)
+        guard !downloadMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try downloadMutationResults.removeFirst().get()
+    }
+
+    func controlDownloadJob(_ request: DownloadJobControlRequest) async throws -> DownloadJobMutationResult {
+        downloadControlCalls.append(request)
+        guard !downloadMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try downloadMutationResults.removeFirst().get()
     }
 
     func installRecipePack(_ request: RecipePackInstallRequest) async throws -> RecipePackMutationResult {

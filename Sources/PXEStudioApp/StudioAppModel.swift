@@ -100,6 +100,9 @@ final class StudioAppModel {
     var recipePackListing = PXECore.RecipePackListing()
     var isRefreshingRecipePacks = false
     var recipePackFailure: String?
+    var downloadListing = PXECore.DownloadListing()
+    var isRefreshingDownloads = false
+    var downloadFailure: String?
     var isClaimingManagementOwner = false
     var hasManagementOwner = false
 
@@ -386,6 +389,80 @@ final class StudioAppModel {
 
     func refreshRecipePacks() {
         Task { await refreshRecipePacks() }
+    }
+
+    func refreshDownloads() async {
+        guard !isRefreshingDownloads else { return }
+        isRefreshingDownloads = true
+        defer { isRefreshingDownloads = false }
+        do {
+            downloadListing = try await service.listDownloads()
+            downloadFailure = nil
+        } catch {
+            downloadFailure = mapServiceError(error, action: "load official downloads")
+        }
+    }
+
+    func refreshDownloads() {
+        Task { await refreshDownloads() }
+    }
+
+    func createDownload(
+        provider: DownloadProviderManifest,
+        artifact: DownloadProviderArtifact,
+        automaticallyImport: Bool
+    ) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = automaticallyImport ? "Queueing verified download and import…" : "Queueing verified download…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                let result = try await service.createDownloadJob(.init(
+                    providerID: provider.providerID,
+                    providerVersion: provider.version,
+                    artifactID: artifact.id,
+                    destinationMode: automaticallyImport ? .managedLibrary : .downloadOnly,
+                    automaticallyImport: automaticallyImport,
+                    expectedRevision: downloadListing.revision
+                ))
+                downloadListing = result.listing
+                downloadFailure = nil
+            } catch {
+                presentedError = mapServiceError(error, action: "queue the official download")
+            }
+        }
+    }
+
+    func controlDownload(
+        _ job: DownloadJob,
+        action: DownloadJobControlAction,
+        keepReusablePartial: Bool = false
+    ) {
+        guard !isPerformingCommand else { return }
+        isPerformingCommand = true
+        lastCommandLabel = "Updating download…"
+        Task {
+            defer {
+                isPerformingCommand = false
+                lastCommandLabel = nil
+            }
+            do {
+                let result = try await service.controlDownloadJob(.init(
+                    jobID: job.id,
+                    action: action,
+                    keepReusablePartial: keepReusablePartial,
+                    expectedRevision: downloadListing.revision
+                ))
+                downloadListing = result.listing
+                downloadFailure = nil
+            } catch {
+                presentedError = mapServiceError(error, action: "update the download")
+            }
+        }
     }
 
     func installRecipePack(from url: URL, activateAfterInstall: Bool = true) {

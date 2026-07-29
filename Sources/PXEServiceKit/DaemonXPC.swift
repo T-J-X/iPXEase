@@ -7,6 +7,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case listServiceEvents
     case listLibrarySources
     case listRecipePacks
+    case listDownloads
     case listCatalogMetadata
     case mutateCatalogMetadata
     case bulkMutateImageMetadata
@@ -24,6 +25,8 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case activateRecipePack
     case rollbackRecipePack
     case removeRecipePack
+    case createDownloadJob
+    case controlDownloadJob
     case diagnostics
 }
 
@@ -69,6 +72,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case listServiceEvents(PXECore.ServiceEventListingRequest)
     case listLibrarySources(PXECore.LibrarySourceListingRequest)
     case listRecipePacks(PXECore.RecipePackListingRequest)
+    case listDownloads(PXECore.DownloadListingRequest)
     case listCatalogMetadata(PXECore.CatalogMetadataListingRequest)
     case mutateCatalogMetadata(PXECore.CatalogMetadataMutationRequest)
     case bulkMutateImageMetadata(PXECore.ImageMetadataBulkRequest)
@@ -86,6 +90,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case activateRecipePack(PXECore.RecipePackActivationRequest)
     case rollbackRecipePack(PXECore.RecipePackRollbackRequest)
     case removeRecipePack(PXECore.RecipePackRemovalRequest)
+    case createDownloadJob(PXECore.DownloadJobCreationRequest)
+    case controlDownloadJob(PXECore.DownloadJobControlRequest)
     case diagnostics(DaemonDiagnosticPayload)
 
     public var kind: DaemonXPCRequestKind {
@@ -94,6 +100,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .listServiceEvents: .listServiceEvents
         case .listLibrarySources: .listLibrarySources
         case .listRecipePacks: .listRecipePacks
+        case .listDownloads: .listDownloads
         case .listCatalogMetadata: .listCatalogMetadata
         case .mutateCatalogMetadata: .mutateCatalogMetadata
         case .bulkMutateImageMetadata: .bulkMutateImageMetadata
@@ -111,6 +118,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .activateRecipePack: .activateRecipePack
         case .rollbackRecipePack: .rollbackRecipePack
         case .removeRecipePack: .removeRecipePack
+        case .createDownloadJob: .createDownloadJob
+        case .controlDownloadJob: .controlDownloadJob
         case .diagnostics: .diagnostics
         }
     }
@@ -130,6 +139,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case serviceEventsListed(PXECore.ServiceEventPage)
     case librarySourcesListed(PXECore.LibrarySourceListing)
     case recipePacksListed(PXECore.RecipePackListing)
+    case downloadsListed(PXECore.DownloadListing)
     case catalogMetadataListed(PXECore.CatalogMetadataPage)
     case catalogMetadataMutated(PXECore.CatalogMetadataMutationReceipt)
     case imageMetadataBulkMutated(PXECore.ImageMetadataBulkResult)
@@ -147,6 +157,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case recipePackActivated(PXECore.RecipePackMutationResult)
     case recipePackRolledBack(PXECore.RecipePackMutationResult)
     case recipePackRemoved(PXECore.RecipePackMutationResult)
+    case downloadJobCreated(PXECore.DownloadJobMutationResult)
+    case downloadJobControlled(PXECore.DownloadJobMutationResult)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
 
     public var kind: DaemonXPCRequestKind {
@@ -155,6 +167,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .serviceEventsListed: .listServiceEvents
         case .librarySourcesListed: .listLibrarySources
         case .recipePacksListed: .listRecipePacks
+        case .downloadsListed: .listDownloads
         case .catalogMetadataListed: .listCatalogMetadata
         case .catalogMetadataMutated: .mutateCatalogMetadata
         case .imageMetadataBulkMutated: .bulkMutateImageMetadata
@@ -172,6 +185,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .recipePackActivated: .activateRecipePack
         case .recipePackRolledBack: .rollbackRecipePack
         case .recipePackRemoved: .removeRecipePack
+        case .downloadJobCreated: .createDownloadJob
+        case .downloadJobControlled: .controlDownloadJob
         case .diagnosticsCompleted: .diagnostics
         }
     }
@@ -185,6 +200,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
              .recipePackActivated(let response),
              .recipePackRolledBack(let response),
              .recipePackRemoved(let response): response.commandID
+        case .downloadJobCreated(let response),
+             .downloadJobControlled(let response): response.commandID
         default: nil
         }
     }
@@ -239,6 +256,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         guard now <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
         switch payload {
         case .listServiceEvents(let request): try request.validate()
+        case .listDownloads(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
         case .bulkMutateImageMetadata(let request): try request.validate()
@@ -252,6 +270,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .activateRecipePack(let request): try request.validate()
         case .rollbackRecipePack(let request): try request.validate()
         case .removeRecipePack(let request): try request.validate()
+        case .createDownloadJob(let request): try request.validate()
+        case .controlDownloadJob(let request): try request.validate()
         default: break
         }
     }
@@ -353,10 +373,15 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try result.validate(for: bulkRequest)
             case (.listRecipePacks, .recipePacksListed(let listing)):
                 try listing.validate()
+            case (.listDownloads, .downloadsListed(let listing)):
+                try listing.validate()
             case (.installRecipePack, .recipePackInstalled(let result)),
                  (.activateRecipePack, .recipePackActivated(let result)),
                  (.rollbackRecipePack, .recipePackRolledBack(let result)),
                  (.removeRecipePack, .recipePackRemoved(let result)):
+                try result.validate(commandID: request.commandID)
+            case (.createDownloadJob, .downloadJobCreated(let result)),
+                 (.controlDownloadJob, .downloadJobControlled(let result)):
                 try result.validate(commandID: request.commandID)
             default:
                 break
@@ -783,14 +808,15 @@ private extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
         case .stop: .shutdown
-        case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks,
+        case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks, .listDownloads,
              .listCatalogMetadata, .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
              .mutateCatalogMetadata, .bulkMutateImageMetadata,
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
-             .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack: .mutation
+             .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
+             .createDownloadJob, .controlDownloadJob: .mutation
         }
     }
 }

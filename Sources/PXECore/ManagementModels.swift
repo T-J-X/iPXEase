@@ -12,6 +12,7 @@ public enum PrivilegedOperationKind: String, Codable, CaseIterable, Hashable, Se
     case changeLibraryConfiguration
     case installRecipePack
     case updateRecipePack
+    case manageDownloads
     case createTemporaryWindowsShare
     case deleteTemporaryWindowsShare
 }
