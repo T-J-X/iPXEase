@@ -245,7 +245,7 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S10 | Secure Boot chain | `EXTERNAL_BLOCKED` | Preserve exact iPXE/Ubuntu chain provenance and fail-closed activation; a CA-2011-compatible or newer trusted first stage plus complete Q2-SB evidence is external; see `Docs/validation/S10_SECURE_BOOT_CHAIN_2026-07-29.md` |
 | S11 | Settings, helper lifecycle, update, release plumbing | `IMPLEMENTED_LOCAL` | Typed settings, daemon-reserved helper repair/removal, manual signed-update policy, exact release tooling, and 324 passing tests; signed/clean-Mac acceptance remains R0; see `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md` |
 | S12 | Native Control Room UI | `OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED` | Truthful feature/preflight state, scoped operations, resumable onboarding, durable Operations center, semantic contrast tests, and UI-test compilation pass; live capture, three grounded concepts, Terry selection, runtime accessibility, and performance evidence remain; see `Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md` |
-| S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests |
+| S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests; see `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md` |
 | Q0 | VM IPv4 feasibility | not started | SeaBIOS and OVMF paths to verified Ubuntu entrypoint with PCAP/evidence |
 | Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
 | Q2 | Compatibility qualification | not started | Evidence matrix per exact OS/release/firmware/recipe/build |
@@ -444,6 +444,19 @@ UI acceptance:
 Web frontend, shadcn, React, Sites, and web-browser build skills are intentionally
 out of scope because this is a native macOS application. Figma-to-SwiftUI becomes
 relevant only if a Figma source is deliberately introduced.
+
+### S13 — security/reliability hardening
+
+S13 now has explicit startup recovery tests for SMB ownership recovery:
+
+- valid persisted shares are reclaimed on cold start by `cleanUpOrphans()`;
+- malformed ledger names are rejected before mutation;
+- out-of-scope paths are rejected before recovery executes.
+
+Remaining S13 tasks are full threat/fuzz work in authorization and transport
+surfaces, plus a complete local hardening gate after daemon/share crash-restart,
+sleep/wake, force-quit, and IPv4-transition pressure tests.
+See `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
 
 ### X0 — competitive expansion after the working R0 product
 

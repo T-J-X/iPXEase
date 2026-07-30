@@ -319,6 +319,98 @@ func SMBCommandSafety() async throws {
     #expect(await manager.activeShares().isEmpty)
 }
 
+@Test("SMB orphan cleanup reclaims every ledgered share on startup")
+func smbOrphanCleanupReclaimsLedgeredShares() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = root.appendingPathComponent("Windows", isDirectory: true)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    let ledgerShare = TemporarySMBShare(
+        name: "PXEStudio-" + String(repeating: "a", count: 32),
+        directory: source
+    )
+    let ledgerURL = root.appendingPathComponent("state/shares.json")
+    try FileManager.default.createDirectory(
+        at: ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    let ledgerData = try JSONEncoder().encode([ledgerShare])
+    try ledgerData.write(to: ledgerURL)
+
+    let runner = RecordingCommandRunner(seedRecords: [
+        ledgerShare.name: (ledgerShare.directory.path, ledgerShare.name),
+    ])
+    let manager = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: ledgerURL,
+        runner: runner
+    )
+
+    try await manager.cleanUpOrphans()
+    #expect(await manager.activeShares().isEmpty)
+    let commands = await runner.commands
+    #expect(commands.contains(where: { $0.arguments == ["-l", "-f", "json"] }))
+    #expect(commands.contains(where: { $0.arguments == ["-r", ledgerShare.name] }))
+}
+
+@Test("SMB orphan cleanup rejects invalid share names in persisted ledgers")
+func smbOrphanCleanupRejectsMalformedLedgerNames() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let badShare = TemporarySMBShare(
+        name: "PXEStudio-not-a-valid-hex-name",
+        directory: root.appendingPathComponent("Windows", isDirectory: true)
+    )
+    let ledgerURL = root.appendingPathComponent("state/shares.json")
+    try FileManager.default.createDirectory(
+        at: ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try JSONEncoder().encode([badShare]).write(to: ledgerURL)
+
+    let runner = RecordingCommandRunner()
+    let manager = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: ledgerURL,
+        runner: runner
+    )
+
+    await #expect(throws: ServiceError.self) {
+        try await manager.cleanUpOrphans()
+    }
+    #expect(await runner.commands.isEmpty)
+}
+
+@Test("SMB orphan cleanup rejects out-of-scope share paths in persisted ledgers")
+func smbOrphanCleanupRejectsOutOfScopeLedgerPaths() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let outOfScopeShare = TemporarySMBShare(
+        name: "PXEStudio-" + String(repeating: "b", count: 32),
+        directory: URL(fileURLWithPath: "/private/etc")
+    )
+    let ledgerURL = root.appendingPathComponent("state/shares.json")
+    try FileManager.default.createDirectory(
+        at: ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try JSONEncoder().encode([outOfScopeShare]).write(to: ledgerURL)
+
+    let runner = RecordingCommandRunner(seedRecords: [
+        outOfScopeShare.name: (outOfScopeShare.directory.path, outOfScopeShare.name),
+    ])
+    let manager = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: ledgerURL,
+        runner: runner
+    )
+
+    await #expect(throws: ServiceError.self) {
+        try await manager.cleanUpOrphans()
+    }
+    #expect(await runner.commands.isEmpty)
+}
+
 @Test("unvalidated Linux releases never become publishable recipes")
 func unvalidatedReleaseGate() async throws {
     let root = try makeTemporaryDirectory()
@@ -908,6 +1000,10 @@ private actor RecordingCommandRunner: CommandRunning {
     }
     private(set) var commands: [Invocation] = []
     private var records: [String: (path: String, smbName: String)] = [:]
+
+    init(seedRecords: [String: (String, String)] = [:]) {
+        records = Dictionary(uniqueKeysWithValues: seedRecords.map { (key: $0.key, value: ($0.value.0, $0.value.1)) })
+    }
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
         commands.append(Invocation(executable: executable, arguments: arguments))
