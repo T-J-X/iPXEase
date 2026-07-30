@@ -2,11 +2,10 @@
 
 ## Result
 
-S13 now has concrete hardening evidence and full `swift test` verification in this
-host.
+S13 now has concrete hardening evidence and transport-boundary validation additions in
+this lane.
 
-The SMB orphan-recovery path in `TemporarySMBShareManager` now has explicit tests
-for:
+The SMB orphan-recovery path in `TemporarySMBShareManager` now has explicit tests for:
 
 - successful replay/remediation of valid ledgered SMB shares after restart;
 - atomic SMB orphan ledger recovery when mixed valid/invalid records are present;
@@ -17,8 +16,9 @@ for:
   offsets, weak ETags, and out-of-range redirect counts) to strengthen the
   transport-authorization edge, including `DownloadTransferRequest.isStrongETag`.
 
-Full `swift test --skip-build --parallel` passes with the Xcode 27 beta toolchain
-using the environment shim below:
+Full `swift test --skip-build --parallel` has historically run from the recovered baseline
+with environment shims, but it is currently blocked in this host due the
+`libxcrun` architecture mismatch.
 
 ```text
 DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
@@ -28,8 +28,8 @@ DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift test --skip-build --parallel
 ```
 
-`swift` exits with code `0` and the command output reports all suites and tests as
-passed (including all S13 tests and the broader local suite).
+The command and wrapper below are retained for reproducibility; they are not currently
+rerunnable in this environment without a host/toolchain alignment step.
 
 This doc was updated as S13 reliability coverage grows; the suite totals below
 refer to the last fully validated local run before this slice:
@@ -59,6 +59,11 @@ refer to the last fully validated local run before this slice:
   `SystemPowerEventTests`.
 - Lease-state hardening now includes explicit lifecycle edges for expired leases and
   actor-level release/clear transitions in `BackendLogicTests`.
+- XPC transport now validates `.start` and `.heartbeat` request payloads with strict
+  structural checks (interface, network listener port, process identifier bounds), and
+  tests in `DaemonXPCV2Tests`.
+- Runtime handling now also rejects malformed heartbeat payloads at admission while
+  preserving read-only state behavior in `BackendLogicTests`.
 
 ## Verification status
 

@@ -725,6 +725,13 @@ func daemonReadOnlyDispatch() async throws {
     let rejected = await runtime.handle(invalidStart, client: client)
     #expect(rejected.failure?.message.contains("proxy mode is mandatory") == true)
     #expect(!FileManager.default.fileExists(atPath: base.path))
+
+    let invalidHeartbeat = DaemonXPCRequest(
+        payload: .heartbeat(.init(processIdentifier: 0))
+    )
+    let rejectedHeartbeat = await runtime.handle(invalidHeartbeat, client: client)
+    #expect(rejectedHeartbeat.failure?.message.contains("process identifier is invalid") == true)
+    #expect(!FileManager.default.fileExists(atPath: base.path))
 }
 
 @Test("idle daemon snapshots reconcile an existing catalog without listeners")
