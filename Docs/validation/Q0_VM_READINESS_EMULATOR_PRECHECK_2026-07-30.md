@@ -4,7 +4,7 @@ Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner)
 2026-07-30T23:05:48Z (script-generated refresh), 2026-07-30T23:14:08Z (script-generated refresh),
 2026-07-30T23:15:33Z (script-generated refresh), 2026-07-30T23:23:11Z (script-generated refresh),
 2026-07-30T23:26:22Z (script-generated refresh),
-2026-07-30T23:33:54Z (script-generated refresh)
+2026-07-30T23:33:54Z (script-generated refresh), 2026-07-30T23:37:21Z (script-generated refresh)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 ## Evidence root
@@ -18,7 +18,8 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T231533Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232311Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232610Z`
-`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233354Z` (latest refresh)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233354Z`
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z` (latest refresh)
 
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)
@@ -48,7 +49,8 @@ This is an external permission boundary, not a command/path typo.
 
 A follow-on run at `23:33:54Z` reproduced the same permission boundary and also confirmed
 the SeaBIOS and OVMF command families still reach expected emulator-level boot stages when
-running under user networking.
+running under user networking. A further refresh at `23:37:21Z` confirmed the same bridge
+permission boundary and again reached the SeaBIOS/OVMF user-net pre-boot conditions.
 
 ### Q0 emulator-path probes
 
