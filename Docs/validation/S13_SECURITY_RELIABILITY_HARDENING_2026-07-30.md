@@ -86,6 +86,8 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   fuzz coverage (`ManagementAuthorizationTests`) so truncated, expanded, and otherwise
   invalid-length envelopes are rejected for both `.claimInitialOwner` and
   `.resetOwner` without changing ownership.
+- Management-owner claims are also hardened at the runtime XPC boundary (`ManagementAuthorizationTests`);
+  malformed claim envelopes return `invalidRequest` and do not alter persisted owner state.
 - `ManagementAuthorizationTests` also confirms `.resetOwner` is denied when the
   caller's local account identity cannot be resolved at the time of reset.
 - `DaemonXPC` transport and response contract now validates list-library-source request
@@ -106,6 +108,8 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   for `.claimInitialOwner` and `.resetOwner` to assert invalid-length proofs are
   rejected and do not change established ownership, plus a continuity guard that
   denies resets when a local-account binding cannot be verified.
+- `ManagementAuthorizationTests` now also confirms malformed `.claimManagementOwner`
+  transport requests fail as `invalidRequest` and leave persisted ownership intact.
 - `DaemonXPCV2Tests` now includes list-library-source request and response validation,
   rejecting zero/overflow image limits, source-entry duplication, and mismatched source filters/metadata source IDs.
 - `DaemonXPCV2Tests` now also validates `.upsertLibrarySource`, `.removeLibrarySource`,
@@ -163,6 +167,8 @@ Evidence:
 - `ServiceSnapshot` validation now explicitly rejects invalid snapshots embedded in transport
   responses (including duplicated component kinds and schema violations), closing another
   transport-hygiene gap.
+- `.claimManagementOwner` requests with malformed proof envelopes are rejected at the XPC transport
+  boundary (`invalidRequest`) and do not alter persisted ownership state.
 
 ## Current S13 blockers
 

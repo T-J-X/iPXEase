@@ -109,6 +109,48 @@ struct ManagementAuthorizationTests {
         #expect(deniedResets == malformedProofs.count)
     }
 
+    @Test("runtime denies malformed management-owner claims without changing owner")
+    func runtimeRejectsMalformedManagementOwnerClaims() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 250, effectiveUserIdentifier: 501)
+        let established = await runtime.handle(
+            DaemonXPCRequest(
+                payload: .claimManagementOwner(.init(authorizationExternalForm: approvedManagementAuthorizationProof))
+            ),
+            client: owner
+        )
+        #expect(established.failure == nil)
+        let establishedOwner = try #require(await store.loadOwner())
+        #expect(establishedOwner.userIdentifier == 501)
+        let baseAuditCount = try await store.auditLog().count
+        let malformedProofs = [
+            Data(),
+            Data(repeating: 0xA5, count: approvedManagementAuthorizationProof.count + 1),
+            Data(repeating: 0xA5, count: max(0, approvedManagementAuthorizationProof.count - 1)),
+        ]
+
+        for proof in malformedProofs {
+            let response = await runtime.handle(
+                DaemonXPCRequest(
+                    payload: .claimManagementOwner(.init(authorizationExternalForm: proof))
+                ),
+                client: owner
+            )
+            #expect(response.failure?.code == "invalidRequest")
+            #expect(response.failure?.message.contains("invalid size") == true)
+            #expect(try await store.loadOwner() == establishedOwner)
+        }
+        #expect(try await store.auditLog().count == baseAuditCount)
+    }
+
     @Test("only the approved caller UID may perform machine-wide mutations")
     func rejectsOtherLocalUsers() async throws {
         let root = try temporaryPolicyDirectory()
