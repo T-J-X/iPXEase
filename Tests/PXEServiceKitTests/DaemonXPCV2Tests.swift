@@ -753,6 +753,39 @@ struct DaemonXPCV2Tests {
         #expect(throws: LibrarySourceContractError.self) {
             try wrongSourceResponse.validate(for: wrongSource)
         }
+
+        let listingWithoutSourceFilter = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .listLibrarySources(.init(sourceID: nil, imageLimit: 2))
+        )
+        let unreportedSourceID = UUID()
+        let unreportedImageListing = LibrarySourceListing(
+            sources: [requestedSource],
+            images: [
+                DiscoveredLibraryImage(
+                    id: UUID(),
+                    sourceID: unreportedSourceID,
+                    relativePath: "ubuntu.iso",
+                    filename: "ubuntu.iso",
+                    byteCount: 512,
+                    modificationDate: requestTimestamp,
+                    fileResourceIdentifier: nil,
+                    volumeIdentifier: nil,
+                    discoveredAt: requestTimestamp,
+                    availability: .available,
+                    lastSeenAt: requestTimestamp
+                )
+            ]
+        )
+        let unreportedSourceResponse = DaemonXPCResponse.success(
+            for: listingWithoutSourceFilter,
+            payload: .librarySourcesListed(unreportedImageListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try unreportedSourceResponse.validate(for: listingWithoutSourceFilter)
+        }
     }
 
     @Test("service-event replay envelopes are typed, bounded, and cursor validated")

@@ -88,7 +88,7 @@ latest validated run:
   limits plus response-source/limit consistency with new boundary tests in
   `DaemonXPCV2Tests`.
 - List-library-source response validation now also rejects mismatched source metadata entries
-  in addition to image-entry mismatches.
+  and image entries for unreported sources, in addition to image-entry mismatches.
 
 ## Verification status
 
@@ -131,8 +131,8 @@ Built successfully using:
 - `.start` and `.diagnostics` interface parsing rejects whitespace injection, separator characters,
   non-ASCII bytes, and out-of-range byte-length payloads.
 - `listLibrarySources` response validation now rejects payloads that exceed requested image
-  limits, return images outside the requested source ID, or include source metadata for a different
-  source ID.
+  limits, return images outside the requested source ID, return images for unreported sources,
+  or include source metadata for a different source ID.
 
 ## Current S13 blockers
 

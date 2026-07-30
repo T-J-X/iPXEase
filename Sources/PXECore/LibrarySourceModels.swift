@@ -371,6 +371,14 @@ public struct LibrarySourceListing: Codable, Hashable, Sendable {
                     "The source listing contains images from a different source than requested."
                 )
             }
+        } else {
+            let knownSourceIDs = Set(sources.map(\.id))
+            let unreported = images.filter { !knownSourceIDs.contains($0.sourceID) }
+            guard unreported.isEmpty else {
+                throw LibrarySourceContractError.invalid(
+                    "The source listing contains images for sources not described in listing metadata."
+                )
+            }
         }
     }
 }
