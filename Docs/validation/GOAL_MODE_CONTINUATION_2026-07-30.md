@@ -44,7 +44,15 @@ displayed desktop and explicit user workflow. Evidence:
 
 ## Current remaining blockers
 
-- `Q0`, `Q1`, and `Q2` lanes are still unexecuted or incomplete.
+- `Q0` is partially progressed:
+  - emulator dry-runs validate SeaBIOS and OVMF launch viability;
+  - `vmnet-bridged` remains blocked by local privilege requirements in this session.
+- `Q1` and `Q2` lanes are still unexecuted or incomplete.
 - `S12` still requires UI capture selection and additional grounded native UI evidence.
 - `S13` local transport/authorization hardening is in place; remaining S13 work is now mostly external toolchain parity and environment-independent verification.
 - `R0` remains `EXTERNAL_BLOCKED` until clean-machine signing, update, and release prerequisites are satisfied.
+
+### Q0 follow-up evidence
+
+- Latest Q0 emulator pre-check evidence: `Docs/validation/Q0_VM_READINESS_EMULATOR_PRECHECK_2026-07-30.md`
+- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`

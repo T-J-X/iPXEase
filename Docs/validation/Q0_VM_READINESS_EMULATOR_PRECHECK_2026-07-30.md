@@ -1,0 +1,48 @@
+# Q0 VM readiness pre-check (emulator-only)
+
+Date (UTC): 2026-07-30T22:54:00Z (initial) and 2026-07-30T22:52:00Z (script-runner)
+Task: complete local VM-path smoke checks for Q0 prerequisites.
+
+## Evidence root
+
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-from-tmp` (initial hand-run)  
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run` (script-generated)  
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2` (script-generated, current)
+
+(`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
+format.)
+
+## Evidence files checked
+
+- `manifest.txt`
+- `logs/qemu-vmnet-bridged-e1000-en7.log`
+- `logs/qemu-seabios-usernet-e1000-en7.log`
+- `logs/qemu-ovmf-e1000e-usernet-en7.log`
+
+## Probe results (ground truth)
+
+- `QEMU emulator version`: `11.0.3`
+- `en7` is present and has IPv4 `192.168.68.107/24`.
+- Ubuntu official ISO hash currently matches expected (`3a4c9877...`).
+- OVMF files (`edk2-i386-code.fd`, `edk2-i386-vars.fd`) are present under
+  `/opt/homebrew/share/qemu/`.
+
+### Q0 network backend probe
+
+`vmnet-bridged` launch with `-netdev vmnet-bridged,id=net0,ifname=en7` fails in this environment:
+
+> `cannot create vmnet interface: general failure (possibly not enough privileges)`
+
+This is an external permission boundary, not a command/path typo.
+
+### Q0 emulator-path probes
+
+- SeaBIOS + `e1000` with user networking reaches iPXE and exits in expected pre-boot path (no normal boot media, no menu asset yet), confirming command-level viability.
+- OVMF + `e1000e` with user networking reaches UEFI shell in this environment, confirming UEFI boot firmware path availability.
+
+## Next action for completion
+
+1. Run `Scripts/run-q0-vm-readiness.sh` from an authorized environment that can
+   start vmnet devices.
+2. Once bridge creation succeeds, proceed with the full PHASE0 physical/VM capture
+   chain and record menu/kernel/initrd/source evidence for Q0-C.
