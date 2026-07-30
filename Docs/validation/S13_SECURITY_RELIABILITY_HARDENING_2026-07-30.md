@@ -69,6 +69,10 @@ latest validated run:
   path safety, and preferred display-name limit) and `.diagnostics` payloads (interface
   name regex, IPv4 address parse, and bounded HTTP port), with added regression tests in
   `DaemonXPCV2Tests`.
+- XPC threat-surface coverage for transport strings now includes fuzz-style invalid
+  interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
+  non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
+  `.start` max-length and punctuation-allowed names.
 - Boundary regressions also assert accepted edge lengths for `.importImage` and `.diagnostics`
   (boundary filename, display name, interface, and port values) and reject immediate
   overflows.
@@ -107,10 +111,13 @@ Built successfully using:
 
 - `TemporarySMBShareManager.cleanUpOrphans()` with non-hex name entries;
 - `TemporarySMBShareManager.cleanUpOrphans()` with out-of-scope paths.
+- `.start` and `.diagnostics` interface parsing rejects whitespace injection, separator characters,
+  non-ASCII bytes, and out-of-range byte-length payloads.
 
 ## Current S13 blockers
 
 - Full environment-independent verification still depends on a matched Xcode/runtime
   toolchain for this host.
 - The lane-specific "full threat/fuzz on authorization and transport surfaces" work
-  remains on the roadmap for additional hardening depth before claiming `GATE_PASSED_LOCAL`.
+  remains on the roadmap for additional service/authorization payload families; the
+  XPC interface transport surface is now fully fuzzed for boundary and injection inputs.

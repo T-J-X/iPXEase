@@ -114,26 +114,37 @@ extension DaemonImportPayload {
     }
 }
 
+private enum DaemonInterfaceConstraints {
+    static let maximumDiagnosticInterfaceLength = 32
+    static let maximumStartInterfaceLength = 64
+
+    private static func isInterfaceASCII(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57) ||
+        (byte >= 65 && byte <= 90) ||
+        (byte >= 97 && byte <= 122) ||
+        byte == 46 || byte == 95 || byte == 45
+    }
+
+    static func validate(_ value: String, maximumLength: Int, field: String) throws {
+        let utf8 = Array(value.utf8)
+        guard !utf8.isEmpty, utf8.count <= maximumLength else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.")
+        }
+        guard (utf8[0] >= 48 && utf8[0] <= 57) ||
+              (utf8[0] >= 65 && utf8[0] <= 90) ||
+              (utf8[0] >= 97 && utf8[0] <= 122) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) must begin with an alphanumeric character.")
+        }
+        guard utf8.allSatisfy(isInterfaceASCII(_:)) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) contains invalid interface characters.")
+        }
+    }
+}
+
 extension DaemonDiagnosticPayload {
     func validate() throws {
-        func isInterfaceASCII(_ byte: UInt8) -> Bool {
-            (byte >= 48 && byte <= 57) ||
-            (byte >= 65 && byte <= 90) ||
-            (byte >= 97 && byte <= 122) ||
-            byte == 46 || byte == 95 || byte == 45
-        }
-
         if let interface = selectedInterface {
-            let utf8 = Array(interface.utf8)
-            guard utf8.count > 0, utf8.count <= 32 else {
-                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
-            }
-            guard (utf8[0] >= 48 && utf8[0] <= 57) || (utf8[0] >= 65 && utf8[0] <= 90) || (utf8[0] >= 97 && utf8[0] <= 122) else {
-                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
-            }
-            guard utf8.allSatisfy(isInterfaceASCII(_:)) else {
-                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
-            }
+            try DaemonInterfaceConstraints.validate(interface, maximumLength: DaemonInterfaceConstraints.maximumDiagnosticInterfaceLength, field: "diagnostic interface")
         }
         if let address = address { _ = try PXECore.IPv4Address(address) }
         guard (1...65_535).contains(httpPort) else {
@@ -214,9 +225,10 @@ extension DaemonStartPayload {
         guard !interfaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ServiceError.invalidConfiguration("The requested interface name is empty.")
         }
-        guard interfaceName.count <= 64 else {
-            throw ServiceError.invalidConfiguration("The requested interface name is too long.")
+        guard interfaceName == interfaceName.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            throw ServiceError.invalidConfiguration("The requested interface name has trailing or leading whitespace.")
         }
+        try DaemonInterfaceConstraints.validate(interfaceName, maximumLength: DaemonInterfaceConstraints.maximumStartInterfaceLength, field: "service interface")
         _ = try PXECore.IPv4Address(address)
         guard (1...65535).contains(httpPort) else {
             throw ServiceError.invalidConfiguration("The requested helper listen port is invalid.")

@@ -80,6 +80,17 @@ struct DaemonXPCV2Tests {
     @Test("start requests validate trusted helper startup configuration")
     func startRequestValidation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_090)
+        let maxLengthInterface = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .start(.init(
+                interfaceName: String(repeating: "x", count: 64),
+                address: "192.168.1.10",
+                httpPort: 8080,
+                proxyModeOnly: true
+            ))
+        )
+        try maxLengthInterface.validate(at: now)
         let valid = DaemonXPCRequest(
             issuedAt: now,
             deadline: now.addingTimeInterval(30),
@@ -92,9 +103,24 @@ struct DaemonXPCV2Tests {
         #expect(decodedValid == valid)
         try decodedValid.validate(at: now)
 
+        let punctuationAndSuffixValid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .start(.init(interfaceName: "en-0_.", address: "192.168.1.10", httpPort: 8080, proxyModeOnly: true))
+        )
+        try punctuationAndSuffixValid.validate(at: now)
+
         let invalidInterfaceNames = [
             DaemonStartPayload(interfaceName: "", address: "192.168.1.10", httpPort: 8080),
             DaemonStartPayload(interfaceName: String(repeating: "x", count: 65), address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: " en0", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "en0 ", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "en 0", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "en0\nbad", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "en0/bad", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: ".en0", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "-en0", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: String(repeating: "a", count: 31) + "é", address: "192.168.1.10", httpPort: 8080),
             DaemonStartPayload(interfaceName: "en0", address: "localhost", httpPort: 8080),
             DaemonStartPayload(interfaceName: "en0", address: "192.168.1.1", httpPort: 0),
             DaemonStartPayload(interfaceName: "en0", address: "192.168.1.1", httpPort: 70000),
@@ -241,10 +267,15 @@ struct DaemonXPCV2Tests {
 
         let invalidPayloads = [
             DaemonDiagnosticPayload(selectedInterface: "", address: "192.168.1.10", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: " en0", address: "192.168.1.10", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: "en0 ", address: "192.168.1.10", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: "en 0", address: "192.168.1.10", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: "en0\nbad", address: "192.168.1.10", httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: "en0/bad", address: "192.168.1.10", httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: "en0", address: "localhost", httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: "en0", address: "192.168.1.10", httpPort: 0),
             DaemonDiagnosticPayload(selectedInterface: "en0", address: "bad-address", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: String(repeating: "a", count: 31) + "é", address: nil, httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: String(repeating: "x", count: 33), address: nil, httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: nil, address: nil, httpPort: 65_536),
         ]
