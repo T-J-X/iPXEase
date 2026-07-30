@@ -50,6 +50,9 @@ The latest run produced these suite totals:
   pressure and offline refresh behavior (`HeartbeatMonitoringTests`).
 - `IPv4InterfaceResolver` has additional negative tests for malformed netmask and
   non-ethernet bindings (`BackendLogicTests`).
+- App lifecycle hardening tests now also cover daemon crash/restart instance recovery
+  and disconnected force-quit paths while the helper remains online
+  (`SnapshotArbitrationTests`, `HelperLifecycleTests`, and `HeartbeatMonitoringTests`).
 
 ## Verification status
 
@@ -60,6 +63,9 @@ The latest run produced these suite totals:
 - `HeartbeatMonitoringTests` now exercises start/continuity/degradation transitions for
   temporary heartbeat outages, stale-to-recovered recovery, and connection-unavailable
   thresholds after repeated failures.
+- `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
+  pressure cases where a heartbeat or direct snapshot update receives a new service instance
+  with reset revision after a simulated process crash.
 
 ## Exact tests (local command)
 

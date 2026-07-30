@@ -116,6 +116,55 @@ struct HeartbeatMonitoringTests {
         model.prepareForApplicationTermination()
     }
 
+    @Test("heartbeat accepts restarted daemon snapshots after crash")
+    func heartbeatAcceptsRestartedDaemonInstance() async {
+        let oldInstance = UUID()
+        let restartedInstance = UUID()
+        let service = StudioServiceStub()
+        var online = StudioSnapshot.empty
+        online.connectionState = .available
+        online.phase = .online
+        online.serverAddress = "192.168.50.15"
+        online.selectedInterface = "en0"
+        online.serviceInstanceID = oldInstance
+        online.revision = 40
+        online.generatedAt = Date(timeIntervalSince1970: 100)
+        service.initialSnapshot = online
+        let restarted = {
+            var restarted = online
+            restarted.serviceInstanceID = restartedInstance
+            restarted.revision = 1
+            restarted.generatedAt = Date(timeIntervalSince1970: 110)
+            return restarted
+        }()
+        service.heartbeatResults = [.success(restarted)]
+
+        let discovered = [
+            StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.15")
+        ]
+
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: { discovered },
+            heartbeatInterval: .milliseconds(50)
+        )
+
+        model.serverAddress = online.serverAddress
+        model.interfaceName = online.selectedInterface
+        model.startHeartbeatLoop()
+
+        await waitUntil {
+            service.heartbeatCalls == 1
+        }
+
+        #expect(service.heartbeatCalls == 1)
+        #expect(model.snapshot.serviceInstanceID == restartedInstance)
+        #expect(model.snapshot.revision == 1)
+        #expect(model.snapshot.phase == .online)
+        #expect(model.presentedError == nil)
+        model.prepareForApplicationTermination()
+    }
+
     @Test("continuous heartbeat outages become unavailable after threshold")
     func heartbeatThresholdMarksUnavailable() async {
         let service = StudioServiceStub()
