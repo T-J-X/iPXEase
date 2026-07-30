@@ -1,8 +1,14 @@
 import Foundation
+import Security
 import PXECore
 import SQLite3
 import Testing
 @testable import PXEServiceKit
+
+private let approvedManagementAuthorizationProof = Data(
+    repeating: 0xA5,
+    count: MemoryLayout<AuthorizationExternalForm>.size
+)
 
 @Suite("Management-owner authorization")
 struct ManagementAuthorizationTests {
@@ -14,7 +20,7 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: databaseURL)
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let ownerClient = DaemonXPCClientIdentity(processIdentifier: 41, effectiveUserIdentifier: 501)
@@ -22,7 +28,7 @@ struct ManagementAuthorizationTests {
 
         let owner = try await policy.claimInitialOwner(
             operationID: operationID,
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: ownerClient
         )
         #expect(owner.userIdentifier == 501)
@@ -55,14 +61,14 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let owner = DaemonXPCClientIdentity(processIdentifier: 50, effectiveUserIdentifier: 501)
         let other = DaemonXPCClientIdentity(processIdentifier: 60, effectiveUserIdentifier: 502)
         try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: owner
         )
 
@@ -109,7 +115,7 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let client = DaemonXPCClientIdentity(processIdentifier: 70, effectiveUserIdentifier: 501)
@@ -133,14 +139,14 @@ struct ManagementAuthorizationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let original = DaemonXPCClientIdentity(processIdentifier: 100, effectiveUserIdentifier: 501)
         let relaunched = DaemonXPCClientIdentity(processIdentifier: 200, effectiveUserIdentifier: 501)
         _ = try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: original
         )
 
@@ -161,13 +167,13 @@ struct ManagementAuthorizationTests {
         let resolver = MutableLocalAccountResolver([501: originalIdentity])
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: resolver
         )
         let client = DaemonXPCClientIdentity(processIdentifier: 300, effectiveUserIdentifier: 501)
         _ = try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: client
         )
 
@@ -199,20 +205,20 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let first = DaemonXPCClientIdentity(processIdentifier: 400, effectiveUserIdentifier: 501)
         let second = DaemonXPCClientIdentity(processIdentifier: 500, effectiveUserIdentifier: 502)
         _ = try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: first
         )
 
         let transferred = try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: second
         )
         #expect(transferred.userIdentifier == 502)
@@ -234,7 +240,7 @@ struct ManagementAuthorizationTests {
 
         try await policy.resetOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: first
         )
         #expect(try await store.loadOwner() == nil)
@@ -254,14 +260,14 @@ struct ManagementAuthorizationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let first = DaemonXPCClientIdentity(processIdentifier: 601, effectiveUserIdentifier: 501)
         let second = DaemonXPCClientIdentity(processIdentifier: 602, effectiveUserIdentifier: 502)
         _ = try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: first
         )
         let queuedGrant = try await policy.authorize(
@@ -274,7 +280,7 @@ struct ManagementAuthorizationTests {
         try await policy.revalidate(queuedGrant, client: first)
         _ = try await policy.claimInitialOwner(
             operationID: UUID(),
-            proof: Data("approved".utf8),
+            proof: approvedManagementAuthorizationProof,
             client: second
         )
 
@@ -296,7 +302,7 @@ struct ManagementAuthorizationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
@@ -304,7 +310,7 @@ struct ManagementAuthorizationTests {
         let second = DaemonXPCClientIdentity(processIdentifier: 612, effectiveUserIdentifier: 502)
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: first
         )
@@ -324,7 +330,7 @@ struct ManagementAuthorizationTests {
 
         let transfer = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: second
         )
@@ -364,14 +370,14 @@ struct ManagementAuthorizationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
         let owner = DaemonXPCClientIdentity(processIdentifier: 613, effectiveUserIdentifier: 501)
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: owner
         )
@@ -402,7 +408,7 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3"))
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
@@ -420,7 +426,7 @@ struct ManagementAuthorizationTests {
 
         let claim = DaemonXPCRequest(
             payload: .claimManagementOwner(ManagementOwnerClaim(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))
         )
         let claimed = await runtime.handle(claim, client: owner)
@@ -446,7 +452,7 @@ struct ManagementAuthorizationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
@@ -461,7 +467,7 @@ struct ManagementAuthorizationTests {
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: owner
         )
@@ -488,7 +494,7 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3"))
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
@@ -515,7 +521,7 @@ struct ManagementAuthorizationTests {
         _ = await runtime.handle(
             DaemonXPCRequest(
                 payload: .claimManagementOwner(ManagementOwnerClaim(
-                    authorizationExternalForm: Data("approved".utf8)
+                    authorizationExternalForm: approvedManagementAuthorizationProof
                 ))
             ),
             client: owner
@@ -569,7 +575,7 @@ struct ManagementAuthorizationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
@@ -599,7 +605,7 @@ struct ManagementAuthorizationTests {
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: owner
         )
@@ -645,7 +651,7 @@ struct ManagementAuthorizationTests {
         let policyURL = root.appendingPathComponent("State/management.sqlite3")
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(databaseURL: policyURL),
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
@@ -699,7 +705,7 @@ struct ManagementAuthorizationTests {
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: owner
         )
@@ -783,7 +789,7 @@ struct ManagementAuthorizationTests {
             baseRoot: root,
             managementPolicy: ManagementOwnerPolicy(
                 store: ManagementPolicyStore(databaseURL: policyURL),
-                verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+                verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
                 accountResolver: FixedLocalAccountResolver.standard
             )
         )
@@ -827,7 +833,7 @@ struct ManagementAuthorizationTests {
         let store = ManagementPolicyStore(databaseURL: policyURL)
         let policy = ManagementOwnerPolicy(
             store: store,
-            verifier: FixedManagementVerifier(expectedProof: Data("approved".utf8)),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let runtime = DaemonServiceRuntime(
@@ -846,7 +852,7 @@ struct ManagementAuthorizationTests {
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
-                authorizationExternalForm: Data("approved".utf8)
+                authorizationExternalForm: approvedManagementAuthorizationProof
             ))),
             client: owner
         )

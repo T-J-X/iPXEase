@@ -1,7 +1,13 @@
 import Foundation
+import Security
 import PXECore
 import Testing
 @testable import PXEServiceKit
+
+private let validManagementAuthorizationProof = Data(
+    repeating: 0xA5,
+    count: MemoryLayout<AuthorizationExternalForm>.size
+)
 
 @Suite("Daemon XPC v10 contract")
 struct DaemonXPCV2Tests {
@@ -372,6 +378,182 @@ struct DaemonXPCV2Tests {
         )
         #expect(throws: CatalogMetadataContractError.self) {
             try mismatched.validate(for: request)
+        }
+    }
+
+    @Test("library-source request and response surfaces reject malformed transport bounds")
+    func librarySourceTransportValidation() throws {
+        let now = Date()
+        let source = LibrarySource(
+            name: "media",
+            bookmarkData: Data("source-bookmark".utf8),
+            folderDisplayHint: "media"
+        )
+        let image = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: source.id,
+            relativePath: "Ubuntu.iso",
+            filename: "Ubuntu.iso",
+            byteCount: 12_345,
+            modificationDate: now
+        )
+        try source.validateForPersistence()
+        try image.validateForPersistence()
+
+        let oversized = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .listLibrarySources(.init(imageLimit: LibrarySourceListingRequest.maximumImageLimit + 1))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try oversized.validate()
+        }
+
+        let request = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .listLibrarySources(.init(sourceID: source.id, imageLimit: 1))
+        )
+        try request.validate()
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .librarySourcesListed(.init(sources: [source], images: [image])),
+            completedAt: now.addingTimeInterval(1)
+        )
+        try response.validate(for: request)
+
+        let overflow = DaemonXPCResponse.success(
+            for: request,
+            payload: .librarySourcesListed(.init(
+                sources: [source],
+                images: [image, image]
+            ))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try overflow.validate(for: request)
+        }
+
+        let otherSource = UUID()
+        let wrongFilter = DaemonXPCResponse.success(
+            for: request,
+            payload: .librarySourcesListed(.init(
+                sources: [source],
+                images: [.init(
+                    id: UUID(),
+                    sourceID: otherSource,
+                    relativePath: "Wrong.iso",
+                    filename: "Wrong.iso",
+                    byteCount: 12_345,
+                    modificationDate: now
+                )]
+            ))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try wrongFilter.validate(for: request)
+        }
+
+        let committedRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .commitLibrarySourceScan(.init(result: LibrarySourceScanResult(
+                sourceID: source.id,
+                startedAt: now,
+                outcome: .completed,
+                availability: .available,
+                images: [image],
+                visitedEntryCount: 1
+            )))
+        )
+        try committedRequest.validate()
+        let mismatchedCommit = DaemonXPCResponse.success(
+            for: committedRequest,
+            payload: .librarySourceScanCommitted(.init(
+                sources: [source],
+                images: [.init(
+                    id: UUID(),
+                    sourceID: otherSource,
+                    relativePath: "Wrong.iso",
+                    filename: "Wrong.iso",
+                    byteCount: 12_345,
+                    modificationDate: now
+                )]
+            ))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try mismatchedCommit.validate(for: committedRequest)
+        }
+    }
+
+    @Test("management owner claims reject malformed proof envelopes at request validation")
+    func managementOwnerClaimValidation() throws {
+        let now = Date()
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .claimManagementOwner(.init(authorizationExternalForm: validManagementAuthorizationProof))
+        )
+        try valid.validate()
+
+        let invalidShort = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .claimManagementOwner(.init(authorizationExternalForm: Data()))
+        )
+        #expect(throws: ServiceError.self) {
+            try invalidShort.validate()
+        }
+
+        let invalidLong = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .claimManagementOwner(.init(authorizationExternalForm: Data(
+                repeating: 0xA5,
+                count: validManagementAuthorizationProof.count + 1
+            )))
+        )
+        #expect(throws: ServiceError.self) {
+            try invalidLong.validate()
+        }
+    }
+
+    @Test("library-source mutation responses must respect source listing contract")
+    func librarySourceMutationResponsesAreValidated() throws {
+        let now = Date()
+        let source = LibrarySource(
+            name: "media",
+            bookmarkData: Data("source-bookmark".utf8),
+            folderDisplayHint: "media"
+        )
+        let upsertRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .upsertLibrarySource(.init(source: source))
+        )
+        try upsertRequest.validate()
+        let upsertResponse = DaemonXPCResponse.success(
+            for: upsertRequest,
+            payload: .librarySourceUpserted(.init(sources: [source], images: []))
+        )
+        try upsertResponse.validate(for: upsertRequest)
+
+        let duplicate = DaemonXPCResponse.success(
+            for: upsertRequest,
+            payload: .librarySourceUpserted(.init(sources: [source, source], images: []))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try duplicate.validate(for: upsertRequest)
+        }
+
+        let otherImage = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: UUID(),
+            relativePath: "Untracked.iso",
+            filename: "Untracked.iso",
+            byteCount: 1_024,
+            modificationDate: now
+        )
+        let unboundImage = DaemonXPCResponse.success(
+            for: upsertRequest,
+            payload: .librarySourceUpserted(.init(
+                sources: [source],
+                images: [otherImage]
+            ))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try unboundImage.validate(for: upsertRequest)
         }
     }
 

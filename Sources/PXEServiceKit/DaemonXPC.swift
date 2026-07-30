@@ -106,6 +106,19 @@ private enum DaemonXPCValidationConstraints {
     }
 }
 
+private extension PXECore.ManagementOwnerClaim {
+    private static let expectedAuthorizationExternalFormLength = MemoryLayout<AuthorizationExternalForm>.size
+
+    func validate() throws {
+        guard authorizationExternalForm.count == Self.expectedAuthorizationExternalFormLength else {
+            throw ServiceError.invalidConfiguration(
+                "The management owner claim authorization proof has an invalid size. " +
+                "Expected \(Self.expectedAuthorizationExternalFormLength) bytes, got \(authorizationExternalForm.count)."
+            )
+        }
+    }
+}
+
 public struct DaemonStopPayload: Codable, Sendable, Equatable {
     public var reason: String
     public var gracePeriod: TimeInterval
@@ -317,6 +330,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         switch payload {
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
+        case .listLibrarySources(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
         case .bulkMutateImageMetadata(let request): try request.validate()
@@ -332,6 +346,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .removeRecipePack(let request): try request.validate()
         case .createDownloadJob(let request): try request.validate()
         case .controlDownloadJob(let request): try request.validate()
+        case .claimManagementOwner(let request): try request.validate()
         case .start(let payload): try payload.validate()
         case .stop(let payload): try payload.validate()
         case .heartbeat(let payload): try payload.validate()
@@ -489,6 +504,14 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try page.validate(for: listingRequest)
             case (.listCatalogMetadata(let listingRequest), .catalogMetadataListed(let page)):
                 try page.validate(for: listingRequest)
+            case (.listLibrarySources(let listingRequest), .librarySourcesListed(let listing)):
+                try listing.validate(for: listingRequest)
+            case (.upsertLibrarySource, .librarySourceUpserted(let listing)):
+                try listing.validate(for: .init())
+            case (.removeLibrarySource, .librarySourceRemoved(let listing)):
+                try listing.validate(for: .init())
+            case (.commitLibrarySourceScan(let scanCommit), .librarySourceScanCommitted(let listing)):
+                try listing.validate(for: .init(sourceID: scanCommit.result.sourceID))
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
                 try receipt.validate(for: mutationRequest.mutation)
             case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):
