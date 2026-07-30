@@ -56,11 +56,15 @@ func HTTPRouteAllowlist() async throws {
     )
     let menu = publication.generationURL.appendingPathComponent("menu.ipxe")
     let router = try HTTPAssetRouter(contentRoot: root)
+    let imageID = UUID()
 
     #expect(try router.route(uri: "/healthz") == .health)
     #expect(try router.route(uri: "/boot/menu.ipxe") == .file(menu))
     #expect(throws: ServiceError.self) { try router.route(uri: "/catalog.json") }
     #expect(throws: ServiceError.self) { try router.route(uri: "/assets/%2e%2e/catalog.json") }
+    #expect(throws: ServiceError.self) { try router.route(uri: "/assets/\(imageID)/casper%252f..%252fsecret") }
+    #expect(throws: ServiceError.self) { try router.route(uri: "/assets/\(imageID)/casper%255c..%255csecret") }
+    #expect(throws: ServiceError.self) { try router.route(uri: "/assets/\(imageID)/" + String(repeating: "a", count: 4090)) }
 }
 
 @Test("dnsmasq rendering stays proxy-only and prevents iPXE loops")

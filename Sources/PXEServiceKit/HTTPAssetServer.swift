@@ -155,8 +155,7 @@ public struct HTTPAssetRouter: Sendable {
         guard uri.utf8.count <= 4_096 else { throw ServiceError.unsafePath("Request URI is too long.") }
         let rawPath = String(uri.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
         guard rawPath.hasPrefix("/"),
-              !rawPath.localizedCaseInsensitiveContains("%2f"),
-              !rawPath.localizedCaseInsensitiveContains("%5c"),
+              !containsEncodedPathSeparator(rawPath),
               let decoded = rawPath.removingPercentEncoding else {
             throw ServiceError.unsafePath("Malformed request path.")
         }
@@ -183,6 +182,18 @@ public struct HTTPAssetRouter: Sendable {
             return .manifestRoute("/assets/\(imageID.uuidString)/\(assetPath.rawValue)")
         }
         throw ServiceError.unsafePath("Unknown endpoint.")
+    }
+
+    private func containsEncodedPathSeparator(_ path: String) -> Bool {
+        var candidate = path
+        for _ in 0..<3 {
+            let lower = candidate.lowercased()
+            if lower.contains("%2f") || lower.contains("%5c") { return true }
+            guard let decoded = candidate.removingPercentEncoding else { return true }
+            if decoded == candidate { break }
+            candidate = decoded
+        }
+        return false
     }
 }
 
