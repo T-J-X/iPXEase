@@ -79,6 +79,8 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
 - `DaemonXPC` transport now validates bulk image metadata mutation requests and
   responses for target-mode consistency, duplicate target rejection, bounded
   membership counts, and strict response ordering in `DaemonXPCV2Tests`.
+- `DaemonXPC` response contract validation now also verifies response/request protocol-version
+  consistency and rejects unsupported transport protocol versions.
 - XPC threat-surface coverage for transport strings now includes fuzz-style invalid
   interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
   non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
@@ -96,6 +98,9 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   malformed claim envelopes return `invalidRequest` and do not alter persisted owner state.
 - `ManagementAuthorizationTests` also confirms `.resetOwner` is denied when the
   caller's local account identity cannot be resolved at the time of reset.
+- `ManagementAuthorizationTests` now verifies image-removal operations remain owner-gated
+  at runtime (`preflightImageRemoval` and `removeImage`) for both unauthenticated
+  pre-claim callers and non-owner callers after claim.
 - `DaemonXPC` transport and response contract now validates list-library-source request
   limits plus response-source/limit consistency with new boundary tests in
   `DaemonXPCV2Tests`.
@@ -116,6 +121,9 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   denies resets when a local-account binding cannot be verified.
 - `ManagementAuthorizationTests` now also confirms malformed `.claimManagementOwner`
   transport requests fail as `invalidRequest` and leave persisted ownership intact.
+- `ManagementAuthorizationTests` now confirms runtime image-removal operations are owner-gated via
+  both preflight and execute calls (`authorizationRequired` pre-claim, and
+  `managementOwnerMismatch` for non-owner post-claim).
 - `DaemonXPCV2Tests` now includes list-library-source request and response validation,
   rejecting zero/overflow image limits, source-entry duplication, and mismatched source filters/metadata source IDs.
 - `DaemonXPCV2Tests` now also validates `.upsertLibrarySource`, `.removeLibrarySource`,
@@ -124,6 +132,8 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   to the originating request.
 - `DaemonXPCV2Tests` now adds boundary checks for recipe-pack install/activate/remove/rollback and
   download create/control requests.
+- `DaemonXPCV2Tests` now also validates request/response protocol-version consistency by
+  asserting `unsupportedVersion` when `protocolVersion` differs from the originating request.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -149,7 +159,9 @@ Built successfully using:
   - 45 tests in 11 suites
 
 - `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
-- Additional shimmed `DaemonXPCV2Tests` run (latest) passed with **29 tests in 1 suite**:
+- Additional shimmed `DaemonXPCV2Tests` run (latest) previously reported **29 tests in 1 suite**.
+  The new protocol-version mismatch assertion has been added and is expected to raise the count to
+  **30 tests in 1 suite** after re-run.
   - explicit image-removal preflight/execute request validation,
   - image-removal confirmation token bounds,
   - preflight image-ID binding checks,
@@ -157,7 +169,8 @@ Built successfully using:
   - recipe-pack request validation with oversized manifests and malformed pack IDs,
   - download request boundaries for invalid identifiers, over-large revisions, and action-flag mismatches,
   - bulk metadata request validation (mode consistency, duplicate/empty IDs, oversized
-    target and membership lists), plus response-ordering and response-binding checks.
+    target and membership lists), plus response-ordering and response-binding checks,
+  - protocol-version mismatch validation against the request before response acceptance.
 
 Evidence:
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/s13-xpc-hardening/image-removal-xpc-validation.md`

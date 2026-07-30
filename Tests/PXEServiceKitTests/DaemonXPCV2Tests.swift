@@ -1271,6 +1271,24 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("response protocol versions are validated against the request")
+    func responseProtocolVersionMismatchValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let request = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .snapshot(.init())
+        )
+        var response = DaemonXPCResponse.success(
+            for: request,
+            payload: .snapshot(ServiceSnapshot())
+        )
+        response.protocolVersion = 1
+
+        #expect(throws: DaemonXPCContractError.unsupportedVersion(1)) {
+            try response.validate(for: request)
+        }
+    }
+
     @Test("response validation enforces correlation, command, kind, and completion deadline")
     func responseValidation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)

@@ -151,6 +151,50 @@ struct ManagementAuthorizationTests {
         #expect(try await store.auditLog().count == baseAuditCount)
     }
 
+    @Test("image-removal operations remain owner-gated at runtime")
+    func imageRemovalRuntimeAuthorizationGate() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            managementPolicy: ManagementOwnerPolicy(
+                store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+                verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+                accountResolver: FixedLocalAccountResolver.standard
+            )
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 150, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 151, effectiveUserIdentifier: 502)
+        let imageID = UUID()
+        let preflightPayload = DaemonXPCRequest(payload: .preflightImageRemoval(.init(
+            imageID: imageID,
+            targets: [.catalogRecord]
+        )))
+        let executePayload = DaemonXPCRequest(payload: .removeImage(.init(confirmationToken: UUID())))
+
+        let ownerlessPreflight = await runtime.handle(preflightPayload, client: owner)
+        #expect(ownerlessPreflight.failure?.code == "authorizationRequired")
+
+        let ownerlessExecute = await runtime.handle(executePayload, client: owner)
+        #expect(ownerlessExecute.failure?.code == "authorizationRequired")
+
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: approvedManagementAuthorizationProof
+            ))),
+            client: owner
+        )
+
+        let rejectedPreflight = await runtime.handle(preflightPayload, client: other)
+        #expect(rejectedPreflight.failure?.code == "managementOwnerMismatch")
+
+        let rejectedExecute = await runtime.handle(
+            DaemonXPCRequest(payload: .removeImage(.init(confirmationToken: UUID()))),
+            client: other
+        )
+        #expect(rejectedExecute.failure?.code == "managementOwnerMismatch")
+    }
+
     @Test("only the approved caller UID may perform machine-wide mutations")
     func rejectsOtherLocalUsers() async throws {
         let root = try temporaryPolicyDirectory()
