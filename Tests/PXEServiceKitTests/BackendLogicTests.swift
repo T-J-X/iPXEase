@@ -104,6 +104,22 @@ func leaseHeartbeat() throws {
     }
 }
 
+@Test("expired leases are rejected for heartbeat and reclaim")
+func expiredLeaseTransitions() throws {
+    let start = Date(timeIntervalSince1970: 1_000)
+    var machine = ServiceLeaseStateMachine(timeToLive: 30)
+    let lease = machine.acquire(ownerPID: 42, now: start)
+
+    #expect(machine.isExpired(at: start.addingTimeInterval(29)) == false)
+    #expect(throws: ServiceError.self) {
+        try machine.heartbeat(leaseID: lease.id, ownerPID: 42, now: start.addingTimeInterval(30))
+    }
+
+    #expect(throws: ServiceError.self) {
+        try machine.reclaim(leaseID: lease.id, ownerPID: 99, now: start.addingTimeInterval(30))
+    }
+}
+
 @Test("lease enforcement uses monotonic elapsed time across wall-clock changes")
 func monotonicLeaseEnforcement() async throws {
     let clock = TestMonotonicClock()
@@ -142,6 +158,24 @@ func leaseReclaim() async throws {
         _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 42)
     }
     _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 84)
+}
+
+@Test("actor lease state clears on release")
+func actorLeaseReleaseAndClear() async throws {
+    let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: TestMonotonicClock().read)
+    let lease = await manager.acquire(ownerPID: 99, now: Date(timeIntervalSince1970: 10_000))
+    #expect(await manager.current() != nil)
+
+    let released = await manager.release(leaseID: lease.id)
+    #expect(released)
+    #expect(await manager.current() == nil)
+
+    await #expect(throws: ServiceError.self) {
+        _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 99)
+    }
+
+    await manager.clear()
+    #expect(await manager.current() == nil)
 }
 
 @Test("daemon interface resolution requires active wired Ethernet")

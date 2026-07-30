@@ -56,6 +56,8 @@ The latest run produced these suite totals:
 - System-power resilience tests now cover `willSleep/didWake` pressure by asserting
   stale-helper observation is detached on sleep and reconciled on wake through
   `SystemPowerEventTests`.
+- Lease-state hardening now includes explicit lifecycle edges for expired leases and
+  actor-level release/clear transitions in `BackendLogicTests`.
 
 ## Verification status
 
@@ -71,6 +73,8 @@ The latest run produced these suite totals:
   with reset revision after a simulated process crash.
 - `SystemPowerEventTests` verifies explicit sleep de-stabilization and wake revalidation
   pathways, including explicit interface refresh and snapshot reconciliation.
+- `BackendLogicTests` now exercises boundary-locked `ServiceLease` transitions for
+  expiry rejection, release, and clear operations.
 
 ## Exact tests (local command)
 

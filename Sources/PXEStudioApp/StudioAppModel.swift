@@ -2050,7 +2050,14 @@ final class StudioAppModel {
 @MainActor
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: StudioAppModel? {
-        didSet { registerForPowerNotifications() }
+        didSet {
+            if model == nil {
+                unregisterForPowerNotifications()
+            } else {
+                unregisterForPowerNotifications()
+                registerForPowerNotifications()
+            }
+        }
     }
     private var terminationInProgress = false
     private var willSleepObservation: NSObjectProtocol?
