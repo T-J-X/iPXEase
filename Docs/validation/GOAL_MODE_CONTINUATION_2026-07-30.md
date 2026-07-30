@@ -9,7 +9,7 @@
 Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
-9c73540 S13: add diagnostics interface transport fuzz assertions
+51b7b5a Add Q0 emulator readiness precheck workflow
 9a3cd6b Refresh continuation evidence log reference after latest check
 ```
 
@@ -19,7 +19,13 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 - Full raw command output is retained at:
 
 ```text
-/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T224100Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225519Z.log
+```
+
+The re-run launched in this continuation is also retained at:
+
+```text
+/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225610Z.log
 ```
 
 ## Evidence summary
