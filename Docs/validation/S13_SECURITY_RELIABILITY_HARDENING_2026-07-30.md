@@ -103,7 +103,7 @@ latest validated run:
   rejected and do not change established ownership, plus a continuity guard that
   denies resets when a local-account binding cannot be verified.
 - `DaemonXPCV2Tests` now includes list-library-source request and response validation,
-  rejecting zero/overflow image limits and mismatched source filters/metadata source IDs.
+  rejecting zero/overflow image limits, source-entry duplication, and mismatched source filters/metadata source IDs.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -132,7 +132,7 @@ Built successfully using:
   non-ASCII bytes, and out-of-range byte-length payloads.
 - `listLibrarySources` response validation now rejects payloads that exceed requested image
   limits, return images outside the requested source ID, return images for unreported sources,
-  or include source metadata for a different source ID.
+  include duplicated source metadata, or include source metadata for a different source ID.
 
 ## Current S13 blockers
 

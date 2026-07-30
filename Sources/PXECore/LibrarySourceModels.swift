@@ -353,6 +353,12 @@ public struct LibrarySourceListing: Codable, Hashable, Sendable {
     }
 
     public func validate(for request: LibrarySourceListingRequest) throws {
+        let sourceIDs = sources.map(\.id)
+        guard Set(sourceIDs).count == sourceIDs.count else {
+            throw LibrarySourceContractError.invalid(
+                "The source listing contains duplicated source metadata entries."
+            )
+        }
         guard images.count <= request.imageLimit else {
             throw LibrarySourceContractError.invalid(
                 "The source listing exceeds the requested image limit."

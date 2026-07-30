@@ -786,6 +786,19 @@ struct DaemonXPCV2Tests {
         #expect(throws: LibrarySourceContractError.self) {
             try unreportedSourceResponse.validate(for: listingWithoutSourceFilter)
         }
+
+        let duplicateSourceListing = LibrarySourceListing(
+            sources: [requestedSource, requestedSource],
+            images: []
+        )
+        let duplicateSourceResponse = DaemonXPCResponse.success(
+            for: requested,
+            payload: .librarySourcesListed(duplicateSourceListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try duplicateSourceResponse.validate(for: requested)
+        }
     }
 
     @Test("service-event replay envelopes are typed, bounded, and cursor validated")
