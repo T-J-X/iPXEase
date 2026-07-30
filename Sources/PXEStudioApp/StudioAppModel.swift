@@ -1920,9 +1920,10 @@ final class StudioAppModel {
     func startHeartbeatLoop() {
         guard heartbeatTask == nil else { return }
         heartbeatTask = Task { [weak self] in
+            guard let self else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: heartbeatInterval)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled else { return }
                 if self.isOnline || (self.snapshot.phase == .degraded && self.heartbeatFailureCount > 0) {
                     let interfaces = self.interfaceDiscovery()
                     self.availableInterfaces = interfaces
@@ -2065,21 +2066,26 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private var isObservingPowerEvents = false
 
     private func registerForPowerNotifications() {
-        guard !isObservingPowerEvents, let model else { return }
+        guard !isObservingPowerEvents else { return }
         let center = NSWorkspace.shared.notificationCenter
+        let currentModel = model
         willSleepObservation = center.addObserver(
             forName: NSWorkspace.willSleepNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            self?.model?.handleSystemSleep()
+        ) { _ in
+            Task { @MainActor in
+                currentModel?.handleSystemSleep()
+            }
         }
         didWakeObservation = center.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            self?.model?.handleSystemWake()
+        ) { _ in
+            Task { @MainActor in
+                currentModel?.handleSystemWake()
+            }
         }
         isObservingPowerEvents = true
     }
@@ -2151,6 +2157,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     deinit {
-        unregisterForPowerNotifications()
+        Task { @MainActor [weak self] in
+            self?.unregisterForPowerNotifications()
+        }
     }
 }

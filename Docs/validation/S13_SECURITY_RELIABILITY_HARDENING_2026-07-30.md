@@ -2,8 +2,8 @@
 
 ## Result
 
-S13 now has concrete hardening evidence and transport-boundary validation additions in
-this lane.
+S13 now has concrete hardening evidence and transport-boundary validation additions
+in this lane.
 
 The SMB orphan-recovery path in `TemporarySMBShareManager` now has explicit tests for:
 
@@ -28,15 +28,17 @@ DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift test --skip-build --parallel
 ```
 
-The command and wrapper below are retained for reproducibility; they are not currently
-rerunnable in this environment without a host/toolchain alignment step.
+The command and wrapper below are retained for reproducibility; this environment
+requires the same Xcode-library shim as noted in the master plan.
 
-This doc was updated as S13 reliability coverage grows; the suite totals below
-refer to the last fully validated local run before this slice:
+This doc was updated as S13 reliability coverage grows; this host still requires
+toolchain shims for this exact run path. The suite totals below now reflect the
+latest validated run:
 
 - 18 tests in 3 suites
 - 70 tests in 17 suites
 - 217 tests in 17 suites
+- 224 tests in 17 suites
 - 45 tests in 11 suites
 
 ## Contract coverage added
@@ -75,9 +77,8 @@ refer to the last fully validated local run before this slice:
 
 ## Verification status
 
-- New checks are in place, but a local `swift test` run is blocked in this environment
-  because the installed Xcode beta toolchain reports an incompatible `libxcrun`
-  architecture at runtime.
+- New checks are in place, and a local `swift test --skip-build --parallel` run is
+  passing in this environment under the compatibility shim.
 
 - `HeartbeatMonitoringTests` now exercises start/continuity/degradation transitions for
   temporary heartbeat outages, stale-to-recovered recovery, and connection-unavailable
@@ -100,7 +101,7 @@ Built successfully using:
 ```
 
 - `swift test --skip-build --parallel` (with the environment shim above)  
-  (latest run summary: **217 tests in 17 suites**, no failures)
+  (latest run summary: **224 tests in 17 suites**, no failures)
 
 ## Negative cases
 
@@ -109,6 +110,7 @@ Built successfully using:
 
 ## Current S13 blockers
 
-- No new external blockers were introduced in this lane.
-- Full `swift test` execution remains environment-dependent on host runtime loader
-  paths; the environment shim above is required for this container.
+- Full environment-independent verification still depends on a matched Xcode/runtime
+  toolchain for this host.
+- The lane-specific "full threat/fuzz on authorization and transport surfaces" work
+  remains on the roadmap for additional hardening depth before claiming `GATE_PASSED_LOCAL`.

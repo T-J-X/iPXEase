@@ -115,11 +115,23 @@ extension DaemonImportPayload {
 }
 
 extension DaemonDiagnosticPayload {
-    fileprivate static let interfacePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/
+    func validate() throws {
+        func isInterfaceASCII(_ byte: UInt8) -> Bool {
+            (byte >= 48 && byte <= 57) ||
+            (byte >= 65 && byte <= 90) ||
+            (byte >= 97 && byte <= 122) ||
+            byte == 46 || byte == 95 || byte == 45
+        }
 
-    fileprivate func validate() throws {
         if let interface = selectedInterface {
-            guard interface.wholeMatch(of: Self.interfacePattern) != nil else {
+            let utf8 = Array(interface.utf8)
+            guard utf8.count > 0, utf8.count <= 32 else {
+                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
+            }
+            guard (utf8[0] >= 48 && utf8[0] <= 57) || (utf8[0] >= 65 && utf8[0] <= 90) || (utf8[0] >= 97 && utf8[0] <= 122) else {
+                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
+            }
+            guard utf8.allSatisfy(isInterfaceASCII(_:)) else {
                 throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
             }
         }
