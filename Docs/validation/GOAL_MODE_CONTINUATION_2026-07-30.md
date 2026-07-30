@@ -18,7 +18,7 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 - Full raw command output is retained at:
 
 ```text
-/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T2330Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T224100Z.log
 ```
 
 ## Evidence summary
@@ -29,6 +29,9 @@ The run produced the following passing test slices:
 - 78 tests in 19 suites
 - 234 tests in 17 suites
 - 45 tests in 11 suites
+
+These counts were re-verified in the rerun above. The command completed successfully
+with no regressions introduced since the previous check.
 
 UI test bundle compilation was also executed as a separate arm64 `build-for-testing`
 run for `PXEStudioUITests`; full runtime UI execution still requires an unlocked
