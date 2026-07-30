@@ -1943,22 +1943,25 @@ final class StudioAppModel {
                     do {
                         self.applySnapshot(try await self.service.heartbeat())
                         self.heartbeatFailureCount = 0
+                        self.presentedError = nil
                     } catch {
                         self.heartbeatFailureCount += 1
                         if let latest = try? await self.service.refreshSnapshot(), latest.phase == .offline {
                             self.applySnapshot(latest)
                             self.heartbeatFailureCount = 0
+                            self.presentedError = nil
                         } else {
                             if self.heartbeatFailureCount >= 3 {
                                 self.snapshot.markConnectionUnavailable(
                                     at: Date(),
                                     reason: "The privileged helper could not be reached after three consecutive observations."
                                 )
+                                self.presentedError = "The privileged helper could not be reached after three consecutive observations."
                             } else {
                                 self.snapshot.markConnectionStale(at: Date())
-                            }
-                            if self.heartbeatFailureCount == 1 {
-                                self.presentedError = "The helper heartbeat was interrupted. PXE Studio is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
+                                if self.heartbeatFailureCount == 1 {
+                                    self.presentedError = "The helper heartbeat was interrupted. PXE Studio is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
+                                }
                             }
                         }
                     }

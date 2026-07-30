@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PXEStudioApp
 
-@Suite("Heartbeat monitoring")
+@Suite("Heartbeat monitoring", .serialized)
 @MainActor
 struct HeartbeatMonitoringTests {
     @Test("heartbeat loop stops services when interface binding changes")
