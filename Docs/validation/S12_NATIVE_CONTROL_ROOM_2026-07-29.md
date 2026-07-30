@@ -107,6 +107,7 @@ The Xcode 27 beta 3 `PXE Studio` scheme passed `build-for-testing` for
 
 ```text
 /Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/pxe-ui-buildfortest-arm64-20260730T2345Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/pxe-ui-buildfortest-arm64-20260731T0005Z.log
 ```
 
 ## Remaining S12 acceptance
