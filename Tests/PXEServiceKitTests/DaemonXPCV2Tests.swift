@@ -843,6 +843,150 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("recipe-pack and download requests enforce bounded identifiers, revisions, and action constraints")
+    func recipePackAndDownloadTransportValidation() throws {
+        let now = Date()
+        let version = try #require(SemanticVersion("1.0.0"))
+        let maxVersion = try #require(SemanticVersion("255.255.255"))
+        let validPack = RecipePackArchive(
+            canonicalManifest: Data("{}".utf8),
+            manifestSHA256: String(repeating: "0", count: 64),
+            signatureAlgorithm: .ed25519,
+            keyID: "recipe-test-key",
+            signature: Data(repeating: 0x11, count: 64)
+        )
+        let maxLengthPackID = String(repeating: "x", count: 255)
+        let overflowRevision = UInt64(Int64.max) + 1
+
+        let oversizedManifest = RecipePackArchive(
+            canonicalManifest: Data(repeating: 0x41, count: RecipePackVerifier.maximumManifestBytes + 1),
+            manifestSHA256: String(repeating: "a", count: 64),
+            signatureAlgorithm: .ed25519,
+            keyID: "recipe-test-key",
+            signature: Data(repeating: 0x22, count: 64)
+        )
+        #expect(throws: RecipePackError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .installRecipePack(.init(
+                    archive: oversizedManifest,
+                    expectedRevision: 1
+                ))
+            ).validate()
+        }
+
+        #expect(throws: RecipePackError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .activateRecipePack(.init(packID: "", version: version, expectedRevision: 1))
+            ).validate()
+        }
+        #expect(throws: RecipePackError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .installRecipePack(.init(archive: validPack, expectedRevision: overflowRevision))
+            ).validate()
+        }
+        #expect(throws: RecipePackError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .removeRecipePack(.init(packID: maxLengthPackID + "x", version: version, expectedRevision: 1))
+            ).validate()
+        }
+        #expect(throws: RecipePackError.self) {
+            try DaemonXPCRequest(
+                payload: .rollbackRecipePack(.init(expectedRevision: overflowRevision))
+            ).validate()
+        }
+        try DaemonXPCRequest(
+            issuedAt: now,
+            payload: .rollbackRecipePack(.init(expectedRevision: 0)),
+            ).validate()
+
+        #expect(throws: DownloadProviderError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .createDownloadJob(.init(
+                    providerID: "invalid/id",
+                    providerVersion: maxVersion,
+                    artifactID: "ubuntu-24.04.4-desktop-amd64",
+                    automaticallyImport: false,
+                    expectedRevision: 1
+                ))
+            ).validate()
+        }
+        #expect(throws: DownloadProviderError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .createDownloadJob(.init(
+                    providerID: "org.example.provider",
+                    providerVersion: maxVersion,
+                    artifactID: "bad/ artifact",
+                    destinationMode: .downloadOnly,
+                    automaticallyImport: true,
+                    expectedRevision: 1
+                ))
+            ).validate()
+        }
+        #expect(throws: DownloadProviderError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .createDownloadJob(.init(
+                    providerID: "org.example.provider",
+                    providerVersion: maxVersion,
+                    artifactID: "ubuntu-24.04.4-desktop-amd64",
+                    automaticallyImport: true,
+                    expectedRevision: overflowRevision
+                ))
+            ).validate()
+        }
+        #expect(throws: DownloadProviderError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .createDownloadJob(.init(
+                    providerID: "org.example.provider",
+                    providerVersion: maxVersion,
+                    artifactID: "ubuntu-24.04.4-desktop-amd64",
+                    destinationMode: .downloadOnly,
+                    automaticallyImport: true,
+                    expectedRevision: 1
+                ))
+            ).validate()
+        }
+        try DaemonXPCRequest(
+            issuedAt: now,
+            payload: .createDownloadJob(.init(
+                providerID: "org.example.provider",
+                providerVersion: maxVersion,
+                artifactID: "ubuntu-24.04.4-desktop-amd64",
+                destinationMode: .downloadOnly,
+                automaticallyImport: false,
+                expectedRevision: 1
+            ))
+        ).validate()
+
+        #expect(throws: DownloadProviderError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .controlDownloadJob(.init(
+                    jobID: UUID(),
+                    action: .pause,
+                    keepReusablePartial: true,
+                    expectedRevision: 1
+                ))
+            ).validate()
+        }
+        try DaemonXPCRequest(
+            issuedAt: now,
+            payload: .controlDownloadJob(.init(
+                jobID: UUID(),
+                action: .pause,
+                keepReusablePartial: false,
+                expectedRevision: 1
+            ))
+        ).validate()
+    }
+
     @Test("image-removal transport payloads validate preflight targets and typed response consistency")
     func imageRemovalTransportValidation() throws {
         let now = Date()

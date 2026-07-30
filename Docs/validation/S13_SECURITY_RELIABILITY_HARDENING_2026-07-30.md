@@ -73,6 +73,9 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   regression coverage in `DaemonXPCV2Tests`.
 - `ServiceSnapshot.validate()` now also rejects duplicate service-component kinds, unsupported
   schema versions, invalid timestamps, and malformed telemetry metadata.
+- `DaemonXPC` transport and boundary tests now also validate recipe-pack and download
+  request boundaries for malformed identifiers, oversize manifests, revision overflow,
+  and invalid action combinations in `DaemonXPCV2Tests`.
 - XPC threat-surface coverage for transport strings now includes fuzz-style invalid
   interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
   non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
@@ -116,6 +119,8 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
   and `.commitLibrarySourceScan` response payload consistency.
 - `DaemonXPCV2Tests` also verifies image-removal responses enforce their embedded command ID binding
   to the originating request.
+- `DaemonXPCV2Tests` now adds boundary checks for recipe-pack install/activate/remove/rollback and
+  download create/control requests.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -141,11 +146,13 @@ Built successfully using:
   - 45 tests in 11 suites
 
 - `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
-- Additional shimmed `DaemonXPCV2Tests` run (commit `cb491b2`) passed with **26 tests in 1 suite**:
+- Additional shimmed `DaemonXPCV2Tests` run (commit `17aa893`) passed with **27 tests in 1 suite**:
   - explicit image-removal preflight/execute request validation,
   - image-removal confirmation token bounds,
   - preflight image-ID binding checks,
-  - command-bound image-removal response consistency.
+  - command-bound image-removal response consistency,
+  - recipe-pack request validation with oversized manifests and malformed pack IDs,
+  - download request boundaries for invalid identifiers, over-large revisions, and action-flag mismatches.
 
 Evidence:
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/s13-xpc-hardening/image-removal-xpc-validation.md`
