@@ -123,6 +123,10 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T2400Z`
   (additional scripted phase-0 cycle in non-privileged mode with explicit
   `capture-ready: false` and BPF permission-denied details in the capture log)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/2026-07-30/phase0-20260730T234431Z`
+  (fresh script full-run with a non-privileged `run-phase0-evidence.sh` invocation:
+  no-sudo capture blocked by `/dev/bpf*` permissions and explicit `capture-ready: false` in
+  `capture/phase0-en7.log`).
 
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z`
   (deterministic preflight/snapshot cycle with explicit non-interactive capture
