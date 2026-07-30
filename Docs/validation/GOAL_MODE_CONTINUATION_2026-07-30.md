@@ -30,6 +30,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T235817Z-goalmode-zsh-compat-check.log
 ```
 
 ```sh
@@ -61,6 +62,14 @@ The run produced passing test slices across all known local suites:
 - 234 tests in 17 suites
 - 45 tests in 11 suites
 
+`Scripts/check.sh` also now self-heals when invoked through `bash`:
+
+```sh
+bash ./Scripts/check.sh
+```
+
+and will re-exec via `zsh` before running zsh-specific expansions, then complete with exit code `0`.
+
 The latest continuation check run in this lane also passed and is retained at:
 
 ```text
@@ -71,6 +80,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T235817Z-goalmode-zsh-compat-check.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`

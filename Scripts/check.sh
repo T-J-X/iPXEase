@@ -1,4 +1,15 @@
 #!/bin/zsh
+if [ -z "${ZSH_VERSION-}" ]; then
+  if [ -x /bin/zsh ]; then
+    exec /bin/zsh "$0" "$@"
+  elif [ -x /usr/bin/zsh ]; then
+    exec /usr/bin/zsh "$0" "$@"
+  else
+    echo "check.sh requires zsh; zsh was not found at /bin/zsh or /usr/bin/zsh." >&2
+    exit 127
+  fi
+fi
+
 set -euo pipefail
 
 project_root="${0:A:h:h}"
