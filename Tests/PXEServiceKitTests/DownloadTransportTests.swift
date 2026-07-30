@@ -220,7 +220,12 @@ struct DownloadTransportTests {
     func strongETagValidation() {
         #expect(!DownloadTransferRequest.isStrongETag("weak"))
         #expect(!DownloadTransferRequest.isStrongETag("\"weak\" "))
+        #expect(!DownloadTransferRequest.isStrongETag("\"\""))
         #expect(!DownloadTransferRequest.isStrongETag("W/\"tag\""))
+        #expect(!DownloadTransferRequest.isStrongETag("\"bad\"quote\""))
+        #expect(!DownloadTransferRequest.isStrongETag("\"back\\slash\""))
+        #expect(!DownloadTransferRequest.isStrongETag("\"control\u{0009}tab\""))
+        #expect(!DownloadTransferRequest.isStrongETag("\"space inside\""))
         #expect(!DownloadTransferRequest.isStrongETag("\"\(String(repeating: "a", count: 2_000))\""))
         #expect(DownloadTransferRequest.isStrongETag("\"good-ETag-123\""))
     }
