@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:28)
+# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:29)
 
 ## Command executed
 
@@ -113,3 +113,8 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z`
   (deterministic preflight/snapshot cycle with explicit non-interactive capture
   failure: `capture-ready: false`, BPF permission error in capture log)
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260730T2329Z`
+  (additional deterministic preflight/start/stop/after-snapshot phase-0 cycle with
+  `capture-start-failed`, consistent BPF permission boundary, and full snapshot
+  manifests for follow-on Q1 execution)
