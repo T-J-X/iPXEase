@@ -1,13 +1,34 @@
 import AppKit
+import PXECore
 import SwiftUI
 
 struct StudioOnboardingView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let completion: () -> Void
+    let postpone: () -> Void
 
-    @State private var step = 0
-    private let steps = ["Welcome", "Storage", "Network", "Ready"]
+    @AppStorage("PXEStudio.onboardingStep") private var step = 0
+    @State private var isShowingImageImporter = false
+    private let steps = [
+        "Welcome",
+        "Helper",
+        "Wired network",
+        "Router safety",
+        "Storage & privacy",
+        "First image",
+        "Boot profile",
+        "Diagnostics",
+        "Start & boot",
+    ]
+
+    init(
+        completion: @escaping () -> Void,
+        postpone: @escaping () -> Void = {}
+    ) {
+        self.completion = completion
+        self.postpone = postpone
+    }
 
     var body: some View {
         ZStack {
@@ -21,8 +42,13 @@ struct StudioOnboardingView: View {
                 Group {
                     switch step {
                     case 0: welcomeStep
-                    case 1: storageStep
+                    case 1: helperStep
                     case 2: networkStep
+                    case 3: routerStep
+                    case 4: storageStep
+                    case 5: imageStep
+                    case 6: profileStep
+                    case 7: diagnosticsStep
                     default: readyStep
                     }
                 }
@@ -33,6 +59,9 @@ struct StudioOnboardingView: View {
                 Divider()
 
                 HStack {
+                    Button("Set Up Later") { postpone() }
+                        .help("Close setup without marking it complete; this step is remembered")
+                        .accessibilityIdentifier("onboarding.postpone")
                     if step > 0 {
                         Button("Back") { changeStep(to: step - 1) }
                     }
@@ -46,22 +75,35 @@ struct StudioOnboardingView: View {
                         else { changeStep(to: step + 1) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(StudioPalette.indigo)
+                    .tint(StudioPalette.primaryAction)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(step == 2 && !model.canCompleteNetworkOnboarding)
+                    .disabled(!canAdvance)
+                    .accessibilityIdentifier("onboarding.continue")
                 }
                 .padding(StudioSpacing.large)
             }
         }
-        .frame(minWidth: 640, idealWidth: 720, maxWidth: 780, minHeight: 520, idealHeight: 580, maxHeight: 640)
+        .frame(minWidth: 680, idealWidth: 760, maxWidth: 820, minHeight: 560, idealHeight: 640, maxHeight: 720)
         .interactiveDismissDisabled()
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding.step.\(step)")
+        .fileImporter(
+            isPresented: $isShowingImageImporter,
+            allowedContentTypes: [.pxeISOImage],
+            allowsMultipleSelection: false,
+            onCompletion: model.handleImportResult
+        )
+        .onAppear {
+            step = min(max(step, 0), steps.count - 1)
+            model.refreshHelperStatus()
+            model.refreshNetworkInterfaces()
+        }
     }
 
     private var stepIndicator: some View {
-        HStack(spacing: 8) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
-                HStack(spacing: 7) {
+        VStack(spacing: StudioSpacing.small) {
+            HStack(spacing: 7) {
+                ForEach(steps.indices, id: \.self) { index in
                     ZStack {
                         Circle()
                             .fill(index <= step ? StudioPalette.indigo : Color.secondary.opacity(0.14))
@@ -75,17 +117,16 @@ struct StudioOnboardingView: View {
                                 .foregroundStyle(index <= step ? Color.white : Color.secondary)
                         }
                     }
-                    .frame(width: 22, height: 22)
-                    Text(title)
-                        .font(.caption.weight(index == step ? .semibold : .regular))
-                        .foregroundStyle(index <= step ? Color.primary : Color.secondary)
-                }
-                if index < steps.count - 1 {
-                    Rectangle()
-                        .fill(index < step ? StudioPalette.indigo : Color.secondary.opacity(0.16))
-                        .frame(maxWidth: .infinity, maxHeight: 1)
+                    .frame(width: 24, height: 24)
+                    if index < steps.count - 1 {
+                        Rectangle()
+                            .fill(index < step ? StudioPalette.indigo : Color.secondary.opacity(0.16))
+                            .frame(maxWidth: .infinity, maxHeight: 1)
+                    }
                 }
             }
+            Text(steps[step])
+                .font(.caption.weight(.semibold))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Setup progress")
@@ -128,6 +169,34 @@ struct StudioOnboardingView: View {
         .padding(StudioSpacing.section)
     }
 
+    private var helperStep: some View {
+        VStack(spacing: StudioSpacing.xLarge) {
+            onboardingSymbol("lock.shield.fill", tint: StudioPalette.indigo)
+            VStack(spacing: 8) {
+                Text("Verify the privileged helper").font(.title.bold())
+                Text("The signed helper owns listeners, the system library, and privileged cleanup. Registration never starts PXE services.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 560)
+            }
+
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
+                    StudioHelperApprovalControl()
+                    Divider()
+                    evidenceRow(
+                        title: "Registration evidence",
+                        detail: model.usesPrivilegedService ? model.helperStatusTitle : "Not required by this composition",
+                        passed: helperEvidencePassed
+                    )
+                }
+            }
+            .frame(maxWidth: 580)
+        }
+        .padding(StudioSpacing.section)
+    }
+
     private var storageStep: some View {
         VStack(spacing: 24) {
             onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
@@ -138,16 +207,30 @@ struct StudioOnboardingView: View {
             }
 
             StudioCard {
-                HStack(spacing: 13) {
-                    Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Library folder").font(.caption).foregroundStyle(.secondary)
-                        Text(model.libraryLocation).font(.callout).lineLimit(1).truncationMode(.middle)
+                VStack(spacing: StudioSpacing.medium) {
+                    HStack(spacing: 13) {
+                        Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Library folder").font(.caption).foregroundStyle(.secondary)
+                            Text(model.libraryLocation).font(.callout).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                        Text("System managed")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Text("System managed")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                    Divider()
+                    evidenceRow(
+                        title: "Managed library preflight",
+                        detail: libraryCheck?.detail ?? "Storage has not been checked",
+                        passed: libraryEvidencePassed
+                    )
+                    Divider()
+                    evidenceRow(
+                        title: "Crash and usage sharing",
+                        detail: "Off — this build exposes no external telemetry transport",
+                        passed: true
+                    )
                 }
             }
             .frame(maxWidth: 560)
@@ -178,6 +261,38 @@ struct StudioOnboardingView: View {
                         }
                     }
                     Divider()
+                    evidenceRow(
+                        title: "Selected wired IPv4",
+                        detail: networkEvidencePassed
+                            ? "\(model.interfaceName) · \(model.serverAddress)"
+                            : "No active wired IPv4 interface selected",
+                        passed: networkEvidencePassed
+                    )
+                    Button("Refresh Interfaces") { model.refreshNetworkInterfaces() }
+                }
+            }
+            .frame(maxWidth: 560)
+
+            Text("Wi‑Fi is not offered for production PXE service binding. Network services remain stopped until the final explicit Start action.")
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
+        }
+        .padding(40)
+    }
+
+    private var routerStep: some View {
+        VStack(spacing: StudioSpacing.xLarge) {
+            onboardingSymbol("network.badge.shield.half.filled", tint: StudioPalette.cyan)
+            VStack(spacing: 8) {
+                Text("Confirm router DHCP safety").font(.title.bold())
+                Text("PXE Studio uses ProxyDHCP only. Diagnostics must prove the router remains the sole address authority for the selected interface.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 570)
+            }
+
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
                     HStack {
                         Label(routerCheckTitle, systemImage: routerCheckSymbol)
                             .foregroundStyle(routerCheckColor)
@@ -185,39 +300,163 @@ struct StudioOnboardingView: View {
                         Button(routerCheck == nil ? "Run Discovery" : "Run Again") {
                             model.runDiagnostics()
                         }
-                        .disabled(model.isPerformingCommand || (model.usesPrivilegedService && model.helperStatus != .enabled))
+                        .disabled(model.isDiagnosticsRunning || !helperEvidencePassed || !networkEvidencePassed)
                     }
-                    StudioHelperApprovalControl()
+                    if model.isDiagnosticsRunning {
+                        ProgressView()
+                            .accessibilityLabel("Router safety diagnostics running")
+                    }
+                    Text("A passed result is bound to the current interface, server address, port, and ProxyDHCP configuration. Changing one makes the evidence stale.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: 560)
-
-            Text("System approval is requested only when you register the signed helper. Network services still remain stopped until you explicitly start them.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
+            .frame(maxWidth: 590)
         }
-        .padding(40)
+        .padding(StudioSpacing.section)
+    }
+
+    private var imageStep: some View {
+        VStack(spacing: StudioSpacing.xLarge) {
+            onboardingSymbol("opticaldisc.fill", tint: StudioPalette.indigo)
+            VStack(spacing: 8) {
+                Text("Add and verify the first image").font(.title.bold())
+                Text("A media file counts only after the helper imports it, verifies its integrity, and resolves an exact supported boot recipe.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 570)
+            }
+
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
+                    evidenceRow(
+                        title: "Ready image",
+                        detail: firstReadyImage?.name ?? "No verified Ready image",
+                        passed: firstReadyImage != nil
+                    )
+                    if model.isImporting {
+                        ProgressView()
+                            .accessibilityLabel("Image import and verification in progress")
+                        Button("Cancel Import", role: .destructive) { model.cancelImport() }
+                    } else {
+                        Button("Import ISO…", systemImage: "square.and.arrow.down") {
+                            isShowingImageImporter = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canBeginPrivilegedOperation)
+                    }
+                }
+            }
+            .frame(maxWidth: 580)
+        }
+        .padding(StudioSpacing.section)
+    }
+
+    private var profileStep: some View {
+        VStack(spacing: StudioSpacing.xLarge) {
+            onboardingSymbol("list.bullet.rectangle.portrait.fill", tint: StudioPalette.cyan)
+            VStack(spacing: 8) {
+                Text("Create the first boot profile").font(.title.bold())
+                Text("The helper publishes only enabled profiles whose selected image remains Ready.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
+                    evidenceRow(
+                        title: "Enabled profile with Ready media",
+                        detail: firstReadyProfile?.name ?? "No qualifying boot profile",
+                        passed: firstReadyProfile != nil
+                    )
+                    if let image = firstReadyImage, firstReadyProfile == nil {
+                        Button("Create \(image.name) Profile", systemImage: "plus") {
+                            createFirstProfile(from: image)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canEditProfiles || model.isAnyProfileOperationRunning)
+                    }
+                }
+            }
+            .frame(maxWidth: 580)
+        }
+        .padding(StudioSpacing.section)
+    }
+
+    private var diagnosticsStep: some View {
+        VStack(spacing: StudioSpacing.xLarge) {
+            onboardingSymbol("stethoscope", tint: StudioPalette.indigo)
+            VStack(spacing: 8) {
+                Text("Run the complete preflight").font(.title.bold())
+                Text("Preflight checks the current host, network, listener ports, storage, helper, and router safety evidence.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 570)
+            }
+
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
+                    evidenceRow(
+                        title: "Current configuration",
+                        detail: model.preflightState.title,
+                        passed: model.preflightState == .passed
+                    )
+                    Button(model.isDiagnosticsRunning ? "Running Checks…" : "Run All Checks", systemImage: "play.fill") {
+                        model.runDiagnostics()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isDiagnosticsRunning || !helperEvidencePassed || !networkEvidencePassed)
+                }
+            }
+            .frame(maxWidth: 580)
+        }
+        .padding(StudioSpacing.section)
     }
 
     private var readyStep: some View {
-        VStack(spacing: 24) {
-            onboardingSymbol("sparkles.rectangle.stack.fill", tint: StudioPalette.mint)
+        VStack(spacing: StudioSpacing.large) {
+            onboardingSymbol("power", tint: StudioPalette.mint)
             VStack(spacing: 8) {
-                Text("Your studio is ready").font(.title.bold())
-                Text("Import a supported ISO, review its detected recipe, then start the server when the ASUS is connected to the same switch.")
-                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 540)
+                Text(model.isConfirmedOnline ? "The boot network is serving" : "Start the boot network").font(.title.bold())
+                Text("Starting proves only that current listeners and publication are live. The client checklist does not claim Qualified or Physical Boot Observed.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 590)
             }
 
-            HStack(spacing: 12) {
-                readyItem("Interface", model.interfaceName, "cable.connector")
-                readyItem("Server address", model.serverAddress, "number")
-                readyItem("DHCP mode", "Safe proxy", "shield.checkered")
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
+                    HStack(spacing: 12) {
+                        readyItem("Interface", model.interfaceName, "cable.connector")
+                        readyItem("Server address", model.serverAddress, "number")
+                        readyItem("Preflight", model.preflightState.title, "stethoscope")
+                    }
+                    StudioServerToggle()
+                    evidenceRow(
+                        title: "Serving evidence",
+                        detail: model.snapshot.connectionState == .available
+                            ? model.snapshot.phase.title
+                            : model.snapshot.shellStatusTitle,
+                        passed: model.isConfirmedOnline
+                    )
+                }
             }
-            .frame(maxWidth: 600)
+            .frame(maxWidth: 640)
 
-            Label("No service starts automatically after setup or reboot.", systemImage: "power")
-                .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Label("Connect the client by wired Ethernet to the same switch.", systemImage: "1.circle")
+                Label("Select network boot in firmware without changing router DHCP.", systemImage: "2.circle")
+                Label("Watch Devices & Sessions for real DHCP, TFTP, HTTP, and installer evidence.", systemImage: "3.circle")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .contain)
         }
-        .padding(44)
+        .padding(StudioSpacing.xLarge)
     }
 
     private func welcomeFeature(_ title: String, _ symbol: String) -> some View {
@@ -250,15 +489,101 @@ struct StudioOnboardingView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func binding<Value>(_ keyPath: ReferenceWritableKeyPath<StudioAppModel, Value>) -> Binding<Value> {
-        Binding(
-            get: { model[keyPath: keyPath] },
-            set: { model[keyPath: keyPath] = $0 }
+    private func evidenceRow(title: String, detail: String, passed: Bool) -> some View {
+        HStack(spacing: StudioSpacing.medium) {
+            Image(systemName: passed ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(passed ? StudioPalette.mint : Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var helperEvidencePassed: Bool {
+        !model.usesPrivilegedService || model.helperStatus == .enabled
+    }
+
+    private var networkEvidencePassed: Bool {
+        !model.interfaceName.isEmpty
+            && !model.serverAddress.isEmpty
+            && model.availableInterfaces.contains {
+                $0.name == model.interfaceName && $0.address == model.serverAddress
+            }
+    }
+
+    private var firstReadyImage: StudioBootImage? {
+        model.snapshot.images.first { $0.readiness == .ready }
+    }
+
+    private var firstReadyProfile: StudioBootProfile? {
+        model.snapshot.profiles.first { profile in
+            guard profile.isEnabled, let imageID = profile.imageID else { return false }
+            return model.snapshot.images.contains { $0.id == imageID && $0.readiness == .ready }
+        }
+    }
+
+    private var canAdvance: Bool {
+        switch step {
+        case 0:
+            true
+        case 1:
+            helperEvidencePassed
+        case 2:
+            networkEvidencePassed
+        case 3:
+            model.canCompleteNetworkOnboarding
+        case 4:
+            libraryEvidencePassed
+        case 5:
+            firstReadyImage != nil
+        case 6:
+            firstReadyProfile != nil
+        case 7:
+            model.preflightState == .passed
+        default:
+            model.isConfirmedOnline
+        }
+    }
+
+    private func createFirstProfile(from image: StudioBootImage) {
+        let now = Date()
+        let profile = PXECore.BootProfile(
+            name: image.name,
+            imageID: image.id,
+            isDefault: !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
+            sortOrder: model.snapshot.profiles.count,
+            timeoutSeconds: 8,
+            allowedFirmware: image.supportedFirmware,
+            kernelArguments: image.kernelArguments,
+            createdAt: now,
+            updatedAt: now
         )
+        model.saveProfile(profile)
     }
 
     private var routerCheck: StudioDiagnosticCheck? {
-        model.snapshot.diagnostics.first { $0.title.localizedCaseInsensitiveContains("router dhcp") }
+        model.snapshot.diagnostics.first { check in
+            StudioSettingsOnboardingViews.normalizedDiagnosticID(check.id) == "router-dhcp"
+        }
+    }
+
+    private var libraryCheck: StudioDiagnosticCheck? {
+        model.snapshot.diagnostics.first { check in
+            StudioSettingsOnboardingViews.normalizedDiagnosticID(check.id) == "library"
+        }
+    }
+
+    private var libraryEvidencePassed: Bool {
+        libraryCheck?.status == .passed
+            && model.preflightState != .stale
+            && model.preflightState != .unavailable
     }
 
     private var routerCheckTitle: String {
@@ -290,6 +615,11 @@ struct StudioOnboardingView: View {
             get: { model.interfaceName },
             set: { model.selectNetworkInterface($0) }
         )
+    }
+
+    private static func normalizedDiagnosticID(_ id: String) -> String {
+        let prefix = "fullPreflight-"
+        return id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
     }
 
     private func changeStep(to newStep: Int) {

@@ -52,6 +52,26 @@ enum StudioHelperOperationState: Equatable {
     case failed(String)
 }
 
+enum StudioPreflightState: Equatable {
+    case notRun
+    case running
+    case passed
+    case needsAttention
+    case stale
+    case unavailable
+
+    var title: String {
+        switch self {
+        case .notRun: "Not run"
+        case .running: "Checking"
+        case .passed: "Passed"
+        case .needsAttention: "Needs attention"
+        case .stale: "Stale — run again"
+        case .unavailable: "Unavailable"
+        }
+    }
+}
+
 private enum StudioHelperMaintenanceError: LocalizedError {
     case activeWork
 
@@ -81,9 +101,17 @@ final class StudioAppModel {
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var isReconcilingSnapshot = false
     @ObservationIgnored private var updateAdmissionExpiresAt: Date?
+    @ObservationIgnored private var legacyOperationID: UUID?
+    @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
     private static let updateAdmissionLifetime: TimeInterval = 30
+    private static let maximumRetiredServiceInstances = 16
+    private static let helperDiagnosticID = "helper"
+    private static let routerDHCPDiagnosticID = "router-dhcp"
+    private static let diagnosticRunFailureID = "preflight-run"
+    private static let fullPreflightDiagnosticPrefix = "fullPreflight-"
 
     var snapshot: StudioSnapshot
+    var operations = StudioOperationTracker()
     var destination: StudioDestination = .overview {
         didSet {
             if destination == .devices, snapshot.sessions.isEmpty {
@@ -99,21 +127,26 @@ final class StudioAppModel {
             persistPreferences()
         }
     }
-    var isPerformingCommand = false {
-        didSet {
-            if isPerformingCommand { invalidateUpdateAdmission() }
+    var isPerformingCommand: Bool {
+        get { !operations.active.isEmpty }
+        set {
+            if newValue, legacyOperationID == nil {
+                legacyOperationID = beginOperation(.legacy, label: lastCommandLabel ?? "Working…")
+            } else if !newValue, let legacyOperationID {
+                finishOperation(.legacy, id: legacyOperationID, outcome: .succeeded)
+                self.legacyOperationID = nil
+            }
         }
     }
-    var isImporting = false {
-        didSet {
-            if isImporting { invalidateUpdateAdmission() }
-        }
-    }
+    var isImporting: Bool { operations.isActive(.imageImport) }
     var isShowingImporter = false
     var isShowingOnboarding = false
-    var isScanningLibrarySource = false
+    var isShowingOperations = false
+    var isScanningLibrarySource: Bool {
+        operations.hasActiveOperation(in: .librarySource)
+    }
     var presentedError: String?
-    var lastCommandLabel: String?
+    var lastCommandLabel: String? { operations.mostRecentActiveLabel }
     var helperStatus: HelperRegistrationStatus = .notFound
     var helperOperationState: StudioHelperOperationState = .idle {
         didSet {
@@ -121,24 +154,47 @@ final class StudioAppModel {
         }
     }
     var updateState: StudioUpdateState
-    var isAuthorizingUpdateCheck = false
-    var librarySources: [StudioLibrarySource] = []
-    var discoveredLibraryImages: [StudioDiscoveredLibraryImage] = []
+    var isAuthorizingUpdateCheck: Bool { operations.isActive(.updateAuthorization) }
+    private var librarySourceState = StudioLoadableState(
+        value: StudioLibrarySourceListing(sources: [], discoveredImages: [])
+    )
+    var librarySources: [StudioLibrarySource] {
+        get { librarySourceState.value.sources }
+        set { librarySourceState.value.sources = newValue }
+    }
+    var discoveredLibraryImages: [StudioDiscoveredLibraryImage] {
+        get { librarySourceState.value.discoveredImages }
+        set { librarySourceState.value.discoveredImages = newValue }
+    }
     var librarySourceFailure: StudioLibrarySourceFailure?
-    var librarySourcesAreStale = false
-    var libraryTaxonomy = StudioLibraryTaxonomy.empty
-    var isRefreshingLibraryTaxonomy = false
+    var librarySourcesAreStale: Bool { librarySourceState.failure != nil }
+    private var libraryTaxonomyState = StudioLoadableState(value: StudioLibraryTaxonomy.empty)
+    var libraryTaxonomy: StudioLibraryTaxonomy {
+        get { libraryTaxonomyState.value }
+        set { libraryTaxonomyState.value = newValue }
+    }
+    var isRefreshingLibraryTaxonomy: Bool { libraryTaxonomyState.phase.isLoading }
+    var libraryTaxonomyFailure: String? { libraryTaxonomyState.failure?.message }
+    var libraryTaxonomyIsStale: Bool { libraryTaxonomyState.freshness == .stale }
     var isShowingBulkOrganizer = false
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
-    var isRefreshingLibrarySources = false
-    var recipePackListing = PXECore.RecipePackListing()
-    var isRefreshingRecipePacks = false
+    var isRefreshingLibrarySources: Bool { librarySourceState.phase.isLoading }
+    private var recipePackState = StudioLoadableState(value: PXECore.RecipePackListing())
+    var recipePackListing: PXECore.RecipePackListing {
+        get { recipePackState.value }
+        set { recipePackState.value = newValue }
+    }
+    var isRefreshingRecipePacks: Bool { recipePackState.phase.isLoading }
     var recipePackFailure: String?
-    var downloadListing = PXECore.DownloadListing()
-    var isRefreshingDownloads = false
+    private var downloadState = StudioLoadableState(value: PXECore.DownloadListing())
+    var downloadListing: PXECore.DownloadListing {
+        get { downloadState.value }
+        set { downloadState.value = newValue }
+    }
+    var isRefreshingDownloads: Bool { downloadState.phase.isLoading }
     var downloadFailure: String?
-    var isClaimingManagementOwner = false
+    var isClaimingManagementOwner: Bool { operations.isActive(.managementOwner) }
     var hasManagementOwner = false
 
     var availableInterfaces: [StudioNetworkInterface]
@@ -219,27 +275,57 @@ final class StudioAppModel {
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
     var canEditProfiles: Bool { service.supportsProfileEditing && canBeginPrivilegedOperation }
     var canReorderProfiles: Bool { service.supportsProfileEditing && canBeginPrivilegedOperation }
+    var activeOperations: [StudioOperationRecord] { operations.activeRecords }
+    var isServerCommandRunning: Bool { operations.isActive(.server) }
+    var isDiagnosticsRunning: Bool { operations.isActive(.diagnostics) }
+    var isImageMetadataOperationRunning: Bool { operations.isActive(.imageMetadata) }
+    var isProfileOrderRunning: Bool { operations.isActive(.profileOrder) }
+    var isAnyProfileOperationRunning: Bool { operations.hasActiveOperation(in: .profile) }
+    var isTaxonomyOperationRunning: Bool { operations.hasActiveOperation(in: .taxonomy) }
+    var isLibraryMetadataOperationRunning: Bool {
+        isRefreshingLibraryTaxonomy
+            || isTaxonomyOperationRunning
+            || isImageMetadataOperationRunning
+    }
+    var isDownloadDomainBusy: Bool {
+        isRefreshingDownloads || operations.hasActiveOperation(in: .download)
+    }
+    var isRecipePackDomainBusy: Bool {
+        isRefreshingRecipePacks || operations.hasActiveOperation(in: .recipePack)
+    }
+    var isLibrarySourceDomainBusy: Bool {
+        isRefreshingLibrarySources || operations.hasActiveOperation(in: .librarySource)
+    }
     var isOnline: Bool { snapshot.phase == .online }
+    var isConfirmedOnline: Bool {
+        isOnline && snapshot.connectionState == .available
+    }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
     var serverToggleHelp: String {
         if isImporting { return "Wait for the current image import to finish" }
-        if isPerformingCommand { return lastCommandLabel ?? "PXE Studio is completing a server command" }
+        if isServerCommandRunning { return lastCommandLabel ?? "PXE Studio is completing a server command" }
+        if isDiagnosticsRunning { return "Wait for the current preflight diagnostics to finish" }
         if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
+        if snapshot.connectionState == .unavailable { return "Reconnect the privileged helper before starting services" }
+        if snapshot.connectionState == .stale { return "Refresh the privileged service state before starting services" }
         if interfaceName.isEmpty || serverAddress.isEmpty { return "Connect and select an active wired IPv4 interface" }
+        if preflightState != .passed { return "Run and pass current preflight diagnostics before starting services" }
         if service.requiresEnabledHelper && helperStatus != .enabled {
             return "Register and approve the privileged helper before starting services"
         }
         return "Run preflight checks and start PXE services"
     }
     var canToggleServer: Bool {
-        guard !isPerformingCommand, !isImporting else { return false }
+        guard !isServerCommandRunning, !isImporting, !isDiagnosticsRunning else { return false }
         if shouldOfferServerStop { return true }
         guard canBeginPrivilegedOperation else { return false }
-        return !interfaceName.isEmpty
+        return snapshot.connectionState == .available
+            && !interfaceName.isEmpty
             && !serverAddress.isEmpty
+            && preflightState == .passed
             && (!service.requiresEnabledHelper || helperStatus == .enabled)
     }
     var selectedImageID: UUID? {
@@ -256,6 +342,90 @@ final class StudioAppModel {
     var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
     var canPresentInspector: Bool { destination != .devices || !snapshot.sessions.isEmpty }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
+
+    func isImageRemovalRunning(_ imageID: UUID) -> Bool {
+        operations.isActive(.imageRemoval(imageID))
+    }
+
+    func isDownloadOperationRunning(_ targetID: String) -> Bool {
+        operations.isActive(.download(targetID)) || isDownloadDomainBusy
+    }
+
+    func isRecipePackOperationRunning(_ targetID: String) -> Bool {
+        operations.isActive(.recipePack(targetID)) || isRecipePackDomainBusy
+    }
+
+    func isLibrarySourceOperationRunning(_ sourceID: UUID) -> Bool {
+        operations.isActive(.librarySource(sourceID)) || isLibrarySourceDomainBusy
+    }
+
+    func isProfileOperationRunning(_ profileID: UUID) -> Bool {
+        operations.isActive(.profile(profileID))
+    }
+
+    @discardableResult
+    func applySnapshot(_ candidate: StudioSnapshot) -> Bool {
+        guard snapshotIsNewer(candidate) else {
+            return false
+        }
+
+        rememberRetiredServiceInstanceIfNeeded(replacedBy: candidate)
+        let hadImageSelection = !selectedImageIDs.isEmpty
+        let hadSessionSelection = selectedSessionID != nil
+        let hadProfileSelection = selectedProfileID != nil
+        snapshot = candidate
+
+        let visibleImageIDs = Set(candidate.images.map(\.id))
+        selectedImageIDs.formIntersection(visibleImageIDs)
+        if hadImageSelection, selectedImageIDs.isEmpty, let firstImageID = candidate.images.first?.id {
+            selectedImageIDs = [firstImageID]
+        }
+
+        if let selectedSessionID,
+           !candidate.sessions.contains(where: { $0.id == selectedSessionID }) {
+            self.selectedSessionID = hadSessionSelection ? candidate.sessions.first?.id : nil
+        }
+        if let selectedProfileID,
+           !candidate.profiles.contains(where: { $0.id == selectedProfileID }) {
+            self.selectedProfileID = hadProfileSelection ? candidate.profiles.first?.id : nil
+        }
+        if let imageID = imageRemovalPreflight?.imageID, !visibleImageIDs.contains(imageID) {
+            imageRemovalPreflight = nil
+        }
+        if destination == .devices, candidate.sessions.isEmpty {
+            isInspectorPresented = false
+        }
+        return true
+    }
+
+    private func snapshotIsNewer(_ candidate: StudioSnapshot) -> Bool {
+        switch (snapshot.serviceInstanceID, candidate.serviceInstanceID) {
+        case (let current?, let incoming?) where current != incoming:
+            guard !retiredServiceInstanceIDs.contains(incoming) else { return false }
+            return candidate.generatedAt >= snapshot.generatedAt
+        case (_?, nil):
+            return false
+        case (nil, let incoming?) where retiredServiceInstanceIDs.contains(incoming):
+            return false
+        default:
+            return candidate.revision > snapshot.revision
+                || (candidate.revision == snapshot.revision
+                    && candidate.generatedAt >= snapshot.generatedAt)
+        }
+    }
+
+    private func rememberRetiredServiceInstanceIfNeeded(replacedBy candidate: StudioSnapshot) {
+        guard let current = snapshot.serviceInstanceID,
+              current != candidate.serviceInstanceID else { return }
+        retiredServiceInstanceIDs.removeAll { $0 == current }
+        retiredServiceInstanceIDs.append(current)
+        if retiredServiceInstanceIDs.count > Self.maximumRetiredServiceInstances {
+            retiredServiceInstanceIDs.removeFirst(
+                retiredServiceInstanceIDs.count - Self.maximumRetiredServiceInstances
+            )
+        }
+    }
+
     var sortedDiscoveredLibraryImages: [StudioDiscoveredLibraryImage] {
         discoveredLibraryImages.sorted { lhs, rhs in
             lhs.sourceName.localizedCaseInsensitiveCompare(rhs.sourceName) == .orderedAscending
@@ -283,8 +453,37 @@ final class StudioAppModel {
               diagnosticsConfigurationFingerprint == currentConfiguration.fingerprint,
               !snapshot.diagnostics.contains(where: { $0.status == .failed }) else { return false }
         return snapshot.diagnostics.contains {
-            $0.title.localizedCaseInsensitiveContains("router dhcp") && $0.status == .passed
+            Self.normalizedDiagnosticID($0.id) == Self.routerDHCPDiagnosticID && $0.status == .passed
         }
+    }
+
+    var preflightState: StudioPreflightState {
+        switch snapshot.connectionState {
+        case .unavailable:
+            return .unavailable
+        case .stale:
+            return .stale
+        case .available:
+            break
+        }
+        if isDiagnosticsRunning || snapshot.diagnostics.contains(where: { $0.status == .running }) {
+            return .running
+        }
+        guard let diagnosticsConfigurationFingerprint else {
+            return .notRun
+        }
+        guard diagnosticsConfigurationFingerprint == currentConfiguration.fingerprint else {
+            return .stale
+        }
+        if snapshot.diagnostics.contains(where: { $0.status == .failed || $0.status == .warning }) {
+            return .needsAttention
+        }
+        guard snapshot.diagnostics.contains(where: {
+            Self.normalizedDiagnosticID($0.id) == Self.routerDHCPDiagnosticID && $0.status == .passed
+        }) else {
+            return .notRun
+        }
+        return snapshot.diagnostics.isEmpty ? .notRun : .passed
     }
 
     var helperStatusTitle: String {
@@ -365,22 +564,29 @@ final class StudioAppModel {
             presentedError = updateCheckHelp
             return
         }
-        isAuthorizingUpdateCheck = true
+        guard let operationID = beginOperation(
+            .updateAuthorization,
+            label: "Authorizing software update check…"
+        ) else { return }
         Task {
-            defer { isAuthorizingUpdateCheck = false }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer {
+                finishOperation(.updateAuthorization, id: operationID, outcome: outcome)
+            }
             do {
                 let authoritative = try await service.refreshSnapshot()
-                snapshot = authoritative
+                applySnapshot(authoritative)
                 guard authoritative.phase == .offline,
                       authoritative.authoritativeActiveWorkCount == 0,
                       !isImporting,
-                      !isPerformingCommand,
+                      operations.active.keys.allSatisfy({ $0 == .updateAuthorization }),
                       !isMaintainingHelper else {
                     throw StudioHelperMaintenanceError.activeWork
                 }
                 updateAdmissionExpiresAt = Date().addingTimeInterval(Self.updateAdmissionLifetime)
                 updater.checkForUpdates()
             } catch {
+                outcome = .failed(error.localizedDescription)
                 invalidateUpdateAdmission()
                 presentedError = "PXE Studio could not safely begin an update check: \(error.localizedDescription)"
             }
@@ -407,26 +613,25 @@ final class StudioAppModel {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        isPerformingCommand = true
-        lastCommandLabel = shouldStop ? "Stopping services…" : "Starting services…"
+        let operationLabel = shouldStop ? "Stopping services…" : "Starting services…"
+        guard let operationID = beginOperation(.server, label: operationLabel) else { return }
 
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.server, id: operationID, outcome: outcome) }
             do {
                 if shouldStop {
                     snapshot.phase = .stopping
-                    snapshot = try await service.stop()
+                    applySnapshot(try await service.stop())
                 } else {
                     heartbeatFailureCount = 0
                     snapshot.phase = .starting
-                    snapshot = try await service.start(
-                        configuration: currentConfiguration
+                    applySnapshot(
+                        try await service.start(configuration: currentConfiguration)
                     )
                 }
             } catch {
+                outcome = .failed(error.localizedDescription)
                 snapshot.markConnectionStale(at: Date())
                 presentedError = error.localizedDescription
             }
@@ -444,24 +649,26 @@ final class StudioAppModel {
     }
 
     func importImage(at url: URL) {
-        guard !isImporting, admitPrivilegedOperation("import an image") else { return }
-        isImporting = true
+        guard admitPrivilegedOperation("import an image"),
+              let operationID = beginOperation(.imageImport, label: "Importing image…") else { return }
         destination = .images
         let hasScopedAccess = url.startAccessingSecurityScopedResource()
 
         importTask = Task {
+            var outcome: StudioOperationOutcome = .succeeded
             defer {
                 if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
-                isImporting = false
                 importTask = nil
+                finishOperation(.imageImport, id: operationID, outcome: outcome)
             }
             do {
-                snapshot = try await service.importImage(from: url)
-                selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                if applySnapshot(try await service.importImage(from: url)) {
+                    selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                }
             } catch is CancellationError {
-                // User-requested cancellation is a terminal operation outcome,
-                // not an alert-worthy import failure.
+                outcome = .cancelled
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "import image")
             }
         }
@@ -477,16 +684,22 @@ final class StudioAppModel {
     }
 
     func prepareImageRemoval(for imageID: UUID) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("prepare image removal") else { return }
+        guard admitPrivilegedOperation("prepare image removal"),
+              let operationID = beginOperation(
+                .imageRemoval(imageID),
+                label: "Preparing image removal…"
+              ) else { return }
         selectedImageIDs = [imageID]
         imageRemovalPreflight = nil
-        isPerformingCommand = true
         Task {
-            defer { isPerformingCommand = false }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer {
+                finishOperation(.imageRemoval(imageID), id: operationID, outcome: outcome)
+            }
             do {
                 imageRemovalPreflight = try await service.preflightImageRemoval(imageID: imageID)
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "prepare image removal")
                 imageRemovalPreflight = nil
             }
@@ -502,19 +715,24 @@ final class StudioAppModel {
             presentedError = "Image removal was blocked: \(preflight.blockers.joined(separator: ", "))"
             return
         }
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("remove an image") else { return }
-        isPerformingCommand = true
+        guard admitPrivilegedOperation("remove an image"),
+              let operationID = beginOperation(
+                .imageRemoval(preflight.imageID),
+                label: "Removing image…"
+              ) else { return }
         Task {
+            var outcome: StudioOperationOutcome = .succeeded
             defer {
-                isPerformingCommand = false
                 imageRemovalPreflight = nil
+                finishOperation(.imageRemoval(preflight.imageID), id: operationID, outcome: outcome)
             }
             do {
-                snapshot = try await service.executeImageRemoval(preflight)
-                selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                if applySnapshot(try await service.executeImageRemoval(preflight)) {
+                    selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                }
                 await refreshLibrarySources()
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "remove image")
             }
         }
@@ -530,9 +748,9 @@ final class StudioAppModel {
     }
 
     func refreshLibrarySources() async {
-        guard !isRefreshingLibrarySources else { return }
-        isRefreshingLibrarySources = true
-        defer { isRefreshingLibrarySources = false }
+        guard !isRefreshingLibrarySources,
+              !operations.hasActiveOperation(in: .librarySource) else { return }
+        librarySourceState.beginLoading()
         do {
             let listing = try await service.listLibrarySources()
             applyLibrarySourceListing(listing)
@@ -546,14 +764,18 @@ final class StudioAppModel {
     }
 
     func refreshRecipePacks() async {
-        guard !isRefreshingRecipePacks else { return }
-        isRefreshingRecipePacks = true
-        defer { isRefreshingRecipePacks = false }
+        guard !isRefreshingRecipePacks,
+              !operations.hasActiveOperation(in: .recipePack) else { return }
+        recipePackState.beginLoading()
         do {
-            recipePackListing = try await service.listRecipePacks()
-            recipePackFailure = nil
+            let listing = try await service.listRecipePacks()
+            if recipePackState.succeed(with: listing, revision: listing.revision) {
+                recipePackFailure = nil
+            }
         } catch {
-            recipePackFailure = mapServiceError(error, action: "load recipe packs")
+            let message = mapServiceError(error, action: "load recipe packs")
+            recipePackState.fail(message)
+            recipePackFailure = message
         }
     }
 
@@ -562,14 +784,18 @@ final class StudioAppModel {
     }
 
     func refreshDownloads() async {
-        guard !isRefreshingDownloads else { return }
-        isRefreshingDownloads = true
-        defer { isRefreshingDownloads = false }
+        guard !isRefreshingDownloads,
+              !operations.hasActiveOperation(in: .download) else { return }
+        downloadState.beginLoading()
         do {
-            downloadListing = try await service.listDownloads()
-            downloadFailure = nil
+            let listing = try await service.listDownloads()
+            if downloadState.succeed(with: listing, revision: listing.revision) {
+                downloadFailure = nil
+            }
         } catch {
-            downloadFailure = mapServiceError(error, action: "load official downloads")
+            let message = mapServiceError(error, action: "load official downloads")
+            downloadState.fail(message)
+            downloadFailure = message
         }
     }
 
@@ -582,15 +808,15 @@ final class StudioAppModel {
         artifact: DownloadProviderArtifact,
         automaticallyImport: Bool
     ) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("queue a download") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = automaticallyImport ? "Queueing verified download and import…" : "Queueing verified download…"
+        let label = automaticallyImport
+            ? "Queueing verified download and import…"
+            : "Queueing verified download…"
+        guard !isRefreshingDownloads,
+              admitPrivilegedOperation("queue a download"),
+              let operationID = beginOperation(.download(artifact.id), label: label) else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.download(artifact.id), id: operationID, outcome: outcome) }
             do {
                 let result = try await service.createDownloadJob(.init(
                     providerID: provider.providerID,
@@ -600,10 +826,15 @@ final class StudioAppModel {
                     automaticallyImport: automaticallyImport,
                     expectedRevision: downloadListing.revision
                 ))
-                downloadListing = result.listing
-                downloadFailure = nil
+                if downloadState.succeed(with: result.listing, revision: result.listing.revision) {
+                    downloadFailure = nil
+                }
             } catch {
-                presentedError = mapServiceError(error, action: "queue the official download")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "queue the official download")
+                downloadState.fail(message)
+                downloadFailure = message
+                presentedError = message
             }
         }
     }
@@ -613,15 +844,13 @@ final class StudioAppModel {
         action: DownloadJobControlAction,
         keepReusablePartial: Bool = false
     ) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("change a download") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Updating download…"
+        let operationKey = StudioOperationKey.download(job.id.uuidString)
+        guard !isRefreshingDownloads,
+              admitPrivilegedOperation("change a download"),
+              let operationID = beginOperation(operationKey, label: "Updating download…") else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 let result = try await service.controlDownloadJob(.init(
                     jobID: job.id,
@@ -629,24 +858,27 @@ final class StudioAppModel {
                     keepReusablePartial: keepReusablePartial,
                     expectedRevision: downloadListing.revision
                 ))
-                downloadListing = result.listing
-                downloadFailure = nil
+                if downloadState.succeed(with: result.listing, revision: result.listing.revision) {
+                    downloadFailure = nil
+                }
             } catch {
-                presentedError = mapServiceError(error, action: "update the download")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "update the download")
+                downloadState.fail(message)
+                downloadFailure = message
+                presentedError = message
             }
         }
     }
 
     func installRecipePack(from url: URL, activateAfterInstall: Bool = true) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("install a recipe pack") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Verifying recipe pack…"
+        let operationKey = StudioOperationKey.recipePack("install:\(url.lastPathComponent)")
+        guard !isRefreshingRecipePacks,
+              admitPrivilegedOperation("install a recipe pack"),
+              let operationID = beginOperation(operationKey, label: "Verifying recipe pack…") else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
@@ -668,13 +900,17 @@ final class StudioAppModel {
                 ))
                 applyRecipePackMutation(result)
             } catch {
-                presentedError = mapServiceError(error, action: "install the recipe pack")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "install the recipe pack")
+                recipePackState.fail(message)
+                recipePackFailure = message
+                presentedError = message
             }
         }
     }
 
     func activateRecipePack(_ record: RecipePackRecord) {
-        performRecipePackMutation(action: "activate the recipe pack") {
+        performRecipePackMutation(targetID: record.id, action: "activate the recipe pack") {
             try await self.service.activateRecipePack(.init(
                 packID: record.packID,
                 version: record.version,
@@ -684,7 +920,7 @@ final class StudioAppModel {
     }
 
     func rollbackRecipePack() {
-        performRecipePackMutation(action: "roll back the recipe pack") {
+        performRecipePackMutation(targetID: "rollback", action: "roll back the recipe pack") {
             try await self.service.rollbackRecipePack(.init(
                 expectedRevision: self.recipePackListing.revision
             ))
@@ -692,7 +928,7 @@ final class StudioAppModel {
     }
 
     func removeRecipePack(_ record: RecipePackRecord) {
-        performRecipePackMutation(action: "remove the recipe pack") {
+        performRecipePackMutation(targetID: record.id, action: "remove the recipe pack") {
             try await self.service.removeRecipePack(.init(
                 packID: record.packID,
                 version: record.version,
@@ -702,45 +938,54 @@ final class StudioAppModel {
     }
 
     private func performRecipePackMutation(
+        targetID: String,
         action: String,
         operation: @escaping @MainActor () async throws -> RecipePackMutationResult
     ) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation(action) else { return }
-        isPerformingCommand = true
-        lastCommandLabel = action.prefix(1).uppercased() + action.dropFirst() + "…"
+        let operationKey = StudioOperationKey.recipePack(targetID)
+        let label = action.prefix(1).uppercased() + action.dropFirst() + "…"
+        guard !isRefreshingRecipePacks,
+              admitPrivilegedOperation(action),
+              let operationID = beginOperation(operationKey, label: label) else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 applyRecipePackMutation(try await operation())
             } catch {
-                presentedError = mapServiceError(error, action: action)
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: action)
+                recipePackState.fail(message)
+                recipePackFailure = message
+                presentedError = message
             }
         }
     }
 
     private func applyRecipePackMutation(_ result: RecipePackMutationResult) {
-        recipePackListing = result.listing
+        if recipePackState.succeed(with: result.listing, revision: result.listing.revision) {
+            recipePackFailure = nil
+        }
         if !result.demotedImageIDs.isEmpty {
             Task {
                 if let refreshed = try? await service.refreshSnapshot() {
-                    snapshot = refreshed
+                    applySnapshot(refreshed)
                 }
             }
         }
     }
 
     func refreshLibraryTaxonomy() async {
-        guard !isRefreshingLibraryTaxonomy else { return }
-        isRefreshingLibraryTaxonomy = true
-        defer { isRefreshingLibraryTaxonomy = false }
+        guard !isRefreshingLibraryTaxonomy,
+              !isTaxonomyOperationRunning,
+              !isImageMetadataOperationRunning else { return }
+        libraryTaxonomyState.beginLoading()
         do {
-            libraryTaxonomy = try await service.listLibraryTaxonomy()
+            libraryTaxonomyState.succeed(with: try await service.listLibraryTaxonomy())
         } catch {
-            presentedError = mapServiceError(error, action: "load library categories and tags")
+            let message = mapServiceError(error, action: "load library categories and tags")
+            libraryTaxonomyState.fail(message)
+            presentedError = message
         }
     }
 
@@ -750,24 +995,24 @@ final class StudioAppModel {
 
     func claimManagementOwner() {
         guard usesPrivilegedService,
-              !isClaimingManagementOwner,
               admitPrivilegedOperation("claim the management owner") else { return }
         if helperStatus != .enabled {
             presentedError = "Register and approve the privileged helper before claiming the management owner."
             return
         }
-        isClaimingManagementOwner = true
-        isPerformingCommand = true
+        guard let operationID = beginOperation(
+            .managementOwner,
+            label: "Claiming management owner…"
+        ) else { return }
         Task {
-            defer {
-                isClaimingManagementOwner = false
-                isPerformingCommand = false
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.managementOwner, id: operationID, outcome: outcome) }
             do {
                 let proof = try makeManagementOwnerProof()
                 try await service.claimManagementOwner(proof: proof)
                 hasManagementOwner = true
             } catch {
+                outcome = .failed(error.localizedDescription)
                 hasManagementOwner = false
                 presentedError = mapServiceError(error, action: "claim management owner")
             }
@@ -775,7 +1020,7 @@ final class StudioAppModel {
     }
 
     func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {
-        guard !isPerformingCommand,
+        guard !isRefreshingLibrarySources,
               admitPrivilegedOperation("save a library source") else { return }
         guard let bookmark = try? folderURL.bookmarkData(
             options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
@@ -786,29 +1031,35 @@ final class StudioAppModel {
             return
         }
         let source = source(from: folderURL, bookmark: bookmark, existingID: existingID)
-        isPerformingCommand = true
+        let operationKey = StudioOperationKey.librarySource(source.id)
+        guard let operationID = beginOperation(operationKey, label: "Saving library source…") else { return }
         Task {
-            defer { isPerformingCommand = false }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 let listing = try await service.upsertLibrarySource(source)
                 applyLibrarySourceListing(listing)
             } catch {
+                outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .saving, sourceID: source.id)
             }
         }
     }
 
     func removeLibrarySource(_ sourceID: UUID) {
-        guard !isPerformingCommand,
+        let operationKey = StudioOperationKey.librarySource(sourceID)
+        guard !isRefreshingLibrarySources,
               admitPrivilegedOperation("remove a library source"),
-              let source = librarySources.first(where: { $0.id == sourceID }) else { return }
-        isPerformingCommand = true
+              let source = librarySources.first(where: { $0.id == sourceID }),
+              let operationID = beginOperation(operationKey, label: "Removing library source…") else { return }
         Task {
-            defer { isPerformingCommand = false }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 let listing = try await service.removeLibrarySource(source)
                 applyLibrarySourceListing(listing)
             } catch {
+                outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .removing, sourceID: sourceID)
             }
         }
@@ -838,35 +1089,37 @@ final class StudioAppModel {
         _ sourceID: UUID,
         mutation: (inout StudioLibrarySource) -> Void
     ) {
-        guard !isPerformingCommand,
+        let operationKey = StudioOperationKey.librarySource(sourceID)
+        guard !isRefreshingLibrarySources,
               admitPrivilegedOperation("update a library source"),
               var source = librarySources.first(where: { $0.id == sourceID }) else { return }
         mutation(&source)
-        isPerformingCommand = true
+        guard let operationID = beginOperation(operationKey, label: "Updating library source…") else { return }
         Task {
-            defer { isPerformingCommand = false }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 applyLibrarySourceListing(try await service.upsertLibrarySource(source))
             } catch {
+                outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .saving, sourceID: sourceID)
             }
         }
     }
 
     func scanLibrarySource(_ sourceID: UUID) {
-        guard !isPerformingCommand, canRunManualScan else {
+        guard canRunManualScan else {
             presentedError = "Claim a management owner before scanning library sources."
             return
         }
-        guard admitPrivilegedOperation("scan a library source") else { return }
+        guard !isRefreshingLibrarySources,
+              admitPrivilegedOperation("scan a library source") else { return }
         guard let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
-        isScanningLibrarySource = true
-        isPerformingCommand = true
+        let operationKey = StudioOperationKey.librarySource(sourceID)
+        guard let operationID = beginOperation(operationKey, label: "Scanning library source…") else { return }
         Task {
-            defer {
-                isScanningLibrarySource = false
-                isPerformingCommand = false
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 let scanner = LibrarySourceScanner()
                 let result = try await scanner.scan(source.asCore())
@@ -876,6 +1129,7 @@ final class StudioAppModel {
                     recordLibrarySourceScanFailure(result)
                 }
             } catch {
+                outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .scanning, sourceID: sourceID)
             }
         }
@@ -883,12 +1137,13 @@ final class StudioAppModel {
 
     func runDiagnostics() {
         if !isOnline { refreshNetworkInterfaces() }
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("run privileged diagnostics") else { return }
+        guard admitPrivilegedOperation("run privileged diagnostics"),
+              let operationID = beginOperation(.diagnostics, label: "Running diagnostics…") else { return }
         let configuration = currentConfiguration
-        isPerformingCommand = true
+        let previousDiagnostics = snapshot.diagnostics
         Task {
-            defer { isPerformingCommand = false }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.diagnostics, id: operationID, outcome: outcome) }
             do {
                 snapshot.diagnostics = snapshot.diagnostics.map { check in
                     var running = check
@@ -900,10 +1155,30 @@ final class StudioAppModel {
                     invalidateConfigurationDiagnostics()
                     return
                 }
-                snapshot = result
-                diagnosticsConfigurationFingerprint = configuration.fingerprint
+                if applySnapshot(result) {
+                    diagnosticsConfigurationFingerprint = configuration.fingerprint
+                }
             } catch {
-                presentedError = error.localizedDescription
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "run preflight diagnostics")
+                if configuration == currentConfiguration {
+                    snapshot.diagnostics = previousDiagnostics.filter {
+                        $0.id != Self.diagnosticRunFailureID
+                    } + [
+                        StudioDiagnosticCheck(
+                            id: Self.diagnosticRunFailureID,
+                            title: "Preflight run",
+                            detail: message,
+                            remediation: "Reconnect the helper and run all checks again.",
+                            symbol: "stethoscope",
+                            status: .failed
+                        ),
+                    ]
+                    diagnosticsConfigurationFingerprint = configuration.fingerprint
+                } else {
+                    invalidateConfigurationDiagnostics()
+                }
+                presentedError = message
             }
         }
     }
@@ -933,102 +1208,133 @@ final class StudioAppModel {
     }
 
     private func applyLibrarySourceListing(_ listing: StudioLibrarySourceListing) {
-        librarySources = listing.sources
-        discoveredLibraryImages = listing.discoveredImages
+        librarySourceState.succeed(with: listing)
         librarySourceFailure = nil
-        librarySourcesAreStale = false
     }
 
-    func saveImageCategory(_ category: PXECore.ImageCategory) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("save an image category") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Saving image category…"
+    func saveImageCategory(
+        _ category: PXECore.ImageCategory,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        let operationKey = StudioOperationKey.taxonomy(category.id)
+        guard !isRefreshingLibraryTaxonomy,
+              !isImageMetadataOperationRunning,
+              admitPrivilegedOperation("save an image category") else {
+            completion?(false)
+            return
+        }
+        guard let operationID = beginOperation(operationKey, label: "Saving image category…") else {
+            presentedError = "This image category is already being updated."
+            completion?(false)
+            return
+        }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                libraryTaxonomy = try await service.upsertImageCategory(category)
+                libraryTaxonomyState.succeed(with: try await service.upsertImageCategory(category))
+                completion?(true)
             } catch {
-                presentedError = mapServiceError(error, action: "save the image category")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "save the image category")
+                libraryTaxonomyState.fail(message)
+                presentedError = message
+                completion?(false)
             }
         }
     }
 
     func deleteImageCategory(_ id: UUID) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("remove an image category") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Removing image category…"
+        let operationKey = StudioOperationKey.taxonomy(id)
+        guard !isRefreshingLibraryTaxonomy,
+              !isImageMetadataOperationRunning,
+              admitPrivilegedOperation("remove an image category"),
+              let operationID = beginOperation(operationKey, label: "Removing image category…") else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                libraryTaxonomy = try await service.removeImageCategory(id)
+                libraryTaxonomyState.succeed(with: try await service.removeImageCategory(id))
             } catch {
-                presentedError = mapServiceError(error, action: "remove the image category")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "remove the image category")
+                libraryTaxonomyState.fail(message)
+                presentedError = message
             }
         }
     }
 
-    func saveImageTag(_ tag: PXECore.ImageTag) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("save an image tag") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Saving image tag…"
+    func saveImageTag(
+        _ tag: PXECore.ImageTag,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        let operationKey = StudioOperationKey.taxonomy(tag.id)
+        guard !isRefreshingLibraryTaxonomy,
+              !isImageMetadataOperationRunning,
+              admitPrivilegedOperation("save an image tag") else {
+            completion?(false)
+            return
+        }
+        guard let operationID = beginOperation(operationKey, label: "Saving image tag…") else {
+            presentedError = "This image tag is already being updated."
+            completion?(false)
+            return
+        }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                libraryTaxonomy = try await service.upsertImageTag(tag)
+                libraryTaxonomyState.succeed(with: try await service.upsertImageTag(tag))
+                completion?(true)
             } catch {
-                presentedError = mapServiceError(error, action: "save the image tag")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "save the image tag")
+                libraryTaxonomyState.fail(message)
+                presentedError = message
+                completion?(false)
             }
         }
     }
 
     func deleteImageTag(_ id: UUID) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("remove an image tag") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Removing image tag…"
+        let operationKey = StudioOperationKey.taxonomy(id)
+        guard !isRefreshingLibraryTaxonomy,
+              !isImageMetadataOperationRunning,
+              admitPrivilegedOperation("remove an image tag"),
+              let operationID = beginOperation(operationKey, label: "Removing image tag…") else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                libraryTaxonomy = try await service.removeImageTag(id)
+                libraryTaxonomyState.succeed(with: try await service.removeImageTag(id))
             } catch {
-                presentedError = mapServiceError(error, action: "remove the image tag")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "remove the image tag")
+                libraryTaxonomyState.fail(message)
+                presentedError = message
             }
         }
     }
 
     func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) {
-        guard !isPerformingCommand,
-              admitPrivilegedOperation("organize image metadata") else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Organizing selected images…"
+        guard !isRefreshingLibraryTaxonomy,
+              !isTaxonomyOperationRunning,
+              admitPrivilegedOperation("organize image metadata"),
+              let operationID = beginOperation(.imageMetadata, label: "Organizing selected images…") else { return }
         bulkImageMetadataResult = nil
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.imageMetadata, id: operationID, outcome: outcome) }
             do {
                 bulkImageMetadataResult = try await service.applyImageMetadataBulk(request)
-                libraryTaxonomy = try await service.listLibraryTaxonomy()
+                libraryTaxonomyState.succeed(with: try await service.listLibraryTaxonomy())
                 let visibleIDs = Set(snapshot.images.map(\.id))
                 selectedImageIDs.formIntersection(visibleIDs)
             } catch {
-                presentedError = mapServiceError(error, action: "organize selected images")
+                outcome = .failed(error.localizedDescription)
+                let message = mapServiceError(error, action: "organize selected images")
+                libraryTaxonomyState.fail(message)
+                presentedError = message
             }
         }
     }
@@ -1063,7 +1369,7 @@ final class StudioAppModel {
             isRetryable: true,
             recoverySuggestion: recovery
         )
-        librarySourcesAreStale = true
+        librarySourceState.fail(message)
         presentedError = "\(message) \(recovery)"
     }
 
@@ -1098,7 +1404,7 @@ final class StudioAppModel {
             isRetryable: retryable,
             recoverySuggestion: recovery
         )
-        librarySourcesAreStale = true
+        librarySourceState.fail(message)
         presentedError = "\(message) \(recovery)"
     }
 
@@ -1192,82 +1498,108 @@ final class StudioAppModel {
     }
 
     func setProfileEnabled(_ id: UUID, enabled: Bool) {
-        guard canEditProfiles, !isPerformingCommand,
+        let operationKey = StudioOperationKey.profile(id)
+        guard canEditProfiles, !isProfileOrderRunning,
               snapshot.profiles.contains(where: { $0.id == id }) else { return }
-        isPerformingCommand = true
-        lastCommandLabel = enabled ? "Enabling boot profile…" : "Disabling boot profile…"
+        let label = enabled ? "Enabling boot profile…" : "Disabling boot profile…"
+        guard let operationID = beginOperation(operationKey, label: label) else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                snapshot = try await service.setProfileEnabled(id, enabled: enabled)
+                applySnapshot(try await service.setProfileEnabled(id, enabled: enabled))
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "update the boot profile")
             }
         }
     }
 
     func makeDefaultProfile(_ id: UUID) {
-        guard canEditProfiles, !isPerformingCommand,
+        let operationKey = StudioOperationKey.profile(id)
+        guard canEditProfiles, !isProfileOrderRunning,
               snapshot.profiles.contains(where: { $0.id == id }) else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Updating the default boot profile…"
+        guard let operationID = beginOperation(
+            operationKey,
+            label: "Updating the default boot profile…"
+        ) else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                snapshot = try await service.makeDefaultProfile(id)
+                applySnapshot(try await service.makeDefaultProfile(id))
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "set the default boot profile")
             }
         }
     }
 
-    func saveProfile(_ profile: PXECore.BootProfile) {
-        guard canEditProfiles, !isPerformingCommand else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Saving boot profile…"
+    func saveProfile(
+        _ profile: PXECore.BootProfile,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        let operationKey = StudioOperationKey.profile(profile.id)
+        guard canEditProfiles, !isProfileOrderRunning else {
+            completion?(false)
+            return
+        }
+        guard let operationID = beginOperation(operationKey, label: "Saving boot profile…") else {
+            presentedError = "This boot profile is already being updated."
+            completion?(false)
+            return
+        }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                snapshot = try await service.upsertProfile(profile)
+                let response = try await service.upsertProfile(profile)
+                applySnapshot(response)
+                guard let confirmed = response.profiles.first(where: { $0.id == profile.id }),
+                      snapshot.profiles.contains(where: {
+                          $0.id == profile.id && $0.revision >= confirmed.revision
+                      }) else {
+                    let message = "PXE Studio could not confirm the saved profile in the latest service revision."
+                    outcome = .failed(message)
+                    presentedError = message
+                    completion?(false)
+                    return
+                }
                 selectedProfileID = profile.id
+                completion?(true)
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "save the boot profile")
+                completion?(false)
             }
         }
     }
 
     func deleteProfile(_ profile: StudioBootProfile) {
-        guard canEditProfiles, !isPerformingCommand else { return }
-        isPerformingCommand = true
-        lastCommandLabel = "Deleting boot profile…"
+        let operationKey = StudioOperationKey.profile(profile.id)
+        guard canEditProfiles, !isProfileOrderRunning,
+              let operationID = beginOperation(operationKey, label: "Deleting boot profile…") else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                snapshot = try await service.removeProfile(
-                    id: profile.id,
-                    expectedRevision: profile.revision
-                )
-                selectedProfileID = snapshot.profiles.first?.id
+                if applySnapshot(
+                    try await service.removeProfile(
+                        id: profile.id,
+                        expectedRevision: profile.revision
+                    )
+                ) {
+                    selectedProfileID = snapshot.profiles.first?.id
+                }
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "delete the boot profile")
             }
         }
     }
 
     func moveProfile(_ id: UUID, direction: Int) {
-        guard canReorderProfiles, !isPerformingCommand else { return }
+        guard canReorderProfiles, !isAnyProfileOperationRunning else { return }
         guard let source = snapshot.profiles.firstIndex(where: { $0.id == id }) else { return }
         let destination = source + direction
         guard snapshot.profiles.indices.contains(destination) else { return }
@@ -1277,7 +1609,9 @@ final class StudioAppModel {
     }
 
     func moveProfiles(fromOffsets offsets: IndexSet, toOffset destination: Int) {
-        guard canReorderProfiles, !isPerformingCommand, !offsets.isEmpty else { return }
+        guard canReorderProfiles,
+              !isAnyProfileOperationRunning,
+              !offsets.isEmpty else { return }
         var ordered = snapshot.profiles
         let moved = offsets.sorted().map { ordered[$0] }
         for index in offsets.sorted(by: >) {
@@ -1293,16 +1627,17 @@ final class StudioAppModel {
         let order = PXECore.BootProfileOrder(entries: profiles.map {
             .init(id: $0.id, expectedRevision: $0.revision)
         })
-        isPerformingCommand = true
-        lastCommandLabel = "Reordering boot profiles…"
+        guard let operationID = beginOperation(
+            .profileOrder,
+            label: "Reordering boot profiles…"
+        ) else { return }
         Task {
-            defer {
-                isPerformingCommand = false
-                lastCommandLabel = nil
-            }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.profileOrder, id: operationID, outcome: outcome) }
             do {
-                snapshot = try await service.reorderProfiles(order)
+                applySnapshot(try await service.reorderProfiles(order))
             } catch {
+                outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "reorder boot profiles")
             }
         }
@@ -1310,6 +1645,10 @@ final class StudioAppModel {
 
     func refreshHelperStatus() {
         helperStatus = helperRegistration.status
+        guard usesPrivilegedService else {
+            snapshot.diagnostics.removeAll { $0.id == Self.helperDiagnosticID }
+            return
+        }
         let detail: String
         let status: StudioDiagnosticStatus
         switch helperStatus {
@@ -1327,13 +1666,15 @@ final class StudioAppModel {
             status = .warning
         }
 
-        if let index = snapshot.diagnostics.firstIndex(where: { $0.title == "Privileged helper" }) {
+        if let index = snapshot.diagnostics.firstIndex(where: {
+            Self.isHelperDiagnostic($0.id, $0.title)
+        }) {
             snapshot.diagnostics[index].detail = detail
             snapshot.diagnostics[index].status = status
         } else {
             snapshot.diagnostics.append(
                 StudioDiagnosticCheck(
-                    id: "helper",
+                    id: Self.helperDiagnosticID,
                     title: "Privileged helper",
                     detail: detail,
                     remediation: helperStatus == .requiresApproval ? "Approve PXE Studio in System Settings → General → Login Items." : nil,
@@ -1356,11 +1697,11 @@ final class StudioAppModel {
             defer { isReconcilingSnapshot = false }
             do {
                 let refreshed = try await service.refreshSnapshot()
-                if refreshed.phase == .online {
-                    if refreshed.selectedInterface != "—" { interfaceName = refreshed.selectedInterface }
-                    if refreshed.serverAddress != "Not configured" { serverAddress = refreshed.serverAddress }
+                guard applySnapshot(refreshed) else { return }
+                if snapshot.phase == .online {
+                    if snapshot.selectedInterface != "—" { interfaceName = snapshot.selectedInterface }
+                    if snapshot.serverAddress != "Not configured" { serverAddress = snapshot.serverAddress }
                 }
-                snapshot = refreshed
                 hasManagementOwner = true
                 heartbeatFailureCount = 0
             } catch {
@@ -1457,7 +1798,7 @@ final class StudioAppModel {
 
     private func verifyHelperMaintenanceAdmission() async throws {
         let authoritative = try await service.prepareForHelperMaintenance()
-        snapshot = authoritative
+        applySnapshot(authoritative)
         guard authoritative.phase == .offline,
               authoritative.authoritativeActiveWorkCount == 0 else {
             throw StudioHelperMaintenanceError.activeWork
@@ -1505,6 +1846,22 @@ final class StudioAppModel {
         updateAdmissionExpiresAt = nil
     }
 
+    private func beginOperation(_ key: StudioOperationKey, label: String) -> UUID? {
+        let id = operations.begin(key, label: label)
+        if id != nil {
+            invalidateUpdateAdmission()
+        }
+        return id
+    }
+
+    private func finishOperation(
+        _ key: StudioOperationKey,
+        id: UUID,
+        outcome: StudioOperationOutcome
+    ) {
+        operations.finish(key, id: id, outcome: outcome)
+    }
+
     private func confirmPrivilegedServiceStopped() async throws {
         guard usesPrivilegedService else { return }
 
@@ -1516,17 +1873,21 @@ final class StudioAppModel {
         }
 
         let authoritative = try await service.refreshSnapshot()
-        snapshot = authoritative
+        applySnapshot(authoritative)
         let activeSessionCount = authoritative.activeSessionCount ?? 0
+        let confirmed: StudioSnapshot
         if authoritative.phase != .offline
             || authoritative.authoritativeActiveWorkCount != 0
             || activeSessionCount != 0 {
-            snapshot = try await service.stop()
+            confirmed = try await service.stop()
+            applySnapshot(confirmed)
+        } else {
+            confirmed = authoritative
         }
 
-        guard snapshot.phase == .offline,
-              snapshot.authoritativeActiveWorkCount == 0,
-              (snapshot.activeSessionCount ?? 0) == 0 else {
+        guard confirmed.phase == .offline,
+              confirmed.authoritativeActiveWorkCount == 0,
+              (confirmed.activeSessionCount ?? 0) == 0 else {
             throw StudioHelperMaintenanceError.activeWork
         }
     }
@@ -1541,10 +1902,11 @@ final class StudioAppModel {
             return
         }
 
-        snapshot = try await service.prepareForHelperMaintenance()
-        guard snapshot.phase == .offline,
-              snapshot.authoritativeActiveWorkCount == 0,
-              (snapshot.activeSessionCount ?? 0) == 0 else {
+        let authoritative = try await service.prepareForHelperMaintenance()
+        applySnapshot(authoritative)
+        guard authoritative.phase == .offline,
+              authoritative.authoritativeActiveWorkCount == 0,
+              (authoritative.activeSessionCount ?? 0) == 0 else {
             throw StudioHelperMaintenanceError.activeWork
         }
     }
@@ -1562,7 +1924,7 @@ final class StudioAppModel {
                         guard let selected = interfaces.first(where: { $0.name == self.interfaceName }),
                               selected.address == self.serverAddress else {
                             do {
-                                self.snapshot = try await self.service.stop()
+                                self.applySnapshot(try await self.service.stop())
                                 self.presentedError = "The selected Ethernet link or IPv4 address changed. PXE services were stopped so they cannot advertise a stale boot server address."
                             } catch {
                                 self.snapshot.phase = .degraded
@@ -1572,12 +1934,12 @@ final class StudioAppModel {
                         }
                     }
                     do {
-                        self.snapshot = try await self.service.heartbeat()
+                        self.applySnapshot(try await self.service.heartbeat())
                         self.heartbeatFailureCount = 0
                     } catch {
                         self.heartbeatFailureCount += 1
                         if let latest = try? await self.service.refreshSnapshot(), latest.phase == .offline {
-                            self.snapshot = latest
+                            self.applySnapshot(latest)
                             self.heartbeatFailureCount = 0
                         } else {
                             if self.heartbeatFailureCount >= 3 {
@@ -1618,9 +1980,17 @@ final class StudioAppModel {
 
     private func invalidateConfigurationDiagnostics() {
         diagnosticsConfigurationFingerprint = nil
-        snapshot.diagnostics.removeAll {
-            !$0.title.localizedCaseInsensitiveContains("privileged helper")
-        }
+        snapshot.diagnostics.removeAll { !Self.isHelperDiagnostic($0.id, $0.title) }
+    }
+
+    private static func isHelperDiagnostic(_ id: String, _ title: String) -> Bool {
+        normalizedDiagnosticID(id) == helperDiagnosticID
+            || title.localizedCaseInsensitiveContains("privileged helper")
+    }
+
+    private static func normalizedDiagnosticID(_ id: String) -> String {
+        guard id.hasPrefix(fullPreflightDiagnosticPrefix) else { return id }
+        return String(id.dropFirst(fullPreflightDiagnosticPrefix.count))
     }
 
     private func persistPreferences() {
