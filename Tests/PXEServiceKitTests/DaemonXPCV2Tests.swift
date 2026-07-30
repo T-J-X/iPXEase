@@ -476,6 +476,147 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("start and heartbeat payloads enforce transport-level constraints")
+    func transportValidationForStartAndHeartbeat() throws {
+        let now = Date()
+        let baseInterface = String(repeating: "a", count: 32)
+        let oversizedInterface = String(repeating: "a", count: 33)
+        let boundary = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .start(.init(interfaceName: baseInterface, address: "192.168.1.10", httpPort: 8080, proxyModeOnly: true))
+        )
+        try boundary.validate()
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .start(.init(interfaceName: "bad interface", address: "192.168.1.10"))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .start(.init(interfaceName: oversizedInterface, address: "192.168.1.10"))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .start(.init(interfaceName: baseInterface, address: "999.999.999.999", httpPort: 8080))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .start(.init(interfaceName: baseInterface, address: "192.168.1.10", httpPort: 0, proxyModeOnly: true))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .start(.init(interfaceName: baseInterface, address: "192.168.1.10", httpPort: 8080, proxyModeOnly: false))
+            ).validate()
+        }
+
+        try DaemonXPCRequest(
+            issuedAt: now,
+            payload: .heartbeat(.init(processIdentifier: 4_242))
+        ).validate()
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .heartbeat(.init(processIdentifier: 0))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .heartbeat(.init(processIdentifier: -1))
+            ).validate()
+        }
+    }
+
+    @Test("stop payload boundary checks stay transport-safe")
+    func stopPayloadBounds() throws {
+        let now = Date()
+        let validStop = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .stop(.init(reason: "maintenance", gracePeriod: 10))
+        )
+        try validStop.validate()
+
+        let oversizedReason = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .stop(.init(reason: String(repeating: "x", count: 1_000), gracePeriod: 1))
+        )
+        #expect(throws: ServiceError.self) { try oversizedReason.validate() }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .stop(.init(reason: "invalid", gracePeriod: 31))
+            ).validate()
+        }
+    }
+
+    @Test("import and diagnostics payloads enforce filename, interface, and port boundaries")
+    func importAndDiagnosticTransportValidation() throws {
+        let now = Date()
+        let validImport = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .importImage(.init(
+                originalFilename: "en-us_windows_11.iso",
+                preferredDisplayName: String(repeating: "x", count: 120)
+            ))
+        )
+        try validImport.validate()
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .importImage(.init(originalFilename: "../outside.iso"))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .importImage(.init(
+                    originalFilename: String(repeating: "x", count: 256) + ".iso"
+                ))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .importImage(.init(
+                    originalFilename: "not-an-iso.txt",
+                    preferredDisplayName: String(repeating: "x", count: 121)
+                ))
+            ).validate()
+        }
+        let validDiagnostic = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .diagnostics(.init(selectedInterface: "en0", address: "10.0.0.10", httpPort: 8_080))
+        )
+        try validDiagnostic.validate()
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(selectedInterface: "bad interface", address: "10.0.0.10", httpPort: 8_080))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(selectedInterface: "en0", address: "bad-address", httpPort: 8_080))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(selectedInterface: "en0", address: "10.0.0.10", httpPort: 0))
+            ).validate()
+        }
+    }
+
     @Test("version and bounded deadline validation fail closed")
     func versionAndDeadlineValidation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)

@@ -52,6 +52,60 @@ public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
     }
 }
 
+private enum DaemonXPCValidationConstraints {
+    static let maximumInterfaceNameLength = 32
+    static let maximumImportFilenameLength = 255
+    static let maximumReasonLength = 256
+    static let maximumPreferredDisplayNameLength = 120
+
+    static func isInterfaceASCII(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57) ||
+            (byte >= 65 && byte <= 90) ||
+            (byte >= 97 && byte <= 122) ||
+            byte == 46 || byte == 95 || byte == 45
+    }
+
+    static func validateInterface(_ value: String, field: String) throws {
+        let utf8 = Array(value.utf8)
+        guard !utf8.isEmpty, utf8.count <= maximumInterfaceNameLength else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.")
+        }
+        guard (utf8[0] >= 48 && utf8[0] <= 57) ||
+              (utf8[0] >= 65 && utf8[0] <= 90) ||
+              (utf8[0] >= 97 && utf8[0] <= 122) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) must begin with an alphanumeric character.")
+        }
+        guard utf8.allSatisfy(isInterfaceASCII(_:)) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) contains invalid characters.")
+        }
+    }
+
+    static func validateIPv4Address(_ value: String, field: String) throws {
+        guard !value.isEmpty else { throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.") }
+        do {
+            _ = try PXECore.IPv4Address(value)
+        } catch {
+            throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.")
+        }
+    }
+
+    static func validatePort(_ value: Int, field: String) throws {
+        guard (1...65_535).contains(value) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.")
+        }
+    }
+
+    static func validateISOFilename(_ value: String) throws {
+        let safeValue = URL(fileURLWithPath: value).lastPathComponent
+        guard !safeValue.isEmpty,
+              safeValue == value,
+              safeValue.utf8.count <= maximumImportFilenameLength,
+              safeValue.lowercased().hasSuffix(".iso") else {
+            throw ServiceError.invalidConfiguration("The selected file does not have a safe .iso filename.")
+        }
+    }
+}
+
 public struct DaemonStopPayload: Codable, Sendable, Equatable {
     public var reason: String
     public var gracePeriod: TimeInterval
@@ -278,8 +332,70 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .removeRecipePack(let request): try request.validate()
         case .createDownloadJob(let request): try request.validate()
         case .controlDownloadJob(let request): try request.validate()
+        case .start(let payload): try payload.validate()
+        case .stop(let payload): try payload.validate()
+        case .heartbeat(let payload): try payload.validate()
+        case .importImage(let payload): try payload.validate()
+        case .diagnostics(let payload): try payload.validate()
         default: break
         }
+    }
+}
+
+private extension DaemonStartPayload {
+    func validate() throws {
+        try DaemonXPCValidationConstraints.validateInterface(interfaceName, field: "interface")
+        try DaemonXPCValidationConstraints.validateIPv4Address(address, field: "server address")
+        try DaemonXPCValidationConstraints.validatePort(httpPort, field: "HTTP port")
+        guard proxyModeOnly else {
+            throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
+        }
+    }
+}
+
+private extension DaemonStopPayload {
+    func validate() throws {
+        guard reason.utf8.count <= DaemonXPCValidationConstraints.maximumReasonLength else {
+            throw ServiceError.invalidConfiguration("The proposed stop reason is invalid.")
+        }
+        guard gracePeriod.isFinite, gracePeriod >= 0, gracePeriod <= 30 else {
+            throw ServiceError.invalidConfiguration("The proposed stop grace period is invalid.")
+        }
+    }
+}
+
+private extension DaemonHeartbeatPayload {
+    func validate() throws {
+        guard processIdentifier > 0 else {
+            throw ServiceError.invalidConfiguration("The proposed process identifier is invalid.")
+        }
+    }
+}
+
+private extension DaemonImportPayload {
+    func validate() throws {
+        try DaemonXPCValidationConstraints.validateISOFilename(originalFilename)
+        if let preferredDisplayName {
+            let normalized = preferredDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard normalized.utf8.count <= DaemonXPCValidationConstraints.maximumPreferredDisplayNameLength else {
+                throw ServiceError.invalidConfiguration("The proposed display name is too long.")
+            }
+        }
+    }
+}
+
+private extension DaemonDiagnosticPayload {
+    func validate() throws {
+        if let selectedInterface {
+            try DaemonXPCValidationConstraints.validateInterface(
+                selectedInterface,
+                field: "selected diagnostic interface"
+            )
+        }
+        if let address {
+            try DaemonXPCValidationConstraints.validateIPv4Address(address, field: "diagnostic address")
+        }
+        try DaemonXPCValidationConstraints.validatePort(httpPort, field: "diagnostic HTTP port")
     }
 }
 
