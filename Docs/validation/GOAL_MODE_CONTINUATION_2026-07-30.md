@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-30 (UTC 23:56)
+# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:03)
 
 ## Command executed
 
@@ -9,8 +9,8 @@
 Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
+2bd7fca Add reusable Q1 phase-0 evidence workflow tooling
 51b7b5a Add Q0 emulator readiness precheck workflow
-9a3cd6b Refresh continuation evidence log reference after latest check
 ```
 
 ## Result
@@ -19,32 +19,32 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 - Full raw command output is retained at:
 
 ```text
-/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225519Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000330Z.log
 ```
 
-The re-run launched in this continuation is also retained at:
+Recent continuation references are:
 
 ```text
+/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225519Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225610Z.log
 ```
 
 ## Evidence summary
 
-The run produced the following passing test slices:
+The run produced passing test slices across all known local suites:
 
 - 18 tests in 3 suites (release lifecycle tooling)
 - 78 tests in 19 suites
 - 234 tests in 17 suites
 - 45 tests in 11 suites
 
-These counts were re-verified in the rerun above. The command completed successfully
-with no regressions introduced since the previous check.
+No regressions were introduced versus the previous continuation run.
 
 UI test bundle compilation was also executed as a separate arm64 `build-for-testing`
 run for `PXEStudioUITests`; full runtime UI execution still requires an unlocked
-displayed desktop and explicit user workflow. Evidence:
+desktop and explicit user workflow. Evidence:
 
-```
+```text
 /Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/pxe-ui-buildfortest-arm64-20260730T2345Z.log
 ```
 
@@ -53,11 +53,15 @@ displayed desktop and explicit user workflow. Evidence:
 - `Q0` is partially progressed:
   - emulator dry-runs validate SeaBIOS and OVMF launch viability;
   - `vmnet-bridged` remains blocked by local privilege requirements in this session.
-- `Q1` and `Q2` lanes are still unexecuted or incomplete.
-- `S12` still requires UI capture selection and additional grounded native UI evidence.
-- `S13` local transport/authorization hardening is in place; remaining S13 work is now mostly external toolchain parity and environment-independent verification.
-- `R0` remains `EXTERNAL_BLOCKED` until clean-machine signing, update, and release prerequisites are satisfied.
-- `Q1` execution remains unrun in this environment; phase-0 evidence workflow scaffolding has now been added.
+- `Q1` remains unexecuted as a physical test; only phase-0 capture scaffolding
+  and runbook evidence are now added locally.
+- `Q2` has not started (compatibility matrix and end-to-end physical/VM evidence pending).
+- `S12` still requires live production captures, exact three grounded UI concepts,
+  Terry selection, and broad accessibility/perf verification.
+- `S13` local transport/hardening controls and checks are in place; remaining S13
+  work is now primarily toolchain parity and external hardening evidence.
+- `R0` remains `EXTERNAL_BLOCKED` until clean-machine signing, update, and release
+  prerequisites are satisfied.
 
 ### Q0 follow-up evidence
 
@@ -67,4 +71,4 @@ displayed desktop and explicit user workflow. Evidence:
 ### Q1 phase-0 evidence workflow
 
 - Reusable evidence runbook: `Docs/validation/Q1_PHASE0_EVIDENCE_WORKFLOW_2026-07-30.md`
-- Script: `Scripts/run-phase0-evidence.sh`
+- Local evidence script: `Scripts/run-phase0-evidence.sh`
