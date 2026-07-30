@@ -114,6 +114,16 @@ extension DaemonImportPayload {
     }
 }
 
+extension PXECore.ManagementOwnerClaim {
+    fileprivate static let expectedAuthorizationExternalFormLength = MemoryLayout<AuthorizationExternalForm>.size
+
+    fileprivate func validate() throws {
+        guard authorizationExternalForm.count == Self.expectedAuthorizationExternalFormLength else {
+            throw ServiceError.invalidConfiguration("The management owner claim authorization proof has an invalid size.")
+        }
+    }
+}
+
 private enum DaemonInterfaceConstraints {
     static let maximumDiagnosticInterfaceLength = 32
     static let maximumStartInterfaceLength = 64
@@ -363,6 +373,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .start(let request): try request.validate()
         case .heartbeat(let request): try request.validate()
         case .stop(let request): try request.validate()
+        case .claimManagementOwner(let request): try request.validate()
         case .importImage(let request): try request.validate()
         case .diagnostics(let request): try request.validate()
         case .listServiceEvents(let request): try request.validate()

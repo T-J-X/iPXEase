@@ -1,5 +1,6 @@
 import Foundation
 import PXECore
+import Security
 import Testing
 @testable import PXEServiceKit
 
@@ -139,6 +140,34 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("claim-management-owner requests validate authorization proof envelopes")
+    func claimManagementOwnerRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_095)
+        let exactProofLength = MemoryLayout<AuthorizationExternalForm>.size
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data(repeating: 4, count: exactProofLength)
+            ))
+        )
+        try valid.validate(at: now)
+
+        let invalidLengths = [0, exactProofLength - 1, exactProofLength + 1, exactProofLength * 2]
+        for length in invalidLengths where length >= 0 {
+            let invalid = DaemonXPCRequest(
+                issuedAt: now,
+                deadline: now.addingTimeInterval(30),
+                payload: .claimManagementOwner(.init(
+                    authorizationExternalForm: Data(repeating: 4, count: length)
+                ))
+            )
+            #expect(throws: ServiceError.self) {
+                try invalid.validate(at: now)
+            }
+        }
+    }
+
     @Test("heartbeat requests validate process identifier bounds")
     func heartbeatRequestValidation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_095)
@@ -254,7 +283,7 @@ struct DaemonXPCV2Tests {
         let boundaryInterface = DaemonXPCRequest(
             issuedAt: now,
             deadline: now.addingTimeInterval(30),
-            payload: .diagnostics(.init(selectedInterface: String(repeating: "x", count: 32)))
+            payload: .diagnostics(.init(selectedInterface: String(repeating: "x", count: 32), address: nil))
         )
         try boundaryInterface.validate(at: now)
 
