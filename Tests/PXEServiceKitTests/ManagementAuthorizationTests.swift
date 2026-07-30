@@ -628,6 +628,57 @@ struct ManagementAuthorizationTests {
         }
     }
 
+    @Test("diagnostics requests require the stable management owner")
+    func diagnosticsRequestRequiresStableOwner() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 83, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 84, effectiveUserIdentifier: 502)
+        let diagnosticsPayload = DaemonDiagnosticPayload(
+            selectedInterface: "en0",
+            address: "10.0.0.22",
+            httpPort: 8_080
+        )
+
+        let ownerless = await runtime.handle(
+            DaemonXPCRequest(payload: .diagnostics(diagnosticsPayload)),
+            client: owner
+        )
+        #expect(ownerless.failure?.code == "authorizationRequired")
+
+        let claimed = await runtime.handle(
+            DaemonXPCRequest(
+                payload: .claimManagementOwner(.init(authorizationExternalForm: approvedManagementAuthorizationProof))
+            ),
+            client: owner
+        )
+        #expect(claimed.failure == nil)
+        let claimedOwner = try await policy.owner()
+        #expect(claimedOwner != nil)
+        #expect(claimedOwner?.userIdentifier == 501)
+
+        let rejectedByOther = await runtime.handle(
+            DaemonXPCRequest(payload: .diagnostics(diagnosticsPayload)),
+            client: other
+        )
+        #expect(rejectedByOther.failure?.code == "managementOwnerMismatch")
+
+        let acceptedRequest = DaemonXPCRequest(payload: .diagnostics(diagnosticsPayload))
+        let accepted = await runtime.handle(acceptedRequest, client: owner)
+        #expect(accepted.failure == nil)
+        guard case .success(.diagnosticsCompleted(_)) = accepted.result else {
+            Issue.record("Expected a typed diagnostics response")
+            return
+        }
+        try accepted.validate(for: acceptedRequest)
+    }
+
     @Test("library source XPC contracts protect opaque bookmark grants with owner policy")
     func librarySourceMutationGate() async throws {
         let root = try temporaryPolicyDirectory()
