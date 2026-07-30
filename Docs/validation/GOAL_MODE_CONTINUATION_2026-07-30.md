@@ -26,6 +26,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T234844Z-assistant.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
@@ -66,12 +67,15 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T234844Z-assistant.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
 ```
 
-The 2026-07-31 check run did attempt a universal x86_64+arm64 build first and hit a linker/compatibility boundary for x86_64, then retried with arm64-only and completed successfully. This is visible in the `xcodebuild` log tail for that same run.
+Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
+and continued local compatibility fallback behavior in `check.sh` for environments that
+still surface the known `xcrun` boundary.
 
 No regressions were introduced versus the previous continuation run.
 
