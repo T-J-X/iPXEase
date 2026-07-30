@@ -9,6 +9,7 @@
 Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
+040db4d Harden phase-0 evidence capture readiness and record explicit failures
 2bd7fca Add reusable Q1 phase-0 evidence workflow tooling
 51b7b5a Add Q0 emulator readiness precheck workflow
 ```
@@ -45,6 +46,12 @@ The run produced passing test slices across all known local suites:
 - 78 tests in 19 suites
 - 234 tests in 17 suites
 - 45 tests in 11 suites
+
+The latest continuation check run in this lane also passed and is retained at:
+
+```text
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
+```
 
 No regressions were introduced versus the previous continuation run.
 
