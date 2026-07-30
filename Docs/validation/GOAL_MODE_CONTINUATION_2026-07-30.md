@@ -57,8 +57,14 @@ displayed desktop and explicit user workflow. Evidence:
 - `S12` still requires UI capture selection and additional grounded native UI evidence.
 - `S13` local transport/authorization hardening is in place; remaining S13 work is now mostly external toolchain parity and environment-independent verification.
 - `R0` remains `EXTERNAL_BLOCKED` until clean-machine signing, update, and release prerequisites are satisfied.
+- `Q1` execution remains unrun in this environment; phase-0 evidence workflow scaffolding has now been added.
 
 ### Q0 follow-up evidence
 
 - Latest Q0 emulator pre-check evidence: `Docs/validation/Q0_VM_READINESS_EMULATOR_PRECHECK_2026-07-30.md`
 - Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
+
+### Q1 phase-0 evidence workflow
+
+- Reusable evidence runbook: `Docs/validation/Q1_PHASE0_EVIDENCE_WORKFLOW_2026-07-30.md`
+- Script: `Scripts/run-phase0-evidence.sh`

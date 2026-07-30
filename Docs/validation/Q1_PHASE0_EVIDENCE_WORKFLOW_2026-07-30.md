@@ -1,0 +1,80 @@
+# Q1 phase-0 evidence workflow
+
+Date (UTC): 2026-07-30
+
+## Why
+
+This document captures a reusable evidence workflow for the next phase (`Q1`) execution:
+
+- baseline preflight snapshot,
+- optional packet capture around manual PXE boot steps,
+- and post-action snapshots that align with Q0/Q1 evidence expectations.
+
+The workflow is driven by a new helper script:
+
+- [`Scripts/run-phase0-evidence.sh`](../Scripts/run-phase0-evidence.sh)
+
+## Script modes
+
+```sh
+./Scripts/run-phase0-evidence.sh [options] preflight [evidence_root]
+./Scripts/run-phase0-evidence.sh [options] snapshot <label> [evidence_root]
+./Scripts/run-phase0-evidence.sh [options] capture-start [evidence_root]
+./Scripts/run-phase0-evidence.sh [options] capture-stop [evidence_root]
+./Scripts/run-phase0-evidence.sh [options] full [evidence_root]
+```
+
+Supported options:
+
+- `--interface <name>` (default `en7`)
+- `--capture-name <name>` (default `phase0-en7`)
+- `--root <dir>` to force evidence destination
+- `--no-sudo` when running tcpdump without privileged capture (useful for dry-run evidence collection)
+
+You can pass `--root` before the subcommand as a shorthand if you want to avoid
+repeating the same root path per subcommand.
+
+## Recommended flow (non-authority environment)
+
+```sh
+./Scripts/run-phase0-evidence.sh preflight /Users/terry/Documents/PXE-Evidence/2026-07-30/phase0-run-01
+./Scripts/run-phase0-evidence.sh capture-start /Users/terry/Documents/PXE-Evidence/2026-07-30/phase0-run-01
+./Scripts/run-phase0-evidence.sh capture-stop /Users/terry/Documents/PXE-Evidence/2026-07-30/phase0-run-01
+./Scripts/run-phase0-evidence.sh snapshot after /Users/terry/Documents/PXE-Evidence/2026-07-30/phase0-run-01
+```
+
+`full` is a shortcut equivalent to:
+
+1) `preflight`
+2) `capture-start`
+3) `snapshot after-start`
+
+and prints follow-up instructions for stop/snapshot after manual steps.
+
+## Evidence structure (actual output)
+
+For a single run, this script emits:
+
+- `manifest.txt` — run manifest and capture configuration
+- `snapshots/<label>-manifest.txt` — snapshot manifest
+- `snapshots/<label>-*.txt` — interface, routes, listener/process/state observations
+- `snapshots/<label>-manifest-commands.txt` — snapshot manifest path mapping
+- `capture/phase0-*.pcap` — raw packet capture (if started successfully)
+- `capture/phase0-*.log` — capture command and lifecycle log
+- `capture/phase0-*.pid` — active capture pid file while running
+
+## Why this helps `Q1`
+
+The new flow keeps Q1 evidence generation consistent without requiring one-off shell
+commands each time and preserves:
+
+- a deterministic naming scheme,
+- one place for per-step artifacts,
+- and copy-paste-safe handoff steps for privileged/manual execution windows.
+
+## Current status
+
+- Script added and validated for syntax and full command-mode execution.
+- `preflight` and `snapshot` complete without privileged mode.
+- `capture-start`/`capture-stop` operate and leave deterministic logs; capture errors (e.g. permission denied on BPF) are written to the capture log and do not break preflight snapshot collection.
+- `full` path is available as the intended Q1 phase-0 orchestration entrypoint.
