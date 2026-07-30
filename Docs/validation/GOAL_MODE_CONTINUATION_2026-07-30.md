@@ -9,6 +9,7 @@
 Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
+1d0c002 Record OVMF ISO smoke evidence in Q0 readiness docs
 cbb5edf Refresh continuation references with latest check and phase-0 evidence run
 2bd7fca Add reusable Q1 phase-0 evidence workflow tooling
 040db4d Harden phase-0 evidence capture readiness and record explicit failures
@@ -26,6 +27,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 ```
 
 ```sh
@@ -44,6 +46,7 @@ Recent continuation references are:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 ```
 
 ## Evidence summary
@@ -62,6 +65,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 ```
 
 The 2026-07-31 check run did attempt a universal x86_64+arm64 build first and hit a linker/compatibility boundary for x86_64, then retried with arm64-only and completed successfully. This is visible in the `xcodebuild` log tail for that same run.
