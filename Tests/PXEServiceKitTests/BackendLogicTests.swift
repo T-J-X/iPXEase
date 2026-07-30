@@ -407,6 +407,43 @@ func smbOrphanCleanupRejectsOutOfScopeLedgerPaths() async throws {
     #expect(await runner.commands.isEmpty)
 }
 
+@Test("SMB orphan cleanup is atomic on mixed valid and invalid ledgers")
+func smbOrphanCleanupIsAtomicForMixedLedgerEntries() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let validShare = TemporarySMBShare(
+        name: "PXEStudio-" + String(repeating: "c", count: 32),
+        directory: root.appendingPathComponent("Library")
+    )
+    let invalidShare = TemporarySMBShare(
+        name: "pxestudio-invalid",
+        directory: root.appendingPathComponent("Library")
+    )
+    let ledgerURL = root.appendingPathComponent("state/shares.json")
+    try FileManager.default.createDirectory(
+        at: ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    let mixedLedger = try JSONEncoder().encode([validShare, invalidShare])
+    try mixedLedger.write(to: ledgerURL)
+
+    let runner = RecordingCommandRunner(seedRecords: [
+        validShare.name: (validShare.directory.path, validShare.name)
+    ])
+    let manager = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: ledgerURL,
+        runner: runner
+    )
+
+    await #expect(throws: ServiceError.self) {
+        try await manager.cleanUpOrphans()
+    }
+    #expect(await manager.activeShares().isEmpty)
+    #expect(await runner.commands.isEmpty)
+}
+
 @Test("unvalidated Linux releases never become publishable recipes")
 func unvalidatedReleaseGate() async throws {
     let root = try makeTemporaryDirectory()
