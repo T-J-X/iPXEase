@@ -7,7 +7,8 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-from-tmp` (initial hand-run)  
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run` (script-generated)  
-`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2` (script-generated, current)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2`  
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-defaultrun` (script-generated, latest checked)
 
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)
