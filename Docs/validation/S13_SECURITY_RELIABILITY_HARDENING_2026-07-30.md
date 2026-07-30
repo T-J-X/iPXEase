@@ -108,6 +108,8 @@ latest validated run:
   rejecting zero/overflow image limits, source-entry duplication, and mismatched source filters/metadata source IDs.
 - `DaemonXPCV2Tests` now also validates `.upsertLibrarySource`, `.removeLibrarySource`,
   and `.commitLibrarySourceScan` response payload consistency.
+- `DaemonXPCV2Tests` also verifies image-removal responses enforce their embedded command ID binding
+  to the originating request.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -139,6 +141,7 @@ Built successfully using:
   include duplicated source metadata, or include source metadata for a different source ID.
 - Source-mutation responses `.librarySourceUpserted`, `.librarySourceRemoved`, and
   `.librarySourceScanCommitted` are now also validated for source-metadata consistency.
+- `imageRemovalPrepared` and `imageRemoved` responses also enforce request-command binding checks.
 
 ## Current S13 blockers
 

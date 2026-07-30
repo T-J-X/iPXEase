@@ -923,6 +923,67 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("image removal responses enforce embedded command binding")
+    func imageRemovalResponseBindsToRequestCommand() throws {
+        let requestTimestamp = Date(timeIntervalSince1970: 2_000_000_430)
+        let imageID = UUID()
+        let preflightRequest = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .preflightImageRemoval(.init(imageID: imageID, targets: [.managedISOCopy]))
+        )
+        let preflight = ImageRemovalPreflight(
+            imageID: imageID,
+            catalogRevision: 1,
+            resolvedTargets: [],
+            blockers: []
+        )
+        let preflightResponse = DaemonXPCResponse.success(
+            for: preflightRequest,
+            payload: .imageRemovalPrepared(.init(commandID: preflightRequest.commandID, preflight: preflight)),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        try preflightResponse.validate(for: preflightRequest)
+
+        let invalidPreflightResponse = DaemonXPCResponse.success(
+            for: preflightRequest,
+            payload: .imageRemovalPrepared(.init(commandID: UUID(), preflight: preflight)),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: DaemonXPCContractError.self) {
+            try invalidPreflightResponse.validate(for: preflightRequest)
+        }
+
+        let removeRequest = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .removeImage(.init(confirmationToken: UUID()))
+        )
+        let audit = ImageRemovalAuditResult(
+            operationID: UUID(),
+            imageID: imageID,
+            removedTargets: [],
+            catalogRevision: 1,
+            cleanupPending: false,
+            message: "ok"
+        )
+        let removeResponse = DaemonXPCResponse.success(
+            for: removeRequest,
+            payload: .imageRemoved(.init(commandID: removeRequest.commandID, auditResult: audit)),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        try removeResponse.validate(for: removeRequest)
+
+        let invalidRemoveResponse = DaemonXPCResponse.success(
+            for: removeRequest,
+            payload: .imageRemoved(.init(commandID: UUID(), auditResult: audit)),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: DaemonXPCContractError.self) {
+            try invalidRemoveResponse.validate(for: removeRequest)
+        }
+    }
+
     @Test("service-event replay envelopes are typed, bounded, and cursor validated")
     func serviceEventReplayContract() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_300)
