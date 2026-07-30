@@ -5,7 +5,8 @@ Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner)
 2026-07-30T23:15:33Z (script-generated refresh), 2026-07-30T23:23:11Z (script-generated refresh),
 2026-07-30T23:26:22Z (script-generated refresh),
 2026-07-30T23:33:54Z (script-generated refresh), 2026-07-30T23:37:21Z (script-generated refresh), 2026-07-30T23:43:12Z (script-generated refresh)
-2026-07-31T00:39:36Z (scripted local Ubuntu ISO boot smoke run), 2026-07-30T23:40:33Z (OVMF ISO smoke run)
+2026-07-31T00:39:36Z (scripted local Ubuntu ISO boot smoke run), 2026-07-30T23:40:33Z (OVMF ISO smoke run),
+2026-07-30T23:50:20Z (scripted q0-vm-readiness refresh)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 ## Evidence root
@@ -22,6 +23,7 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233354Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T234312Z` (latest refresh)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235020Z` (scripted refresh)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-ubuntu-iso-smoke-20260731T` (local ISO boot smoke run)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T` (OVMF + ISO CD/DVD smoke run)
 
