@@ -351,8 +351,60 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .stop(let payload): try payload.validate()
         case .heartbeat(let payload): try payload.validate()
         case .importImage(let payload): try payload.validate()
+        case .preflightImageRemoval(let request): try request.validate()
+        case .removeImage(let request): try request.validate()
         case .diagnostics(let payload): try payload.validate()
         default: break
+        }
+    }
+}
+
+private extension PXECore.ImageRemovalPreflightRequest {
+    static let maximumTargets = 32
+
+    func validate() throws {
+        guard !targets.isEmpty else {
+            throw ServiceError.invalidConfiguration("The image-removal preflight has no targets.")
+        }
+        guard targets.count <= Self.maximumTargets else {
+            throw ServiceError.invalidConfiguration("The image-removal preflight target list is too large.")
+        }
+        guard Set(targets).count == targets.count else {
+            throw ServiceError.invalidConfiguration("The image-removal preflight contains duplicated targets.")
+        }
+    }
+}
+
+private extension PXECore.ImageRemovalExecutionRequest {
+    func validate() throws {
+        guard confirmationToken != UUID(uuidString: "00000000-0000-0000-0000-000000000000") else {
+            throw ServiceError.invalidConfiguration("The image-removal confirmation token is invalid.")
+        }
+    }
+}
+
+private extension PXECore.ImageRemovalPreflightResponse {
+    func validate(for request: DaemonXPCRequestPayload) throws {
+        guard case .preflightImageRemoval(let preflightRequest) = request else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        guard preflight.imageID == preflightRequest.imageID else {
+            throw ServiceError.invalidConfiguration("The image-removal preflight response is not bound to the request image.")
+        }
+    }
+}
+
+private extension PXECore.ImageRemovalResponse {
+    func validate() throws {
+        guard operationID == auditResult.operationID,
+              catalogRevision == auditResult.catalogRevision,
+              cleanupPending == auditResult.cleanupPending else {
+            throw ServiceError.invalidConfiguration(
+                "The image-removal response metadata does not match its audit result."
+            )
+        }
+        if let snapshot {
+            try snapshot.validate()
         }
     }
 }
@@ -528,6 +580,10 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
             case (.createDownloadJob, .downloadJobCreated(let result)),
                  (.controlDownloadJob, .downloadJobControlled(let result)):
                 try result.validate(commandID: request.commandID)
+            case (.preflightImageRemoval, .imageRemovalPrepared(let result)):
+                try result.validate(for: request.payload)
+            case (.removeImage, .imageRemoved(let result)):
+                try result.validate()
             default:
                 break
             }

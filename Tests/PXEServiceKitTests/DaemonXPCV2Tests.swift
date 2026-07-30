@@ -799,6 +799,113 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("image-removal transport payloads validate preflight targets and typed response consistency")
+    func imageRemovalTransportValidation() throws {
+        let now = Date()
+        let imageID = UUID()
+        let validPreflightRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .preflightImageRemoval(.init(
+                imageID: imageID,
+                targets: [.catalogRecord, .managedISOCopy]
+            ))
+        )
+        try validPreflightRequest.validate()
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .preflightImageRemoval(.init(imageID: imageID, targets: []))
+            ).validate()
+        }
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .preflightImageRemoval(.init(
+                    imageID: imageID,
+                    targets: [.catalogRecord, .catalogRecord]
+                ))
+            ).validate()
+        }
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .preflightImageRemoval(.init(
+                    imageID: imageID,
+                    targets: Array(repeating: .managedISOCopy, count: 33)
+                ))
+            ).validate()
+        }
+
+        let validExecuteRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .removeImage(.init(confirmationToken: UUID()))
+        )
+        let commandID = validExecuteRequest.commandID
+        let validRemovalResult = ImageRemovalResponse(
+            commandID: commandID,
+            auditResult: ImageRemovalAuditResult(
+                operationID: commandID,
+                imageID: imageID,
+                removedTargets: [],
+                catalogRevision: 4,
+                cleanupPending: false,
+                message: "Image removal committed."
+            )
+        )
+        let validRemovalResponse = DaemonXPCResponse.success(
+            for: validExecuteRequest,
+            payload: .imageRemoved(validRemovalResult)
+        )
+        try validRemovalResponse.validate(for: validExecuteRequest)
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .removeImage(.init(confirmationToken: UUID(uuidString: "00000000-0000-0000-0000-000000000000")!))
+            ).validate()
+        }
+
+        let badPreflightResponse = DaemonXPCResponse.success(
+            for: validPreflightRequest,
+            payload: .imageRemovalPrepared(
+                ImageRemovalPreflightResponse(
+                    commandID: validPreflightRequest.commandID,
+                    preflight: ImageRemovalPreflight(
+                        imageID: UUID(),
+                        catalogRevision: 1,
+                        resolvedTargets: [],
+                        blockers: ["blocked"]
+                    )
+                )
+            )
+        )
+        #expect(throws: ServiceError.self) {
+            try badPreflightResponse.validate(for: validPreflightRequest)
+        }
+
+        let badRemovalResult = ImageRemovalResponse(
+            commandID: commandID,
+            auditResult: ImageRemovalAuditResult(
+                operationID: UUID(),
+                imageID: imageID,
+                removedTargets: [],
+                catalogRevision: 4,
+                cleanupPending: false,
+                message: "Image removal committed."
+            )
+        )
+        let badRemovalResponse = DaemonXPCResponse.success(
+            for: validExecuteRequest,
+            payload: .imageRemoved(badRemovalResult)
+        )
+        #expect(throws: ServiceError.self) {
+            try badRemovalResponse.validate(for: validExecuteRequest)
+        }
+    }
+
     @Test("version and bounded deadline validation fail closed")
     func versionAndDeadlineValidation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
