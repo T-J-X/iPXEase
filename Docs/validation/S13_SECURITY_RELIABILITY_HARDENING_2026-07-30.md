@@ -80,7 +80,8 @@ latest validated run:
   preserving read-only state behavior in `BackendLogicTests`.
 - Management-authorization policy checks now include explicit malformed proof-envelope
   fuzz coverage (`ManagementAuthorizationTests`) so truncated, expanded, and otherwise
-  invalid-length envelopes are rejected without ownership transfer.
+  invalid-length envelopes are rejected for both `.claimInitialOwner` and
+  `.resetOwner` without changing ownership.
 
 ## Verification status
 
@@ -90,9 +91,9 @@ latest validated run:
 - `HeartbeatMonitoringTests` now exercises start/continuity/degradation transitions for
   temporary heartbeat outages, stale-to-recovered recovery, and connection-unavailable
   thresholds after repeated failures.
-- `ManagementAuthorizationTests` includes malformed proof-envelope fuzz coverage for
-  `.claimInitialOwner` to assert invalid-length proofs are rejected and cannot
-  replace an established owner.
+- `ManagementAuthorizationTests` now includes malformed proof-envelope fuzz coverage
+  for `.claimInitialOwner` and `.resetOwner` to assert invalid-length proofs are
+  rejected and do not change established ownership.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.

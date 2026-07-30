@@ -292,6 +292,43 @@ struct ManagementAuthorizationTests {
         }
     }
 
+    @Test("resetting the owner rejects malformed proof envelopes")
+    func rejectsMalformedOwnerResetProofs() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 120, effectiveUserIdentifier: 501)
+
+        _ = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: approvedManagementAuthorizationProof,
+            client: owner
+        )
+
+        let malformedLengths = [0, 1, 2, approvedManagementAuthorizationProof.count - 1, approvedManagementAuthorizationProof.count + 1]
+        for length in malformedLengths where length >= 0 {
+            await #expect(throws: ServiceError.self) {
+                try await policy.resetOwner(
+                    operationID: UUID(),
+                    proof: Data(repeating: 0xCC, count: length),
+                    client: owner
+                )
+            }
+        }
+
+        let ownerAfter = try #require(try await store.loadOwner())
+        #expect(ownerAfter.userIdentifier == owner.effectiveUserIdentifier)
+
+        let audits = try await store.auditLog()
+        #expect(audits.filter { $0.operation == .resetManagementOwner && $0.decision == .denied }.count == malformedLengths.count)
+        #expect(audits.contains { $0.operation == .establishManagementOwner && $0.decision == .allowed })
+    }
+
     @Test("owner transfer revokes an authorization grant before a queued mutation resumes")
     func ownerTransferRevokesQueuedAuthorizationGrant() async throws {
         let root = try temporaryPolicyDirectory()
