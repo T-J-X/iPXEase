@@ -49,7 +49,8 @@ struct StudioActivityView: View {
                 StudioPageHeader(
                     title: "Activity",
                     subtitle: "A searchable record of server, library, and diagnostic events.",
-                    symbol: StudioDestination.activity.symbol
+                    symbol: StudioDestination.activity.symbol,
+                    accessibilityIdentifier: "screen.activity"
                 )
 
                 HStack(spacing: StudioSpacing.small) {
@@ -196,7 +197,7 @@ struct StudioDiagnosticsView: View {
     }
 
     private var diagnosticsAreReady: Bool {
-        !model.snapshot.diagnostics.isEmpty && model.snapshot.diagnostics.allSatisfy { $0.status == .passed }
+        model.preflightState == .passed
     }
 
     var body: some View {
@@ -206,7 +207,8 @@ struct StudioDiagnosticsView: View {
                     StudioPageHeader(
                         title: "Diagnostics",
                         subtitle: "Resolve blockers before a client reaches them.",
-                        symbol: StudioDestination.diagnostics.symbol
+                        symbol: StudioDestination.diagnostics.symbol,
+                        accessibilityIdentifier: "screen.diagnostics"
                     )
                     Spacer()
                     Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
@@ -214,15 +216,15 @@ struct StudioDiagnosticsView: View {
                     Button {
                         model.runDiagnostics()
                     } label: {
-                        if model.isPerformingCommand {
+                        if model.isDiagnosticsRunning {
                             Label("Running Checks…", systemImage: "clock.fill")
                         } else {
                             Label("Run All Checks", systemImage: "play.fill")
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(StudioPalette.indigo)
-                    .disabled(model.isPerformingCommand)
+                    .tint(StudioPalette.primaryAction)
+                    .disabled(model.isDiagnosticsRunning)
                 }
 
                 summary
@@ -323,7 +325,8 @@ struct StudioDiagnosticsView: View {
                         .foregroundStyle(StudioPalette.diagnosticColor(check.status))
                         .textSelection(.enabled)
                 }
-                if check.id == "helper", check.status != .passed {
+                if (check.id == "helper" || check.title.localizedCaseInsensitiveContains("privileged helper")),
+                   check.status != .passed {
                     StudioHelperApprovalControl()
                 }
             }
@@ -338,8 +341,10 @@ struct StudioDiagnosticsView: View {
     }
 
     private var summaryTitle: String {
-        if model.snapshot.diagnostics.isEmpty { return "Preflight has not run" }
-        if model.snapshot.diagnostics.contains(where: { $0.status == .running }) { return "Checking this Mac…" }
+        if model.preflightState == .unavailable { return "Diagnostics unavailable" }
+        if model.preflightState == .stale { return "Preflight evidence is stale" }
+        if model.preflightState == .notRun { return "Preflight has not run" }
+        if model.preflightState == .running { return "Checking this Mac…" }
         let failed = model.snapshot.diagnostics.filter { $0.status == .failed }.count
         if failed > 0 { return "\(failed) blocking check\(failed == 1 ? "" : "s")" }
         let warnings = model.snapshot.diagnostics.filter { $0.status == .warning }.count
@@ -348,19 +353,32 @@ struct StudioDiagnosticsView: View {
     }
 
     private var summaryDetail: String {
-        if model.snapshot.diagnostics.isEmpty { return "Run checks for the selected network configuration." }
+        if model.preflightState == .unavailable {
+            return "Reconnect the privileged helper before treating any retained check as current."
+        }
+        if model.preflightState == .stale {
+            return "The helper or network configuration changed after these checks. Run them again."
+        }
+        if model.preflightState == .notRun { return "Run checks for the selected network configuration." }
         if diagnosticsAreReady { return "Every reported preflight check passed for the selected configuration." }
         return "Blocking and advisory results are ordered first with available evidence and remediation."
     }
 
     private var summaryPill: String {
-        if model.snapshot.diagnostics.isEmpty { return "Not checked" }
-        if model.snapshot.diagnostics.contains(where: { $0.status == .running }) { return "Checking" }
-        if diagnosticsAreReady { return "Ready" }
+        switch model.preflightState {
+        case .unavailable: return "Unavailable"
+        case .stale: return "Stale"
+        case .notRun: return "Not checked"
+        case .running: return "Checking"
+        case .passed: return "Ready"
+        case .needsAttention: break
+        }
         return model.snapshot.diagnostics.contains(where: { $0.status == .failed }) ? "Blocked" : "Review"
     }
 
     private var summarySymbol: String {
+        if model.preflightState == .unavailable { return "cable.connector.slash" }
+        if model.preflightState == .stale { return "clock.badge.exclamationmark" }
         if diagnosticsAreReady { return "checkmark.seal.fill" }
         if model.snapshot.diagnostics.contains(where: { $0.status == .failed }) { return "xmark.octagon.fill" }
         if model.snapshot.diagnostics.contains(where: { $0.status == .running }) { return "clock.fill" }
@@ -368,6 +386,8 @@ struct StudioDiagnosticsView: View {
     }
 
     private var summaryColor: Color {
+        if model.preflightState == .unavailable { return StudioPalette.rose }
+        if model.preflightState == .stale { return StudioPalette.amber }
         if diagnosticsAreReady { return StudioPalette.mint }
         if model.snapshot.diagnostics.contains(where: { $0.status == .failed }) { return StudioPalette.rose }
         if model.snapshot.diagnostics.contains(where: { $0.status == .running }) { return StudioPalette.cyan }

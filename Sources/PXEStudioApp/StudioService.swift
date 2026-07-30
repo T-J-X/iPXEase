@@ -309,6 +309,7 @@ final class ProductionStudioService: StudioServiceFacade {
         try await connect()
         var taxonomy = StudioLibraryTaxonomy.empty
         for kind in [
+            PXECore.CatalogMetadataKind.operations,
             PXECore.CatalogMetadataKind.categories,
             .tags,
             .categoryMemberships,
@@ -330,6 +331,7 @@ final class ProductionStudioService: StudioServiceFacade {
                 }
                 try page.validate(for: request)
                 switch page.values {
+                case .operations(let values): taxonomy.operations.append(contentsOf: values)
                 case .categories(let values): taxonomy.categories.append(contentsOf: values)
                 case .tags(let values): taxonomy.tags.append(contentsOf: values)
                 case .categoryMemberships(let values): taxonomy.categoryMemberships.append(contentsOf: values)
@@ -1041,6 +1043,7 @@ final class ProductionStudioService: StudioServiceFacade {
 
         var adapted = StudioSnapshot(
             connectionState: .available,
+            serviceInstanceID: backend.instanceID,
             phase: adaptPhase(backend.state),
             serverAddress: backend.configuration?.serverAddress.rawValue ?? snapshot.serverAddress,
             selectedInterface: backend.configuration?.interfaceName ?? snapshot.selectedInterface,
@@ -1081,6 +1084,7 @@ final class ProductionStudioService: StudioServiceFacade {
             activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
             activity: Array(activity),
             diagnostics: adaptDiagnostics(backend.diagnostics),
+            importJobs: backend.importJobs,
             authoritativeActiveWorkCount: backend.activeTransferCount.value,
             libraryBytes: images.reduce(0) { $0 + $1.sizeBytes },
             revision: Int(clamping: backend.revision),
