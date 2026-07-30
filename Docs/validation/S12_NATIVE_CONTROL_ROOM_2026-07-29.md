@@ -103,6 +103,12 @@ The Xcode 27 beta 3 `PXE Studio` scheme passed `build-for-testing` for
 .build/xcode-s12-ui/Build/Products/Debug/PXE Studio.app
 ```
 
+`build-for-testing` evidence (including `PXEStudioUITests`) is retained at:
+
+```text
+/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/pxe-ui-buildfortest-arm64-20260730T2345Z.log
+```
+
 ## Remaining S12 acceptance
 
 The following gates are still open:
