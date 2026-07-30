@@ -843,6 +843,73 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("diagnostics payload fuzz rejects non-ASCII, delimiter, and overflow interfaces")
+    func diagnosticInterfaceFuzzValidation() throws {
+        let now = Date()
+        let validShort = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .diagnostics(.init(
+                selectedInterface: "e0-n0_0.a",
+                address: "10.0.0.10",
+                httpPort: 8_080
+            ))
+        )
+        try validShort.validate()
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(
+                    selectedInterface: "",
+                    address: "10.0.0.10",
+                    httpPort: 8_080
+                ))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(
+                    selectedInterface: "a very.long.interface.name.with+weird|chars",
+                    address: "10.0.0.10",
+                    httpPort: 8_080
+                ))
+            ).validate()
+        }
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(
+                    selectedInterface: "eth0😈",
+                    address: "10.0.0.10",
+                    httpPort: 8_080
+                ))
+            ).validate()
+        }
+
+        let maxLength = String(repeating: "a", count: 32)
+        let overflow = String(repeating: "a", count: 33)
+        let validMaxLength = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .diagnostics(.init(
+                selectedInterface: maxLength,
+                address: "10.0.0.10",
+                httpPort: 8_080
+            ))
+        )
+        try validMaxLength.validate()
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .diagnostics(.init(
+                    selectedInterface: overflow,
+                    address: "10.0.0.10",
+                    httpPort: 8_080
+                ))
+            ).validate()
+        }
+    }
+
     @Test("recipe-pack and download requests enforce bounded identifiers, revisions, and action constraints")
     func recipePackAndDownloadTransportValidation() throws {
         let now = Date()

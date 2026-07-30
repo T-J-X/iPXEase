@@ -34,7 +34,7 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
 
 - 18 tests in 3 suites
 - 80 tests in 19 suites
-- 233 tests in 17 suites
+- 234 tests in 17 suites
 - 45 tests in 11 suites
 
 ## Contract coverage added
@@ -84,7 +84,7 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
 - XPC threat-surface coverage for transport strings now includes fuzz-style invalid
   interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
   non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
-  `.start` max-length and punctuation-allowed names.
+  `.start` max-length, `.diagnostics` max-length, and punctuation-safe names.
 - Boundary regressions also assert accepted edge lengths for `.importImage` and `.diagnostics`
   (boundary filename, display name, interface, and port values) and reject immediate
   overflows.
@@ -158,11 +158,11 @@ Built successfully using:
   Latest run reports all test slices passing:
   - 18 tests in 3 suites
   - 80 tests in 19 suites
-  - 233 tests in 17 suites
+- 234 tests in 17 suites
   - 45 tests in 11 suites
 
 - `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
-- Additional shimmed `DaemonXPCV2Tests` run reports **30 tests in 1 suite**.
+- Additional shimmed `DaemonXPCV2Tests` run reports **31 tests in 1 suite**.
   - explicit image-removal preflight/execute request validation,
   - image-removal confirmation token bounds,
   - preflight image-ID binding checks,
