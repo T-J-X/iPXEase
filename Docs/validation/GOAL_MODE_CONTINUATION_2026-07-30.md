@@ -110,6 +110,9 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0200Z`
   (latest scripted phase-0 cycle showing deterministic preflight/snapshot with
   `capture-ready: false` and explicit BPF permission block)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T2400Z`
+  (additional scripted phase-0 cycle in non-privileged mode with explicit
+  `capture-ready: false` and BPF permission-denied details in the capture log)
 
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z`
   (deterministic preflight/snapshot cycle with explicit non-interactive capture
