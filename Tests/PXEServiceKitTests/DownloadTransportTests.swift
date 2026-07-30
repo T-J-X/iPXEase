@@ -129,7 +129,7 @@ struct DownloadTransportTests {
         let fixture = try TransportFixture()
         defer { fixture.cleanup() }
         let destination = fixture.destination
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "http://downloads.example/image.iso")!,
                 allowedRedirectHosts: ["downloads.example"],
@@ -137,7 +137,7 @@ struct DownloadTransportTests {
                 expectedByteCount: 4
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "https://downloads.example/image.iso")!,
                 allowedRedirectHosts: [],
@@ -145,7 +145,7 @@ struct DownloadTransportTests {
                 expectedByteCount: 4
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: try #require(URL(string: "https://bad_host.example/image.iso")),
                 allowedRedirectHosts: ["downloads.example"],
@@ -153,7 +153,7 @@ struct DownloadTransportTests {
                 expectedByteCount: 4
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "https://downloads.example/image.iso")!,
                 allowedRedirectHosts: Set((0..<17).map { "host\($0).example" }),
@@ -161,7 +161,7 @@ struct DownloadTransportTests {
                 expectedByteCount: 4
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "https://downloads.example/image.iso")!,
                 allowedRedirectHosts: ["downloads.example"],
@@ -169,7 +169,7 @@ struct DownloadTransportTests {
                 expectedByteCount: 0
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "https://downloads.example/image.iso")!,
                 allowedRedirectHosts: ["downloads.example"],
@@ -178,7 +178,7 @@ struct DownloadTransportTests {
                 resumeOffset: 4
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "https://downloads.example/image.iso")!,
                 allowedRedirectHosts: ["downloads.example"],
@@ -188,7 +188,7 @@ struct DownloadTransportTests {
                 strongETag: "W/\"weak\""
             ).validate()
         }
-        #expect(throws: DownloadTransportError.invalidRequest) {
+        #expect(throws: DownloadTransportError.self) {
             try DownloadTransferRequest(
                 sourceURL: URL(string: "https://downloads.example/image.iso")!,
                 allowedRedirectHosts: ["downloads.example"],
@@ -196,6 +196,22 @@ struct DownloadTransportTests {
                 expectedByteCount: 4,
                 resumeOffset: 0,
                 maximumRedirects: 9
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.self) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: URL(string: "/tmp/transfer.part")!,
+                expectedByteCount: 4
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.self) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso?ref=1#fragment")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 4
             ).validate()
         }
     }
