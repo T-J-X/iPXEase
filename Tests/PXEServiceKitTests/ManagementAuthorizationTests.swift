@@ -54,6 +54,61 @@ struct ManagementAuthorizationTests {
         #expect(permissions?.intValue == 0o600)
     }
 
+    @Test("malformed proofs are rejected without mutating management ownership")
+    func malformedProofsAreRejectedSafely() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let client = DaemonXPCClientIdentity(processIdentifier: 250, effectiveUserIdentifier: 501)
+        let malformedProofs = [
+            Data(),
+            Data(repeating: 0xA5, count: approvedManagementAuthorizationProof.count + 1),
+            Data(repeating: 0xA5, count: max(0, approvedManagementAuthorizationProof.count - 1))
+        ]
+
+        for proof in malformedProofs {
+            await #expect(throws: ServiceError.self) {
+                try await policy.claimInitialOwner(
+                    operationID: UUID(),
+                    proof: proof,
+                    client: client
+                )
+            }
+        }
+
+        _ = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: approvedManagementAuthorizationProof,
+            client: client
+        )
+        let established = try await store.loadOwner()
+        #expect(established != nil)
+        let beforeResetAudit = try await store.auditLog().count
+
+        for proof in malformedProofs {
+            await #expect(throws: ServiceError.self) {
+                try await policy.resetOwner(
+                    operationID: UUID(),
+                    proof: proof,
+                    client: client
+                )
+            }
+            #expect(try await store.loadOwner() == established)
+        }
+
+        let audits = try await store.auditLog()
+        let deniedClaims = audits.filter { $0.operation == .establishManagementOwner && $0.decision == .denied }.count
+        let deniedResets = audits.filter { $0.operation == .resetManagementOwner && $0.decision == .denied }.count
+        #expect(audits.count == beforeResetAudit + malformedProofs.count)
+        #expect(deniedClaims == malformedProofs.count)
+        #expect(deniedResets == malformedProofs.count)
+    }
+
     @Test("only the approved caller UID may perform machine-wide mutations")
     func rejectsOtherLocalUsers() async throws {
         let root = try temporaryPolicyDirectory()
@@ -906,7 +961,10 @@ private struct FixedManagementVerifier: ManagementAuthorizationVerifying {
     let expectedProof: Data
 
     func verifyInitialOwnerProof(_ proof: Data, callerUserIdentifier: UInt32) throws -> String {
-        guard proof == expectedProof, callerUserIdentifier > 0 else {
+        guard proof.count == expectedProof.count, callerUserIdentifier > 0 else {
+            throw ServiceError.invalidConfiguration("Synthetic authorization rejected.")
+        }
+        guard proof == expectedProof else {
             throw ServiceError.invalidConfiguration("Synthetic authorization rejected.")
         }
         return "test-explicit-authorization"

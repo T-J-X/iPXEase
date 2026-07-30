@@ -450,6 +450,50 @@ struct DaemonXPCV2Tests {
             try wrongFilter.validate(for: request)
         }
 
+        let zeroRevision = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .removeLibrarySource(.init(sourceID: source.id, expectedRevision: 0))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try zeroRevision.validate()
+        }
+
+        let removeRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .removeLibrarySource(.init(sourceID: source.id))
+        )
+        try removeRequest.validate()
+        let validRemoved = DaemonXPCResponse.success(
+            for: removeRequest,
+            payload: .librarySourceRemoved(.init(
+                sources: [source],
+                images: [image]
+            ))
+        )
+        try validRemoved.validate(for: removeRequest)
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCResponse.success(
+                for: removeRequest,
+                payload: .librarySourceRemoved(.init(sources: [source, source], images: [image]))
+            ).validate(for: removeRequest)
+        }
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCResponse.success(
+                for: removeRequest,
+                payload: .librarySourceRemoved(.init(
+                    sources: [source],
+                    images: [DiscoveredLibraryImage(
+                        id: UUID(),
+                        sourceID: UUID(),
+                        relativePath: "Wrong.iso",
+                        filename: "Wrong.iso",
+                        byteCount: 1,
+                        modificationDate: now
+                    )]
+                ))
+            ).validate(for: removeRequest)
+        }
+
         let committedRequest = DaemonXPCRequest(
             issuedAt: now,
             payload: .commitLibrarySourceScan(.init(result: LibrarySourceScanResult(
