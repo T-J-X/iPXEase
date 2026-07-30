@@ -31,6 +31,10 @@ Supported options:
 - `--root <dir>` to force evidence destination
 - `--no-sudo` when running tcpdump without privileged capture (useful for dry-run evidence collection)
 
+When run in an interactive terminal with normal sudo access (omit `--no-sudo`), the
+script still records readiness explicitly. If sudo is denied or packet-capture access
+is blocked, capture output will show `capture-ready: false` and `capture-start-failed`.
+
 You can pass `--root` before the subcommand as a shorthand if you want to avoid
 repeating the same root path per subcommand.
 
@@ -70,6 +74,9 @@ The capture lifecycle now records explicit readiness:
   (for example, due missing packet-capture permissions). In that case the pcap
   file and normal phase-0 snapshots are still collected, and the capture log
   retains the terminal failure output.
+
+If `capture-ready: false` repeats in an allegedly privileged environment, treat packet
+capture as externally blocked and continue with deterministic snapshots plus manual follow-up.
 
 ## Why this helps `Q1`
 
