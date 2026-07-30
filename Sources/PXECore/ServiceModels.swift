@@ -332,6 +332,16 @@ public struct ThroughputSnapshot: Codable, Hashable, Sendable {
     }
 }
 
+public enum ServiceSnapshotContractError: Error, LocalizedError, Sendable, Equatable {
+    case invalid(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalid(let message): message
+        }
+    }
+}
+
 public struct ServiceSnapshot: Codable, Hashable, Sendable {
     public static let currentSchemaVersion = 2
 
@@ -479,3 +489,141 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
 }
 
 public typealias ServerSnapshot = ServiceSnapshot
+
+public extension ServiceSnapshot {
+    public func validate() throws {
+        try validateMetadata()
+        try validateServices()
+        try sessions.validate(field: "session telemetry") { sessions in
+            for session in sessions {
+                try session.validateForPersistence()
+            }
+        }
+        try throughput.validate(field: "throughput telemetry") { throughput in
+            guard throughput.bytesPerSecond >= 0,
+                  throughput.totalBytesServed >= 0,
+                  throughput.activeHTTPConnections >= 0,
+                  throughput.activeTFTPTransfers ?? 0 >= 0 else {
+                throw ServiceSnapshotContractError.invalid("Throughput telemetry is invalid.")
+            }
+        }
+        try activeTransferCount.validate(field: "active transfer telemetry") { activeTransfers in
+            guard activeTransfers >= 0 else {
+                throw ServiceSnapshotContractError.invalid("Active transfer telemetry is invalid.")
+            }
+        }
+        for importJob in importJobs {
+            guard importJob.sourceFilename.utf8.count <= 4_096,
+                  importJob.bytesCopied >= 0 else {
+                throw ServiceSnapshotContractError.invalid("An import job payload is invalid.")
+            }
+            if let message = importJob.message {
+                try validateText(message, field: "import job message", maximumBytes: 4_096)
+            }
+            if let failure = importJob.errorDescription {
+                try validateText(failure, field: "import job error description", maximumBytes: 4_096)
+            }
+            guard Set([importJob.id]).count == importJobs.filter({ $0.id == importJob.id }).count else {
+                throw ServiceSnapshotContractError.invalid("Import job identifiers are duplicated.")
+            }
+        }
+    }
+
+    private func validateMetadata() throws {
+        guard (1...Self.currentSchemaVersion).contains(schemaVersion) else {
+            throw ServiceSnapshotContractError.invalid("The service snapshot schema is unsupported.")
+        }
+        guard staleAfter >= 1 else {
+            throw ServiceSnapshotContractError.invalid("The service snapshot stale interval is invalid.")
+        }
+        guard updatedAt.timeIntervalSince1970.isFinite else {
+            throw ServiceSnapshotContractError.invalid("The service snapshot timestamp is invalid.")
+        }
+        if let statusMessage {
+            try validateText(statusMessage, field: "snapshot status message", maximumBytes: 4_096)
+        }
+        guard Set(images.map(\.id)).count == images.count,
+              Set(profiles.map(\.id)).count == profiles.count,
+              Set(diagnostics.map(\.id)).count == diagnostics.count,
+              Set(importJobs.map(\.id)).count == importJobs.count else {
+            throw ServiceSnapshotContractError.invalid("The service snapshot contains duplicate identifiers.")
+        }
+        guard services.count <= 32 else {
+            throw ServiceSnapshotContractError.invalid("Too many service component snapshots were reported.")
+        }
+    }
+
+    private func validateServices() throws {
+        guard Set(services.map(\.kind)).count == services.count else {
+            throw ServiceSnapshotContractError.invalid("A service component snapshot is invalid.")
+        }
+        for component in services {
+            guard component.observedAt.timeIntervalSince1970.isFinite,
+                  component.lastTransitionAt.timeIntervalSince1970.isFinite,
+                  component.lastTransitionAt <= component.observedAt else {
+                throw ServiceSnapshotContractError.invalid("A service component snapshot is invalid.")
+            }
+            if let pid = component.processIdentifier {
+                guard pid > 0 else {
+                    throw ServiceSnapshotContractError.invalid("A service component process identifier is invalid.")
+                }
+            }
+            for endpoint in component.bindEndpoints {
+                guard (1...65_535).contains(endpoint.port),
+                      !endpoint.address.isEmpty,
+                      endpoint.address.utf8.count <= 255,
+                      !endpoint.address.contains("\0"),
+                      !endpoint.address.contains("\r"),
+                      !endpoint.address.contains("\n") else {
+                    throw ServiceSnapshotContractError.invalid("A service endpoint description is invalid.")
+                }
+                if let interfaceName = endpoint.interfaceName {
+                    try validateText(interfaceName, field: "service endpoint interface", maximumBytes: 64)
+                }
+            }
+            if let lastError = component.lastError {
+                try validateText(lastError, field: "service component error", maximumBytes: 1_024)
+            }
+            if let activeGeneration = component.activeGeneration {
+                try validateText(activeGeneration, field: "service component generation", maximumBytes: 256)
+            }
+            for evidence in component.healthEvidence {
+                guard evidence.observedAt.timeIntervalSince1970.isFinite else {
+                    throw ServiceSnapshotContractError.invalid("Service component health evidence is invalid.")
+                }
+                try validateText(evidence.summary, field: "health evidence summary", maximumBytes: 1_024)
+            }
+        }
+    }
+
+    private func validateText(_ value: String, field: String, maximumBytes: Int) throws {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              value.utf8.count <= maximumBytes,
+              !value.contains("\0"),
+              !value.contains("\r"),
+              !value.contains("\n") else {
+            throw ServiceSnapshotContractError.invalid("The \(field) is invalid.")
+        }
+    }
+}
+
+private extension TelemetryValue {
+    func validate(
+        field: String,
+        validateValue: (Value) throws -> Void
+    ) throws {
+        switch self {
+        case .available(let value, let observedAt), .stale(let value, let observedAt):
+            try validateValue(value)
+            guard observedAt.timeIntervalSince1970.isFinite else {
+                throw ServiceSnapshotContractError.invalid("The \(field) observation time is invalid.")
+            }
+        case .unavailable(let observedAt, let reason):
+            let trimmedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard observedAt.timeIntervalSince1970.isFinite, !trimmedReason.isEmpty, reason.utf8.count <= 1_024 else {
+                throw ServiceSnapshotContractError.invalid("The \(field) observation reason is invalid.")
+            }
+        }
+    }
+}

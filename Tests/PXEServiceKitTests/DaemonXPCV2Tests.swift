@@ -1162,6 +1162,99 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("snapshot responses validate service-snapshot contract")
+    func snapshotResponseValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_010)
+        let validSnapshot = ServiceSnapshot(
+            revision: 11,
+            sessions: .unavailable(observedAt: now, reason: "sessions not implemented"),
+            throughput: .available(
+                value: ThroughputSnapshot(
+                    bytesPerSecond: 0,
+                    totalBytesServed: 0,
+                    activeHTTPConnections: 0
+                ),
+                observedAt: now
+            ),
+            activeTransferCount: .unavailable(observedAt: now, reason: "active transfers not implemented"),
+            updatedAt: now
+        )
+
+        var unsupportedSchemaSnapshot = validSnapshot
+        unsupportedSchemaSnapshot.schemaVersion = 0
+
+        let repeatedComponent = ServiceComponentSnapshot(
+            kind: .proxyDHCP,
+            lifecycle: .running,
+            observedAt: now,
+            lastTransitionAt: now
+        )
+        let duplicatedKindSnapshot = ServiceSnapshot(
+            revision: 11,
+            services: [repeatedComponent, repeatedComponent],
+            sessions: .unavailable(observedAt: now, reason: "sessions not implemented"),
+            throughput: .unavailable(observedAt: now, reason: "throughput not implemented"),
+            activeTransferCount: .unavailable(observedAt: now, reason: "active transfers not implemented"),
+            updatedAt: now
+        )
+
+        let invalidSnapshots: [(String, ServiceSnapshot)] = [
+            ("unsupported schema", unsupportedSchemaSnapshot),
+            ("duplicated service component kind", duplicatedKindSnapshot)
+        ]
+        for (label, invalidSnapshot) in invalidSnapshots {
+            #expect(throws: ServiceSnapshotContractError.self, "snapshot is invalid: \(label)") {
+                try invalidSnapshot.validate()
+            }
+        }
+
+        let requests: [(DaemonXPCRequest, (ServiceSnapshot) -> DaemonXPCResponsePayload)] = [
+            (.init(issuedAt: now, deadline: now.addingTimeInterval(10), payload: .snapshot(.init())), { .snapshot($0) }),
+            (
+                .init(
+                    issuedAt: now,
+                    deadline: now.addingTimeInterval(10),
+                    payload: .claimManagementOwner(.init(authorizationExternalForm: Data(repeating: 4, count: MemoryLayout<AuthorizationExternalForm>.size))
+                )),
+                { .managementOwnerClaimed($0) }
+            ),
+            (
+                .init(
+                    issuedAt: now,
+                    deadline: now.addingTimeInterval(10),
+                    payload: .start(.init(interfaceName: "en0", address: "192.168.1.10", httpPort: 8080, proxyModeOnly: true))
+                ),
+                { .serverStarted($0) }
+            ),
+            (.init(issuedAt: now, deadline: now.addingTimeInterval(10), payload: .stop(.init(reason: "maintenance"))), { .serverStopped($0) }),
+            (.init(issuedAt: now, deadline: now.addingTimeInterval(10), payload: .heartbeat(.init(processIdentifier: 100))), { .heartbeatAccepted($0) }),
+            (.init(issuedAt: now, deadline: now.addingTimeInterval(10), payload: .importImage(.init(originalFilename: "installer.iso"))), { .imageImported($0) }),
+            (
+                .init(issuedAt: now, deadline: now.addingTimeInterval(10), payload: .diagnostics(.init(selectedInterface: "en0", address: "192.168.1.10", httpPort: 8080))),
+                { .diagnosticsCompleted($0) }
+            ),
+        ]
+
+        for (request, responsePayload) in requests {
+            let validResponse = DaemonXPCResponse.success(
+                for: request,
+                payload: responsePayload(validSnapshot),
+                completedAt: now.addingTimeInterval(1)
+            )
+            try validResponse.validate(for: request)
+
+            for (_, invalidSnapshot) in invalidSnapshots {
+                #expect(throws: ServiceSnapshotContractError.self) {
+                    try DaemonXPCResponse.success(
+                        for: request,
+                        payload: responsePayload(invalidSnapshot),
+                        completedAt: now.addingTimeInterval(1)
+                    ).validate(for: request)
+                }
+            }
+        }
+    }
+
     @Test("structured failures preserve retry and details")
     func structuredFailure() throws {
         let request = DaemonXPCRequest(payload: .snapshot(.init()))

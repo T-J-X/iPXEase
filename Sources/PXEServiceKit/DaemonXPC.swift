@@ -488,12 +488,16 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
         if case .success(let payload) = result {
             guard payload.kind == request.kind else { throw DaemonXPCContractError.kindMismatch }
             switch (request.payload, payload) {
+            case (.snapshot, .snapshot(let snapshot)):
+                try snapshot.validate()
             case (.listServiceEvents(let listingRequest), .serviceEventsListed(let page)):
                 try page.validate(for: listingRequest)
             case (.listCatalogMetadata(let listingRequest), .catalogMetadataListed(let page)):
                 try page.validate(for: listingRequest)
             case (.listLibrarySources(let listingRequest), .librarySourcesListed(let listing)):
                 try listing.validate(for: listingRequest)
+            case (.claimManagementOwner, .managementOwnerClaimed(let snapshot)):
+                try snapshot.validate()
             case (.upsertLibrarySource, .librarySourceUpserted(let listing)):
                 try listing.validate(for: .init())
             case (.removeLibrarySource, .librarySourceRemoved(let listing)):
@@ -502,12 +506,22 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try listing.validate(for: .init(sourceID: scanCommit.result.sourceID))
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
                 try receipt.validate(for: mutationRequest.mutation)
+            case (.start, .serverStarted(let snapshot)):
+                try snapshot.validate()
+            case (.stop, .serverStopped(let snapshot)):
+                try snapshot.validate()
+            case (.heartbeat, .heartbeatAccepted(let snapshot)):
+                try snapshot.validate()
+            case (.importImage, .imageImported(let snapshot)):
+                try snapshot.validate()
             case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):
                 try result.validate(for: bulkRequest)
             case (.listRecipePacks, .recipePacksListed(let listing)):
                 try listing.validate()
             case (.listDownloads, .downloadsListed(let listing)):
                 try listing.validate()
+            case (.diagnostics, .diagnosticsCompleted(let snapshot)):
+                try snapshot.validate()
             case (.installRecipePack, .recipePackInstalled(let result)),
                  (.activateRecipePack, .recipePackActivated(let result)),
                  (.rollbackRecipePack, .recipePackRolledBack(let result)),

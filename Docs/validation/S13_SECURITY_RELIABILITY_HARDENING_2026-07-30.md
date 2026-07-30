@@ -71,6 +71,12 @@ latest validated run:
   `DaemonXPCV2Tests`.
 - `DaemonXPC` transport also validates listing consistency for library-source mutation
   responses (`.librarySourceUpserted`, `.librarySourceRemoved`, `.librarySourceScanCommitted`).
+- `ServiceSnapshot.validate()` now runs from snapshot-bearing XPC responses for
+  `.snapshot`, `.managementOwnerClaimed`, `.serverStarted`, `.serverStopped`,
+  `.heartbeatAccepted`, `.imageImported`, and `.diagnosticsCompleted` with added
+  regression coverage in `DaemonXPCV2Tests`.
+- `ServiceSnapshot.validate()` now also rejects duplicate service-component kinds, unsupported
+  schema versions, invalid timestamps, and malformed telemetry metadata.
 - XPC threat-surface coverage for transport strings now includes fuzz-style invalid
   interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
   non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
@@ -142,6 +148,9 @@ Built successfully using:
 - Source-mutation responses `.librarySourceUpserted`, `.librarySourceRemoved`, and
   `.librarySourceScanCommitted` are now also validated for source-metadata consistency.
 - `imageRemovalPrepared` and `imageRemoved` responses also enforce request-command binding checks.
+- `ServiceSnapshot` validation now explicitly rejects invalid snapshots embedded in transport
+  responses (including duplicated component kinds and schema violations), closing another
+  transport-hygiene gap.
 
 ## Current S13 blockers
 
