@@ -359,6 +359,12 @@ public struct LibrarySourceListing: Codable, Hashable, Sendable {
             )
         }
         if let sourceID = request.sourceID {
+            let badSourceFilter = sources.filter { $0.id != sourceID }
+            guard badSourceFilter.isEmpty else {
+                throw LibrarySourceContractError.invalid(
+                    "The source listing contains metadata for a different source than requested."
+                )
+            }
             let disallowed = images.filter { $0.sourceID != sourceID }
             guard disallowed.isEmpty else {
                 throw LibrarySourceContractError.invalid(

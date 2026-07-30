@@ -87,6 +87,8 @@ latest validated run:
 - `DaemonXPC` transport and response contract now validates list-library-source request
   limits plus response-source/limit consistency with new boundary tests in
   `DaemonXPCV2Tests`.
+- List-library-source response validation now also rejects mismatched source metadata entries
+  in addition to image-entry mismatches.
 
 ## Verification status
 
@@ -101,7 +103,7 @@ latest validated run:
   rejected and do not change established ownership, plus a continuity guard that
   denies resets when a local-account binding cannot be verified.
 - `DaemonXPCV2Tests` now includes list-library-source request and response validation,
-  rejecting zero/overflow image limits and mismatched source filters.
+  rejecting zero/overflow image limits and mismatched source filters/metadata source IDs.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -129,7 +131,8 @@ Built successfully using:
 - `.start` and `.diagnostics` interface parsing rejects whitespace injection, separator characters,
   non-ASCII bytes, and out-of-range byte-length payloads.
 - `listLibrarySources` response validation now rejects payloads that exceed requested image
-  limits or return images outside the requested source ID.
+  limits, return images outside the requested source ID, or include source metadata for a different
+  source ID.
 
 ## Current S13 blockers
 

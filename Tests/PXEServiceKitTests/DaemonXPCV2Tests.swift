@@ -652,13 +652,19 @@ struct DaemonXPCV2Tests {
     func librarySourceListingResponseValidation() throws {
         let requestTimestamp = Date(timeIntervalSince1970: 2_000_000_230)
         let sourceID = UUID()
+        let requestedSource = LibrarySource(
+            id: sourceID,
+            name: "requested source",
+            bookmarkData: Data([0x0a]),
+            folderDisplayHint: "/Volumes/Library"
+        )
         let requested = DaemonXPCRequest(
             issuedAt: requestTimestamp,
             deadline: requestTimestamp.addingTimeInterval(30),
             payload: .listLibrarySources(.init(sourceID: sourceID, imageLimit: 1))
         )
         let validListing = LibrarySourceListing(
-            sources: [],
+            sources: [requestedSource],
             images: [
                 DiscoveredLibraryImage(
                     id: UUID(),
@@ -715,8 +721,14 @@ struct DaemonXPCV2Tests {
             deadline: requestTimestamp.addingTimeInterval(30),
             payload: .listLibrarySources(.init(sourceID: UUID(), imageLimit: 2))
         )
+        let wrongSourceMetadata = LibrarySource(
+            id: UUID(),
+            name: "wrong source",
+            bookmarkData: Data([0x0b]),
+            folderDisplayHint: "/Volumes/Library"
+        )
         let crossSourceListing = LibrarySourceListing(
-            sources: [],
+            sources: [wrongSourceMetadata],
             images: [
                 DiscoveredLibraryImage(
                     id: UUID(),
