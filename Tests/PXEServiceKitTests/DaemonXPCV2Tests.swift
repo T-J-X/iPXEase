@@ -77,6 +77,62 @@ struct DaemonXPCV2Tests {
         )))
     }
 
+    @Test("start requests validate trusted helper startup configuration")
+    func startRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_090)
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .start(.init(interfaceName: "en0", address: "192.168.1.10", httpPort: 8080, proxyModeOnly: true))
+        )
+        let decodedValid = try JSONDecoder().decode(
+            DaemonXPCRequest.self,
+            from: JSONEncoder().encode(valid)
+        )
+        #expect(decodedValid == valid)
+        try decodedValid.validate(at: now)
+
+        let invalidInterfaceNames = [
+            DaemonStartPayload(interfaceName: "", address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: String(repeating: "x", count: 65), address: "192.168.1.10", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "en0", address: "localhost", httpPort: 8080),
+            DaemonStartPayload(interfaceName: "en0", address: "192.168.1.1", httpPort: 0),
+            DaemonStartPayload(interfaceName: "en0", address: "192.168.1.1", httpPort: 70000),
+            DaemonStartPayload(interfaceName: "en0", address: "192.168.1.1", httpPort: 8080, proxyModeOnly: false),
+        ]
+
+        for payload in invalidInterfaceNames {
+            let invalid = DaemonXPCRequest(
+                issuedAt: now,
+                deadline: now.addingTimeInterval(30),
+                payload: .start(payload)
+            )
+            #expect(throws: ServiceError.self) {
+                try invalid.validate(at: now)
+            }
+        }
+    }
+
+    @Test("heartbeat requests validate process identifier bounds")
+    func heartbeatRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_095)
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .heartbeat(.init(processIdentifier: 99))
+        )
+        try valid.validate(at: now)
+
+        let invalid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .heartbeat(.init(processIdentifier: 0))
+        )
+        #expect(throws: ServiceError.self) {
+            try invalid.validate(at: now)
+        }
+    }
+
     @Test("profile deletion and ordering preserve optimistic revisions over XPC")
     func profileRevisionMutationRoundTrip() throws {
         let timestamp = Date(timeIntervalSince1970: 2_000_000_150)

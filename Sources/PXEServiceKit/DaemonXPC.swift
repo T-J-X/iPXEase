@@ -73,6 +73,14 @@ public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
     public init(processIdentifier: Int32) { self.processIdentifier = processIdentifier }
 }
 
+extension DaemonHeartbeatPayload {
+    fileprivate func validate() throws {
+        guard processIdentifier > 0 else {
+            throw ServiceError.invalidConfiguration("The heartbeat process identifier is invalid.")
+        }
+    }
+}
+
 public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.SnapshotRequest)
     case listServiceEvents(PXECore.ServiceEventListingRequest)
@@ -136,6 +144,24 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .installRecipePack: 120
         case .diagnostics: 120
         default: 30
+        }
+    }
+}
+
+extension DaemonStartPayload {
+    fileprivate func validate() throws {
+        guard !interfaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ServiceError.invalidConfiguration("The requested interface name is empty.")
+        }
+        guard interfaceName.count <= 64 else {
+            throw ServiceError.invalidConfiguration("The requested interface name is too long.")
+        }
+        _ = try PXECore.IPv4Address(address)
+        guard (1...65535).contains(httpPort) else {
+            throw ServiceError.invalidConfiguration("The requested helper listen port is invalid.")
+        }
+        guard proxyModeOnly else {
+            throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
     }
 }
@@ -261,6 +287,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         }
         guard now <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
         switch payload {
+        case .start(let request): try request.validate()
+        case .heartbeat(let request): try request.validate()
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
