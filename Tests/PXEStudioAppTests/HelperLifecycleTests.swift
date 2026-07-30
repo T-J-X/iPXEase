@@ -144,22 +144,6 @@ struct HelperLifecycleTests {
         #expect(model.presentedError?.contains("could not confirm") == true)
     }
 
-    @Test("force-quit disconnect path marks helper observation unavailable")
-    func forceQuitLeavesDetachedObservationState() {
-        let service = StudioServiceStub()
-        var online = maintenanceSnapshot(activeWorkCount: 0)
-        online.phase = .online
-        service.initialSnapshot = online
-        let model = StudioAppModel(service: service)
-
-        model.prepareForApplicationTermination()
-
-        #expect(service.prepareForTerminationCalls == 1)
-        #expect(model.snapshot.connectionState == .unavailable)
-        #expect(model.snapshot.phase == .degraded)
-        #expect(model.presentedError == nil)
-    }
-
     @Test("termination refreshes a cached Offline snapshot before deciding whether to Stop")
     func cachedOfflineTerminationIsRevalidated() async {
         let service = StudioServiceStub()

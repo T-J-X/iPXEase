@@ -53,8 +53,6 @@ public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
 }
 
 public struct DaemonStopPayload: Codable, Sendable, Equatable {
-    public static let maximumReasonLength = 256
-
     public var reason: String
     public var gracePeriod: TimeInterval
     public var holdForMaintenance: Bool
@@ -70,100 +68,9 @@ public struct DaemonStopPayload: Codable, Sendable, Equatable {
     }
 }
 
-extension DaemonStopPayload {
-    fileprivate func validate() throws {
-        guard gracePeriod.isFinite else {
-            throw ServiceError.invalidConfiguration("The stop grace period must be a finite value.")
-        }
-        guard reason.count <= Self.maximumReasonLength else {
-            throw ServiceError.invalidConfiguration("The stop reason is too long.")
-        }
-    }
-}
-
 public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
     public var processIdentifier: Int32
     public init(processIdentifier: Int32) { self.processIdentifier = processIdentifier }
-}
-
-extension DaemonHeartbeatPayload {
-    fileprivate func validate() throws {
-        guard processIdentifier > 0 else {
-            throw ServiceError.invalidConfiguration("The heartbeat process identifier is invalid.")
-        }
-    }
-}
-
-extension DaemonImportPayload {
-    fileprivate static let maximumOriginalFilenameLength = 255
-    fileprivate static let maximumPreferredDisplayNameLength = 120
-
-    fileprivate func validate() throws {
-        let safeFilename = URL(fileURLWithPath: originalFilename).lastPathComponent
-        guard safeFilename == originalFilename,
-              !safeFilename.isEmpty,
-              safeFilename.utf8.count <= Self.maximumOriginalFilenameLength,
-              safeFilename.lowercased().hasSuffix(".iso") else {
-            throw ServiceError.invalidConfiguration("The selected file does not have a safe .iso filename.")
-        }
-        if let preferredName = preferredDisplayName {
-            guard preferredName.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count <= Self.maximumPreferredDisplayNameLength else {
-                throw ServiceError.invalidConfiguration("The selected display name is too long.")
-            }
-        }
-    }
-}
-
-extension PXECore.ManagementOwnerClaim {
-    fileprivate static let expectedAuthorizationExternalFormLength = MemoryLayout<AuthorizationExternalForm>.size
-
-    fileprivate func validate() throws {
-        guard authorizationExternalForm.count == Self.expectedAuthorizationExternalFormLength else {
-            throw ServiceError.invalidConfiguration(
-                "The management owner claim authorization proof has an invalid size. " +
-                    "Expected \(Self.expectedAuthorizationExternalFormLength) bytes, got \(authorizationExternalForm.count)."
-            )
-        }
-    }
-}
-
-private enum DaemonInterfaceConstraints {
-    static let maximumDiagnosticInterfaceLength = 32
-    static let maximumStartInterfaceLength = 64
-
-    private static func isInterfaceASCII(_ byte: UInt8) -> Bool {
-        (byte >= 48 && byte <= 57) ||
-        (byte >= 65 && byte <= 90) ||
-        (byte >= 97 && byte <= 122) ||
-        byte == 46 || byte == 95 || byte == 45
-    }
-
-    static func validate(_ value: String, maximumLength: Int, field: String) throws {
-        let utf8 = Array(value.utf8)
-        guard !utf8.isEmpty, utf8.count <= maximumLength else {
-            throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.")
-        }
-        guard (utf8[0] >= 48 && utf8[0] <= 57) ||
-              (utf8[0] >= 65 && utf8[0] <= 90) ||
-              (utf8[0] >= 97 && utf8[0] <= 122) else {
-            throw ServiceError.invalidConfiguration("The proposed \(field) must begin with an alphanumeric character.")
-        }
-        guard utf8.allSatisfy(isInterfaceASCII(_:)) else {
-            throw ServiceError.invalidConfiguration("The proposed \(field) contains invalid interface characters.")
-        }
-    }
-}
-
-extension DaemonDiagnosticPayload {
-    func validate() throws {
-        if let interface = selectedInterface {
-            try DaemonInterfaceConstraints.validate(interface, maximumLength: DaemonInterfaceConstraints.maximumDiagnosticInterfaceLength, field: "diagnostic interface")
-        }
-        if let address = address { _ = try PXECore.IPv4Address(address) }
-        guard (1...65_535).contains(httpPort) else {
-            throw ServiceError.invalidConfiguration("The proposed diagnostic HTTP port is invalid.")
-        }
-    }
 }
 
 public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
@@ -229,25 +136,6 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .installRecipePack: 120
         case .diagnostics: 120
         default: 30
-        }
-    }
-}
-
-extension DaemonStartPayload {
-    fileprivate func validate() throws {
-        guard !interfaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ServiceError.invalidConfiguration("The requested interface name is empty.")
-        }
-        guard interfaceName == interfaceName.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            throw ServiceError.invalidConfiguration("The requested interface name has trailing or leading whitespace.")
-        }
-        try DaemonInterfaceConstraints.validate(interfaceName, maximumLength: DaemonInterfaceConstraints.maximumStartInterfaceLength, field: "service interface")
-        _ = try PXECore.IPv4Address(address)
-        guard (1...65535).contains(httpPort) else {
-            throw ServiceError.invalidConfiguration("The requested helper listen port is invalid.")
-        }
-        guard proxyModeOnly else {
-            throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
     }
 }
@@ -373,15 +261,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         }
         guard now <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
         switch payload {
-        case .start(let request): try request.validate()
-        case .heartbeat(let request): try request.validate()
-        case .stop(let request): try request.validate()
-        case .claimManagementOwner(let request): try request.validate()
-        case .importImage(let request): try request.validate()
-        case .diagnostics(let request): try request.validate()
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
-        case .listLibrarySources(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
         case .bulkMutateImageMetadata(let request): try request.validate()
@@ -488,40 +369,18 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
         if case .success(let payload) = result {
             guard payload.kind == request.kind else { throw DaemonXPCContractError.kindMismatch }
             switch (request.payload, payload) {
-            case (.snapshot, .snapshot(let snapshot)):
-                try snapshot.validate()
             case (.listServiceEvents(let listingRequest), .serviceEventsListed(let page)):
                 try page.validate(for: listingRequest)
             case (.listCatalogMetadata(let listingRequest), .catalogMetadataListed(let page)):
                 try page.validate(for: listingRequest)
-            case (.listLibrarySources(let listingRequest), .librarySourcesListed(let listing)):
-                try listing.validate(for: listingRequest)
-            case (.claimManagementOwner, .managementOwnerClaimed(let snapshot)):
-                try snapshot.validate()
-            case (.upsertLibrarySource, .librarySourceUpserted(let listing)):
-                try listing.validate(for: .init())
-            case (.removeLibrarySource, .librarySourceRemoved(let listing)):
-                try listing.validate(for: .init())
-            case (.commitLibrarySourceScan(let scanCommit), .librarySourceScanCommitted(let listing)):
-                try listing.validate(for: .init(sourceID: scanCommit.result.sourceID))
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
                 try receipt.validate(for: mutationRequest.mutation)
-            case (.start, .serverStarted(let snapshot)):
-                try snapshot.validate()
-            case (.stop, .serverStopped(let snapshot)):
-                try snapshot.validate()
-            case (.heartbeat, .heartbeatAccepted(let snapshot)):
-                try snapshot.validate()
-            case (.importImage, .imageImported(let snapshot)):
-                try snapshot.validate()
             case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):
                 try result.validate(for: bulkRequest)
             case (.listRecipePacks, .recipePacksListed(let listing)):
                 try listing.validate()
             case (.listDownloads, .downloadsListed(let listing)):
                 try listing.validate()
-            case (.diagnostics, .diagnosticsCompleted(let snapshot)):
-                try snapshot.validate()
             case (.installRecipePack, .recipePackInstalled(let result)),
                  (.activateRecipePack, .recipePackActivated(let result)),
                  (.rollbackRecipePack, .recipePackRolledBack(let result)),

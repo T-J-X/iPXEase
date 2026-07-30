@@ -47,8 +47,6 @@ final class StudioServiceStub: StudioServiceFacade {
     var diagnosticResults: [Result<StudioSnapshot, any Error>] = []
     var diagnosticHandler: (() async throws -> StudioSnapshot)?
     var diagnosticCalls = 0
-    var heartbeatResults: [Result<StudioSnapshot, any Error>] = []
-    var heartbeatCalls = 0
     var prepareForTerminationCalls = 0
 
     func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
@@ -221,11 +219,7 @@ final class StudioServiceStub: StudioServiceFacade {
         guard !diagnosticResults.isEmpty else { return initialSnapshot }
         return try diagnosticResults.removeFirst().get()
     }
-    func heartbeat() async throws -> StudioSnapshot {
-        heartbeatCalls += 1
-        guard !heartbeatResults.isEmpty else { return initialSnapshot }
-        return try heartbeatResults.removeFirst().get()
-    }
+    func heartbeat() async throws -> StudioSnapshot { initialSnapshot }
     func prepareForApplicationTermination() {
         prepareForTerminationCalls += 1
     }

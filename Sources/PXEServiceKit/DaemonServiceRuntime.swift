@@ -38,6 +38,46 @@ public struct DaemonDiagnosticPayload: Codable, Sendable, Equatable {
     }
 }
 
+private enum DaemonInterfaceConstraints {
+    static let maximumDiagnosticInterfaceLength = 32
+
+    private static func isInterfaceASCII(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57) ||
+            (byte >= 65 && byte <= 90) ||
+            (byte >= 97 && byte <= 122) ||
+            byte == 46 || byte == 95 || byte == 45
+    }
+
+    static func validate(_ value: String, maximumLength: Int, field: String) throws {
+        let utf8 = Array(value.utf8)
+        guard !utf8.isEmpty, utf8.count <= maximumLength else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) is invalid.")
+        }
+        guard (utf8[0] >= 48 && utf8[0] <= 57) ||
+              (utf8[0] >= 65 && utf8[0] <= 90) ||
+              (utf8[0] >= 97 && utf8[0] <= 122) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) must begin with an alphanumeric character.")
+        }
+        guard utf8.allSatisfy(isInterfaceASCII(_:)) else {
+            throw ServiceError.invalidConfiguration("The proposed \(field) contains invalid interface characters.")
+        }
+    }
+}
+
+extension DaemonDiagnosticPayload {
+    fileprivate func validate() throws {
+        if let interface = selectedInterface {
+            try DaemonInterfaceConstraints.validate(interface, maximumLength: DaemonInterfaceConstraints.maximumDiagnosticInterfaceLength, field: "diagnostic interface")
+        }
+        if let address {
+            _ = try PXECore.IPv4Address(address)
+        }
+        guard (1...65_535).contains(httpPort) else {
+            throw ServiceError.invalidConfiguration("The proposed diagnostic HTTP port is invalid.")
+        }
+    }
+}
+
 /// Stateful production request dispatcher. Construction is read-only; managed directories and listeners
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {

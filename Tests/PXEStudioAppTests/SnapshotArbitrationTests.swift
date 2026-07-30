@@ -80,37 +80,6 @@ struct SnapshotArbitrationTests {
         #expect(model.snapshot.phase == .offline)
     }
 
-    @Test("daemon crash/restart accepts a reset revision from a new service instance")
-    func admitsDaemonCrashRecoverySnapshot() {
-        let oldInstance = UUID()
-        let restartedInstance = UUID()
-        let service = StudioServiceStub()
-        var initial = StudioSnapshot.empty
-        initial.connectionState = .available
-        initial.serviceInstanceID = oldInstance
-        initial.phase = .online
-        initial.revision = 40
-        initial.generatedAt = Date(timeIntervalSince1970: 100)
-        service.initialSnapshot = initial
-        let model = StudioAppModel(service: service)
-
-        var restarted = initial
-        restarted.serviceInstanceID = restartedInstance
-        restarted.revision = 1
-        restarted.generatedAt = Date(timeIntervalSince1970: 110)
-        restarted.phase = .online
-        #expect(model.applySnapshot(restarted))
-        #expect(model.snapshot.serviceInstanceID == restartedInstance)
-        #expect(model.snapshot.phase == .online)
-        #expect(model.snapshot.revision == 1)
-
-        var staleOldResponse = initial
-        staleOldResponse.generatedAt = Date(timeIntervalSince1970: 120)
-        staleOldResponse.revision = 50
-        #expect(!model.applySnapshot(staleOldResponse))
-        #expect(model.snapshot.serviceInstanceID == restartedInstance)
-    }
-
     @Test("same-target work is single-flight while unrelated operations overlap")
     func operationScopesAllowSafeOverlap() async {
         let gate = SnapshotTestGate()

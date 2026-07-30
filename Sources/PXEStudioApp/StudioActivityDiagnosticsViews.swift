@@ -325,8 +325,7 @@ struct StudioDiagnosticsView: View {
                         .foregroundStyle(StudioPalette.diagnosticColor(check.status))
                         .textSelection(.enabled)
                 }
-                if (check.id == "helper" || check.title.localizedCaseInsensitiveContains("privileged helper")),
-                   check.status != .passed {
+                if (check.id == "helper" || check.title.localizedCaseInsensitiveContains("privileged helper")), check.status != .passed {
                     StudioHelperApprovalControl()
                 }
             }

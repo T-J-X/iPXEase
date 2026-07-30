@@ -1970,15 +1970,6 @@ final class StudioAppModel {
         }
     }
 
-    func prepareForApplicationTermination() {
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
-        service.prepareForApplicationTermination()
-        if snapshot.phase != .offline {
-            snapshot.markConnectionUnavailable(at: Date(), reason: "The application disconnected from the helper.")
-        }
-    }
-
     func handleSystemSleep() {
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -1996,6 +1987,15 @@ final class StudioAppModel {
         startHeartbeatLoop()
         if helperStatus == .enabled {
             reconcileServiceState()
+        }
+    }
+
+    func prepareForApplicationTermination() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        service.prepareForApplicationTermination()
+        if snapshot.phase != .offline {
+            snapshot.markConnectionUnavailable(at: Date(), reason: "The application disconnected from the helper.")
         }
     }
 

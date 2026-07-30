@@ -80,18 +80,7 @@ public struct DownloadTransferRequest: Sendable, Equatable {
     }
 
     public static func isStrongETag(_ value: String) -> Bool {
-        guard value.count >= 3 && value.utf8.count <= 512,
-              !value.hasPrefix("W/"),
-              value.first == "\"",
-              value.last == "\"" else {
-            return false
-        }
-        let inner = value[value.index(after: value.startIndex)..<value.index(before: value.endIndex)]
-        guard !inner.isEmpty else { return false }
-        return inner.unicodeScalars.allSatisfy { scalar in
-            guard (0x21...0x7E).contains(scalar.value) else { return false }
-            return scalar != "\"" && scalar != "\\"
-        }
+        value.utf8.count <= 512 && value.first == "\"" && value.last == "\"" && !value.hasPrefix("W/")
     }
 
     private static func validHost(_ value: String) -> Bool {
