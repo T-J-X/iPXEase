@@ -63,6 +63,10 @@ refer to the last fully validated local run before this slice:
   structural checks (interface, network listener port, process identifier bounds), and
   `.stop` payload limits (finite grace period and bounded reason length), plus tests in
   `DaemonXPCV2Tests`.
+- XPC transport now also validates `.importImage` payloads (safe `.iso` filename handling,
+  path safety, and preferred display-name limit) and `.diagnostics` payloads (interface
+  name regex, IPv4 address parse, and bounded HTTP port), with added regression tests in
+  `DaemonXPCV2Tests`.
 - Runtime handling now also rejects malformed heartbeat payloads at admission while
   preserving read-only state behavior in `BackendLogicTests`.
 

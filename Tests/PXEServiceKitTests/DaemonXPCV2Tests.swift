@@ -162,6 +162,77 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("import requests validate filename transport invariants")
+    func importRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_120)
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .importImage(.init(originalFilename: "installer.iso", preferredDisplayName: "Installer ISO"))
+        )
+        try valid.validate(at: now)
+
+        let oversizedName = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .importImage(.init(originalFilename: String(repeating: "x", count: 256)))
+        )
+        #expect(throws: ServiceError.self) {
+            try oversizedName.validate(at: now)
+        }
+
+        let invalidPayloads = [
+            DaemonImportPayload(originalFilename: ""),
+            DaemonImportPayload(originalFilename: "unsafe/path.iso"),
+            DaemonImportPayload(originalFilename: "image.txt"),
+            DaemonImportPayload(
+                originalFilename: "installer.iso",
+                preferredDisplayName: String(repeating: "n", count: 121)
+            )
+        ]
+
+        for payload in invalidPayloads {
+            let invalid = DaemonXPCRequest(
+                issuedAt: now,
+                deadline: now.addingTimeInterval(30),
+                payload: .importImage(payload)
+            )
+            #expect(throws: ServiceError.self) {
+                try invalid.validate(at: now)
+            }
+        }
+    }
+
+    @Test("diagnostic requests validate networking invariants")
+    func diagnosticsRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_130)
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .diagnostics(.init(selectedInterface: "en0", address: "192.168.1.10", httpPort: 8080))
+        )
+        try valid.validate(at: now)
+
+        let invalidPayloads = [
+            DaemonDiagnosticPayload(selectedInterface: "", address: "192.168.1.10", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: "en0/bad", address: "192.168.1.10", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: "en0", address: "localhost", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: "en0", address: "192.168.1.10", httpPort: 0),
+            DaemonDiagnosticPayload(selectedInterface: "en0", address: "bad-address", httpPort: 8080),
+        ]
+
+        for payload in invalidPayloads {
+            let invalid = DaemonXPCRequest(
+                issuedAt: now,
+                deadline: now.addingTimeInterval(30),
+                payload: .diagnostics(payload)
+            )
+            #expect(throws: ServiceError.self) {
+                try invalid.validate(at: now)
+            }
+        }
+    }
+
     @Test("profile deletion and ordering preserve optimistic revisions over XPC")
     func profileRevisionMutationRoundTrip() throws {
         let timestamp = Date(timeIntervalSince1970: 2_000_000_150)

@@ -1371,16 +1371,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func runDiagnostics(_ proposed: DaemonDiagnosticPayload) async throws {
-        if let interface = proposed.selectedInterface {
-            let interfacePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/
-            guard interface.wholeMatch(of: interfacePattern) != nil else {
-                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
-            }
-        }
-        if let address = proposed.address { _ = try PXECore.IPv4Address(address) }
-        guard (1...65_535).contains(proposed.httpPort) else {
-            throw ServiceError.invalidConfiguration("The proposed diagnostic HTTP port is invalid.")
-        }
+        try proposed.validate()
         let dnsmasqURL: URL
         do {
             dnsmasqURL = try await BundledComponentLocator(thirdPartyRoot: thirdPartyRoot).locateAndValidate().dnsmasq

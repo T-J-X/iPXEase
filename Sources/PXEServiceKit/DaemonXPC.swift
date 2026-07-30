@@ -94,6 +94,42 @@ extension DaemonHeartbeatPayload {
     }
 }
 
+extension DaemonImportPayload {
+    fileprivate static let maximumOriginalFilenameLength = 255
+    fileprivate static let maximumPreferredDisplayNameLength = 120
+
+    fileprivate func validate() throws {
+        let safeFilename = URL(fileURLWithPath: originalFilename).lastPathComponent
+        guard safeFilename == originalFilename,
+              !safeFilename.isEmpty,
+              safeFilename.utf8.count <= Self.maximumOriginalFilenameLength,
+              safeFilename.lowercased().hasSuffix(".iso") else {
+            throw ServiceError.invalidConfiguration("The selected file does not have a safe .iso filename.")
+        }
+        if let preferredName = preferredDisplayName {
+            guard preferredName.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count <= Self.maximumPreferredDisplayNameLength else {
+                throw ServiceError.invalidConfiguration("The selected display name is too long.")
+            }
+        }
+    }
+}
+
+extension DaemonDiagnosticPayload {
+    fileprivate static let interfacePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/
+
+    fileprivate func validate() throws {
+        if let interface = selectedInterface {
+            guard interface.wholeMatch(of: Self.interfacePattern) != nil else {
+                throw ServiceError.invalidConfiguration("The proposed diagnostic interface name is invalid.")
+            }
+        }
+        if let address = address { _ = try PXECore.IPv4Address(address) }
+        guard (1...65_535).contains(httpPort) else {
+            throw ServiceError.invalidConfiguration("The proposed diagnostic HTTP port is invalid.")
+        }
+    }
+}
+
 public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.SnapshotRequest)
     case listServiceEvents(PXECore.ServiceEventListingRequest)
@@ -303,6 +339,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .start(let request): try request.validate()
         case .heartbeat(let request): try request.validate()
         case .stop(let request): try request.validate()
+        case .importImage(let request): try request.validate()
+        case .diagnostics(let request): try request.validate()
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
