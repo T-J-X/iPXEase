@@ -31,7 +31,8 @@ DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms
 `swift` exits with code `0` and the command output reports all suites and tests as
 passed (including all S13 tests and the broader local suite).
 
-The latest run produced these suite totals:
+This doc was updated as S13 reliability coverage grows; the suite totals below
+refer to the last fully validated local run before this slice:
 
 - 18 tests in 3 suites
 - 70 tests in 17 suites
