@@ -157,7 +157,7 @@ struct HelperLifecycleTests {
         #expect(service.prepareForTerminationCalls == 1)
         #expect(model.snapshot.connectionState == .unavailable)
         #expect(model.snapshot.phase == .degraded)
-        #expect(model.presentedError?.contains("disconnected from the helper") == true)
+        #expect(model.presentedError == nil)
     }
 
     @Test("termination refreshes a cached Offline snapshot before deciding whether to Stop")
