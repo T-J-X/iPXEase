@@ -67,6 +67,9 @@ refer to the last fully validated local run before this slice:
   path safety, and preferred display-name limit) and `.diagnostics` payloads (interface
   name regex, IPv4 address parse, and bounded HTTP port), with added regression tests in
   `DaemonXPCV2Tests`.
+- Boundary regressions also assert accepted edge lengths for `.importImage` and `.diagnostics`
+  (boundary filename, display name, interface, and port values) and reject immediate
+  overflows.
 - Runtime handling now also rejects malformed heartbeat payloads at admission while
   preserving read-only state behavior in `BackendLogicTests`.
 

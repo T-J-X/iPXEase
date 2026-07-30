@@ -172,6 +172,18 @@ struct DaemonXPCV2Tests {
         )
         try valid.validate(at: now)
 
+        let boundaryName = String(repeating: "i", count: 251) + ".iso"
+        let boundaryDisplayName = String(repeating: "n", count: 120)
+        let boundary = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .importImage(.init(
+                originalFilename: boundaryName,
+                preferredDisplayName: boundaryDisplayName
+            ))
+        )
+        try boundary.validate(at: now)
+
         let oversizedName = DaemonXPCRequest(
             issuedAt: now,
             deadline: now.addingTimeInterval(30),
@@ -213,12 +225,28 @@ struct DaemonXPCV2Tests {
         )
         try valid.validate(at: now)
 
+        let boundaryInterface = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .diagnostics(.init(selectedInterface: String(repeating: "x", count: 32)))
+        )
+        try boundaryInterface.validate(at: now)
+
+        let boundaryPort = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .diagnostics(.init(selectedInterface: nil, address: nil, httpPort: 65_535))
+        )
+        try boundaryPort.validate(at: now)
+
         let invalidPayloads = [
             DaemonDiagnosticPayload(selectedInterface: "", address: "192.168.1.10", httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: "en0/bad", address: "192.168.1.10", httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: "en0", address: "localhost", httpPort: 8080),
             DaemonDiagnosticPayload(selectedInterface: "en0", address: "192.168.1.10", httpPort: 0),
             DaemonDiagnosticPayload(selectedInterface: "en0", address: "bad-address", httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: String(repeating: "x", count: 33), address: nil, httpPort: 8080),
+            DaemonDiagnosticPayload(selectedInterface: nil, address: nil, httpPort: 65_536),
         ]
 
         for payload in invalidPayloads {
