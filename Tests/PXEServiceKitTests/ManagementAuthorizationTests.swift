@@ -198,6 +198,44 @@ struct ManagementAuthorizationTests {
         }
     }
 
+    @Test("claiming the owner rejects malformed proof envelopes")
+    func rejectsMalformedManagementOwnershipProofs() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let firstOwner = DaemonXPCClientIdentity(processIdentifier: 100, effectiveUserIdentifier: 501)
+        let hostileCaller = DaemonXPCClientIdentity(processIdentifier: 101, effectiveUserIdentifier: 502)
+
+        _ = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: approvedManagementAuthorizationProof,
+            client: firstOwner
+        )
+
+        let malformedLengths = [0, 1, 3, approvedManagementAuthorizationProof.count - 1, approvedManagementAuthorizationProof.count + 1]
+        for length in malformedLengths where length >= 0 {
+            await #expect(throws: ServiceError.self) {
+                try await policy.claimInitialOwner(
+                    operationID: UUID(),
+                    proof: Data(repeating: 0xB0, count: length),
+                    client: hostileCaller
+                )
+            }
+        }
+
+        let persistedOwner = try #require(try await store.loadOwner())
+        #expect(persistedOwner.userIdentifier == firstOwner.effectiveUserIdentifier)
+
+        let audits = try await store.auditLog()
+        #expect(audits.allSatisfy { $0.operation == .transferManagementOwner || $0.operation == .establishManagementOwner })
+        #expect(audits.filter { $0.decision == .denied }.count == malformedLengths.count)
+    }
+
     @Test("administrator proof transfers and resets management ownership")
     func administratorTransferAndReset() async throws {
         let root = try temporaryPolicyDirectory()
