@@ -987,6 +987,140 @@ struct DaemonXPCV2Tests {
         ).validate()
     }
 
+    @Test("bulk metadata transport validates target-mode consistency and response ordering")
+    func bulkMetadataTransportValidation() throws {
+        let now = Date()
+        let images = (0..<ImageMetadataBulkRequest.maximumTargets).map { _ in UUID() }
+        let imagesPlusOne = images + [UUID()]
+        let categories = (0..<3).map { _ in UUID() }
+        let tags = (0..<3).map { _ in UUID() }
+
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .bulkMutateImageMetadata(.init(
+                    imageIDs: images,
+                    categoryMode: .add,
+                    categoryIDs: nil,
+                    tagMode: .replace,
+                    tagIDs: tags
+                ))
+            ).validate()
+        }
+
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .bulkMutateImageMetadata(.init(
+                    imageIDs: imagesPlusOne,
+                    categoryMode: .add,
+                    categoryIDs: categories,
+                    tagMode: .replace,
+                    tagIDs: tags
+                ))
+            ).validate()
+        }
+
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .bulkMutateImageMetadata(.init(
+                    imageIDs: [images[0], images[0]],
+                    categoryMode: .add,
+                    categoryIDs: categories,
+                    tagMode: .replace,
+                    tagIDs: tags
+                ))
+            ).validate()
+        }
+
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .bulkMutateImageMetadata(.init(
+                    imageIDs: [],
+                    categoryMode: .add,
+                    categoryIDs: categories
+                ))
+            ).validate()
+        }
+
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .bulkMutateImageMetadata(.init(
+                    imageIDs: Array(images.suffix(2)),
+                    categoryMode: nil,
+                    categoryIDs: nil,
+                    tagMode: nil,
+                    tagIDs: nil
+                ))
+            ).validate()
+        }
+
+        let request = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .bulkMutateImageMetadata(.init(
+                imageIDs: images.suffix(3).map { $0 },
+                categoryMode: .add,
+                categoryIDs: categories,
+                tagMode: .replace,
+                tagIDs: tags
+            ))
+        )
+        try request.validate()
+        guard case .bulkMutateImageMetadata(let bulkRequest) = request.payload else { return }
+
+        let outcomes: [ImageMetadataBulkTargetResult] = [
+            ImageMetadataBulkTargetResult(
+                imageID: bulkRequest.imageIDs[0],
+                status: .succeeded,
+                categoryCount: 2,
+                tagCount: 3
+            ),
+            ImageMetadataBulkTargetResult(
+                imageID: bulkRequest.imageIDs[1],
+                status: .failed,
+                categoryCount: 0,
+                tagCount: 2
+            ),
+            ImageMetadataBulkTargetResult(
+                imageID: bulkRequest.imageIDs[2],
+                status: .succeeded,
+                categoryCount: 1,
+                tagCount: 0
+            ),
+        ]
+        let result = ImageMetadataBulkResult(
+            commandID: request.commandID,
+            catalogRevision: 12,
+            outcomes: outcomes
+        )
+        let response = DaemonXPCResponse.success(for: request, payload: .imageMetadataBulkMutated(result))
+        try response.validate(for: request)
+
+        let reordered = ImageMetadataBulkResult(
+            commandID: request.commandID,
+            catalogRevision: 12,
+            outcomes: Array(outcomes.reversed())
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageMetadataBulkMutated(reordered)
+            ).validate(for: request)
+        }
+
+        var tooLargeCountResult = result
+        tooLargeCountResult.outcomes[0].tagCount = ImageMetadataBulkRequest.maximumMemberships + 1
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageMetadataBulkMutated(tooLargeCountResult)
+            ).validate(for: request)
+        }
+    }
+
     @Test("image-removal transport payloads validate preflight targets and typed response consistency")
     func imageRemovalTransportValidation() throws {
         let now = Date()

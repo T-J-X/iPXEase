@@ -76,6 +76,9 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
 - `DaemonXPC` transport and boundary tests now also validate recipe-pack and download
   request boundaries for malformed identifiers, oversize manifests, revision overflow,
   and invalid action combinations in `DaemonXPCV2Tests`.
+- `DaemonXPC` transport now validates bulk image metadata mutation requests and
+  responses for target-mode consistency, duplicate target rejection, bounded
+  membership counts, and strict response ordering in `DaemonXPCV2Tests`.
 - XPC threat-surface coverage for transport strings now includes fuzz-style invalid
   interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
   non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
@@ -146,13 +149,15 @@ Built successfully using:
   - 45 tests in 11 suites
 
 - `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
-- Additional shimmed `DaemonXPCV2Tests` run (commit `17aa893`) passed with **27 tests in 1 suite**:
+- Additional shimmed `DaemonXPCV2Tests` run (latest) passed with **29 tests in 1 suite**:
   - explicit image-removal preflight/execute request validation,
   - image-removal confirmation token bounds,
   - preflight image-ID binding checks,
   - command-bound image-removal response consistency,
   - recipe-pack request validation with oversized manifests and malformed pack IDs,
-  - download request boundaries for invalid identifiers, over-large revisions, and action-flag mismatches.
+  - download request boundaries for invalid identifiers, over-large revisions, and action-flag mismatches,
+  - bulk metadata request validation (mode consistency, duplicate/empty IDs, oversized
+    target and membership lists), plus response-ordering and response-binding checks.
 
 Evidence:
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/s13-xpc-hardening/image-removal-xpc-validation.md`
@@ -176,6 +181,9 @@ Evidence:
   transport-hygiene gap.
 - `.claimManagementOwner` requests with malformed proof envelopes are rejected at the XPC transport
   boundary (`invalidRequest`) and do not alter persisted ownership state.
+- Bulk metadata transport requests now reject malformed bulk mutation envelopes
+  (`categoryMode` without ids, duplicate/empty ids, target-count overflow, and
+  missing mutation mode), and bulk response ordering is now required to match request order.
 
 ## Current S13 blockers
 
