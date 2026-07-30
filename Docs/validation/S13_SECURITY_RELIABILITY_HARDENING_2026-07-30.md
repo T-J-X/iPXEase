@@ -46,6 +46,16 @@ The latest run produced these suite totals:
   mutates live state and fails fast.
 - The S13 controls now include explicit startup cleanup tests to support the required
   "SMB ledger recovery" gate noted in `Security.md`.
+- App-layer heartbeat monitoring now has new coverage for IPv4/interface transition
+  pressure and offline refresh behavior (`HeartbeatMonitoringTests`).
+- `IPv4InterfaceResolver` has additional negative tests for malformed netmask and
+  non-ethernet bindings (`BackendLogicTests`).
+
+## Verification status
+
+- New checks are in place, but a local `swift test` run is blocked in this environment
+  because the installed Xcode beta toolchain reports an incompatible `libxcrun`
+  architecture at runtime.
 
 ## Exact tests (local command)
 

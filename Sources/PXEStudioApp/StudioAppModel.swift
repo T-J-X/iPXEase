@@ -97,6 +97,8 @@ final class StudioAppModel {
     private let preferencesStore: any StudioPreferencesStoring
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
+    @ObservationIgnored private let interfaceDiscovery: @Sendable () -> [StudioNetworkInterface]
+    @ObservationIgnored private let heartbeatInterval: Duration
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var isReconcilingSnapshot = false
@@ -229,10 +231,14 @@ final class StudioAppModel {
         service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault(),
         helperRegistration: any HelperServiceManaging = HelperServiceRegistration(),
         updater: any StudioUpdating = StudioUpdateController(),
-        preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore()
+        preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore(),
+        interfaceDiscovery: @escaping @Sendable () -> [StudioNetworkInterface] = StudioNetworkInterfaceDiscovery.activeWiredInterfaces,
+        heartbeatInterval: Duration = .seconds(10)
     ) {
         let preferences = preferencesStore.load()
-        let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
+        self.interfaceDiscovery = interfaceDiscovery
+        self.heartbeatInterval = heartbeatInterval
+        let interfaces = interfaceDiscovery()
         let selectedInterface = interfaces.first {
             $0.name == preferences.preferredInterfaceName
         } ?? interfaces.first
@@ -1716,7 +1722,7 @@ final class StudioAppModel {
     }
 
     func refreshNetworkInterfaces() {
-        let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
+        let interfaces = interfaceDiscovery()
         availableInterfaces = interfaces
         if isOnline { return }
         if !usesPrivilegedService && interfaces.isEmpty { return }
@@ -1915,10 +1921,10 @@ final class StudioAppModel {
         guard heartbeatTask == nil else { return }
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: heartbeatInterval)
                 guard !Task.isCancelled, let self else { return }
                 if self.isOnline || (self.snapshot.phase == .degraded && self.heartbeatFailureCount > 0) {
-                    let interfaces = StudioNetworkInterfaceDiscovery.activeWiredInterfaces()
+                    let interfaces = self.interfaceDiscovery()
                     self.availableInterfaces = interfaces
                     if self.isOnline {
                         guard let selected = interfaces.first(where: { $0.name == self.interfaceName }),

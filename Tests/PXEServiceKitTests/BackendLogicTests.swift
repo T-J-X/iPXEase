@@ -186,6 +186,42 @@ func daemonWiredInterfaceValidation() throws {
     #expect(binding.prefixLength == 24)
 }
 
+@Test("daemon interface resolver rejects non-contiguous netmasks")
+func daemonInterfaceResolutionRejectsNonContiguousNetmasks() throws {
+    let wiredBadMask = IPv4InterfaceCandidate(
+        name: "en9",
+        address: "192.168.50.20",
+        netmask: "255.255.255.1",
+        isUp: true,
+        isRunning: true,
+        isLoopback: false,
+        linkKind: .ethernet
+    )
+    let resolver = IPv4InterfaceResolver(candidates: { [wiredBadMask] })
+
+    #expect(throws: ServiceError.self) {
+        _ = try resolver.resolve(interfaceName: "en9", address: "192.168.50.20")
+    }
+}
+
+@Test("daemon interface resolver rejects wifi interfaces")
+func daemonInterfaceResolutionRejectsWifiLinkKind() throws {
+    let wired = IPv4InterfaceCandidate(
+        name: "en0",
+        address: "192.168.50.10",
+        netmask: "255.255.255.0",
+        isUp: true,
+        isRunning: true,
+        isLoopback: false,
+        linkKind: .wifi
+    )
+    let resolver = IPv4InterfaceResolver(candidates: { [wired] })
+
+    #expect(throws: ServiceError.self) {
+        _ = try resolver.resolve(interfaceName: "en0", address: "192.168.50.10")
+    }
+}
+
 @Test("XPC admission reserves control capacity and enforces class limits")
 func xpcWorkAdmissionLimits() throws {
     let controller = XPCWorkAdmissionController(limits: XPCWorkLimits(
