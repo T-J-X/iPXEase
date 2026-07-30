@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:03)
+# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:05)
 
 ## Command executed
 
@@ -20,6 +20,14 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000330Z.log
+```
+
+```sh
+xcodebuild -project PXEStudio.xcodeproj -scheme "PXE Studio" -configuration Debug -derivedDataPath .build/xcode-ui-compile build-for-testing ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -only-testing:PXEStudioUITests
+```
+
+```text
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/pxe-ui-buildfortest-arm64-20260731T0005Z.log
 ```
 
 Recent continuation references are:
@@ -45,7 +53,7 @@ run for `PXEStudioUITests`; full runtime UI execution still requires an unlocked
 desktop and explicit user workflow. Evidence:
 
 ```text
-/Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/pxe-ui-buildfortest-arm64-20260730T2345Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/pxe-ui-buildfortest-arm64-20260731T0005Z.log
 ```
 
 ## Current remaining blockers
