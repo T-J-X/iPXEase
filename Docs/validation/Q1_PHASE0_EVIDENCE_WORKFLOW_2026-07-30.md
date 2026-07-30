@@ -98,6 +98,7 @@ commands each time and preserves:
 
 ### 2026-07-31 follow-up evidence checks
 
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0200Z` records a later scripted phase-0 cycle (`snapshots/` plus explicit `capture-ready: false`) with the same non-interactive capture boundary from this lane.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z` records a full scripted phase-0 cycle with explicit
   capture failure in-session (`capture-ready: false`) while still preserving all
   preflight, start/stop markers, and snapshot artifacts.

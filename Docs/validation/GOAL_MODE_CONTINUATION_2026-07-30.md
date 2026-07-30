@@ -22,6 +22,7 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 ```text
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000330Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 ```
 
 ```sh
@@ -37,6 +38,7 @@ Recent continuation references are:
 ```text
 /Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225519Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225610Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 ```
 
 ## Evidence summary
@@ -51,9 +53,11 @@ The run produced passing test slices across all known local suites:
 The latest continuation check run in this lane also passed and is retained at:
 
 ```text
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
-/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
 ```
+
+The 2026-07-31 check run did attempt a universal x86_64+arm64 build first and hit a linker/compatibility boundary for x86_64, then retried with arm64-only and completed successfully. This is visible in the `xcodebuild` log tail for that same run.
 
 No regressions were introduced versus the previous continuation run.
 
