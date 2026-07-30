@@ -98,6 +98,9 @@ desktop and explicit user workflow. Evidence:
 - Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z/` (confirms repeated vmnet permission boundary and continued SeaBIOS/OVMF user-net pre-boot reachability)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-ubuntu-iso-smoke-20260731T/`
   (local Ubuntu ISO boot smoke run shows SeaBIOS/iPXE-to-GRUB progression and manual-default boot menu rendering in this environment).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T/`
+  (OVMF+ISO CD/DVD smoke run shows EFI shell entry with DVD mapped as `FS0:`, and
+  `Boot0001` Not Found fallback to internal shell before timeout).
 - Additional historical Q0 raw bundles remain in:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
