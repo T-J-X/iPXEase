@@ -34,7 +34,7 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
 
 - 18 tests in 3 suites
 - 80 tests in 19 suites
-- 236 tests in 17 suites
+- 233 tests in 17 suites
 - 45 tests in 11 suites
 
 ## Contract coverage added
@@ -124,6 +124,9 @@ This doc was updated as S13 reliability coverage grows; the latest shimmed run r
 - `ManagementAuthorizationTests` now confirms runtime image-removal operations are owner-gated via
   both preflight and execute calls (`authorizationRequired` pre-claim, and
   `managementOwnerMismatch` for non-owner post-claim).
+- `ManagementAuthorizationTests` now confirms diagnostics requests require a stable management
+  owner (`authorizationRequired` before claim, `managementOwnerMismatch` for non-owner, and
+  `diagnosticsCompleted` for the claimed owner).
 - `DaemonXPCV2Tests` now includes list-library-source request and response validation,
   rejecting zero/overflow image limits, source-entry duplication, and mismatched source filters/metadata source IDs.
 - `DaemonXPCV2Tests` now also validates `.upsertLibrarySource`, `.removeLibrarySource`,
@@ -155,13 +158,11 @@ Built successfully using:
   Latest run reports all test slices passing:
   - 18 tests in 3 suites
   - 80 tests in 19 suites
-  - 236 tests in 17 suites
+  - 233 tests in 17 suites
   - 45 tests in 11 suites
 
 - `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
-- Additional shimmed `DaemonXPCV2Tests` run (latest) previously reported **29 tests in 1 suite**.
-  The new protocol-version mismatch assertion has been added and is expected to raise the count to
-  **30 tests in 1 suite** after re-run.
+- Additional shimmed `DaemonXPCV2Tests` run reports **30 tests in 1 suite**.
   - explicit image-removal preflight/execute request validation,
   - image-removal confirmation token bounds,
   - preflight image-ID binding checks,
@@ -171,9 +172,12 @@ Built successfully using:
   - bulk metadata request validation (mode consistency, duplicate/empty IDs, oversized
     target and membership lists), plus response-ordering and response-binding checks,
   - protocol-version mismatch validation against the request before response acceptance.
+- `swift test --skip-build --filter "ManagementAuthorizationTests"` reports **20 tests in 1 suite**,
+  including the owner-stability diagnostics path.
 
 Evidence:
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/s13-xpc-hardening/image-removal-xpc-validation.md`
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/s13-xpc-hardening/management-owner-gating-diagnostics.md`
 
 ## Negative cases
 
