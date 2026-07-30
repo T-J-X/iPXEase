@@ -9,6 +9,7 @@ The SMB orphan-recovery path in `TemporarySMBShareManager` now has explicit test
 for:
 
 - successful replay/remediation of valid ledgered SMB shares after restart;
+- atomic SMB orphan ledger recovery when mixed valid/invalid records are present;
 - hard rejection of malformed ledger names;
 - hard rejection of share paths outside the managed library root.
 

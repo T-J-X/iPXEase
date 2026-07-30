@@ -131,18 +131,20 @@ public actor TemporarySMBShareManager {
         guard FileManager.default.fileExists(atPath: ledgerURL.path) else { return }
         let data = try Data(contentsOf: ledgerURL)
         let ledger = try JSONDecoder().decode([TemporarySMBShare].self, from: data)
+        var recoveredShares: [String: TemporarySMBShare] = [:]
         for share in ledger {
             guard isOwnedName(share.name) else {
                 throw ServiceError.invalidConfiguration("The SMB ownership ledger contains an invalid share name.")
             }
             let canonical = share.directory.standardizedFileURL.resolvingSymlinksInPath()
             try validateContainedPath(canonical)
-            shares[share.name] = TemporarySMBShare(
+            recoveredShares[share.name] = TemporarySMBShare(
                 name: share.name,
                 directory: canonical,
                 createdAt: share.createdAt
             )
         }
+        shares = recoveredShares
         try await removeAllShares()
     }
 
