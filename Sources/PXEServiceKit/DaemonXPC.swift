@@ -396,15 +396,13 @@ private extension PXECore.ImageRemovalPreflightResponse {
 
 private extension PXECore.ImageRemovalResponse {
     func validate() throws {
-        guard operationID == auditResult.operationID,
+        guard commandID == operationID,
+              commandID == auditResult.operationID,
               catalogRevision == auditResult.catalogRevision,
               cleanupPending == auditResult.cleanupPending else {
             throw ServiceError.invalidConfiguration(
                 "The image-removal response metadata does not match its audit result."
             )
-        }
-        if let snapshot {
-            try snapshot.validate()
         }
     }
 }

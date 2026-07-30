@@ -128,14 +128,15 @@ struct RemovalTests {
 
     @Test("response validation rejects protocol, correlation, kind, and typed command mismatches")
     func responseValidation() throws {
+        let imageID = UUID()
         let request = try removalRequest(
             payload: .preflightImageRemoval(ImageRemovalPreflightRequest(
-                imageID: UUID(),
+                imageID: imageID,
                 targets: [.catalogRecord]
             ))
         )
         let preflight = ImageRemovalPreflight(
-            imageID: UUID(),
+            imageID: imageID,
             catalogRevision: 4,
             resolvedTargets: [],
             blockers: ["blocked"]
