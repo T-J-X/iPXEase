@@ -137,6 +137,14 @@ Built successfully using:
   - 45 tests in 11 suites
 
 - `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
+- Additional shimmed `DaemonXPCV2Tests` run (commit `cb491b2`) passed with **26 tests in 1 suite**:
+  - explicit image-removal preflight/execute request validation,
+  - image-removal confirmation token bounds,
+  - preflight image-ID binding checks,
+  - command-bound image-removal response consistency.
+
+Evidence:
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/s13-xpc-hardening/image-removal-xpc-validation.md`
 
 ## Negative cases
 
@@ -150,6 +158,8 @@ Built successfully using:
 - Source-mutation responses `.librarySourceUpserted`, `.librarySourceRemoved`, and
   `.librarySourceScanCommitted` are now also validated for source-metadata consistency.
 - `imageRemovalPrepared` and `imageRemoved` responses also enforce request-command binding checks.
+- Image-removal preflight requests now reject empty/duplicate/oversized target lists, and
+  execution requests now reject an all-zero confirmation token before runtime dispatch.
 - `ServiceSnapshot` validation now explicitly rejects invalid snapshots embedded in transport
   responses (including duplicated component kinds and schema violations), closing another
   transport-hygiene gap.
