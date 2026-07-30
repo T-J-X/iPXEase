@@ -124,6 +124,91 @@ struct DownloadTransportTests {
         }
     }
 
+    @Test("transfer request validation rejects malformed and boundary-unsafe inputs")
+    func transportRequestValidation() throws {
+        let fixture = try TransportFixture()
+        defer { fixture.cleanup() }
+        let destination = fixture.destination
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "http://downloads.example/image.iso")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 4
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: [],
+                destinationURL: destination,
+                expectedByteCount: 4
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: try #require(URL(string: "https://bad_host.example/image.iso")),
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 4
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: Set((0..<17).map { "host\($0).example" }),
+                destinationURL: destination,
+                expectedByteCount: 4
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 0
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 4,
+                resumeOffset: 4
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 4,
+                resumeOffset: 2,
+                strongETag: "W/\"weak\""
+            ).validate()
+        }
+        #expect(throws: DownloadTransportError.invalidRequest) {
+            try DownloadTransferRequest(
+                sourceURL: URL(string: "https://downloads.example/image.iso")!,
+                allowedRedirectHosts: ["downloads.example"],
+                destinationURL: destination,
+                expectedByteCount: 4,
+                resumeOffset: 0,
+                maximumRedirects: 9
+            ).validate()
+        }
+    }
+
+    @Test("strong ETag validation rejects malformed validators and accepts valid ones")
+    func strongETagValidation() {
+        #expect(!DownloadTransferRequest.isStrongETag("weak"))
+        #expect(!DownloadTransferRequest.isStrongETag("\"weak\" "))
+        #expect(!DownloadTransferRequest.isStrongETag("W/\"tag\""))
+        #expect(!DownloadTransferRequest.isStrongETag("\"\(String(repeating: "a", count: 2_000))\""))
+        #expect(DownloadTransferRequest.isStrongETag("\"good-ETag-123\""))
+    }
+
     @Test("a redirect outside the provider allowlist is rejected before follow-up")
     func redirectPolicy() async throws {
         let fixture = try TransportFixture()

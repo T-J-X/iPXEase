@@ -12,6 +12,10 @@ for:
 - atomic SMB orphan ledger recovery when mixed valid/invalid records are present;
 - hard rejection of malformed ledger names;
 - hard rejection of share paths outside the managed library root.
+- stricter download-transfer validation under boundary and malformed-input conditions
+  (bad URI schemes/hosts, empty or oversized host allow-lists, invalid resume
+  offsets, weak ETags, and out-of-range redirect counts) to strengthen the
+  transport-authorization edge, including `DownloadTransferRequest.isStrongETag`.
 
 Full `swift test --skip-build --parallel` passes with the Xcode 27 beta toolchain
 using the environment shim below:
