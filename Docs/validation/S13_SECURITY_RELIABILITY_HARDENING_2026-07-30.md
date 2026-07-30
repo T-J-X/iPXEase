@@ -69,6 +69,8 @@ latest validated run:
   path safety, and preferred display-name limit) and `.diagnostics` payloads (interface
   name regex, IPv4 address parse, and bounded HTTP port), with added regression tests in
   `DaemonXPCV2Tests`.
+- `DaemonXPC` transport also validates listing consistency for library-source mutation
+  responses (`.librarySourceUpserted`, `.librarySourceRemoved`, `.librarySourceScanCommitted`).
 - XPC threat-surface coverage for transport strings now includes fuzz-style invalid
   interface fixtures for `.start` and `.diagnostics` (whitespace, separator injection,
   non-ASCII, and boundary UTF-8 lengths), plus explicit boundary-valid positives for
@@ -104,6 +106,8 @@ latest validated run:
   denies resets when a local-account binding cannot be verified.
 - `DaemonXPCV2Tests` now includes list-library-source request and response validation,
   rejecting zero/overflow image limits, source-entry duplication, and mismatched source filters/metadata source IDs.
+- `DaemonXPCV2Tests` now also validates `.upsertLibrarySource`, `.removeLibrarySource`,
+  and `.commitLibrarySourceScan` response payload consistency.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -133,6 +137,8 @@ Built successfully using:
 - `listLibrarySources` response validation now rejects payloads that exceed requested image
   limits, return images outside the requested source ID, return images for unreported sources,
   include duplicated source metadata, or include source metadata for a different source ID.
+- Source-mutation responses `.librarySourceUpserted`, `.librarySourceRemoved`, and
+  `.librarySourceScanCommitted` are now also validated for source-metadata consistency.
 
 ## Current S13 blockers
 

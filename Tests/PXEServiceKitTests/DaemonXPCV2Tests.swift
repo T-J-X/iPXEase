@@ -801,6 +801,128 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("library source mutation responses validate listing contracts")
+    func librarySourceMutationResponseValidation() throws {
+        let requestTimestamp = Date(timeIntervalSince1970: 2_000_000_340)
+        let sourceID = UUID()
+        let source = LibrarySource(
+            id: sourceID,
+            name: "mutable source",
+            bookmarkData: Data([0x01, 0x02]),
+            folderDisplayHint: "/Volumes/Mutable"
+        )
+        let matchedImage = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: sourceID,
+            relativePath: "macos.iso",
+            filename: "macos.iso",
+            byteCount: 2_000,
+            modificationDate: requestTimestamp,
+            fileResourceIdentifier: nil,
+            volumeIdentifier: nil,
+            discoveredAt: requestTimestamp,
+            availability: .available,
+            lastSeenAt: requestTimestamp
+        )
+        let validMutationListing = LibrarySourceListing(
+            sources: [source],
+            images: [matchedImage]
+        )
+
+        let upsertRequest = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .upsertLibrarySource(.init(source: source))
+        )
+        let upsertResponse = DaemonXPCResponse.success(
+            for: upsertRequest,
+            payload: .librarySourceUpserted(validMutationListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        try upsertResponse.validate(for: upsertRequest)
+
+        let removeRequest = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .removeLibrarySource(.init(sourceID: sourceID))
+        )
+        let removeResponse = DaemonXPCResponse.success(
+            for: removeRequest,
+            payload: .librarySourceRemoved(validMutationListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        try removeResponse.validate(for: removeRequest)
+
+        let commitRequest = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .commitLibrarySourceScan(.init(
+                result: LibrarySourceScanResult(
+                    sourceID: sourceID,
+                    startedAt: requestTimestamp,
+                    outcome: .completed,
+                    availability: .available
+                )
+            ))
+        )
+        let commitResponse = DaemonXPCResponse.success(
+            for: commitRequest,
+            payload: .librarySourceScanCommitted(validMutationListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        try commitResponse.validate(for: commitRequest)
+
+        let oversizedImages = (0..<LibrarySourceListingRequest.maximumImageLimit + 1).map { index in
+            DiscoveredLibraryImage(
+                id: UUID(),
+                sourceID: sourceID,
+                relativePath: "\(index)-other.iso",
+                filename: "\(index)-other.iso",
+                byteCount: 1_024,
+                modificationDate: requestTimestamp,
+                fileResourceIdentifier: nil,
+                volumeIdentifier: nil,
+                discoveredAt: requestTimestamp,
+                availability: .available,
+                lastSeenAt: requestTimestamp
+            )
+        }
+        let oversizedResponse = DaemonXPCResponse.success(
+            for: upsertRequest,
+            payload: .librarySourceUpserted(.init(sources: [source], images: oversizedImages)),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try oversizedResponse.validate(for: upsertRequest)
+        }
+
+        let mismatchedCommitResponse = DaemonXPCResponse.success(
+            for: commitRequest,
+            payload: .librarySourceScanCommitted(.init(
+                sources: [source],
+                images: [
+                    DiscoveredLibraryImage(
+                        id: UUID(),
+                        sourceID: UUID(),
+                        relativePath: "other.iso",
+                        filename: "other.iso",
+                        byteCount: 64,
+                        modificationDate: requestTimestamp,
+                        fileResourceIdentifier: nil,
+                        volumeIdentifier: nil,
+                        discoveredAt: requestTimestamp,
+                        availability: .available,
+                        lastSeenAt: requestTimestamp
+                    )
+                ]
+            )),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try mismatchedCommitResponse.validate(for: commitRequest)
+        }
+    }
+
     @Test("service-event replay envelopes are typed, bounded, and cursor validated")
     func serviceEventReplayContract() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_300)
