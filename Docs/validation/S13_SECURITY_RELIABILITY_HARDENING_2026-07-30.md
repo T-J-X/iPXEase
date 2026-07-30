@@ -82,6 +82,8 @@ latest validated run:
   fuzz coverage (`ManagementAuthorizationTests`) so truncated, expanded, and otherwise
   invalid-length envelopes are rejected for both `.claimInitialOwner` and
   `.resetOwner` without changing ownership.
+- `ManagementAuthorizationTests` also confirms `.resetOwner` is denied when the
+  caller's local account identity cannot be resolved at the time of reset.
 
 ## Verification status
 
@@ -93,7 +95,8 @@ latest validated run:
   thresholds after repeated failures.
 - `ManagementAuthorizationTests` now includes malformed proof-envelope fuzz coverage
   for `.claimInitialOwner` and `.resetOwner` to assert invalid-length proofs are
-  rejected and do not change established ownership.
+  rejected and do not change established ownership, plus a continuity guard that
+  denies resets when a local-account binding cannot be verified.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.

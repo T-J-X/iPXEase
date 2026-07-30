@@ -329,6 +329,45 @@ struct ManagementAuthorizationTests {
         #expect(audits.contains { $0.operation == .establishManagementOwner && $0.decision == .allowed })
     }
 
+    @Test("resetting the owner requires a resolvable local account identity")
+    func resetsOwnerRequiresResolvableAccount() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
+        let resolver = MutableLocalAccountResolver([501: FixedLocalAccountResolver.firstIdentity])
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: resolver
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 120, effectiveUserIdentifier: 501)
+
+        _ = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: approvedManagementAuthorizationProof,
+            client: owner
+        )
+
+        resolver.set(nil, for: 501)
+        await #expect(throws: ServiceError.self) {
+            try await policy.resetOwner(
+                operationID: UUID(),
+                proof: approvedManagementAuthorizationProof,
+                client: owner
+            )
+        }
+        let ownerAfter = try #require(try await store.loadOwner())
+        #expect(ownerAfter.userIdentifier == owner.effectiveUserIdentifier)
+        #expect(ownerAfter.accountIdentifier == FixedLocalAccountResolver.firstIdentity)
+        let audits = try await store.auditLog()
+        #expect(audits.contains { $0.operation == .resetManagementOwner && $0.decision == .denied })
+        #expect(audits.contains {
+            $0.operation == .establishManagementOwner &&
+            $0.decision == .allowed &&
+            $0.callerUserIdentifier == owner.effectiveUserIdentifier
+        })
+    }
+
     @Test("owner transfer revokes an authorization grant before a queued mutation resumes")
     func ownerTransferRevokesQueuedAuthorizationGrant() async throws {
         let root = try temporaryPolicyDirectory()
