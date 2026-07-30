@@ -452,12 +452,20 @@ S13 now has explicit startup recovery tests for SMB ownership recovery:
 - valid persisted shares are reclaimed on cold start by `cleanUpOrphans()`;
 - malformed ledger names are rejected before mutation;
 - out-of-scope paths are rejected before recovery executes.
+- SMB share crash/restart behavior now accepts snapshots with reset revisions.
+- heartbeat continuity and degradation pressure now round-trip through offline/online transitions
+  (`HeartbeatMonitoringTests`, `SnapshotArbitrationTests`).
+- system-sleep/wake transitions detach helper observations and reconcile via refresh.
+- interface churn and force-quit paths preserve honest state and explicit recovery markers.
+- library-source and image-removal transport-response boundaries are now explicitly validated
+  (`DaemonXPCV2Tests`), including command binding, source-metadata consistency, and request limits.
 
 Remaining S13 tasks are full threat/fuzz work in authorization and transport
-surfaces, plus a complete local hardening gate after daemon/share crash-restart,
-sleep/wake, force-quit, and IPv4-transition pressure tests. This lane now also
-includes library-source list request/response boundary validation, and that check is now represented in
-`Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
+surfaces beyond the existing tested interface families, plus completion of the remaining gate
+documentation for `make check` and host/toolchain parity.
+
+This lane now also includes library-source list request/response boundary validation, and that
+check is now represented in `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
 See `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
 
 ### X0 — competitive expansion after the working R0 product

@@ -16,9 +16,9 @@ The SMB orphan-recovery path in `TemporarySMBShareManager` now has explicit test
   offsets, weak ETags, and out-of-range redirect counts) to strengthen the
   transport-authorization edge, including `DownloadTransferRequest.isStrongETag`.
 
-Full `swift test --skip-build --parallel` has historically run from the recovered baseline
-with environment shims, but it is currently blocked in this host due the
-`libxcrun` architecture mismatch.
+`swift build` and targeted Swift-testing slices now run reliably on this host only when the
+Xcode library runtime shim is applied (to work around the current `xcrun` mismatch).
+The same environment is also required for `swift test` in this environment.
 
 ```text
 DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
@@ -28,17 +28,13 @@ DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift test --skip-build --parallel
 ```
 
-The command and wrapper below are retained for reproducibility; this environment
-requires the same Xcode-library shim as noted in the master plan.
+The command and wrapper below are retained for reproducibility.
 
-This doc was updated as S13 reliability coverage grows; this host still requires
-toolchain shims for this exact run path. The suite totals below now reflect the
-latest validated run:
+This doc was updated as S13 reliability coverage grows; the latest shimmed run reports:
 
 - 18 tests in 3 suites
-- 70 tests in 17 suites
-- 217 tests in 17 suites
-- 224 tests in 17 suites
+- 80 tests in 19 suites
+- 236 tests in 17 suites
 - 45 tests in 11 suites
 
 ## Contract coverage added
@@ -133,8 +129,14 @@ Built successfully using:
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift build
 ```
 
-- `swift test --skip-build --parallel` (with the environment shim above)  
-  (latest run summary: **224 tests in 17 suites**, no failures)
+- `swift test --parallel` (with the environment shim above)  
+  Latest run reports all test slices passing:
+  - 18 tests in 3 suites
+  - 80 tests in 19 suites
+  - 236 tests in 17 suites
+  - 45 tests in 11 suites
+
+- `swift test --parallel --filter "HeartbeatMonitoringTests"` passes with 6 tests.
 
 ## Negative cases
 
@@ -156,6 +158,8 @@ Built successfully using:
 
 - Full environment-independent verification still depends on a matched Xcode/runtime
   toolchain for this host.
+- `make check` remains blocked on this host by `xcrun` arm64/arm64e mismatch:
+  `xcrun: unable to load libxcrun ... incompatible architecture`.
 - The lane-specific "full threat/fuzz on authorization and transport surfaces" work
   remains on the roadmap for additional service/authorization payload families; the
   XPC interface transport surface is now fully fuzzed for boundary and injection inputs.
