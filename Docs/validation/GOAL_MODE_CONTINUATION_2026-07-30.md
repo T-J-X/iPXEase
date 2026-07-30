@@ -108,7 +108,8 @@ desktop and explicit user workflow. Evidence:
 - Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232610Z/`
 - Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z/` (confirms repeated vmnet permission boundary and continued SeaBIOS/OVMF user-net pre-boot reachability)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T234312Z/` (scripted refresh confirming the same permission boundary and unchanged user-net emulator-path behavior)
-- `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235020Z/` (latest scripted refresh, same privilege boundary and SeaBIOS/OVMF firmware-path behavior, with user-net logs capturing `iPXE` pre-boot and EFI shell fallback)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235020Z/` (scripted refresh, same privilege boundary and SeaBIOS/OVMF firmware-path behavior, with user-net logs capturing `iPXE` pre-boot and EFI shell fallback)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235201Z/` (`--iso-smoke` run adds paired SeaBIOS + OVMF CD/DVD smoke probes with iso-mounted logs)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-ubuntu-iso-smoke-20260731T/`
   (local Ubuntu ISO boot smoke run shows SeaBIOS/iPXE-to-GRUB progression and manual-default boot menu rendering in this environment).
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T/`

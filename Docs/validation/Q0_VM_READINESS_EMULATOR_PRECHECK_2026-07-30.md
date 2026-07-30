@@ -4,9 +4,9 @@ Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner)
 2026-07-30T23:05:48Z (script-generated refresh), 2026-07-30T23:14:08Z (script-generated refresh),
 2026-07-30T23:15:33Z (script-generated refresh), 2026-07-30T23:23:11Z (script-generated refresh),
 2026-07-30T23:26:22Z (script-generated refresh),
-2026-07-30T23:33:54Z (script-generated refresh), 2026-07-30T23:37:21Z (script-generated refresh), 2026-07-30T23:43:12Z (script-generated refresh)
+2026-07-30T23:33:54Z (script-generated refresh), 2026-07-30T23:37:21Z (script-generated refresh), 2026-07-30T23:43:12Z (script-generated refresh),
 2026-07-31T00:39:36Z (scripted local Ubuntu ISO boot smoke run), 2026-07-30T23:40:33Z (OVMF ISO smoke run),
-2026-07-30T23:50:20Z (scripted q0-vm-readiness refresh)
+2026-07-30T23:50:20Z (scripted q0-vm-readiness refresh), 2026-07-30T23:52:01Z (scripted q0-vm-readiness refresh with --iso-smoke)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 ## Evidence root
@@ -22,8 +22,9 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232610Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233354Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z`
-`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T234312Z` (latest refresh)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T234312Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235020Z` (scripted refresh)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235201Z` (latest scripted refresh with `--iso-smoke`)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-ubuntu-iso-smoke-20260731T` (local ISO boot smoke run)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T` (OVMF + ISO CD/DVD smoke run)
 
@@ -36,6 +37,8 @@ format.)
 - `logs/qemu-vmnet-bridged-e1000-en7.log`
 - `logs/qemu-seabios-usernet-e1000-en7.log`
 - `logs/qemu-ovmf-e1000e-usernet-en7.log`
+- `logs/qemu-seabios-usernet-e1000-en7-iso.log`
+- `logs/qemu-ovmf-e1000e-usernet-en7-iso.log`
 
 ## Probe results (ground truth)
 
@@ -77,6 +80,10 @@ A follow-on scripted refresh at `23:43:12Z` used `run-q0-vm-readiness.sh` and ag
 - OVMF user-net run again reaches EFI shell and returns timeout/interrupt on
   `Ctrl-B` prompt, matching prior command-path viability in this environment.
 
+A follow-on scripted run at `23:52:01Z` used `run-q0-vm-readiness.sh --iso-smoke` and added
+paired SeaBIOS + OVMF CD/DVD smoke probes using `-boot d -cdrom` against the Ubuntu ISO,
+writing both iso-specific logs and preserving prior SeaBIOS/OVMF user-net pre-boot checks.
+
 ### Q0 emulator-path probes
 
 - SeaBIOS + `e1000` with user networking reaches iPXE and exits in expected pre-boot path (no normal boot media, no menu asset yet), confirming command-level viability.
@@ -86,5 +93,7 @@ A follow-on scripted refresh at `23:43:12Z` used `run-q0-vm-readiness.sh` and ag
 
 1. Run `Scripts/run-q0-vm-readiness.sh` from an authorized environment that can
    start vmnet devices.
+   - For reproducibility and to include ISO smoke logs, use:
+     `./Scripts/run-q0-vm-readiness.sh --iso-smoke`.
 2. Once bridge creation succeeds, proceed with the full PHASE0 physical/VM capture
    chain and record menu/kernel/initrd/source evidence for Q0-C.
