@@ -98,6 +98,9 @@ commands each time and preserves:
 
 ### 2026-07-31 follow-up evidence checks
 
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/2026-07-30/phase0-20260730T234431Z` records a fresh `full` run in no-sudo mode with explicit
+  packet-capture denial (`/dev/bpf*` permission) and `capture-ready: false`/`capture-start-failed`
+  in `capture/phase0-en7.log`, while preserving preflight and after-start snapshot artifacts.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T2400Z` records another scripted `full` attempt in this session with explicit `--no-sudo`; capture still fails in-queue (`capture-ready: false`, `capture-start-failed`) with BPF permission denial on `/dev/bpf0`, and snapshots remain collected deterministically.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0200Z` records a later scripted phase-0 cycle (`snapshots/` plus explicit `capture-ready: false`) with the same non-interactive capture boundary from this lane.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z` records a full scripted phase-0 cycle with explicit
