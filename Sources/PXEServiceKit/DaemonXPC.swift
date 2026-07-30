@@ -119,7 +119,10 @@ extension PXECore.ManagementOwnerClaim {
 
     fileprivate func validate() throws {
         guard authorizationExternalForm.count == Self.expectedAuthorizationExternalFormLength else {
-            throw ServiceError.invalidConfiguration("The management owner claim authorization proof has an invalid size.")
+            throw ServiceError.invalidConfiguration(
+                "The management owner claim authorization proof has an invalid size. " +
+                    "Expected \(Self.expectedAuthorizationExternalFormLength) bytes, got \(authorizationExternalForm.count)."
+            )
         }
     }
 }

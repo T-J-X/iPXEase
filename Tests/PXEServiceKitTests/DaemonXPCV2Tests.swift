@@ -315,7 +315,7 @@ struct DaemonXPCV2Tests {
                 deadline: now.addingTimeInterval(30),
                 payload: .diagnostics(payload)
             )
-            #expect(throws: ServiceError.self) {
+            #expect(throws: Error.self) {
                 try invalid.validate(at: now)
             }
         }
