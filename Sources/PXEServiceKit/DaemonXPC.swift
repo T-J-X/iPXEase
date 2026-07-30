@@ -492,6 +492,8 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try page.validate(for: listingRequest)
             case (.listCatalogMetadata(let listingRequest), .catalogMetadataListed(let page)):
                 try page.validate(for: listingRequest)
+            case (.listLibrarySources(let listingRequest), .librarySourcesListed(let listing)):
+                try listing.validate(for: listingRequest)
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
                 try receipt.validate(for: mutationRequest.mutation)
             case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):

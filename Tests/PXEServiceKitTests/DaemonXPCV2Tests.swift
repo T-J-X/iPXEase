@@ -648,6 +648,101 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("library source listing responses validate requested limits and source filter")
+    func librarySourceListingResponseValidation() throws {
+        let requestTimestamp = Date(timeIntervalSince1970: 2_000_000_230)
+        let sourceID = UUID()
+        let requested = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .listLibrarySources(.init(sourceID: sourceID, imageLimit: 1))
+        )
+        let validListing = LibrarySourceListing(
+            sources: [],
+            images: [
+                DiscoveredLibraryImage(
+                    id: UUID(),
+                    sourceID: sourceID,
+                    relativePath: "ubuntu.iso",
+                    filename: "ubuntu.iso",
+                    byteCount: 512,
+                    modificationDate: requestTimestamp,
+                    fileResourceIdentifier: nil,
+                    volumeIdentifier: nil,
+                    discoveredAt: requestTimestamp,
+                    availability: .available,
+                    lastSeenAt: requestTimestamp
+                )
+            ]
+        )
+        let validResponse = DaemonXPCResponse.success(
+            for: requested,
+            payload: .librarySourcesListed(validListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        try validResponse.validate(for: requested)
+
+        let tooManyImages = LibrarySourceListing(
+            sources: [],
+            images: [
+                validListing.images[0],
+                DiscoveredLibraryImage(
+                    id: UUID(),
+                    sourceID: sourceID,
+                    relativePath: "ubuntu-2.iso",
+                    filename: "ubuntu-2.iso",
+                    byteCount: 512,
+                    modificationDate: requestTimestamp,
+                    fileResourceIdentifier: nil,
+                    volumeIdentifier: nil,
+                    discoveredAt: requestTimestamp,
+                    availability: .available,
+                    lastSeenAt: requestTimestamp
+                )
+            ]
+        )
+        let overLimit = DaemonXPCResponse.success(
+            for: requested,
+            payload: .librarySourcesListed(tooManyImages),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try overLimit.validate(for: requested)
+        }
+
+        let wrongSource = DaemonXPCRequest(
+            issuedAt: requestTimestamp,
+            deadline: requestTimestamp.addingTimeInterval(30),
+            payload: .listLibrarySources(.init(sourceID: UUID(), imageLimit: 2))
+        )
+        let crossSourceListing = LibrarySourceListing(
+            sources: [],
+            images: [
+                DiscoveredLibraryImage(
+                    id: UUID(),
+                    sourceID: UUID(),
+                    relativePath: "ubuntu.iso",
+                    filename: "ubuntu.iso",
+                    byteCount: 512,
+                    modificationDate: requestTimestamp,
+                    fileResourceIdentifier: nil,
+                    volumeIdentifier: nil,
+                    discoveredAt: requestTimestamp,
+                    availability: .available,
+                    lastSeenAt: requestTimestamp
+                )
+            ]
+        )
+        let wrongSourceResponse = DaemonXPCResponse.success(
+            for: wrongSource,
+            payload: .librarySourcesListed(crossSourceListing),
+            completedAt: requestTimestamp.addingTimeInterval(1)
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try wrongSourceResponse.validate(for: wrongSource)
+        }
+    }
+
     @Test("service-event replay envelopes are typed, bounded, and cursor validated")
     func serviceEventReplayContract() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_300)

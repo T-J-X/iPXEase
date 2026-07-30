@@ -455,7 +455,9 @@ S13 now has explicit startup recovery tests for SMB ownership recovery:
 
 Remaining S13 tasks are full threat/fuzz work in authorization and transport
 surfaces, plus a complete local hardening gate after daemon/share crash-restart,
-sleep/wake, force-quit, and IPv4-transition pressure tests.
+sleep/wake, force-quit, and IPv4-transition pressure tests. This lane now also
+includes library-source list request/response boundary validation, and that check is now represented in
+`Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
 See `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
 
 ### X0 — competitive expansion after the working R0 product

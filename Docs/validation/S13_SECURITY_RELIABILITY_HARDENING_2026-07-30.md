@@ -84,6 +84,9 @@ latest validated run:
   `.resetOwner` without changing ownership.
 - `ManagementAuthorizationTests` also confirms `.resetOwner` is denied when the
   caller's local account identity cannot be resolved at the time of reset.
+- `DaemonXPC` transport and response contract now validates list-library-source request
+  limits plus response-source/limit consistency with new boundary tests in
+  `DaemonXPCV2Tests`.
 
 ## Verification status
 
@@ -97,6 +100,8 @@ latest validated run:
   for `.claimInitialOwner` and `.resetOwner` to assert invalid-length proofs are
   rejected and do not change established ownership, plus a continuity guard that
   denies resets when a local-account binding cannot be verified.
+- `DaemonXPCV2Tests` now includes list-library-source request and response validation,
+  rejecting zero/overflow image limits and mismatched source filters.
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
@@ -123,6 +128,8 @@ Built successfully using:
 - `TemporarySMBShareManager.cleanUpOrphans()` with out-of-scope paths.
 - `.start` and `.diagnostics` interface parsing rejects whitespace injection, separator characters,
   non-ASCII bytes, and out-of-range byte-length payloads.
+- `listLibrarySources` response validation now rejects payloads that exceed requested image
+  limits or return images outside the requested source ID.
 
 ## Current S13 blockers
 

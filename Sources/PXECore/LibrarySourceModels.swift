@@ -351,6 +351,22 @@ public struct LibrarySourceListing: Codable, Hashable, Sendable {
         self.sources = sources
         self.images = images
     }
+
+    public func validate(for request: LibrarySourceListingRequest) throws {
+        guard images.count <= request.imageLimit else {
+            throw LibrarySourceContractError.invalid(
+                "The source listing exceeds the requested image limit."
+            )
+        }
+        if let sourceID = request.sourceID {
+            let disallowed = images.filter { $0.sourceID != sourceID }
+            guard disallowed.isEmpty else {
+                throw LibrarySourceContractError.invalid(
+                    "The source listing contains images from a different source than requested."
+                )
+            }
+        }
+    }
 }
 
 public enum ImageMetadataBulkMode: String, Codable, CaseIterable, Hashable, Sendable {
