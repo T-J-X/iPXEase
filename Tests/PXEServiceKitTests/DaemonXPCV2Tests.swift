@@ -619,6 +619,35 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("library source listing requests validate bounded image limits")
+    func librarySourceListingRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_225)
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .listLibrarySources(.init(imageLimit: 1))
+        )
+        try valid.validate(at: now)
+
+        let maximum = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .listLibrarySources(.init(imageLimit: LibrarySourceListingRequest.maximumImageLimit))
+        )
+        try maximum.validate(at: now)
+
+        for limit in [0, LibrarySourceListingRequest.maximumImageLimit + 1] {
+            let invalid = DaemonXPCRequest(
+                issuedAt: now,
+                deadline: now.addingTimeInterval(30),
+                payload: .listLibrarySources(.init(imageLimit: limit))
+            )
+            #expect(throws: Error.self) {
+                try invalid.validate(at: now)
+            }
+        }
+    }
+
     @Test("service-event replay envelopes are typed, bounded, and cursor validated")
     func serviceEventReplayContract() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_300)

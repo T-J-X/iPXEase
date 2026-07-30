@@ -381,6 +381,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .diagnostics(let request): try request.validate()
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
+        case .listLibrarySources(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
         case .bulkMutateImageMetadata(let request): try request.validate()

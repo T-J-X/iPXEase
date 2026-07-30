@@ -327,10 +327,19 @@ public struct LibrarySourceScanCommitRequest: Codable, Hashable, Sendable {
 public struct LibrarySourceListingRequest: Codable, Hashable, Sendable {
     public var sourceID: UUID?
     public var imageLimit: Int
+    public static let maximumImageLimit = 2_048
 
     public init(sourceID: UUID? = nil, imageLimit: Int = 512) {
         self.sourceID = sourceID
         self.imageLimit = imageLimit
+    }
+
+    public func validate() throws {
+        guard (1...Self.maximumImageLimit).contains(imageLimit) else {
+            throw LibrarySourceContractError.invalid(
+                "The requested image limit is invalid or exceeds the transport boundary."
+            )
+        }
     }
 }
 
