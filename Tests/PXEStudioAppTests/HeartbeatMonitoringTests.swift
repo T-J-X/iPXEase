@@ -78,6 +78,84 @@ struct HeartbeatMonitoringTests {
         model.prepareForApplicationTermination()
     }
 
+    @Test("heartbeat interruptions become stale then recover when the helper returns")
+    func temporaryHeartbeatInterruptionRecoveringToOnline() async {
+        let service = StudioServiceStub()
+        var online = StudioSnapshot.empty
+        online.connectionState = .available
+        online.phase = .online
+        online.serverAddress = "192.168.50.9"
+        online.selectedInterface = "en0"
+        service.initialSnapshot = online
+        service.heartbeatResults = [
+            .failure(HeartbeatFailure()),
+            .success(online)
+        ]
+        let discovered = [
+            StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.9")
+        ]
+
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: { discovered },
+            heartbeatInterval: .milliseconds(50)
+        )
+
+        model.serverAddress = online.serverAddress
+        model.interfaceName = online.selectedInterface
+        model.startHeartbeatLoop()
+
+        await waitUntil {
+            service.heartbeatCalls >= 2
+        }
+
+        #expect(service.heartbeatCalls >= 2)
+        #expect(model.snapshot.connectionState == .available)
+        #expect(model.snapshot.phase == .online)
+        #expect(model.presentedError == nil)
+        model.prepareForApplicationTermination()
+    }
+
+    @Test("continuous heartbeat outages become unavailable after threshold")
+    func heartbeatThresholdMarksUnavailable() async {
+        let service = StudioServiceStub()
+        var online = StudioSnapshot.empty
+        online.connectionState = .available
+        online.phase = .online
+        online.serverAddress = "192.168.50.12"
+        online.selectedInterface = "en0"
+        service.initialSnapshot = online
+        service.heartbeatResults = [
+            .failure(HeartbeatFailure()),
+            .failure(HeartbeatFailure()),
+            .failure(HeartbeatFailure())
+        ]
+        let discovered = [
+            StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.12")
+        ]
+
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: { discovered },
+            heartbeatInterval: .milliseconds(50)
+        )
+
+        model.serverAddress = online.serverAddress
+        model.interfaceName = online.selectedInterface
+        model.startHeartbeatLoop()
+
+        await waitUntil {
+            service.heartbeatCalls >= 3 || model.snapshot.connectionState == .unavailable
+        }
+
+        #expect(service.heartbeatCalls >= 3)
+        #expect(model.snapshot.connectionState == .unavailable)
+        #expect(model.snapshot.phase == .degraded)
+        #expect(model.snapshot.authoritativeActiveWorkCount == nil)
+        #expect(model.presentedError?.contains("could not be reached") == true)
+        model.prepareForApplicationTermination()
+    }
+
     @Test("refresh with empty discovery clears selection")
     func refreshNetworkInterfacesClearsOfflineSelection() {
         let service = StudioServiceStub()
@@ -116,4 +194,3 @@ struct HeartbeatMonitoringTests {
 
     private struct HeartbeatFailure: Error {}
 }
-

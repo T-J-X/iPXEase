@@ -57,6 +57,10 @@ The latest run produced these suite totals:
   because the installed Xcode beta toolchain reports an incompatible `libxcrun`
   architecture at runtime.
 
+- `HeartbeatMonitoringTests` now exercises start/continuity/degradation transitions for
+  temporary heartbeat outages, stale-to-recovered recovery, and connection-unavailable
+  thresholds after repeated failures.
+
 ## Exact tests (local command)
 
 - `swift build`
