@@ -9,7 +9,8 @@ struct StudioNetworkServicesView: View {
                 StudioPageHeader(
                     title: "Network & Services",
                     subtitle: "The ordered path from router discovery to client boot assets.",
-                    symbol: StudioDestination.network.symbol
+                    symbol: StudioDestination.network.symbol,
+                    accessibilityIdentifier: "screen.network"
                 )
 
                 ViewThatFits(in: .horizontal) {
@@ -162,7 +163,7 @@ struct StudioNetworkServicesView: View {
                     StudioSectionHeader("Start preflight", subtitle: "Read-only host checks before any listener is opened")
                     Spacer()
                     Button("Run Checks", systemImage: "stethoscope") { model.runDiagnostics() }
-                        .disabled(model.isPerformingCommand)
+                        .disabled(model.isDiagnosticsRunning)
                 }
 
                 if model.snapshot.diagnostics.isEmpty {
@@ -292,12 +293,23 @@ struct StudioNetworkServicesView: View {
     }
 
     private var preflightSummary: String {
-        let failed = model.snapshot.diagnostics.filter { $0.status == .failed }.count
-        let warning = model.snapshot.diagnostics.filter { $0.status == .warning }.count
-        if failed > 0 { return "\(failed) blocking check\(failed == 1 ? "" : "s") must be resolved." }
-        if warning > 0 { return "\(warning) advisory item\(warning == 1 ? "" : "s") need review." }
-        if model.snapshot.diagnostics.isEmpty { return "Run checks before starting services." }
-        return "All reported checks passed for this configuration."
+        switch model.preflightState {
+        case .unavailable:
+            return "Reconnect the privileged helper before relying on retained checks."
+        case .stale:
+            return "The helper or selected configuration changed; run all checks again."
+        case .notRun:
+            return "Run checks before starting services."
+        case .running:
+            return "Preflight checks are running for the selected configuration."
+        case .passed:
+            return "All required checks passed for this configuration."
+        case .needsAttention:
+            let failed = model.snapshot.diagnostics.filter { $0.status == .failed }.count
+            let warning = model.snapshot.diagnostics.filter { $0.status == .warning }.count
+            if failed > 0 { return "\(failed) blocking check\(failed == 1 ? "" : "s") must be resolved." }
+            return "\(warning) advisory item\(warning == 1 ? "" : "s") need review."
+        }
     }
 
     private var currentTraffic: String {

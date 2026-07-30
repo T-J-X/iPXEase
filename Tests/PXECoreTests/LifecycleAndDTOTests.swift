@@ -130,6 +130,7 @@ struct ServiceDTOTests {
             tftpRootPath: "/Library/Application Support/PXE Studio/tftp"
         )
         let snapshot = ServiceSnapshot(
+            instanceID: UUID(uuidString: "AAAAAAAA-1111-2222-3333-BBBBBBBBBBBB"),
             revision: 9,
             state: .running,
             configuration: configuration,

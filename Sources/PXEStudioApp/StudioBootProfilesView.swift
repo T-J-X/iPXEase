@@ -14,7 +14,8 @@ struct StudioBootProfilesView: View {
                 StudioPageHeader(
                     title: "Boot Profiles",
                     subtitle: "Choose what clients see and verify the generated network boot menu.",
-                    symbol: StudioDestination.profiles.symbol
+                    symbol: StudioDestination.profiles.symbol,
+                    accessibilityIdentifier: "screen.profiles"
                 )
 
                 if !model.canEditProfiles {
@@ -51,8 +52,8 @@ struct StudioBootProfilesView: View {
                 images: model.snapshot.images.filter {
                     $0.readiness == .ready || $0.id == context.profile.imageID
                 }
-            ) { profile in
-                model.saveProfile(profile)
+            ) { profile, completion in
+                model.saveProfile(profile, completion: completion)
             }
         }
         .confirmationDialog(
@@ -104,7 +105,7 @@ struct StudioBootProfilesView: View {
                         profileRow(profile)
                             .tag(profile.id)
                             .contextMenu { profileCommands(profile) }
-                            .moveDisabled(!model.canReorderProfiles)
+                            .moveDisabled(!model.canReorderProfiles || model.isAnyProfileOperationRunning)
                     }
                     .onMove { offsets, destination in
                         model.moveProfiles(fromOffsets: offsets, toOffset: destination)
@@ -182,7 +183,7 @@ struct StudioBootProfilesView: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
-            .disabled(!model.canEditProfiles)
+            .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
             .help(model.canEditProfiles ? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry") : "This service connection is read-only")
 
             Menu { profileCommands(profile) } label: {
@@ -201,19 +202,19 @@ struct StudioBootProfilesView: View {
             Button("Make Default", systemImage: "checkmark.circle") {
                 model.makeDefaultProfile(profile.id)
             }
-            .disabled(!model.canEditProfiles)
+            .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
         }
         Button(profile.isEnabled ? "Disable" : "Enable", systemImage: profile.isEnabled ? "eye.slash" : "eye") {
             model.setProfileEnabled(profile.id, enabled: !profile.isEnabled)
         }
-        .disabled(!model.canEditProfiles)
+        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
         Divider()
         Button("Edit…", systemImage: "pencil") {
             if let core = coreProfile(profile) {
                 editorContext = StudioProfileEditorContext(profile: core)
             }
         }
-        .disabled(!model.canEditProfiles)
+        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
         Button("Duplicate…", systemImage: "plus.square.on.square") {
             if var copy = coreProfile(profile) {
                 copy.id = UUID()
@@ -226,12 +227,12 @@ struct StudioBootProfilesView: View {
                 editorContext = StudioProfileEditorContext(profile: copy)
             }
         }
-        .disabled(!model.canEditProfiles)
+        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
         Divider()
         Button("Delete…", systemImage: "trash", role: .destructive) {
             profilePendingDeletion = profile
         }
-        .disabled(!model.canEditProfiles)
+        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
     }
 
     private var bootMenuPreview: some View {
@@ -372,13 +373,15 @@ private struct StudioProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var profile: PXECore.BootProfile
     @State private var argumentsText: String
+    @State private var isSaving = false
+    @State private var persistenceError: String?
     let images: [StudioBootImage]
-    let onSave: (PXECore.BootProfile) -> Void
+    let onSave: (PXECore.BootProfile, @escaping (Bool) -> Void) -> Void
 
     init(
         profile: PXECore.BootProfile,
         images: [StudioBootImage],
-        onSave: @escaping (PXECore.BootProfile) -> Void
+        onSave: @escaping (PXECore.BootProfile, @escaping (Bool) -> Void) -> Void
     ) {
         _profile = State(initialValue: profile)
         _argumentsText = State(initialValue: profile.kernelArguments.joined(separator: "\n"))
@@ -450,12 +453,20 @@ private struct StudioProfileEditor: View {
                         .foregroundStyle(StudioPalette.amber)
                     }
                 }
+
+                if let persistenceError {
+                    Section {
+                        Label(persistenceError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(StudioPalette.amber)
+                    }
+                }
             }
             .formStyle(.grouped)
             .navigationTitle("Boot Profile")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -466,10 +477,18 @@ private struct StudioProfileEditor: View {
                             .filter { !$0.isEmpty }
                         profile.customScript = nil
                         profile.updatedAt = Date()
-                        onSave(profile)
-                        dismiss()
+                        persistenceError = nil
+                        isSaving = true
+                        onSave(profile) { succeeded in
+                            isSaving = false
+                            if succeeded {
+                                dismiss()
+                            } else {
+                                persistenceError = "The profile was not saved. Review the reported error and try again."
+                            }
+                        }
                     }
-                    .disabled(!canSave)
+                    .disabled(!canSave || isSaving)
                 }
             }
             .onChange(of: profile.imageID) { _, imageID in
@@ -483,6 +502,7 @@ private struct StudioProfileEditor: View {
             }
         }
         .frame(minWidth: 520, minHeight: 570)
+        .interactiveDismissDisabled(isSaving)
     }
 
     private func firmwareBinding(_ mode: PXECore.FirmwareMode) -> Binding<Bool> {
@@ -542,7 +562,7 @@ struct StudioProfileInspector: View {
                 )
                 if !profile.isDefault {
                     Button("Make Default") { model.makeDefaultProfile(profile.id) }
-                        .disabled(!model.canEditProfiles)
+                        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
                 }
             }
             .padding(StudioSpacing.xLarge)

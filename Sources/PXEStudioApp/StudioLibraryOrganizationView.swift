@@ -5,9 +5,16 @@ struct StudioLibraryOrganizationSettings: View {
     @Environment(StudioAppModel.self) private var model
     @State private var categoryDraft: ImageCategory?
     @State private var tagDraft: ImageTag?
+    @State private var categoryPendingDeletion: ImageCategory?
+    @State private var tagPendingDeletion: ImageTag?
 
     var body: some View {
         Section("Categories") {
+            if model.libraryTaxonomyIsStale, let failure = model.libraryTaxonomyFailure {
+                Label("Showing last-known categories: \(failure)", systemImage: "clock.badge.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(StudioPalette.amber)
+            }
             if model.libraryTaxonomy.categories.isEmpty {
                 Text("No image categories yet.")
                     .font(.caption)
@@ -27,8 +34,9 @@ struct StudioLibraryOrganizationSettings: View {
                             .foregroundStyle(.secondary)
                         Button("Edit") { categoryDraft = category }
                         Button("Delete", role: .destructive) {
-                            model.deleteImageCategory(category.id)
+                            categoryPendingDeletion = category
                         }
+                        .disabled(model.isLibraryMetadataOperationRunning)
                     }
                 }
             }
@@ -38,7 +46,7 @@ struct StudioLibraryOrganizationSettings: View {
                     sortOrder: nextCategoryOrder
                 )
             }
-            .disabled(model.isPerformingCommand)
+            .disabled(model.isLibraryMetadataOperationRunning)
         }
 
         Section("Tags") {
@@ -53,23 +61,64 @@ struct StudioLibraryOrganizationSettings: View {
                         Spacer()
                         Button("Rename") { tagDraft = tag }
                         Button("Delete", role: .destructive) {
-                            model.deleteImageTag(tag.id)
+                            tagPendingDeletion = tag
                         }
+                        .disabled(model.isLibraryMetadataOperationRunning)
                     }
                 }
             }
             Button("Add tag…") { tagDraft = ImageTag(name: "") }
-                .disabled(model.isPerformingCommand)
+                .disabled(model.isLibraryMetadataOperationRunning)
         }
         .task { await model.refreshLibraryTaxonomy() }
         .sheet(item: $categoryDraft) { draft in
             StudioCategoryEditor(
                 draft: draft,
                 categories: model.libraryTaxonomy.categories
-            ) { model.saveImageCategory($0) }
+            ) { category, completion in
+                model.saveImageCategory(category, completion: completion)
+            }
         }
         .sheet(item: $tagDraft) { draft in
-            StudioTagEditor(draft: draft) { model.saveImageTag($0) }
+            StudioTagEditor(draft: draft) { tag, completion in
+                model.saveImageTag(tag, completion: completion)
+            }
+        }
+        .confirmationDialog(
+            "Delete this image category?",
+            isPresented: Binding(
+                get: { categoryPendingDeletion != nil },
+                set: { if !$0 { categoryPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Category", role: .destructive) {
+                if let categoryPendingDeletion {
+                    model.deleteImageCategory(categoryPendingDeletion.id)
+                }
+                categoryPendingDeletion = nil
+            }
+            Button("Cancel", role: .cancel) { categoryPendingDeletion = nil }
+        } message: {
+            Text("The category and its image assignments are removed. ISO files remain untouched.")
+        }
+        .confirmationDialog(
+            "Delete this image tag?",
+            isPresented: Binding(
+                get: { tagPendingDeletion != nil },
+                set: { if !$0 { tagPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Tag", role: .destructive) {
+                if let tagPendingDeletion {
+                    model.deleteImageTag(tagPendingDeletion.id)
+                }
+                tagPendingDeletion = nil
+            }
+            Button("Cancel", role: .cancel) { tagPendingDeletion = nil }
+        } message: {
+            Text("The tag and its image assignments are removed. ISO files remain untouched.")
         }
     }
 
@@ -89,10 +138,16 @@ struct StudioLibraryOrganizationSettings: View {
 private struct StudioCategoryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ImageCategory
+    @State private var isSaving = false
+    @State private var persistenceError: String?
     let categories: [ImageCategory]
-    let save: (ImageCategory) -> Void
+    let save: (ImageCategory, @escaping (Bool) -> Void) -> Void
 
-    init(draft: ImageCategory, categories: [ImageCategory], save: @escaping (ImageCategory) -> Void) {
+    init(
+        draft: ImageCategory,
+        categories: [ImageCategory],
+        save: @escaping (ImageCategory, @escaping (Bool) -> Void) -> Void
+    ) {
         _draft = State(initialValue: draft)
         self.categories = categories
         self.save = save
@@ -116,34 +171,55 @@ private struct StudioCategoryEditor: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if let persistenceError {
+                    Section {
+                        Label(persistenceError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(StudioPalette.amber)
+                    }
+                }
             }
             .formStyle(.grouped)
 
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .disabled(isSaving)
                 Spacer()
                 Button("Save") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft.updatedAt = .now
-                    save(draft)
-                    dismiss()
+                    persistenceError = nil
+                    isSaving = true
+                    save(draft) { succeeded in
+                        isSaving = false
+                        if succeeded {
+                            dismiss()
+                        } else {
+                            persistenceError = "The category was not saved. Review the reported error and try again."
+                        }
+                    }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
             }
             .padding()
         }
         .frame(minWidth: 480, minHeight: 330)
+        .interactiveDismissDisabled(isSaving)
     }
 }
 
 private struct StudioTagEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ImageTag
-    let save: (ImageTag) -> Void
+    @State private var isSaving = false
+    @State private var persistenceError: String?
+    let save: (ImageTag, @escaping (Bool) -> Void) -> Void
 
-    init(draft: ImageTag, save: @escaping (ImageTag) -> Void) {
+    init(
+        draft: ImageTag,
+        save: @escaping (ImageTag, @escaping (Bool) -> Void) -> Void
+    ) {
         _draft = State(initialValue: draft)
         self.save = save
     }
@@ -159,24 +235,40 @@ private struct StudioTagEditor: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if let persistenceError {
+                    Section {
+                        Label(persistenceError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(StudioPalette.amber)
+                    }
+                }
             }
             .formStyle(.grouped)
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .disabled(isSaving)
                 Spacer()
                 Button("Save") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft.updatedAt = .now
-                    save(draft)
-                    dismiss()
+                    persistenceError = nil
+                    isSaving = true
+                    save(draft) { succeeded in
+                        isSaving = false
+                        if succeeded {
+                            dismiss()
+                        } else {
+                            persistenceError = "The tag was not saved. Review the reported error and try again."
+                        }
+                    }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
             }
             .padding()
         }
         .frame(minWidth: 440, minHeight: 250)
+        .interactiveDismissDisabled(isSaving)
     }
 }
 
@@ -246,7 +338,11 @@ struct StudioBulkOrganizationSheet: View {
                             HStack(alignment: .firstTextBaseline) {
                                 Image(systemName: outcome.status == .succeeded
                                       ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                                    .foregroundStyle(outcome.status == .succeeded ? .green : .red)
+                                    .foregroundStyle(
+                                        outcome.status == .succeeded
+                                            ? StudioPalette.mint
+                                            : StudioPalette.rose
+                                    )
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(imageName(outcome.imageID))
                                     if let message = outcome.message {
@@ -268,7 +364,7 @@ struct StudioBulkOrganizationSheet: View {
             HStack {
                 Button(model.bulkImageMetadataResult == nil ? "Cancel" : "Close", role: .cancel) { dismiss() }
                 Spacer()
-                if model.isPerformingCommand { ProgressView().controlSize(.small) }
+                if model.isImageMetadataOperationRunning { ProgressView().controlSize(.small) }
                 Button("Apply to \(orderedImageIDs.count)") {
                     model.applyImageMetadataBulk(ImageMetadataBulkRequest(
                         imageIDs: orderedImageIDs,
@@ -279,7 +375,7 @@ struct StudioBulkOrganizationSheet: View {
                     ))
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!canApply || model.isPerformingCommand)
+                .disabled(!canApply || model.isImageMetadataOperationRunning)
             }
             .padding()
         }

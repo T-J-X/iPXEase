@@ -45,7 +45,14 @@ struct PXEStudioApp: App {
                     model.runDiagnostics()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+                .disabled(model.isDiagnosticsRunning || !model.canBeginPrivilegedOperation)
+
+                Divider()
+
+                Button("Show Operations") {
+                    model.isShowingOperations = true
+                }
+                .keyboardShortcut("0", modifiers: [.command, .shift])
             }
 
             CommandMenu("Navigate") {
@@ -66,7 +73,7 @@ struct PXEStudioApp: App {
 
         MenuBarExtra(
             "PXE Studio",
-            systemImage: model.isOnline ? "dot.radiowaves.left.and.right" : "network",
+            systemImage: model.isConfirmedOnline ? "dot.radiowaves.left.and.right" : "network",
             isInserted: Binding(
                 get: { model.showMenuBarItem },
                 set: { model.showMenuBarItem = $0 }

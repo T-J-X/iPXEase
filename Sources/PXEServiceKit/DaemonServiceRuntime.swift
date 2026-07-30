@@ -123,6 +123,7 @@ public actor DaemonServiceRuntime {
     private var diagnosticReports: [PXECore.DiagnosticReport] = []
     private var importJobs: [UUID: PXECore.ImportJob] = [:]
     private var importJobOrder: [UUID] = []
+    private let instanceID = UUID()
     private var revision: UInt64 = 0
     private var responseCache: [CommandKey: CachedCommandResponse] = [:]
     private var responseOrder: [CommandKey] = []
@@ -2271,6 +2272,7 @@ public actor DaemonServiceRuntime {
         }
         let images = try catalog.images.map(mapImage)
         return PXECore.ServiceSnapshot(
+            instanceID: instanceID,
             revision: revision &+ catalog.revision,
             state: mapState(backend?.state ?? .idle),
             configuration: serviceConfiguration,

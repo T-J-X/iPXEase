@@ -41,7 +41,8 @@ struct StudioDevicesView: View {
                 StudioPageHeader(
                     title: "Devices & Sessions",
                     subtitle: "Follow every client from firmware discovery to installer handoff.",
-                    symbol: StudioDestination.devices.symbol
+                    symbol: StudioDestination.devices.symbol,
+                    accessibilityIdentifier: "screen.devices"
                 )
 
                 HStack(spacing: StudioSpacing.small) {
@@ -58,9 +59,9 @@ struct StudioDevicesView: View {
                     )
                 }
 
-                if !model.isOnline {
+                if !model.isConfirmedOnline {
                     HStack(spacing: StudioSpacing.medium) {
-                        Label("Server offline", systemImage: "power")
+                        Label(model.snapshot.shellStatusTitle, systemImage: model.snapshot.shellStatusSymbol)
                             .font(StudioTypography.groupTitle)
                             .foregroundStyle(StudioPalette.indigo)
                         Text(model.snapshot.sessionTelemetryAvailability == .unavailable
@@ -70,7 +71,8 @@ struct StudioDevicesView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: StudioSpacing.medium)
-                        Button("Start Server") { model.toggleServer() }
+                        Button(model.serverToggleTitle) { model.toggleServer() }
+                            .disabled(!model.canToggleServer)
                     }
                     .padding(.vertical, StudioSpacing.small)
                     .accessibilityElement(children: .contain)
@@ -181,7 +183,7 @@ struct StudioDevicesView: View {
         if !searchQuery.isEmpty || filter != .all {
             return "Clear the search or choose another session state."
         }
-        return model.isOnline
+        return model.isConfirmedOnline
             ? "A client appears here as soon as its firmware requests network boot."
             : "Start the server, then choose Network Boot from a device on the same wired network."
     }
@@ -196,7 +198,7 @@ struct StudioDevicesView: View {
 
     private var sessionStatusText: String {
         switch model.snapshot.sessionTelemetryAvailability {
-        case .available: model.isOnline ? "Observed" : "Last observed"
+        case .available: model.isConfirmedOnline ? "Observed" : "Last observed"
         case .stale: "Stale"
         case .unavailable: "Unavailable"
         }

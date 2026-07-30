@@ -570,13 +570,13 @@ struct StudioOnboardingView: View {
 
     private var routerCheck: StudioDiagnosticCheck? {
         model.snapshot.diagnostics.first { check in
-            StudioSettingsOnboardingViews.normalizedDiagnosticID(check.id) == "router-dhcp"
+            Self.normalizedDiagnosticID(check.id) == "router-dhcp"
         }
     }
 
     private var libraryCheck: StudioDiagnosticCheck? {
         model.snapshot.diagnostics.first { check in
-            StudioSettingsOnboardingViews.normalizedDiagnosticID(check.id) == "library"
+            Self.normalizedDiagnosticID(check.id) == "library"
         }
     }
 

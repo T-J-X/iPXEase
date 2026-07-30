@@ -85,8 +85,8 @@ struct StudioImageLibraryView: View {
             get: { model.imageRemovalPreflight != nil },
             set: { isPresented in
                 if !isPresented,
-                   !model.isPerformingCommand,
-                   model.imageRemovalPreflight != nil {
+                   let preflight = model.imageRemovalPreflight,
+                   !model.isImageRemovalRunning(preflight.imageID) {
                     model.cancelImageRemoval()
                 }
             }
@@ -104,7 +104,11 @@ struct StudioImageLibraryView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                 Text("Decision: \(removalDecision(for: preflight))")
                                     .font(.caption)
-                                    .foregroundStyle(preflight.canExecute && preflight.blockers.isEmpty ? .green : .orange)
+                                    .foregroundStyle(
+                                        preflight.canExecute && preflight.blockers.isEmpty
+                                            ? StudioPalette.mint
+                                            : StudioPalette.amber
+                                    )
                             }
 
                             VStack(alignment: .leading, spacing: 6) {
@@ -174,7 +178,7 @@ struct StudioImageLibraryView: View {
                                 }
                             }
 
-                            if model.isPerformingCommand {
+                            if model.isImageRemovalRunning(preflight.imageID) {
                                 HStack(spacing: StudioSpacing.small) {
                                     ProgressView()
                                     Text("Removing…")
@@ -185,24 +189,24 @@ struct StudioImageLibraryView: View {
 
                             HStack(spacing: StudioSpacing.small) {
                                 Button("Cancel", role: .cancel) {
-                                    if !model.isPerformingCommand {
+                                    if !model.isImageRemovalRunning(preflight.imageID) {
                                         model.cancelImageRemoval()
                                     }
                                 }
                                 .buttonStyle(.bordered)
-                                .disabled(model.isPerformingCommand)
+                                .disabled(model.isImageRemovalRunning(preflight.imageID))
 
                                 Button("Remove Image", role: .destructive) {
                                     model.executeImageRemoval()
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(model.isPerformingCommand || !preflight.canExecute || !preflight.blockers.isEmpty)
+                                .disabled(model.isImageRemovalRunning(preflight.imageID) || !preflight.canExecute || !preflight.blockers.isEmpty)
                             }
                         }
                         .padding(StudioSpacing.large)
                     }
                 }
-                .interactiveDismissDisabled(model.isPerformingCommand)
+                .interactiveDismissDisabled(model.isImageRemovalRunning(preflight.imageID))
                 .frame(maxWidth: 740)
             }
         }
@@ -258,7 +262,8 @@ struct StudioImageLibraryView: View {
             StudioPageHeader(
                 title: "Image Library",
                 subtitle: "Validated operating-system media and generated boot assets.",
-                symbol: StudioDestination.images.symbol
+                symbol: StudioDestination.images.symbol,
+                accessibilityIdentifier: "screen.images"
             )
 
             libraryControls
@@ -349,7 +354,7 @@ struct StudioImageLibraryView: View {
                     Label("Import ISO", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(StudioPalette.indigo)
+                .tint(StudioPalette.primaryAction)
                 .disabled(!model.canBeginPrivilegedOperation)
             }
         }
@@ -365,7 +370,7 @@ struct StudioImageLibraryView: View {
                 Label("Organize", systemImage: "tag")
             }
             .buttonStyle(.bordered)
-            .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+            .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
             .help("Apply categories or tags to the selected images")
         }
     }
@@ -499,7 +504,7 @@ struct StudioImageLibraryView: View {
         Button("Remove Image", systemImage: "trash", role: .destructive) {
             model.prepareImageRemoval(for: image.id)
         }
-        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation || image.readiness == .importing)
+        .disabled(model.isImageRemovalRunning(image.id) || !model.canBeginPrivilegedOperation || image.readiness == .importing)
     }
 
     private var discoveredImageSection: some View {
@@ -583,9 +588,9 @@ struct StudioImageLibraryView: View {
 
     private func discoveredAvailabilityColor(_ value: PXECore.DiscoveredLibraryImageAvailability) -> Color {
         switch value {
-        case .available: .green
+        case .available: StudioPalette.mint
         case .changed: StudioPalette.amber
-        case .offline, .missing, .permissionBlocked: .red
+        case .offline, .missing, .permissionBlocked: StudioPalette.rose
         }
     }
 
@@ -750,7 +755,7 @@ struct StudioImageInspector: View {
 
                 Divider()
                 Button("Remove Image", role: .destructive) { model.prepareImageRemoval(for: image.id) }
-                    .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation || image.readiness == .importing)
+                    .disabled(model.isImageRemovalRunning(image.id) || !model.canBeginPrivilegedOperation || image.readiness == .importing)
                     .help(image.readiness == .importing ? "Wait for import and verification to finish" : "Remove managed media and extracted boot assets")
             }
             .padding(StudioSpacing.xLarge)
@@ -783,8 +788,8 @@ struct StudioImageSelectionInspector: View {
                     Label("Organize Selection…", systemImage: "tag")
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(StudioPalette.indigo)
-                .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+                .tint(StudioPalette.primaryAction)
+                .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
 
                 StudioNotice(
                     title: "Per-image outcomes",

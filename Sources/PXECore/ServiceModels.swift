@@ -336,6 +336,10 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
     public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
+    /// Identifies one daemon process lifetime so clients can distinguish a
+    /// legitimate revision reset from a late response produced by an older
+    /// process.
+    public var instanceID: UUID?
     public var revision: UInt64
     public var state: ServiceState
     public var configuration: ServerConfiguration?
@@ -353,6 +357,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
+        instanceID: UUID? = nil,
         revision: UInt64 = 0,
         state: ServiceState = .stopped,
         configuration: ServerConfiguration? = nil,
@@ -369,6 +374,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         staleAfter: TimeInterval = 15
     ) {
         self.schemaVersion = schemaVersion
+        self.instanceID = instanceID
         self.revision = revision
         self.state = state
         self.configuration = configuration
@@ -395,7 +401,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, revision, state, configuration, images, profiles, services, sessions
+        case schemaVersion, instanceID, revision, state, configuration, images, profiles, services, sessions
         case importJobs, diagnostics, throughput, activeTransferCount, statusMessage, updatedAt, staleAfter
     }
 
@@ -404,6 +410,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         let decodedUpdatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt)
             ?? Date(timeIntervalSince1970: 0)
         schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        instanceID = try values.decodeIfPresent(UUID.self, forKey: .instanceID)
         revision = try values.decodeIfPresent(UInt64.self, forKey: .revision) ?? 0
         state = try values.decodeIfPresent(ServiceState.self, forKey: .state) ?? .stopped
         configuration = try values.decodeIfPresent(ServerConfiguration.self, forKey: .configuration)
@@ -453,6 +460,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(schemaVersion, forKey: .schemaVersion)
+        try values.encodeIfPresent(instanceID, forKey: .instanceID)
         try values.encode(revision, forKey: .revision)
         try values.encode(state, forKey: .state)
         try values.encodeIfPresent(configuration, forKey: .configuration)
