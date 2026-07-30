@@ -61,7 +61,8 @@ refer to the last fully validated local run before this slice:
   actor-level release/clear transitions in `BackendLogicTests`.
 - XPC transport now validates `.start` and `.heartbeat` request payloads with strict
   structural checks (interface, network listener port, process identifier bounds), and
-  tests in `DaemonXPCV2Tests`.
+  `.stop` payload limits (finite grace period and bounded reason length), plus tests in
+  `DaemonXPCV2Tests`.
 - Runtime handling now also rejects malformed heartbeat payloads at admission while
   preserving read-only state behavior in `BackendLogicTests`.
 

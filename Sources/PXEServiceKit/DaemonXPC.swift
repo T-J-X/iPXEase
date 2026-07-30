@@ -53,6 +53,8 @@ public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
 }
 
 public struct DaemonStopPayload: Codable, Sendable, Equatable {
+    public static let maximumReasonLength = 256
+
     public var reason: String
     public var gracePeriod: TimeInterval
     public var holdForMaintenance: Bool
@@ -65,6 +67,17 @@ public struct DaemonStopPayload: Codable, Sendable, Equatable {
         self.reason = reason
         self.gracePeriod = max(gracePeriod, 0)
         self.holdForMaintenance = holdForMaintenance
+    }
+}
+
+extension DaemonStopPayload {
+    fileprivate func validate() throws {
+        guard gracePeriod.isFinite else {
+            throw ServiceError.invalidConfiguration("The stop grace period must be a finite value.")
+        }
+        guard reason.count <= Self.maximumReasonLength else {
+            throw ServiceError.invalidConfiguration("The stop reason is too long.")
+        }
     }
 }
 
@@ -289,6 +302,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         switch payload {
         case .start(let request): try request.validate()
         case .heartbeat(let request): try request.validate()
+        case .stop(let request): try request.validate()
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
         case .listCatalogMetadata(let request): try request.validate()

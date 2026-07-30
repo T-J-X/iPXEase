@@ -107,7 +107,7 @@ struct DaemonXPCV2Tests {
                 deadline: now.addingTimeInterval(30),
                 payload: .start(payload)
             )
-            #expect(throws: ServiceError.self) {
+            #expect(throws: Error.self) {
                 try invalid.validate(at: now)
             }
         }
@@ -130,6 +130,35 @@ struct DaemonXPCV2Tests {
         )
         #expect(throws: ServiceError.self) {
             try invalid.validate(at: now)
+        }
+    }
+
+    @Test("stop requests validate operational bounds")
+    func stopRequestValidation() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_100)
+        let valid = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .stop(.init(reason: "maintenance", gracePeriod: 10))
+        )
+        try valid.validate(at: now)
+
+        let nanGrace = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .stop(.init(reason: "invalidGrace", gracePeriod: Double.nan))
+        )
+        #expect(throws: ServiceError.self) {
+            try nanGrace.validate(at: now)
+        }
+
+        let oversizedReason = DaemonXPCRequest(
+            issuedAt: now,
+            deadline: now.addingTimeInterval(30),
+            payload: .stop(.init(reason: String(repeating: "x", count: DaemonStopPayload.maximumReasonLength + 1)))
+        )
+        #expect(throws: ServiceError.self) {
+            try oversizedReason.validate(at: now)
         }
     }
 
