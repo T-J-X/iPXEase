@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:05)
+# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:13)
 
 ## Command executed
 
@@ -21,6 +21,7 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000330Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
 ```
 
 ```sh
@@ -51,6 +52,7 @@ The latest continuation check run in this lane also passed and is retained at:
 
 ```text
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
 ```
 
 No regressions were introduced versus the previous continuation run.
