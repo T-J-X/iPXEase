@@ -145,6 +145,7 @@ start_capture() {
   local pid_file="$capture_dir/${capture_file_base}.pid"
   local pcap_file="$capture_dir/${capture_file_base}.pcap"
   local capture_log="$capture_dir/${capture_file_base}.log"
+  local capture_started=0
   mkdir -p "$capture_dir"
 
   if [[ -f "$pid_file" ]]; then
@@ -187,15 +188,36 @@ start_capture() {
     as_root_if_needed "${tcpdump_cmd[@]}" >> "$capture_log" 2>&1 &
   fi
   local capture_pid=$!
+  sleep 0.25
+
+  if ps -p "$capture_pid" >/dev/null 2>&1; then
+    capture_started=1
+  fi
   echo "$capture_pid" > "$pid_file"
 
   {
+    if (( capture_started == 1 )); then
+      echo "capture-started: $capture_pid"
+      echo "pcap-file: $pcap_file"
+      echo "pid-file: $pid_file"
+      echo "capture-ready: true"
+    else
+      echo "capture-start-exited: $capture_pid"
+      echo "pcap-file: $pcap_file"
+      echo "pid-file: $pid_file"
+      echo "capture-ready: false"
+      echo "capture-start-error:"
+      /usr/bin/tail -n 20 "$capture_log" 2>/dev/null || true
+    fi
+  } >> "$capture_log"
+
+  if (( capture_started == 1 )); then
     echo "capture-started: $capture_pid"
     echo "pcap-file: $pcap_file"
-    echo "pid-file: $pid_file"
-  } >> "$capture_log"
-  echo "capture-started: $capture_pid"
-  echo "pcap-file: $pcap_file"
+  else
+    echo "capture-start-failed: capture process did not remain running"
+    echo "capture-log: $capture_log"
+  fi
 }
 
 stop_capture() {

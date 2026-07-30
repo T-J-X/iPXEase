@@ -63,6 +63,14 @@ For a single run, this script emits:
 - `capture/phase0-*.log` — capture command and lifecycle log
 - `capture/phase0-*.pid` — active capture pid file while running
 
+The capture lifecycle now records explicit readiness:
+
+- `capture-ready: true` when the capture process remains running after startup.
+- `capture-ready: false` and `capture-start-failed` when `tcpdump` exits immediately
+  (for example, due missing packet-capture permissions). In that case the pcap
+  file and normal phase-0 snapshots are still collected, and the capture log
+  retains the terminal failure output.
+
 ## Why this helps `Q1`
 
 The new flow keeps Q1 evidence generation consistent without requiring one-off shell
@@ -76,5 +84,13 @@ commands each time and preserves:
 
 - Script added and validated for syntax and full command-mode execution.
 - `preflight` and `snapshot` complete without privileged mode.
-- `capture-start`/`capture-stop` operate and leave deterministic logs; capture errors (e.g. permission denied on BPF) are written to the capture log and do not break preflight snapshot collection.
+- `capture-start`/`capture-stop` operate and leave deterministic logs; capture errors
+  (for example, `permission denied on BPF` or non-interactive sudo constraints)
+  are written to the capture log and do not break preflight snapshot collection.
 - `full` path is available as the intended Q1 phase-0 orchestration entrypoint.
+
+### 2026-07-31 follow-up evidence checks
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z` records a full scripted phase-0 cycle with explicit
+  capture failure in-session (`capture-ready: false`) while still preserving all
+  preflight, start/stop markers, and snapshot artifacts.

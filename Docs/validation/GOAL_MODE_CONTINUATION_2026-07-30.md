@@ -82,3 +82,9 @@ desktop and explicit user workflow. Evidence:
 
 - Reusable evidence runbook: `Docs/validation/Q1_PHASE0_EVIDENCE_WORKFLOW_2026-07-30.md`
 - Local evidence script: `Scripts/run-phase0-evidence.sh`
+
+Additional runbook evidence captured in this continuation:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z`
+  (deterministic preflight/snapshot cycle with explicit non-interactive capture
+  failure: `capture-ready: false`, BPF permission error in capture log)
