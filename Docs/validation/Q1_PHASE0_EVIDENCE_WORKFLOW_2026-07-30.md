@@ -102,3 +102,4 @@ commands each time and preserves:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z` records a full scripted phase-0 cycle with explicit
   capture failure in-session (`capture-ready: false`) while still preserving all
   preflight, start/stop markers, and snapshot artifacts.
+- `/Users/terry/Documents/PXE-Evidence/2026-07-30/phase0-20260730T232610Z` captures a deterministic preflight-only run that records `capture-ready: false` in this environment and baseline snapshot manifests.

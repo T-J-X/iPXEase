@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:24)
+# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:28)
 
 ## Command executed
 
@@ -25,6 +25,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 ```
 
 ```sh
@@ -42,6 +43,7 @@ Recent continuation references are:
 /Users/terry/Documents/PXE-Evidence/2026-07-30/goalmode/check-20260730T225610Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 ```
 
 ## Evidence summary
@@ -59,6 +61,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 ```
 
 The 2026-07-31 check run did attempt a universal x86_64+arm64 build first and hit a linker/compatibility boundary for x86_64, then retried with arm64-only and completed successfully. This is visible in the `xcodebuild` log tail for that same run.
@@ -91,7 +94,7 @@ desktop and explicit user workflow. Evidence:
 ### Q0 follow-up evidence
 
 - Latest Q0 emulator pre-check evidence: `Docs/validation/Q0_VM_READINESS_EMULATOR_PRECHECK_2026-07-30.md`
-- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232311Z/`
+- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232610Z/`
 - Additional historical Q0 raw bundles remain in:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
