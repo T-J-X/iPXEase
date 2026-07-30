@@ -24,9 +24,38 @@ sparkle_feed_url="${SPARKLE_FEED_URL:-}"
 sparkle_public_key="${SPARKLE_PUBLIC_ED_KEY:-}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 
+toolchain_root="${DEVELOPER_DIR:-}"
+if [[ -z "$toolchain_root" ]]; then
+  if [[ -d "/Applications/Xcode-27-beta-3.app/Contents/Developer" ]]; then
+    toolchain_root="/Applications/Xcode-27-beta-3.app/Contents/Developer"
+  elif command -v /usr/bin/xcode-select >/dev/null 2>&1; then
+    toolchain_root="$(/usr/bin/xcode-select -p 2>/dev/null || true)"
+  fi
+fi
+toolchain_root="${toolchain_root:-/Applications/Xcode-27-beta-3.app/Contents/Developer}"
+xcodebuild_bin="${toolchain_root}/usr/bin/xcodebuild"
+lipo_bin="${toolchain_root}/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo"
+otool_bin="${toolchain_root}/Toolchains/XcodeDefault.xctoolchain/usr/bin/otool"
+
+if [[ ! -x "$xcodebuild_bin" ]]; then
+  xcodebuild_bin="xcodebuild"
+fi
+if [[ ! -x "$lipo_bin" ]]; then
+  lipo_bin="/usr/bin/lipo"
+fi
+if [[ ! -x "$otool_bin" ]]; then
+  otool_bin="/usr/bin/otool"
+fi
+
 require_command() {
-  if ! command -v "$1" >/dev/null 2>&1; then
-    echo "Required command not found: $1" >&2
+  local command_name="$1"
+  if [[ "$command_name" == /* ]]; then
+    if [[ ! -x "$command_name" ]]; then
+      echo "Required command not found: $command_name" >&2
+      exit 69
+    fi
+  elif ! command -v "$command_name" >/dev/null 2>&1; then
+    echo "Required command not found: $command_name" >&2
     exit 69
   fi
 }
@@ -42,7 +71,7 @@ verify_architectures() {
   local binary="$1"
   local architecture
   for architecture in ${(z)architectures}; do
-    if ! /usr/bin/lipo -verify_arch "$architecture" "$binary" >/dev/null 2>&1; then
+    if ! "$lipo_bin" -verify_arch "$architecture" "$binary" >/dev/null 2>&1; then
       echo "Missing $architecture slice in $binary" >&2
       /usr/bin/file "$binary" >&2 || true
       exit 65
@@ -55,7 +84,7 @@ verify_helper_linkage() {
   local load_commands
   local launch_output
 
-  load_commands="$(/usr/bin/otool -l "$helper")"
+  load_commands="$($otool_bin -l "$helper")"
   if [[ "$load_commands" != *'path @executable_path/../../Frameworks'* ]]; then
     echo "Helper is missing the app-relative framework rpath: $helper" >&2
     exit 65
@@ -125,7 +154,7 @@ validate_update_configuration() {
 }
 
 require_command xcodegen
-require_command xcodebuild
+require_command "$xcodebuild_bin"
 require_command codesign
 require_file "$project_root/project.yml"
 require_file "$project_root/Resources/App/Info.plist"
@@ -180,8 +209,10 @@ published_app="$output_root/PXE Studio.app"
 staged_app="$staging_root/PXE Studio.app"
 
 cd "$project_root"
-xcodegen generate --spec "$project_root/project.yml"
-xcodebuild \
+env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
+  xcodegen generate --spec "$project_root/project.yml"
+env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
+  "$xcodebuild_bin" \
   -project "$project_root/PXEStudio.xcodeproj" \
   -scheme "PXE Studio" \
   -resolvePackageDependencies
@@ -216,7 +247,8 @@ else
   )
 fi
 
-xcodebuild archive \
+env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
+  "$xcodebuild_bin" archive \
   -project "$project_root/PXEStudio.xcodeproj" \
   -scheme "PXE Studio" \
   -configuration "$configuration" \
