@@ -57,6 +57,10 @@ final class StudioAppModel {
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var isReconcilingSnapshot = false
 
+    private static let helperDiagnosticID = "helper"
+    private static let routerDiagnosticID = "router-dhcp"
+    private static let fullPreflightDiagnosticPrefix = "fullPreflight-"
+
     var snapshot: StudioSnapshot
     var destination: StudioDestination = .overview {
         didSet {
@@ -185,7 +189,7 @@ final class StudioAppModel {
               diagnosticsConfigurationFingerprint == currentConfiguration.fingerprint,
               !snapshot.diagnostics.contains(where: { $0.status == .failed }) else { return false }
         return snapshot.diagnostics.contains {
-            $0.title.localizedCaseInsensitiveContains("router dhcp") && $0.status == .passed
+            StudioAppModel.normalizedDiagnosticID($0.id) == Self.routerDiagnosticID && $0.status == .passed
         }
     }
 
@@ -699,13 +703,13 @@ final class StudioAppModel {
             status = .warning
         }
 
-        if let index = snapshot.diagnostics.firstIndex(where: { $0.title == "Privileged helper" }) {
+        if let index = snapshot.diagnostics.firstIndex(where: { Self.isHelperDiagnostic($0.id, $0.title) }) {
             snapshot.diagnostics[index].detail = detail
             snapshot.diagnostics[index].status = status
         } else {
             snapshot.diagnostics.append(
                 StudioDiagnosticCheck(
-                    id: "helper",
+                    id: Self.helperDiagnosticID,
                     title: "Privileged helper",
                     detail: detail,
                     remediation: helperStatus == .requiresApproval ? "Approve PXE Studio in System Settings → General → Login Items." : nil,
@@ -875,8 +879,18 @@ final class StudioAppModel {
     private func invalidateConfigurationDiagnostics() {
         diagnosticsConfigurationFingerprint = nil
         snapshot.diagnostics.removeAll {
-            !$0.title.localizedCaseInsensitiveContains("privileged helper")
+            !Self.isHelperDiagnostic($0.id, $0.title)
         }
+    }
+
+    private static func isHelperDiagnostic(_ id: String, _ title: String) -> Bool {
+        normalizedDiagnosticID(id) == helperDiagnosticID
+            || title.localizedCaseInsensitiveContains("privileged helper")
+    }
+
+    private static func normalizedDiagnosticID(_ id: String) -> String {
+        guard id.hasPrefix(fullPreflightDiagnosticPrefix) else { return id }
+        return String(id.dropFirst(fullPreflightDiagnosticPrefix.count))
     }
 
     @discardableResult

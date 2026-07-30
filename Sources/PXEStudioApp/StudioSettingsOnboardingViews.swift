@@ -258,7 +258,9 @@ struct StudioOnboardingView: View {
     }
 
     private var routerCheck: StudioDiagnosticCheck? {
-        model.snapshot.diagnostics.first { $0.title.localizedCaseInsensitiveContains("router dhcp") }
+        model.snapshot.diagnostics.first { check in
+            StudioSettingsOnboardingViews.normalizedDiagnosticID(check.id) == "router-dhcp"
+        }
     }
 
     private var routerCheckTitle: String {
@@ -283,6 +285,11 @@ struct StudioOnboardingView: View {
     private var routerCheckColor: Color {
         guard let status = routerCheck?.status else { return .primary }
         return StudioPalette.diagnosticColor(status)
+    }
+
+    private static func normalizedDiagnosticID(_ id: String) -> String {
+        let prefix = "fullPreflight-"
+        return id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : id
     }
 
     private var interfaceSelection: Binding<String> {

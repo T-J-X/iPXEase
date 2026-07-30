@@ -536,8 +536,9 @@ final class ProductionStudioService: StudioServiceFacade {
     private func adaptDiagnostics(_ reports: [PXECore.DiagnosticReport]) -> [StudioDiagnosticCheck] {
         reports.flatMap { report in
             if report.findings.isEmpty {
+                let id = report.kind == .fullPreflight ? report.kind.rawValue : "report-\(report.kind.rawValue)"
                 return [StudioDiagnosticCheck(
-                    id: "report-\(report.kind.rawValue)",
+                    id: id,
                     title: report.kind.rawValue,
                     detail: report.summary,
                     remediation: nil,
@@ -545,9 +546,10 @@ final class ProductionStudioService: StudioServiceFacade {
                     status: adaptDiagnosticStatus(report.status)
                 )]
             }
+            let findingIDPrefix = report.kind == .fullPreflight ? "" : "\(report.kind.rawValue)-"
             return report.findings.map { finding in
                 StudioDiagnosticCheck(
-                    id: "\(report.kind.rawValue)-\(finding.id)",
+                    id: "\(findingIDPrefix)\(finding.id)",
                     title: finding.title,
                     detail: finding.detail,
                     remediation: finding.remediation,
