@@ -208,6 +208,6 @@ Evidence:
   toolchain for this host.
 - `make check` remains blocked on this host by `xcrun` arm64/arm64e mismatch:
   `xcrun: unable to load libxcrun ... incompatible architecture`.
-- The lane-specific "full threat/fuzz on authorization and transport surfaces" work
-  remains on the roadmap for additional service/authorization payload families; the
-  XPC interface transport surface is now fully fuzzed for boundary and injection inputs.
+- The remaining S13 roadmap items are now primarily host/toolchain parity and external
+  hardening evidence; the XPC transport surface is now fully covered for the validated
+  authorization and interface boundary families with injection and overflow tests.

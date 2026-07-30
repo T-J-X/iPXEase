@@ -460,9 +460,8 @@ S13 now has explicit startup recovery tests for SMB ownership recovery:
 - library-source and image-removal transport-response boundaries are now explicitly validated
   (`DaemonXPCV2Tests`), including command binding, source-metadata consistency, and request limits.
 
-Remaining S13 tasks are full threat/fuzz work in authorization and transport
-surfaces beyond the existing tested interface families, plus completion of the remaining gate
-documentation for `make check` and host/toolchain parity.
+Remaining S13 work is now primarily host/toolchain parity and environment-independent
+verification around the completed authorization/transport hardening surface.
 
 This lane now also includes library-source list request/response boundary validation, and that
 check is now represented in `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md`.
