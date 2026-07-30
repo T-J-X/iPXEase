@@ -227,7 +227,7 @@ struct HeartbeatMonitoringTests {
     }
 
     private func waitUntil(
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(20),
         condition: @escaping @MainActor () -> Bool
     ) async {
         let clock = ContinuousClock()

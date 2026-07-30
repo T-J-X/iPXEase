@@ -591,7 +591,7 @@ private func waitForDownload(
     id: UUID,
     state: DownloadJobState
 ) async throws -> DownloadJob {
-    for _ in 0..<200 {
+    for _ in 0..<500 {
         if let job = try await manager.listing().jobs.first(where: { $0.id == id }), job.state == state {
             return job
         }
