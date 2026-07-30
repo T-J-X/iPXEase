@@ -1,14 +1,16 @@
 # Q0 VM readiness pre-check (emulator-only)
 
-Date (UTC): 2026-07-30T22:54:00Z (initial) and 2026-07-30T22:52:00Z (script-runner)
+Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner),
+and 2026-07-30T23:05:48Z (script-generated refresh)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 ## Evidence root
 
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-from-tmp` (initial hand-run)  
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run` (script-generated)  
-`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2`  
-`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-defaultrun` (script-generated, latest checked)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2` (script-generated)  
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-defaultrun` (script-generated)
+`/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z` (latest refresh)
 
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)

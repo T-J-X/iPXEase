@@ -74,7 +74,9 @@ desktop and explicit user workflow. Evidence:
 ### Q0 follow-up evidence
 
 - Latest Q0 emulator pre-check evidence: `Docs/validation/Q0_VM_READINESS_EMULATOR_PRECHECK_2026-07-30.md`
-- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
+- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
+- Additional historical Q0 raw bundles remain in:
+  - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
 
 ### Q1 phase-0 evidence workflow
 
