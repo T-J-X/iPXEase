@@ -1975,6 +1975,26 @@ final class StudioAppModel {
         }
     }
 
+    func handleSystemSleep() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        if snapshot.phase != .offline {
+            snapshot.markConnectionUnavailable(
+                at: Date(),
+                reason: "The system entered sleep; helper connectivity is stale until wake."
+            )
+            presentedError = "Helper observation was marked unavailable while the system was sleeping."
+        }
+    }
+
+    func handleSystemWake() {
+        refreshNetworkInterfaces()
+        startHeartbeatLoop()
+        if helperStatus == .enabled {
+            reconcileServiceState()
+        }
+    }
+
     private var currentConfiguration: StudioServerConfiguration {
         StudioServerConfiguration(
             interfaceName: interfaceName,
@@ -2029,8 +2049,46 @@ final class StudioAppModel {
 
 @MainActor
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: StudioAppModel?
+    weak var model: StudioAppModel? {
+        didSet { registerForPowerNotifications() }
+    }
     private var terminationInProgress = false
+    private var willSleepObservation: NSObjectProtocol?
+    private var didWakeObservation: NSObjectProtocol?
+    private var isObservingPowerEvents = false
+
+    private func registerForPowerNotifications() {
+        guard !isObservingPowerEvents, let model else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        willSleepObservation = center.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.model?.handleSystemSleep()
+        }
+        didWakeObservation = center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.model?.handleSystemWake()
+        }
+        isObservingPowerEvents = true
+    }
+
+    private func unregisterForPowerNotifications() {
+        let center = NSWorkspace.shared.notificationCenter
+        if let willSleepObservation {
+            center.removeObserver(willSleepObservation)
+            self.willSleepObservation = nil
+        }
+        if let didWakeObservation {
+            center.removeObserver(didWakeObservation)
+            self.didWakeObservation = nil
+        }
+        isObservingPowerEvents = false
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         model?.refreshHelperStatus()
@@ -2083,5 +2141,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: stoppedCleanly)
         }
         return .terminateLater
+    }
+
+    deinit {
+        unregisterForPowerNotifications()
     }
 }

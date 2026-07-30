@@ -53,6 +53,9 @@ The latest run produced these suite totals:
 - App lifecycle hardening tests now also cover daemon crash/restart instance recovery
   and disconnected force-quit paths while the helper remains online
   (`SnapshotArbitrationTests`, `HelperLifecycleTests`, and `HeartbeatMonitoringTests`).
+- System-power resilience tests now cover `willSleep/didWake` pressure by asserting
+  stale-helper observation is detached on sleep and reconciled on wake through
+  `SystemPowerEventTests`.
 
 ## Verification status
 
@@ -66,6 +69,8 @@ The latest run produced these suite totals:
 - `SnapshotArbitrationTests` and `HeartbeatMonitoringTests` include deterministic crash/restart
   pressure cases where a heartbeat or direct snapshot update receives a new service instance
   with reset revision after a simulated process crash.
+- `SystemPowerEventTests` verifies explicit sleep de-stabilization and wake revalidation
+  pathways, including explicit interface refresh and snapshot reconciliation.
 
 ## Exact tests (local command)
 
