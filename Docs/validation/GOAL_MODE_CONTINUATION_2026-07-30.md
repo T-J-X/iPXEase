@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-30 (UTC 23:31)
+# Goal-mode continuation check evidence — 2026-07-30 (UTC 23:41)
 
 ## Command executed
 
@@ -10,6 +10,7 @@ Executed from `/Users/terry/Documents/PXE` with `HEAD`:
 
 ```text
 9c73540 S13: add diagnostics interface transport fuzz assertions
+9a3cd6b Refresh continuation evidence log reference after latest check
 ```
 
 ## Result
