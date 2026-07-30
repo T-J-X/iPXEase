@@ -23,13 +23,20 @@ using the environment shim below:
 ```text
 DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
 SDKROOT=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk \
-DYLD_FRAMEWORK_PATH=/Users/terry/.codex/worktrees/0395/PXE/.build/out/Products/Debug:/Users/terry/.codex/worktrees/0395/PXE/.build/out/Products/Debug/PackageFrameworks:/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks:/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/lib \
-DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib:/Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx:/Users/terry/.codex/worktrees/0395/PXE/.build/out/Products/Debug \
+DYLD_FRAMEWORK_PATH=/Users/terry/Documents/PXE/.build/out/Products/Debug:/Users/terry/Documents/PXE/.build/out/Products/Debug/PackageFrameworks:/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks:/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/lib \
+DYLD_LIBRARY_PATH=/Applications/Xcode-27-beta-3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib:/Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx:/Users/terry/Documents/PXE/.build/out/Products/Debug \
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift test --skip-build --parallel
 ```
 
 `swift` exits with code `0` and the command output reports all suites and tests as
 passed (including all S13 tests and the broader local suite).
+
+The latest run produced these suite totals:
+
+- 18 tests in 3 suites
+- 70 tests in 17 suites
+- 217 tests in 17 suites
+- 45 tests in 11 suites
 
 ## Contract coverage added
 
@@ -49,7 +56,8 @@ Built successfully using:
 /Applications/Xcode-27-beta-3.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift build
 ```
 
-- `swift test --skip-build --parallel` (with the environment shim above)
+- `swift test --skip-build --parallel` (with the environment shim above)  
+  (latest run summary: **217 tests in 17 suites**, no failures)
 
 ## Negative cases
 
