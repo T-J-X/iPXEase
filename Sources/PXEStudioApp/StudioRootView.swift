@@ -28,11 +28,11 @@ struct StudioRootView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 StudioStatusPill(
-                    text: model.snapshot.phase.title,
-                    symbol: model.snapshot.phase.symbol,
-                    color: StudioPalette.phaseColor(model.snapshot.phase)
+                    text: model.snapshot.shellStatusTitle,
+                    symbol: model.snapshot.shellStatusSymbol,
+                    color: StudioPalette.shellStatusColor(model.snapshot)
                 )
-                .help("Server status: \(model.snapshot.phase.title)")
+                .help("Server status: \(model.snapshot.shellStatusTitle)")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -52,8 +52,25 @@ struct StudioRootView: View {
                     ? "Cancel the current import and remove its uncommitted managed files"
                     : "Add an ISO to the managed library")
                 .disabled(!model.isImporting && !model.canBeginPrivilegedOperation)
+                .accessibilityIdentifier("toolbar.import")
+
+                Button {
+                    model.isShowingOperations = true
+                } label: {
+                    Label(
+                        model.activeOperations.isEmpty
+                            ? "Operations"
+                            : "Operations (\(model.activeOperations.count))",
+                        systemImage: model.activeOperations.isEmpty
+                            ? "clock.arrow.circlepath"
+                            : "clock.badge.exclamationmark"
+                    )
+                }
+                .help("Show active work, items requiring attention, and recent outcomes")
+                .accessibilityIdentifier("toolbar.operations")
 
                 StudioServerToggle()
+                    .accessibilityIdentifier("toolbar.server")
 
                 Button {
                     model.isInspectorPresented.toggle()
@@ -65,6 +82,7 @@ struct StudioRootView: View {
                 }
                 .disabled(!model.canPresentInspector)
                 .help(model.isInspectorPresented ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
+                .accessibilityIdentifier("toolbar.inspector")
             }
         }
         .fileImporter(
@@ -85,11 +103,20 @@ struct StudioRootView: View {
             Text(model.presentedError ?? "Unknown error")
         }
         .sheet(isPresented: $model.isShowingOnboarding) {
-            StudioOnboardingView {
-                hasCompletedOnboarding = true
-                model.isShowingOnboarding = false
-            }
+            StudioOnboardingView(
+                completion: {
+                    hasCompletedOnboarding = true
+                    model.isShowingOnboarding = false
+                },
+                postpone: {
+                    model.isShowingOnboarding = false
+                }
+            )
             .environment(model)
+        }
+        .sheet(isPresented: $model.isShowingOperations) {
+            StudioOperationsView()
+                .environment(model)
         }
         .onAppear {
             columnVisibility = sidebarVisible ? .all : .detailOnly
@@ -148,9 +175,9 @@ private struct StudioSidebar: View {
             VStack(spacing: StudioSpacing.small) {
                 Divider()
                 HStack(spacing: StudioSpacing.small) {
-                    StudioLiveDot(isLive: model.isOnline)
+                    StudioLiveDot(isLive: model.isConfirmedOnline)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(model.snapshot.phase.title).font(StudioTypography.status)
+                        Text(model.snapshot.shellStatusTitle).font(StudioTypography.status)
                         Text("\(model.snapshot.serverAddress) · \(model.snapshot.selectedInterface)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
@@ -196,6 +223,7 @@ private struct StudioSidebar: View {
         .tag(destination)
         .help(destination.title)
         .accessibilityLabel(destination.title + (badge.map { ", \($0) items" } ?? ""))
+        .accessibilityIdentifier("sidebar.\(destination.id)")
     }
 }
 
@@ -277,15 +305,15 @@ private struct StudioServerInspector: View {
 
     private var inspectorHeader: some View {
         HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: model.snapshot.phase.symbol)
+            Image(systemName: model.snapshot.shellStatusSymbol)
                 .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(StudioPalette.phaseColor(model.snapshot.phase))
+                .foregroundStyle(StudioPalette.shellStatusColor(model.snapshot))
                 .frame(width: 38, height: 38)
-                .background(StudioPalette.phaseColor(model.snapshot.phase).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
+                .background(StudioPalette.shellStatusColor(model.snapshot).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Server").font(StudioTypography.sectionTitle)
-                Text(model.snapshot.phase.title).font(StudioTypography.status)
+                Text(model.snapshot.shellStatusTitle).font(StudioTypography.status)
                 Text(model.serviceModeDescription).font(.caption2).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -302,8 +330,8 @@ private struct StudioServerInspector: View {
                 commonProperties
                 StudioPropertyRow(
                     title: "Preflight",
-                    value: model.snapshot.diagnostics.isEmpty ? "Not run" : blockers.isEmpty ? "Passed" : "\(blockers.count) item\(blockers.count == 1 ? "" : "s") need attention",
-                    symbol: blockers.isEmpty && !model.snapshot.diagnostics.isEmpty ? "checkmark.circle" : "stethoscope"
+                    value: model.preflightState.title,
+                    symbol: model.preflightState == .passed ? "checkmark.circle" : "stethoscope"
                 )
                 if let blocker = blockers.first {
                     StudioNotice(
@@ -318,7 +346,7 @@ private struct StudioServerInspector: View {
                         model.destination = .diagnostics
                         model.runDiagnostics()
                     }
-                    .disabled(model.isPerformingCommand)
+                    .disabled(model.isDiagnosticsRunning)
                 }
             }
         case .starting:
@@ -359,7 +387,7 @@ private struct StudioServerInspector: View {
                 ) { model.destination = .diagnostics }
                 commonProperties
                 Button("Retry Diagnostics") { model.runDiagnostics() }
-                    .disabled(model.isPerformingCommand)
+                    .disabled(model.isDiagnosticsRunning)
             }
         case .stopping:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -398,23 +426,23 @@ struct StudioMenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
             HStack(spacing: StudioSpacing.medium) {
-                Image(systemName: model.snapshot.phase.symbol)
+                Image(systemName: model.snapshot.shellStatusSymbol)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(StudioPalette.phaseColor(model.snapshot.phase))
+                    .foregroundStyle(StudioPalette.shellStatusColor(model.snapshot))
                     .frame(width: 36, height: 36)
-                    .background(StudioPalette.phaseColor(model.snapshot.phase).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
+                    .background(StudioPalette.shellStatusColor(model.snapshot).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("PXE Studio").font(.headline)
-                    Text(model.isOnline ? "Live on \(model.snapshot.serverAddress)" : "Server \(model.snapshot.phase.title.lowercased())")
+                    Text(model.isConfirmedOnline ? "Live on \(model.snapshot.serverAddress)" : model.snapshot.shellStatusTitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                StudioLiveDot(isLive: model.isOnline)
+                StudioLiveDot(isLive: model.isConfirmedOnline)
             }
 
-            if model.isOnline {
+            if model.isConfirmedOnline {
                 HStack {
                     menuMetric("Clients", model.snapshot.activeSessionCountText)
                     Divider().frame(height: 28)
@@ -431,6 +459,11 @@ struct StudioMenuBarView: View {
                     model.destination = .diagnostics
                     openMainWindow()
                 }
+            }
+
+            Button("Operations", systemImage: "clock.arrow.circlepath") {
+                model.isShowingOperations = true
+                openMainWindow()
             }
 
             Divider()

@@ -303,6 +303,7 @@ struct StudioDiagnosticCheck: Identifiable, Hashable, Sendable {
 
 struct StudioSnapshot: Sendable {
     var connectionState: StudioObservationAvailability = .available
+    var serviceInstanceID: UUID? = nil
     var phase: StudioServerPhase
     var serverAddress: String
     var selectedInterface: String
@@ -320,6 +321,7 @@ struct StudioSnapshot: Sendable {
     var activeTransferTelemetryMessage: String?
     var activity: [StudioActivityEvent]
     var diagnostics: [StudioDiagnosticCheck]
+    var importJobs: [PXECore.ImportJob] = []
     var authoritativeActiveWorkCount: Int?
     var libraryBytes: Int64
     var revision: Int
@@ -355,6 +357,22 @@ struct StudioSnapshot: Sendable {
         guard connectionState == .available,
               activeTransferTelemetryAvailability == .available else { return "Unavailable" }
         return authoritativeActiveWorkCount.map(String.init) ?? "Unavailable"
+    }
+
+    var shellStatusTitle: String {
+        switch connectionState {
+        case .unavailable: "Disconnected"
+        case .stale: "Stale"
+        case .available: phase.title
+        }
+    }
+
+    var shellStatusSymbol: String {
+        switch connectionState {
+        case .unavailable: "cable.connector.slash"
+        case .stale: "clock.badge.exclamationmark"
+        case .available: phase.symbol
+        }
     }
 
     mutating func markConnectionStale(at date: Date) {
@@ -456,9 +474,9 @@ enum StudioLibrarySourceAvailability: String, Sendable {
 
     var toneColor: Color {
         switch self {
-        case .available: .green
-        case .staleBookmark: .orange
-        case .permissionDenied, .volumeMissing, .failed, .unavailable: .red
+        case .available: StudioPalette.mint
+        case .staleBookmark: StudioPalette.amber
+        case .permissionDenied, .volumeMissing, .failed, .unavailable: StudioPalette.rose
         case .unknown: .secondary
         }
     }
@@ -624,12 +642,14 @@ struct StudioLibrarySourceListing: Sendable {
 }
 
 struct StudioLibraryTaxonomy: Sendable {
+    var operations: [PXECore.CatalogOperation] = []
     var categories: [PXECore.ImageCategory]
     var tags: [PXECore.ImageTag]
     var categoryMemberships: [PXECore.ImageCategoryMembership]
     var tagMemberships: [PXECore.ImageTagMembership]
 
     static let empty = StudioLibraryTaxonomy(
+        operations: [],
         categories: [],
         tags: [],
         categoryMemberships: [],

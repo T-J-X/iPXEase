@@ -9,8 +9,10 @@ struct StudioSettingsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage("PXEStudio.onboardingStep") private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
     @State private var isConfirmingHelperRemoval = false
+    @State private var sourcePendingRemoval: StudioLibrarySource?
     private let buildInfo = StudioBuildInfo()
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
@@ -83,6 +85,24 @@ struct StudioSettingsView: View {
             .navigationTitle(selection.rawValue)
         }
         .navigationSplitViewStyle(.balanced)
+        .confirmationDialog(
+            "Remove this library source?",
+            isPresented: Binding(
+                get: { sourcePendingRemoval != nil },
+                set: { if !$0 { sourcePendingRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove Source", role: .destructive) {
+                if let sourcePendingRemoval {
+                    model.removeLibrarySource(sourcePendingRemoval.id)
+                }
+                sourcePendingRemoval = nil
+            }
+            Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
+        } message: {
+            Text("PXE Studio removes the saved folder grant and discovered-source records. It does not delete files in the folder.")
+        }
     }
 
     private var generalSettings: some View {
@@ -125,7 +145,7 @@ struct StudioSettingsView: View {
                     VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                         Label("Showing the last known source listing", systemImage: "clock.badge.exclamationmark")
                             .font(.callout.weight(.semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(StudioPalette.amber)
                         Text(failure.message)
                             .font(.caption)
                         Text(failure.recoverySuggestion)
@@ -164,7 +184,7 @@ struct StudioSettingsView: View {
                             if let errorMessage = source.errorMessage, !errorMessage.isEmpty {
                                 Text(errorMessage)
                                     .font(.caption)
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(StudioPalette.rose)
                             }
                             if let code = source.errorCode {
                                 Text("Error code: \(code)")
@@ -182,7 +202,7 @@ struct StudioSettingsView: View {
                                 ))
                             }
                             .toggleStyle(.switch)
-                            .disabled(model.isPerformingCommand)
+                            .disabled(model.isLibrarySourceOperationRunning(source.id))
                             Text(source.isRecursive
                                  ? "Reconciliation includes safe regular ISO files in subfolders."
                                  : "Reconciliation is limited to ISO files immediately inside this folder.")
@@ -190,13 +210,13 @@ struct StudioSettingsView: View {
                                 .foregroundStyle(.secondary)
                             HStack {
                                 Button("Scan now") { model.scanLibrarySource(source.id) }
-                                    .disabled(model.isScanningLibrarySource || !model.canRunManualScan || !source.isEnabled)
+                                    .disabled(model.isLibrarySourceOperationRunning(source.id) || !model.canRunManualScan || !source.isEnabled)
                                 Button(source.bookmarkIsStale ? "Repair bookmark" : "Replace folder") {
                                     chooseLibrarySourceFolder(replacing: source.id)
                                 }
-                                .disabled(model.isPerformingCommand)
-                                Button("Remove", role: .destructive) { model.removeLibrarySource(source.id) }
-                                    .disabled(model.isPerformingCommand)
+                                .disabled(model.isLibrarySourceOperationRunning(source.id))
+                                Button("Remove", role: .destructive) { sourcePendingRemoval = source }
+                                    .disabled(model.isLibrarySourceOperationRunning(source.id))
                             }
                             .buttonStyle(.bordered)
                         }
@@ -206,7 +226,7 @@ struct StudioSettingsView: View {
                 Button("Add library source…") {
                     chooseLibrarySourceFolder()
                 }
-                .disabled(!model.usesPrivilegedService || model.isPerformingCommand)
+                .disabled(!model.usesPrivilegedService || !model.canBeginPrivilegedOperation)
             }
             StudioLibraryOrganizationSettings()
             Section {
@@ -251,6 +271,12 @@ struct StudioSettingsView: View {
     private var downloadsSettings: some View {
         Form {
             Section("Official images") {
+                if let failure = model.downloadFailure,
+                   !model.downloadListing.providers.isEmpty {
+                    Label("Showing last-known download data: \(failure)", systemImage: "clock.badge.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(StudioPalette.amber)
+                }
                 if model.isRefreshingDownloads, model.downloadListing.providers.isEmpty {
                     HStack {
                         ProgressView().controlSize(.small)
@@ -285,7 +311,7 @@ struct StudioSettingsView: View {
             Section("Verification policy") {
                 HStack {
                     Button("Refresh") { model.refreshDownloads() }
-                        .disabled(model.isRefreshingDownloads || model.isPerformingCommand)
+                        .disabled(model.isRefreshingDownloads)
                     if model.isRefreshingDownloads {
                         ProgressView().controlSize(.small)
                     }
@@ -327,7 +353,7 @@ struct StudioSettingsView: View {
                 Spacer()
                 Label("Official", systemImage: "checkmark.seal.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(StudioPalette.mint)
             }
 
             Text(artifact.releaseNotes)
@@ -352,7 +378,7 @@ struct StudioSettingsView: View {
                 .buttonStyle(.borderedProminent)
             }
             .font(.caption)
-            .disabled(model.isPerformingCommand || artifact.requiresUserInteraction)
+            .disabled(model.isDownloadOperationRunning(artifact.id) || artifact.requiresUserInteraction)
         }
         .padding(.vertical, StudioSpacing.xSmall)
     }
@@ -387,7 +413,7 @@ struct StudioSettingsView: View {
             if let failure = job.failureMessage {
                 Label(failure, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(StudioPalette.amber)
             } else if let latest = job.events.last?.message {
                 Text(latest)
                     .font(.caption)
@@ -397,7 +423,7 @@ struct StudioSettingsView: View {
             HStack {
                 if job.verificationState == .verified {
                     Label("SHA-256 verified", systemImage: "checkmark.shield.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(StudioPalette.mint)
                 } else if job.receivedByteCount > 0, let etag = job.etag {
                     Label("Resumable \(etag)", systemImage: "arrow.clockwise")
                         .lineLimit(1)
@@ -412,30 +438,33 @@ struct StudioSettingsView: View {
 
     @ViewBuilder
     private func downloadControls(_ job: PXECore.DownloadJob) -> some View {
-        switch job.state {
-        case .queued, .preflighting, .downloading:
-            Button("Pause") { model.controlDownload(job, action: .pause) }
-            Button("Cancel", role: .destructive) {
-                model.controlDownload(job, action: .cancel, keepReusablePartial: true)
-            }
-        case .verifying, .importing:
-            Text("Finalizing verified content…")
-                .foregroundStyle(.secondary)
-        case .paused, .interrupted:
-            Button("Resume") { model.controlDownload(job, action: .resume) }
-            Button("Cancel", role: .destructive) {
-                model.controlDownload(job, action: .cancel, keepReusablePartial: true)
-            }
-        case .failed, .cancelled:
-            Button("Retry") { model.controlDownload(job, action: .retry) }
-            Button("Remove History", role: .destructive) {
-                model.controlDownload(job, action: .removeHistory)
-            }
-        case .completed:
-            Button("Remove History", role: .destructive) {
-                model.controlDownload(job, action: .removeHistory)
+        Group {
+            switch job.state {
+            case .queued, .preflighting, .downloading:
+                Button("Pause") { model.controlDownload(job, action: .pause) }
+                Button("Cancel", role: .destructive) {
+                    model.controlDownload(job, action: .cancel, keepReusablePartial: true)
+                }
+            case .verifying, .importing:
+                Text("Finalizing verified content…")
+                    .foregroundStyle(.secondary)
+            case .paused, .interrupted:
+                Button("Resume") { model.controlDownload(job, action: .resume) }
+                Button("Cancel", role: .destructive) {
+                    model.controlDownload(job, action: .cancel, keepReusablePartial: true)
+                }
+            case .failed, .cancelled:
+                Button("Retry") { model.controlDownload(job, action: .retry) }
+                Button("Remove History", role: .destructive) {
+                    model.controlDownload(job, action: .removeHistory)
+                }
+            case .completed:
+                Button("Remove History", role: .destructive) {
+                    model.controlDownload(job, action: .removeHistory)
+                }
             }
         }
+        .disabled(model.isDownloadOperationRunning(job.id.uuidString))
     }
 
     private func downloadStateTitle(_ state: PXECore.DownloadJobState) -> String {
@@ -450,8 +479,8 @@ struct StudioSettingsView: View {
 
     private func downloadStateColor(_ state: PXECore.DownloadJobState) -> Color {
         switch state {
-        case .completed: .green
-        case .failed, .cancelled, .interrupted: .orange
+        case .completed: StudioPalette.mint
+        case .failed, .cancelled, .interrupted: StudioPalette.amber
         default: .secondary
         }
     }
@@ -459,6 +488,12 @@ struct StudioSettingsView: View {
     private var recipeSettings: some View {
         Form {
             Section("Installed packs") {
+                if let failure = model.recipePackFailure,
+                   !model.recipePackListing.records.isEmpty {
+                    Label("Showing last-known recipe packs: \(failure)", systemImage: "clock.badge.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(StudioPalette.amber)
+                }
                 if model.isRefreshingRecipePacks, model.recipePackListing.records.isEmpty {
                     HStack {
                         ProgressView().controlSize(.small)
@@ -480,12 +515,12 @@ struct StudioSettingsView: View {
             Section("Management") {
                 HStack {
                     Button("Install Signed Pack…") { chooseRecipePack() }
-                        .disabled(model.isPerformingCommand || model.helperStatus != .enabled)
+                        .disabled(model.helperStatus != .enabled || !model.canBeginPrivilegedOperation)
                     Button("Refresh") { model.refreshRecipePacks() }
-                        .disabled(model.isRefreshingRecipePacks || model.isPerformingCommand)
+                        .disabled(model.isRefreshingRecipePacks)
                     if model.recipePackListing.previous != nil {
                         Button("Roll Back", role: .destructive) { model.rollbackRecipePack() }
-                            .disabled(model.isPerformingCommand)
+                            .disabled(model.isRecipePackOperationRunning("rollback"))
                     }
                     Spacer()
                     Text("Revision \(model.recipePackListing.revision)")
@@ -514,7 +549,7 @@ struct StudioSettingsView: View {
                 Spacer()
                 Text(record.state.rawValue.capitalized)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(record.state == .active ? .green : .secondary)
+                    .foregroundStyle(record.state == .active ? StudioPalette.mint : .secondary)
             }
 
             Text(record.releaseNotes)
@@ -533,12 +568,12 @@ struct StudioSettingsView: View {
                 Spacer()
                 if record.state == .installed {
                     Button("Activate") { model.activateRecipePack(record) }
-                        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+                        .disabled(model.isRecipePackOperationRunning(record.id) || !model.canBeginPrivilegedOperation)
                     Button("Remove", role: .destructive) { model.removeRecipePack(record) }
-                        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+                        .disabled(model.isRecipePackOperationRunning(record.id) || !model.canBeginPrivilegedOperation)
                 } else if record.state == .previous {
                     Button("Roll Back") { model.rollbackRecipePack() }
-                        .disabled(model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+                        .disabled(model.isRecipePackOperationRunning("rollback") || !model.canBeginPrivilegedOperation)
                 }
             }
             .font(.caption)
@@ -573,7 +608,11 @@ struct StudioSettingsView: View {
                         systemImage: model.isMaintainingHelper ? "progress.indicator" : "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
-                    .foregroundStyle(model.helperOperationState == .awaitingApproval ? .orange : .secondary)
+                    .foregroundStyle(
+                        model.helperOperationState == .awaitingApproval
+                            ? StudioPalette.amber
+                            : .secondary
+                    )
                 }
             }
             Section("Management owner") {
@@ -584,12 +623,16 @@ struct StudioSettingsView: View {
                     Text("Status")
                     Spacer()
                     Text(model.hasManagementOwner ? "Established" : "Not established")
-                        .foregroundStyle(model.hasManagementOwner ? .green : .orange)
+                        .foregroundStyle(
+                            model.hasManagementOwner
+                                ? StudioPalette.mint
+                                : StudioPalette.amber
+                        )
                 }
                 Button(model.hasManagementOwner ? "Reclaim management owner" : "Claim management owner") {
                     model.claimManagementOwner()
                 }
-                .disabled(!model.usesPrivilegedService || model.helperStatus != .enabled || model.isClaimingManagementOwner || model.isPerformingCommand || !model.canBeginPrivilegedOperation)
+                .disabled(!model.usesPrivilegedService || model.helperStatus != .enabled || model.isClaimingManagementOwner || !model.canBeginPrivilegedOperation)
                 .help(model.helperStatus != .enabled ? "Enable and approve the privileged helper first." : "Establish local machine ownership for destructive operations.")
             }
             Section("Network safety") {
@@ -669,7 +712,8 @@ struct StudioSettingsView: View {
                 Button("Copy Diagnostic Summary") { copyDiagnosticSummary() }
             }
             Section("Onboarding") {
-                Button("Show Setup Assistant Again") {
+                Button(hasCompletedOnboarding ? "Show Setup Assistant Again" : "Resume Setup Assistant") {
+                    if hasCompletedOnboarding { onboardingStep = 0 }
                     hasCompletedOnboarding = false
                     model.isShowingOnboarding = true
                 }

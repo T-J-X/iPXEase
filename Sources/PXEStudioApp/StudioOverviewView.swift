@@ -19,7 +19,8 @@ struct StudioOverviewView: View {
                 StudioPageHeader(
                     title: "Overview",
                     subtitle: "Server readiness, active work, and recent network boots.",
-                    symbol: StudioDestination.overview.symbol
+                    symbol: StudioDestination.overview.symbol,
+                    accessibilityIdentifier: "screen.overview"
                 )
 
                 operationalStatus
@@ -91,7 +92,7 @@ struct StudioOverviewView: View {
 
     private var sessionMetricDetail: String {
         switch model.snapshot.sessionTelemetryAvailability {
-        case .available: return model.isOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
+        case .available: return model.isConfirmedOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
         case .stale: return "Last session observation is stale"
         case .unavailable: return "Client-session evidence unavailable"
         }
@@ -110,10 +111,10 @@ struct StudioOverviewView: View {
                 HStack(spacing: StudioSpacing.xLarge) {
                     serverSummary
                     Spacer(minLength: StudioSpacing.large)
-                    if model.isOnline, model.snapshot.sessionTelemetryAvailability == .available {
+                    if model.isConfirmedOnline, model.snapshot.sessionTelemetryAvailability == .available {
                         StudioNetworkConstellation(sessions: model.snapshot.activeSessions)
                             .frame(width: 260, height: 128)
-                    } else if model.isOnline {
+                    } else if model.isConfirmedOnline {
                         unavailableSessionSummary.frame(width: 260)
                     } else {
                         preflightSummary.frame(width: 260)
@@ -123,9 +124,9 @@ struct StudioOverviewView: View {
                 VStack(alignment: .leading, spacing: StudioSpacing.large) {
                     serverSummary
                     Divider()
-                    if model.isOnline, model.snapshot.sessionTelemetryAvailability == .available {
+                    if model.isConfirmedOnline, model.snapshot.sessionTelemetryAvailability == .available {
                         StudioNetworkConstellation(sessions: model.snapshot.activeSessions).frame(height: 128)
-                    } else if model.isOnline {
+                    } else if model.isConfirmedOnline {
                         unavailableSessionSummary
                     } else {
                         preflightSummary
@@ -149,9 +150,9 @@ struct StudioOverviewView: View {
     private var serverSummary: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
             StudioStatusPill(
-                text: model.snapshot.phase.title,
-                symbol: model.snapshot.phase.symbol,
-                color: StudioPalette.phaseColor(model.snapshot.phase)
+                text: model.snapshot.shellStatusTitle,
+                symbol: model.snapshot.shellStatusSymbol,
+                color: StudioPalette.shellStatusColor(model.snapshot)
             )
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Text(statusHeadline).font(.title3.weight(.semibold))
@@ -177,18 +178,26 @@ struct StudioOverviewView: View {
             StudioPropertyRow(title: "Ready media", value: "\(model.readyImageCount)")
             StudioPropertyRow(
                 title: "Checks",
-                value: model.snapshot.diagnostics.isEmpty ? "Not run" : blockers.isEmpty ? "Passed" : "\(blockers.count) need attention"
+                value: model.preflightState == .needsAttention
+                    ? "\(blockers.count) need attention"
+                    : model.preflightState.title
             )
             Button("Run Diagnostics") {
                 model.destination = .diagnostics
                 model.runDiagnostics()
             }
-            .disabled(model.isPerformingCommand)
+            .disabled(model.isDiagnosticsRunning)
         }
     }
 
     private var statusHeadline: String {
-        switch model.snapshot.phase {
+        if model.snapshot.connectionState == .unavailable {
+            return "Privileged service disconnected"
+        }
+        if model.snapshot.connectionState == .stale {
+            return "Server evidence is stale"
+        }
+        return switch model.snapshot.phase {
         case .offline: "Ready when the wired network is"
         case .starting: "Validating and starting services"
         case .online: "The boot network is online"
@@ -198,7 +207,13 @@ struct StudioOverviewView: View {
     }
 
     private var statusDetail: String {
-        switch model.snapshot.phase {
+        if model.snapshot.connectionState == .unavailable {
+            return "PXE Studio cannot confirm listener, work, or cleanup state. Reconnect the helper before starting services."
+        }
+        if model.snapshot.connectionState == .stale {
+            return "Last-known values remain visible for context, but commands that require current state stay unavailable until refresh succeeds."
+        }
+        return switch model.snapshot.phase {
         case .offline: Self.offlineStatusDetail
         case .starting: model.lastCommandLabel ?? "PXE Studio is checking the interface, ports, and service dependencies."
         case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
@@ -268,7 +283,7 @@ struct StudioOverviewView: View {
     private var activeSessionsGroup: some View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Active clients", subtitle: model.isOnline ? "Current network boot sessions" : "Server is offline")
+                StudioSectionHeader("Active clients", subtitle: model.isConfirmedOnline ? "Current network boot sessions" : model.snapshot.shellStatusTitle)
                 if model.snapshot.sessionTelemetryAvailability == .unavailable {
                     StudioEmptyState(
                         symbol: "questionmark.circle",
@@ -288,7 +303,7 @@ struct StudioOverviewView: View {
                     StudioEmptyState(
                         symbol: "laptopcomputer.slash",
                         title: "No active clients",
-                        detail: model.isOnline ? "Waiting for a device to request network boot." : "Start the server to discover clients."
+                        detail: model.isConfirmedOnline ? "Waiting for a device to request network boot." : "Start the server to discover clients."
                     )
                     .frame(minHeight: 130)
                 } else {

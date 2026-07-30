@@ -44,6 +44,9 @@ final class StudioServiceStub: StudioServiceFacade {
     var stopCalls = 0
     var helperMaintenanceResults: [Result<StudioSnapshot, any Error>] = []
     var helperMaintenanceCalls = 0
+    var diagnosticResults: [Result<StudioSnapshot, any Error>] = []
+    var diagnosticHandler: (() async throws -> StudioSnapshot)?
+    var diagnosticCalls = 0
     var prepareForTerminationCalls = 0
 
     func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
@@ -208,7 +211,14 @@ final class StudioServiceStub: StudioServiceFacade {
         return try reorderProfileResults.removeFirst().get()
     }
 
-    func runDiagnostics(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
+    func runDiagnostics(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot {
+        diagnosticCalls += 1
+        if let diagnosticHandler {
+            return try await diagnosticHandler()
+        }
+        guard !diagnosticResults.isEmpty else { return initialSnapshot }
+        return try diagnosticResults.removeFirst().get()
+    }
     func heartbeat() async throws -> StudioSnapshot { initialSnapshot }
     func prepareForApplicationTermination() {
         prepareForTerminationCalls += 1

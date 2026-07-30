@@ -244,7 +244,7 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S9 | Windows orchestration | `IMPLEMENTED_LOCAL` | Preserve exact media qualification, durable metadata, deterministic wimboot/WinPE staging, session-scoped read-only SMB ownership, share-before-unmount cleanup, and app-level Action Required truth; VM/physical Setup evidence remains under Q2; see `Docs/validation/S9_WINDOWS_ORCHESTRATION_2026-07-29.md` |
 | S10 | Secure Boot chain | `EXTERNAL_BLOCKED` | Preserve exact iPXE/Ubuntu chain provenance and fail-closed activation; a CA-2011-compatible or newer trusted first stage plus complete Q2-SB evidence is external; see `Docs/validation/S10_SECURE_BOOT_CHAIN_2026-07-29.md` |
 | S11 | Settings, helper lifecycle, update, release plumbing | `IMPLEMENTED_LOCAL` | Typed settings, daemon-reserved helper repair/removal, manual signed-update policy, exact release tooling, and 324 passing tests; signed/clean-Mac acceptance remains R0; see `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md` |
-| S12 | Native Control Room UI | `FOUNDATION_PRESENT` | Selected real-state design implemented and accessibility/performance gates passed |
+| S12 | Native Control Room UI | `OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED` | Truthful feature/preflight state, scoped operations, resumable onboarding, durable Operations center, semantic contrast tests, and UI-test compilation pass; live capture, three grounded concepts, Terry selection, runtime accessibility, and performance evidence remain; see `Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md` |
 | S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests |
 | Q0 | VM IPv4 feasibility | not started | SeaBIOS and OVMF paths to verified Ubuntu entrypoint with PCAP/evidence |
 | Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
@@ -368,6 +368,15 @@ R0 remains `EXTERNAL_BLOCKED`. Before any release claim:
 
 Keep SwiftUI/AppKit. Do not replace the application with React, Electron, a web
 view, or a generic dashboard template.
+
+The no-regret operational UI slice is implemented locally: daemon-epoch
+arbitration, typed feature state, revision-safe command domains, current
+preflight truth, resumable onboarding, durable Operations presentation,
+semantic contrast checks, and production UI-test compilation pass with 343
+package tests. The visual phase is not complete: the locked Mac prevents live
+production capture and runtime accessibility review, and the required three
+grounded concepts plus Terry selection have not occurred. See
+`Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md`.
 
 The visual north star remains
 [`design/PXE_STUDIO_DESIGN_SYSTEM.md`](design/PXE_STUDIO_DESIGN_SYSTEM.md):

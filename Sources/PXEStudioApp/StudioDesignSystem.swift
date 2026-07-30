@@ -1,12 +1,131 @@
 import SwiftUI
 
 enum StudioPalette {
-    static let indigo = Color(red: 0.38, green: 0.36, blue: 0.98)
-    static let cyan = Color(red: 0.11, green: 0.78, blue: 0.92)
-    static let mint = Color(red: 0.20, green: 0.84, blue: 0.66)
-    static let amber = Color(red: 1.00, green: 0.67, blue: 0.24)
-    static let rose = Color(red: 0.98, green: 0.36, blue: 0.52)
+    enum SemanticRole: CaseIterable {
+        case indigo
+        case cyan
+        case mint
+        case amber
+        case rose
+    }
+
+    enum Appearance: CaseIterable {
+        case light
+        case dark
+    }
+
+    enum Contrast: CaseIterable {
+        case standard
+        case increased
+    }
+
+    struct RGB: Equatable {
+        let red: Double
+        let green: Double
+        let blue: Double
+
+        func blended(over background: RGB, opacity: Double) -> RGB {
+            RGB(
+                red: red * opacity + background.red * (1 - opacity),
+                green: green * opacity + background.green * (1 - opacity),
+                blue: blue * opacity + background.blue * (1 - opacity)
+            )
+        }
+    }
+
+    static let indigo = semanticColor(.indigo)
+    static let cyan = semanticColor(.cyan)
+    static let mint = semanticColor(.mint)
+    static let amber = semanticColor(.amber)
+    static let rose = semanticColor(.rose)
+    static let primaryAction = Color(nsColor: NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [
+            .accessibilityHighContrastDarkAqua,
+            .accessibilityHighContrastAqua,
+            .darkAqua,
+            .aqua,
+        ])
+        let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+        let isIncreased = match == .accessibilityHighContrastAqua
+            || match == .accessibilityHighContrastDarkAqua
+        let rgb = primaryActionRGB(
+            appearance: isDark ? .dark : .light,
+            contrast: isIncreased ? .increased : .standard
+        )
+        return NSColor(
+            srgbRed: CGFloat(rgb.red),
+            green: CGFloat(rgb.green),
+            blue: CGFloat(rgb.blue),
+            alpha: 1
+        )
+    })
     static let graphite = Color(red: 0.055, green: 0.063, blue: 0.09)
+
+    static func semanticRGB(
+        _ role: SemanticRole,
+        appearance: Appearance,
+        contrast: Contrast
+    ) -> RGB {
+        switch (appearance, contrast, role) {
+        case (.light, .standard, .indigo): RGB(red: 0.29, green: 0.22, blue: 0.72)
+        case (.light, .standard, .cyan): RGB(red: 0.00, green: 0.39, blue: 0.50)
+        case (.light, .standard, .mint): RGB(red: 0.00, green: 0.39, blue: 0.25)
+        case (.light, .standard, .amber): RGB(red: 0.48, green: 0.29, blue: 0.00)
+        case (.light, .standard, .rose): RGB(red: 0.68, green: 0.08, blue: 0.24)
+        case (.dark, .standard, .indigo): RGB(red: 0.58, green: 0.56, blue: 1.00)
+        case (.dark, .standard, .cyan): RGB(red: 0.25, green: 0.82, blue: 0.95)
+        case (.dark, .standard, .mint): RGB(red: 0.30, green: 0.88, blue: 0.70)
+        case (.dark, .standard, .amber): RGB(red: 1.00, green: 0.72, blue: 0.33)
+        case (.dark, .standard, .rose): RGB(red: 1.00, green: 0.47, blue: 0.60)
+        case (.light, .increased, .indigo): RGB(red: 0.23, green: 0.16, blue: 0.62)
+        case (.light, .increased, .cyan): RGB(red: 0.00, green: 0.30, blue: 0.40)
+        case (.light, .increased, .mint): RGB(red: 0.00, green: 0.30, blue: 0.18)
+        case (.light, .increased, .amber): RGB(red: 0.38, green: 0.22, blue: 0.00)
+        case (.light, .increased, .rose): RGB(red: 0.56, green: 0.02, blue: 0.17)
+        case (.dark, .increased, .indigo): RGB(red: 0.70, green: 0.68, blue: 1.00)
+        case (.dark, .increased, .cyan): RGB(red: 0.46, green: 0.90, blue: 1.00)
+        case (.dark, .increased, .mint): RGB(red: 0.46, green: 0.95, blue: 0.78)
+        case (.dark, .increased, .amber): RGB(red: 1.00, green: 0.82, blue: 0.52)
+        case (.dark, .increased, .rose): RGB(red: 1.00, green: 0.62, blue: 0.70)
+        }
+    }
+
+    static func primaryActionRGB(
+        appearance: Appearance,
+        contrast: Contrast
+    ) -> RGB {
+        switch (appearance, contrast) {
+        case (.light, .standard): RGB(red: 0.34, green: 0.24, blue: 0.68)
+        case (.light, .increased): RGB(red: 0.28, green: 0.18, blue: 0.60)
+        case (.dark, .standard): RGB(red: 0.50, green: 0.36, blue: 0.80)
+        case (.dark, .increased): RGB(red: 0.52, green: 0.36, blue: 0.82)
+        }
+    }
+
+    private static func semanticColor(_ role: SemanticRole) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [
+                .accessibilityHighContrastDarkAqua,
+                .accessibilityHighContrastAqua,
+                .darkAqua,
+                .aqua,
+            ])
+            let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+            let isIncreased = match == .accessibilityHighContrastAqua
+                || match == .accessibilityHighContrastDarkAqua
+            let rgb = semanticRGB(
+                role,
+                appearance: isDark ? .dark : .light,
+                contrast: isIncreased ? .increased : .standard
+            )
+            return NSColor(
+                srgbRed: CGFloat(rgb.red),
+                green: CGFloat(rgb.green),
+                blue: CGFloat(rgb.blue),
+                alpha: 1
+            )
+        })
+    }
 
     static func phaseColor(_ phase: StudioServerPhase) -> Color {
         switch phase {
@@ -14,6 +133,14 @@ enum StudioPalette {
         case .starting, .stopping: cyan
         case .degraded: amber
         case .offline: .secondary
+        }
+    }
+
+    static func shellStatusColor(_ snapshot: StudioSnapshot) -> Color {
+        switch snapshot.connectionState {
+        case .unavailable: rose
+        case .stale: amber
+        case .available: phaseColor(snapshot.phase)
         }
     }
 
@@ -379,7 +506,7 @@ struct StudioEmptyState: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.borderedProminent)
-                    .tint(StudioPalette.indigo)
+                    .tint(StudioPalette.primaryAction)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 180)
@@ -392,6 +519,7 @@ struct StudioPageHeader: View {
     let title: String
     let subtitle: String
     let symbol: String
+    let accessibilityIdentifier: String
 
     var body: some View {
         HStack(spacing: StudioSpacing.medium) {
@@ -408,6 +536,7 @@ struct StudioPageHeader: View {
             Spacer(minLength: StudioSpacing.medium)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 
@@ -417,20 +546,19 @@ struct StudioServerToggle: View {
     var body: some View {
         Button(action: model.toggleServer) {
             HStack(spacing: StudioSpacing.small) {
-                if model.isPerformingCommand {
+                if model.isServerCommandRunning {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: model.shouldOfferServerStop ? "stop.fill" : "play.fill")
                 }
-                Text(model.isPerformingCommand ? (model.lastCommandLabel ?? "Working…") : model.serverToggleTitle)
+                Text(model.isServerCommandRunning ? (model.lastCommandLabel ?? "Working…") : model.serverToggleTitle)
                     .fontWeight(.semibold)
             }
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.regular)
-        .tint(model.shouldOfferServerStop ? StudioPalette.rose : StudioPalette.indigo)
+        .tint(model.shouldOfferServerStop ? StudioPalette.rose : StudioPalette.primaryAction)
         .disabled(!model.canToggleServer)
-        .keyboardShortcut("r", modifiers: [.command, .shift])
         .help(model.serverToggleHelp)
         .accessibilityLabel(model.shouldOfferServerStop ? "Stop PXE server" : "Start PXE server")
         .accessibilityHint(model.serverToggleHelp)

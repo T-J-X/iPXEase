@@ -1,11 +1,221 @@
 import Foundation
 import PXECore
+import PXEServiceKit
 import Testing
 @testable import PXEStudioApp
 
 @Suite("Health and telemetry presentation")
 @MainActor
 struct HealthTelemetryPresentationTests {
+    @Test("live presentation requires current online evidence")
+    func livePresentationRequiresCurrentEvidence() {
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        initial.phase = .online
+        initial.connectionState = .stale
+        service.initialSnapshot = initial
+        let model = StudioAppModel(service: service)
+
+        #expect(model.isOnline)
+        #expect(!model.isConfirmedOnline)
+
+        model.snapshot.connectionState = .unavailable
+        #expect(!model.isConfirmedOnline)
+
+        model.snapshot.connectionState = .available
+        #expect(model.isConfirmedOnline)
+    }
+
+    @Test("an unused missing helper does not disconnect a non-privileged composition")
+    func nonPrivilegedCompositionIgnoresHelperRegistration() {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        service.initialSnapshot = initial
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: HealthHelperStub(status: .notFound)
+        )
+
+        model.refreshHelperStatus()
+
+        #expect(model.snapshot.connectionState == .available)
+        #expect(!model.snapshot.diagnostics.contains { $0.id == "helper" })
+    }
+
+    @Test("helper readiness never impersonates a completed preflight")
+    func helperReadinessIsNotPreflight() {
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        service.initialSnapshot = initial
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: HealthHelperStub(status: .enabled)
+        )
+
+        model.refreshHelperStatus()
+
+        #expect(model.snapshot.diagnostics.count == 1)
+        #expect(model.snapshot.diagnostics.first?.title == "Privileged helper")
+        #expect(model.preflightState == .notRun)
+    }
+
+    @Test("start remains unavailable while daemon evidence is stale or disconnected")
+    func startRequiresCurrentDaemonEvidence() async {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var completed = StudioSnapshot.empty
+        completed.connectionState = .available
+        completed.diagnostics = [
+            StudioDiagnosticCheck(
+                id: "router-dhcp",
+                title: "Router DHCP",
+                detail: "Router DHCP remained authoritative.",
+                remediation: nil,
+                symbol: "network",
+                status: .passed
+            )
+        ]
+        service.diagnosticResults = [.success(completed)]
+        let model = StudioAppModel(service: service)
+        model.interfaceName = "en0"
+        model.serverAddress = "192.0.2.10"
+
+        model.snapshot.connectionState = .unavailable
+        #expect(!model.canToggleServer)
+        #expect(model.snapshot.shellStatusTitle == "Disconnected")
+
+        model.snapshot.connectionState = .stale
+        #expect(!model.canToggleServer)
+        #expect(model.snapshot.shellStatusTitle == "Stale")
+
+        model.snapshot.connectionState = .available
+        #expect(!model.canToggleServer)
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        #expect(model.canToggleServer)
+    }
+
+    @Test("preflight passes only for the current configuration and complete router evidence")
+    func preflightRequiresCurrentCompleteEvidence() async throws {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        service.initialSnapshot = initial
+        var completed = initial
+        completed.diagnostics = [
+            StudioDiagnosticCheck(
+                id: "router-dhcp",
+                title: "Router DHCP",
+                detail: "Router DHCP remained authoritative.",
+                remediation: nil,
+                symbol: "network",
+                status: .passed
+            ),
+            StudioDiagnosticCheck(
+                id: "ports",
+                title: "Service ports",
+                detail: "Required ports are available.",
+                remediation: nil,
+                symbol: "checkmark.circle",
+                status: .passed
+            ),
+        ]
+        service.diagnosticResults = [.success(completed)]
+        let model = StudioAppModel(service: service)
+        model.interfaceName = "en0"
+        model.serverAddress = "192.0.2.10"
+
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isPerformingCommand }
+
+        #expect(model.preflightState == .passed)
+        model.httpPort = model.httpPort == 9_090 ? 9_091 : 9_090
+        #expect(model.preflightState == .notRun)
+    }
+
+    @Test("a failed diagnostic request exits Running and blocks start")
+    func diagnosticFailureDoesNotStayRunning() async {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        initial.diagnostics = [
+            StudioDiagnosticCheck(
+                id: "router-dhcp",
+                title: "Router DHCP",
+                detail: "Previously passed.",
+                remediation: nil,
+                symbol: "network",
+                status: .passed
+            ),
+        ]
+        service.initialSnapshot = initial
+        service.diagnosticResults = [.failure(StudioServiceStub.StubError.unimplemented)]
+        let model = StudioAppModel(service: service)
+        model.interfaceName = "en0"
+        model.serverAddress = "192.0.2.10"
+
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+
+        #expect(!model.snapshot.diagnostics.contains { $0.status == .running })
+        #expect(model.snapshot.diagnostics.contains {
+            $0.id == "preflight-run" && $0.status == .failed
+        })
+        #expect(model.preflightState == .needsAttention)
+        #expect(!model.canToggleServer)
+    }
+
+    @Test("start remains blocked while a fresh diagnostic run is in flight")
+    func startCannotRaceDiagnostics() async {
+        let gate = HealthDiagnosticGate()
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        service.initialSnapshot = initial
+        var passed = initial
+        passed.revision = 1
+        passed.generatedAt = initial.generatedAt.addingTimeInterval(1)
+        passed.diagnostics = [
+            StudioDiagnosticCheck(
+                id: "router-dhcp",
+                title: "Router DHCP",
+                detail: "Router DHCP remained authoritative.",
+                remediation: nil,
+                symbol: "network",
+                status: .passed
+            ),
+        ]
+        service.diagnosticResults = [.success(passed)]
+        let model = StudioAppModel(service: service)
+        model.interfaceName = "en0"
+        model.serverAddress = "192.0.2.10"
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        #expect(model.canToggleServer)
+
+        service.diagnosticHandler = {
+            await gate.wait()
+            return passed
+        }
+        model.runDiagnostics()
+        #expect(model.isDiagnosticsRunning)
+        #expect(model.preflightState == .running)
+        #expect(!model.canToggleServer)
+
+        await gate.open()
+        await waitUntil { !model.isDiagnosticsRunning }
+    }
+
     @Test("partial failure and unavailable telemetry stay explicit")
     func partialFailurePresentation() throws {
         let observedAt = Date(timeIntervalSince1970: 20_000)
@@ -251,5 +461,55 @@ struct HealthTelemetryPresentationTests {
                 observedAt: observedAt
             )]
         )
+    }
+}
+
+@MainActor
+private func waitUntil(
+    timeout: Duration = .seconds(2),
+    condition: @escaping @MainActor () -> Bool
+) async {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while !condition() {
+        guard clock.now < deadline else {
+            Issue.record("Timed out waiting for the model action")
+            return
+        }
+        await Task.yield()
+    }
+}
+
+@MainActor
+private final class HealthHelperStub: HelperServiceManaging {
+    var status: HelperRegistrationStatus
+
+    init(status: HelperRegistrationStatus) {
+        self.status = status
+    }
+
+    func register() throws {
+        status = .enabled
+    }
+
+    func unregister() async throws {
+        status = .notRegistered
+    }
+}
+
+private actor HealthDiagnosticGate {
+    private var isOpen = false
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { continuations.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        let waiting = continuations
+        continuations.removeAll()
+        waiting.forEach { $0.resume() }
     }
 }
