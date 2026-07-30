@@ -5,6 +5,7 @@ Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner)
 2026-07-30T23:15:33Z (script-generated refresh), 2026-07-30T23:23:11Z (script-generated refresh),
 2026-07-30T23:26:22Z (script-generated refresh),
 2026-07-30T23:33:54Z (script-generated refresh), 2026-07-30T23:37:21Z (script-generated refresh)
+2026-07-31T00:39:36Z (scripted local Ubuntu ISO boot smoke run)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 ## Evidence root
@@ -20,6 +21,7 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232610Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233354Z`
 `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z` (latest refresh)
+`/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-ubuntu-iso-smoke-20260731T` (local ISO boot smoke run)
 
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)
@@ -51,6 +53,11 @@ A follow-on run at `23:33:54Z` reproduced the same permission boundary and also 
 the SeaBIOS and OVMF command families still reach expected emulator-level boot stages when
 running under user networking. A further refresh at `23:37:21Z` confirmed the same bridge
 permission boundary and again reached the SeaBIOS/OVMF user-net pre-boot conditions.
+
+An additional local smoke run at `00:39:36Z` on `07/31/2026` mounted the verified Ubuntu
+24.04.4 ISO directly as CD/DVD (`-boot d -cdrom`) under user networking and confirmed the
+SeaBIOS/iPXE handoff followed by GRUB menu rendering in the emulator output, including
+entrypoint to the default "Try or Install Ubuntu" selector.
 
 ### Q0 emulator-path probes
 
