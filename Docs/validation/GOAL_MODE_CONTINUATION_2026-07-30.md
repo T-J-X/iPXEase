@@ -116,7 +116,7 @@ desktop and explicit user workflow. Evidence:
 ### Q0 follow-up evidence
 
 - Latest Q0 emulator pre-check evidence: `Docs/validation/Q0_VM_READINESS_EMULATOR_PRECHECK_2026-07-30.md`
-- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T232610Z/`
+- Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T002621Z/` (non-privileged lane)
 - Latest raw manifest and logs: `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T233721Z/` (confirms repeated vmnet permission boundary and continued SeaBIOS/OVMF user-net pre-boot reachability)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T234312Z/` (scripted refresh confirming the same permission boundary and unchanged user-net emulator-path behavior)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T235020Z/` (scripted refresh, same privilege boundary and SeaBIOS/OVMF firmware-path behavior, with user-net logs capturing `iPXE` pre-boot and EFI shell fallback)
@@ -132,9 +132,11 @@ desktop and explicit user workflow. Evidence:
   (`--no-vmnet --iso-smoke`; updated deterministic SeaBIOS/OVMF ISO smoke logs with GRUB menu and EFI `FS0:` behavior in this non-privileged lane).
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T002241Z`
   (`--iso-smoke` with vmnet probe enabled; vmnet remains privilege-blocked, user-net SeaBIOS/OVMF ISO smoke still preserved).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T002621Z`
+  (`--no-vmnet --iso-smoke`; latest deterministic non-privileged lane confirming SeaBIOS GRUB menu reachability and OVMF FS0 shell fallback).
 - Additional historical Q0 raw bundles remain in:
-  - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
-  - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
+- `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
+- `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
 
 ### Q1 phase-0 evidence workflow
 
@@ -155,6 +157,8 @@ Additional runbook evidence captured in this continuation:
   (fresh script full-run with a non-privileged `run-phase0-evidence.sh` invocation:
   no-sudo capture blocked by `/dev/bpf*` permissions and explicit `capture-ready: false` in
   `capture/phase0-en7.log`).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-20260731T002731Z`
+  (latest `run-phase0-evidence.sh preflight --no-sudo` snapshot: manifests and interface/system/process checks for phase-0 execution readiness).
 
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z`
   (deterministic preflight/snapshot cycle with explicit non-interactive capture
