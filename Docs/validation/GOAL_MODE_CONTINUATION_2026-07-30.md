@@ -130,6 +130,8 @@ desktop and explicit user workflow. Evidence:
   (`--iso-smoke`; vmnet remains permission-blocked outside privileged context, while SeaBIOS/OVMF user-net and ISO smoke probes still execute).
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001933Z`
   (`--no-vmnet --iso-smoke`; updated deterministic SeaBIOS/OVMF ISO smoke logs with GRUB menu and EFI `FS0:` behavior in this non-privileged lane).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T002241Z`
+  (`--iso-smoke` with vmnet probe enabled; vmnet remains privilege-blocked, user-net SeaBIOS/OVMF ISO smoke still preserved).
 - Additional historical Q0 raw bundles remain in:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
@@ -175,3 +177,5 @@ Additional runbook evidence captured in this continuation:
   preserved SeaBIOS/OVMF ISO smoke evidence, including GRUB menu and `FS0:` mapping)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001933Z`
   (`--no-vmnet --iso-smoke`; refreshed deterministic SeaBIOS/OVMF user-net ISO smoke evidence after the previous bundle set).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T002241Z`
+  (`--iso-smoke`; vmnet probe retried and failed with privilege boundary; SeaBIOS/OVMF user-net ISO smoke evidence retained).
