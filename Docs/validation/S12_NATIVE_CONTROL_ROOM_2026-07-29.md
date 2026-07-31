@@ -15,6 +15,10 @@ visual comparison could not be performed. Product Design requires live source
 capture, exactly three grounded whole-screen concepts, and Terry's selection
 before changing the visual language. Those gates remain deliberately unclaimed.
 
+In this continuation slice, the dark-mode workspace background now uses explicit
+`#090C14`/`#11161F` canvas values in the shared design system, bringing the
+documented S12 palette baseline closer to current production composition.
+
 ## Truthful state and command handling
 
 - Every daemon process publishes an instance identifier. The app accepts a

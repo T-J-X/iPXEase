@@ -31,6 +31,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T235817Z-goalmode-zsh-compat-check.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000159Z-goalmode-s12-palette-check.log
 ```
 
 ```sh

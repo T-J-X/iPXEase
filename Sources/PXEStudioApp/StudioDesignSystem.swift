@@ -38,6 +38,10 @@ enum StudioPalette {
     static let mint = semanticColor(.mint)
     static let amber = semanticColor(.amber)
     static let rose = semanticColor(.rose)
+    static let backgroundWindow = Color(red: 9.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0) // #090C14
+    static let workspacePanel = Color(red: 17.0 / 255.0, green: 22.0 / 255.0, blue: 31.0 / 255.0) // #11161F
+    static let raisedSurface = Color(red: 32.0 / 255.0, green: 41.0 / 255.0, blue: 54.0 / 255.0) // #202936
+    static let hoverSurface = Color(red: 41.0 / 255.0, green: 54.0 / 255.0, blue: 71.0 / 255.0) // #293647
     static let primaryAction = Color(nsColor: NSColor(name: nil) { appearance in
         let match = appearance.bestMatch(from: [
             .accessibilityHighContrastDarkAqua,
@@ -59,7 +63,7 @@ enum StudioPalette {
             alpha: 1
         )
     })
-    static let graphite = Color(red: 0.055, green: 0.063, blue: 0.09)
+    static let graphite = Color(red: 9.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0) // #090C14
 
     static func semanticRGB(
         _ role: SemanticRole,
@@ -231,7 +235,7 @@ struct StudioWorkspaceBackground: View {
             if !reduceTransparency {
                 LinearGradient(
                     colors: colorScheme == .dark
-                        ? [StudioPalette.graphite, Color(red: 0.065, green: 0.07, blue: 0.105)]
+                        ? [StudioPalette.backgroundWindow, StudioPalette.workspacePanel]
                         : [Color(nsColor: .windowBackgroundColor), StudioPalette.indigo.opacity(0.035)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
