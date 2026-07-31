@@ -33,6 +33,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000159Z-goalmode-s12-palette-check.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0015Z-goalmode-continue2.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0046Z-goalmode-continuation-final.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
 ```
 
 ```sh
@@ -79,6 +80,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
@@ -86,6 +88,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0015Z-goalmode-continue2.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/production-app-verify-20260731T003110Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003450Z-goalmode-bash-compat.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
