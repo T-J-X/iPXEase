@@ -30,8 +30,8 @@ Use one deterministic root per run:
 
 Inside each run root, create:
 
-- `preflight/manifest.txt` from `run-q2-compatibility-workflow.sh preflight`
-- `preflight/q2-matrix-template.csv`
+- `manifest.txt` from `run-q2-compatibility-workflow.sh preflight`
+- `q2-matrix-template.csv` (also written by `preflight` and `plan` commands)
 - one folder per track:
   - `q2-linux/`
   - `q2-windows/`
