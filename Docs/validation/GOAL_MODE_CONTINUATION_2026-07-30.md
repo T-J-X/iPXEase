@@ -229,6 +229,11 @@ Additional runbook evidence captured in this continuation:
   (`all` command verification run for the hardened workflow with `run-root`,
   `track-manifest.txt`, and `track-checklist.txt` outputs under each track folder).
 
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005111Z-q2-completion-manifest.log`
+  (`all` + `validate` verification run now emits `q2-completion-manifest.json` with
+  required/missing paths and machine-readable `status`; observed status is `complete`
+  with `required=9`, `missing=0`).
+
 - Q2 workflow planning execution scaffold has been run once:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-sandbox-20260731T004121Z/` containing
     `q2-matrix-template.csv`, `manifest.txt`, `plan.txt`, and per-track checklists

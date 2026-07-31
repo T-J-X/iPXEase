@@ -33,6 +33,32 @@ Defaults:
 EOF
 }
 
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\t'/\\t}"
+  value="${value//$'\r'/}"
+  value="${value//$'\n'/\\n}"
+  printf '%s' "$value"
+}
+
+emit_json_array() {
+  local -a values=("${(@)@}")
+  local total="${#values[@]}"
+  local idx=0
+  local value
+
+  for value in "${values[@]}"; do
+    idx=$(( idx + 1 ))
+    if (( idx < total )); then
+      echo "    \"$(json_escape "$value")\","
+    else
+      echo "    \"$(json_escape "$value")\""
+    fi
+  done
+}
+
 matrix_template() {
   cat <<'EOF_MATRIX'
 track,os_or_recipe,firmware,nic,media_id,recipe_id,expectation,required_artifacts
@@ -255,55 +281,63 @@ run_track_outputs() {
 
 validate_run_root() {
   local run_root="$1"
-
-  local ok=0
-  if [[ -f "$run_root/manifest.txt" ]]; then
-    echo "[pass] $run_root/manifest.txt"
-  else
-    echo "[missing] $run_root/manifest.txt"
-    ok=$(( ok + 1 ))
-  fi
-
-  if [[ -f "$run_root/plan.txt" ]]; then
-    echo "[pass] $run_root/plan.txt"
-  else
-    echo "[missing] $run_root/plan.txt"
-    ok=$(( ok + 1 ))
-  fi
-
-  if [[ -f "$run_root/q2-matrix-template.csv" ]]; then
-    echo "[pass] $run_root/q2-matrix-template.csv"
-  else
-    echo "[missing] $run_root/q2-matrix-template.csv"
-    ok=$(( ok + 1 ))
-  fi
-
   local linux_root="$run_root/$(track_folder_name Q2-Linux)"
   local windows_root="$run_root/$(track_folder_name Q2-Windows)"
   local sb_root="$run_root/$(track_folder_name Q2-SB)"
 
-  for required in \
-    "$linux_root/track-manifest.txt" \
-    "$linux_root/track-checklist.txt" \
-    "$windows_root/track-manifest.txt" \
-    "$windows_root/track-checklist.txt" \
-    "$sb_root/track-manifest.txt" \
-    "$sb_root/track-checklist.txt"; do
+  local -a required_paths=(
+    "$run_root/manifest.txt"
+    "$run_root/plan.txt"
+    "$run_root/q2-matrix-template.csv"
+    "$linux_root/track-manifest.txt"
+    "$linux_root/track-checklist.txt"
+    "$windows_root/track-manifest.txt"
+    "$windows_root/track-checklist.txt"
+    "$sb_root/track-manifest.txt"
+    "$sb_root/track-checklist.txt"
+  )
+
+  local -a missing_paths=()
+  local ok=0
+
+  for required in "${required_paths[@]}"; do
     if [[ -f "$required" ]]; then
       echo "[pass] $required"
     else
       echo "[missing] $required"
+      missing_paths+=("$required")
       ok=$(( ok + 1 ))
     fi
   done
 
-  echo "checked run_root: $run_root"
+  local manifest_path="$run_root/q2-completion-manifest.json"
+  local completion_status
+  completion_status="complete"
   if (( ok > 0 )); then
-    echo "status: incomplete"
+    completion_status="incomplete"
+  fi
+  mkdir -p "$run_root"
+
+  {
+    echo "{"
+    echo "  \"run_root\": \"$(json_escape "$run_root")\","
+    echo "  \"status\": \"$(json_escape "$completion_status")\","
+    echo "  \"required_paths\": ["
+    emit_json_array "${required_paths[@]}"
+    echo "  ],"
+    echo "  \"missing_paths\": ["
+    emit_json_array "${missing_paths[@]}"
+    echo "  ]"
+    echo "}"
+  } > "$manifest_path"
+
+  echo "completion-manifest: $manifest_path"
+  echo "checked run_root: $run_root"
+  echo "status: $completion_status"
+  if (( ok > 0 )); then
     return 2
   fi
 
-  echo "status: complete"
   return 0
 }
 
@@ -425,6 +459,8 @@ main() {
       echo "  - $evidence_root/q2-linux/track-manifest.txt"
       echo "  - $evidence_root/q2-windows/track-manifest.txt"
       echo "  - $evidence_root/q2-sb/track-manifest.txt"
+      echo
+      validate_run_root "$evidence_root"
       ;;
     validate)
       if [[ -n "${positional[2]-}" ]]; then

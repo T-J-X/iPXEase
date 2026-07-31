@@ -32,6 +32,7 @@ Inside each run root, create:
 
 - `manifest.txt` from `run-q2-compatibility-workflow.sh preflight`
 - `q2-matrix-template.csv` (also written by `preflight` and `plan` commands)
+- `q2-completion-manifest.json` from `run-q2-compatibility-workflow.sh validate`
 - one folder per track:
   - `q2-linux/`
   - `q2-windows/`
@@ -60,6 +61,19 @@ To confirm a completed run root is structurally complete before attaching manual
 ```sh
 ./Scripts/run-q2-compatibility-workflow.sh validate <run-root>
 ```
+
+Validation writes a machine-readable status manifest at:
+
+```text
+<run-root>/q2-completion-manifest.json
+```
+
+containing:
+
+- `run_root`
+- `status` (`complete` or `incomplete`)
+- `required_paths` (expected files)
+- `missing_paths` (any missing required files)
 
 Use `--root <dir>` once and reuse the same root across commands when running in
 non-interactive lanes:
