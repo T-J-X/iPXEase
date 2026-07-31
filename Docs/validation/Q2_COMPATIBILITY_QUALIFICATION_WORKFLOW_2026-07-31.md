@@ -48,9 +48,11 @@ Inside each run root, create:
 ./Scripts/run-q2-compatibility-workflow.sh matrix <run-root>
 ./Scripts/run-q2-compatibility-workflow.sh preflight <run-root>
 ./Scripts/run-q2-compatibility-workflow.sh plan <run-root>
-./Scripts/run-q2-compatibility-workflow.sh track Q2-Linux <run-root>/q2-linux
-./Scripts/run-q2-compatibility-workflow.sh track Q2-Windows <run-root>/q2-windows
-./Scripts/run-q2-compatibility-workflow.sh track Q2-SB <run-root>/q2-sb
+  ./Scripts/run-q2-compatibility-workflow.sh track Q2-Linux <run-root>/q2-linux
+  ./Scripts/run-q2-compatibility-workflow.sh track Q2-Windows <run-root>/q2-windows
+  ./Scripts/run-q2-compatibility-workflow.sh track Q2-SB <run-root>/q2-sb
+  # or one-command:
+  ./Scripts/run-q2-compatibility-workflow.sh all <run-root>
 ```
 
 Use `--root <dir>` once and reuse the same root across commands when running in
@@ -58,6 +60,7 @@ non-interactive lanes:
 
 ```sh
 ./Scripts/run-q2-compatibility-workflow.sh --root /Users/terry/Documents/PXE-Evidence/2026-07-31/q2-run-$(date -u +%Y%m%dT%H%M%SZ) plan
+./Scripts/run-q2-compatibility-workflow.sh --root /Users/terry/Documents/PXE-Evidence/2026-07-31/q2-run-$(date -u +%Y%m%dT%H%M%SZ) all
 ```
 
 ## Q2 execution order and evidence contract

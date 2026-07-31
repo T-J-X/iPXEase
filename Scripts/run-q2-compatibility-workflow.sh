@@ -12,12 +12,14 @@ Usage:
   run-q2-compatibility-workflow.sh [options] preflight [evidence_root]
   run-q2-compatibility-workflow.sh [options] track <track-id> [evidence_root]
   run-q2-compatibility-workflow.sh [options] plan [evidence_root]
+  run-q2-compatibility-workflow.sh [options] all <run_root>
 
 Subcommands:
   matrix    Emit the current Q2 matrix template to stdout and persist it in the evidence root.
   preflight Create an environment manifest in the evidence root.
   track     Emit a per-track execution checklist (ID: Q2-Linux, Q2-Windows, Q2-SB).
   plan      Emit the full Q2 execution plan including command placeholders.
+  all      Create one full evidence-run root by running preflight, plan, and every track command.
   help      Show this help text.
 
 Options:
@@ -181,6 +183,24 @@ Matrix source:
 EOF
 }
 
+run_track_outputs() {
+  local track="$1"
+  local track_root="$2"
+  mkdir -p "$track_root"
+  emit_track "$track" > "$track_root/q2-track-${track}.txt"
+  {
+    echo "track-manifest: Q2 compatibility track output"
+    echo "track: $track"
+    echo "date-utc: $(date -u)"
+    echo "host: $(hostname)"
+    echo "project-root: $project_root"
+    echo "git-head: $(git -C "$project_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "track-output: $track_root/q2-track-${track}.txt"
+    echo "evidence-root: $track_root"
+  } > "$track_root/track-manifest.txt"
+  cp "$track_root/q2-track-${track}.txt" "$track_root/track-checklist.txt"
+}
+
 main() {
   local -a positional=()
   while (( $# )); do
@@ -253,7 +273,10 @@ main() {
         evidence_root="$default_root"
       fi
       mkdir -p "$evidence_root"
-      emit_track "$track" | tee "$evidence_root/q2-track-${track}.txt"
+      run_track_outputs "$track" "$evidence_root"
+      echo "track: $track"
+      echo "track-manifest: $evidence_root/track-manifest.txt"
+      echo "track-checklist: $evidence_root/q2-track-${track}.txt"
       ;;
     plan)
       if [[ -n "${positional[2]-}" ]]; then
@@ -269,6 +292,31 @@ main() {
       echo
       echo "plan: $evidence_root/plan.txt"
       echo "matrix-template: $evidence_root/q2-matrix-template.csv"
+      ;;
+    all)
+      if [[ -n "${positional[2]-}" ]]; then
+        evidence_root="${positional[2]}"
+      elif [[ -n "$explicit_root" ]]; then
+        evidence_root="$explicit_root"
+      else
+        evidence_root="$default_root"
+      fi
+      mkdir -p "$evidence_root"
+      write_manifest "$evidence_root"
+      write_matrix_file "$evidence_root"
+      write_plan "$evidence_root"
+      run_track_outputs "Q2-Linux" "$evidence_root/q2-linux"
+      run_track_outputs "Q2-Windows" "$evidence_root/q2-windows"
+      run_track_outputs "Q2-SB" "$evidence_root/q2-sb"
+
+      echo "run-root: $evidence_root"
+      echo "matrix-template: $evidence_root/q2-matrix-template.csv"
+      echo "manifest: $evidence_root/manifest.txt"
+      echo "plan: $evidence_root/plan.txt"
+      echo "track-manifests:"
+      echo "  - $evidence_root/q2-linux/track-manifest.txt"
+      echo "  - $evidence_root/q2-windows/track-manifest.txt"
+      echo "  - $evidence_root/q2-sb/track-manifest.txt"
       ;;
     help|"")
       usage
