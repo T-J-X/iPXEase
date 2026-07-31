@@ -37,6 +37,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003933Z-continuation-2.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004311Z-q2-workflow-hardening.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0050Z-q2-validator-continue.log
 ```
 
 ```sh
@@ -95,6 +96,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003933Z-continuation-2.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004311Z-q2-workflow-hardening.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0050Z-q2-validator-continue.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
@@ -218,6 +220,10 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-sandbox-20260731T004302Z`
   (Q2 compatibility workflow `all` execution produced manifest, matrix, plan, and per-track
   `track-manifest.txt` artifacts under `q2-linux/`, `q2-windows/`, and `q2-sb/`).
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-validate-20260731T004701Z`
+  (Q2 workflow `all` execution plus `validate` command run; all required canonical
+  track and run-root artifacts were present and validated).
 
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-check-verify-l64Cv8`
   (`all` command verification run for the hardened workflow with `run-root`,

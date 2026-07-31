@@ -55,6 +55,12 @@ Inside each run root, create:
   ./Scripts/run-q2-compatibility-workflow.sh all <run-root>
 ```
 
+To confirm a completed run root is structurally complete before attaching manual execution artifacts:
+
+```sh
+./Scripts/run-q2-compatibility-workflow.sh validate <run-root>
+```
+
 Use `--root <dir>` once and reuse the same root across commands when running in
 non-interactive lanes:
 

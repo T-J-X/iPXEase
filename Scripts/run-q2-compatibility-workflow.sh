@@ -12,6 +12,7 @@ Usage:
   run-q2-compatibility-workflow.sh [options] preflight [evidence_root]
   run-q2-compatibility-workflow.sh [options] track <track-id> [evidence_root]
   run-q2-compatibility-workflow.sh [options] plan [evidence_root]
+  run-q2-compatibility-workflow.sh [options] validate [run_root]
   run-q2-compatibility-workflow.sh [options] all <run_root>
 
 Subcommands:
@@ -19,6 +20,7 @@ Subcommands:
   preflight Create an environment manifest in the evidence root.
   track     Emit a per-track execution checklist (ID: Q2-Linux, Q2-Windows, Q2-SB).
   plan      Emit the full Q2 execution plan including command placeholders.
+  validate  Verify required files for a candidate Q2 run root.
   all      Create one full evidence-run root by running preflight, plan, and every track command.
   help      Show this help text.
 
@@ -183,6 +185,56 @@ Matrix source:
 EOF
 }
 
+track_folder_name() {
+  local track="$1"
+  case "$track" in
+    Q2-Linux)
+      echo "q2-linux"
+      ;;
+    Q2-Windows)
+      echo "q2-windows"
+      ;;
+    Q2-SB)
+      echo "q2-sb"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+run_root_for_track() {
+  local track_id="$1"
+  local requested_root="$2"
+
+  local folder
+  folder="$(track_folder_name "$track_id")"
+  if [[ -z "$requested_root" ]]; then
+    requested_root="$(track_default_root)"
+  fi
+
+  if [[ -d "$requested_root" && -f "$requested_root/manifest.txt" ]]; then
+    if [[ "${requested_root:t}" == "$folder" ]]; then
+      printf '%s' "$requested_root"
+      return 0
+    fi
+  fi
+
+  if [[ "${requested_root:t}" == "$folder" ]]; then
+    printf '%s' "$requested_root"
+  else
+    printf '%s' "$requested_root/$folder"
+  fi
+}
+
+track_default_root() {
+  printf '%s' "$evidence_base/$(date -u +%Y-%m-%d)/q2-compatibility-$(date -u +%Y%m%dT%H%M%SZ)"
+}
+
+default_run_root() {
+  printf '%s' "$evidence_base/$(date -u +%Y-%m-%d)/q2-compatibility-$(date -u +%Y%m%dT%H%M%SZ)"
+}
+
 run_track_outputs() {
   local track="$1"
   local track_root="$2"
@@ -199,6 +251,60 @@ run_track_outputs() {
     echo "evidence-root: $track_root"
   } > "$track_root/track-manifest.txt"
   cp "$track_root/q2-track-${track}.txt" "$track_root/track-checklist.txt"
+}
+
+validate_run_root() {
+  local run_root="$1"
+
+  local ok=0
+  if [[ -f "$run_root/manifest.txt" ]]; then
+    echo "[pass] $run_root/manifest.txt"
+  else
+    echo "[missing] $run_root/manifest.txt"
+    ok=$(( ok + 1 ))
+  fi
+
+  if [[ -f "$run_root/plan.txt" ]]; then
+    echo "[pass] $run_root/plan.txt"
+  else
+    echo "[missing] $run_root/plan.txt"
+    ok=$(( ok + 1 ))
+  fi
+
+  if [[ -f "$run_root/q2-matrix-template.csv" ]]; then
+    echo "[pass] $run_root/q2-matrix-template.csv"
+  else
+    echo "[missing] $run_root/q2-matrix-template.csv"
+    ok=$(( ok + 1 ))
+  fi
+
+  local linux_root="$run_root/$(track_folder_name Q2-Linux)"
+  local windows_root="$run_root/$(track_folder_name Q2-Windows)"
+  local sb_root="$run_root/$(track_folder_name Q2-SB)"
+
+  for required in \
+    "$linux_root/track-manifest.txt" \
+    "$linux_root/track-checklist.txt" \
+    "$windows_root/track-manifest.txt" \
+    "$windows_root/track-checklist.txt" \
+    "$sb_root/track-manifest.txt" \
+    "$sb_root/track-checklist.txt"; do
+    if [[ -f "$required" ]]; then
+      echo "[pass] $required"
+    else
+      echo "[missing] $required"
+      ok=$(( ok + 1 ))
+    fi
+  done
+
+  echo "checked run_root: $run_root"
+  if (( ok > 0 )); then
+    echo "status: incomplete"
+    return 2
+  fi
+
+  echo "status: complete"
+  return 0
 }
 
 main() {
@@ -228,7 +334,8 @@ main() {
 
   local command="${positional[1]-help}"
   local evidence_root=""
-  local default_root="$evidence_base/$(date -u +%Y-%m-%d)/q2-compatibility-$(date -u +%Y%m%dT%H%M%SZ)"
+  local default_root
+  default_root="$(default_run_root)"
 
   case "$command" in
     matrix)
@@ -266,15 +373,16 @@ main() {
         exit 2
       fi
       if [[ -n "${positional[3]-}" ]]; then
-        evidence_root="${positional[3]}"
+        evidence_root="$(run_root_for_track "$track" "${positional[3]}")"
       elif [[ -n "$explicit_root" ]]; then
-        evidence_root="$explicit_root"
+        evidence_root="$(run_root_for_track "$track" "$explicit_root")"
       else
-        evidence_root="$default_root"
+        evidence_root="$(run_root_for_track "$track" "$default_root")"
       fi
-      mkdir -p "$evidence_root"
+
       run_track_outputs "$track" "$evidence_root"
       echo "track: $track"
+      echo "track-root: $evidence_root"
       echo "track-manifest: $evidence_root/track-manifest.txt"
       echo "track-checklist: $evidence_root/q2-track-${track}.txt"
       ;;
@@ -317,6 +425,18 @@ main() {
       echo "  - $evidence_root/q2-linux/track-manifest.txt"
       echo "  - $evidence_root/q2-windows/track-manifest.txt"
       echo "  - $evidence_root/q2-sb/track-manifest.txt"
+      ;;
+    validate)
+      if [[ -n "${positional[2]-}" ]]; then
+        evidence_root="${positional[2]}"
+      elif [[ -n "$explicit_root" ]]; then
+        evidence_root="$explicit_root"
+      else
+        echo "validate requires a run_root path"
+        exit 2
+      fi
+
+      validate_run_root "$evidence_root"
       ;;
     help|"")
       usage
