@@ -38,6 +38,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004311Z-q2-workflow-hardening.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0050Z-q2-validator-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005436Z-goalmode-q2-smoke.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005811Z-goalmode-continuation-current.log
 ```
 
@@ -98,12 +99,18 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004311Z-q2-workflow-hardening.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0050Z-q2-validator-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005436Z-goalmode-q2-smoke.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005811Z-goalmode-continuation-current.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
 and continued local compatibility fallback behavior in `check.sh` for environments that
 still surface the known `xcrun` boundary.
+
+The latest run also added a dedicated `Scripts/check.sh` Q2 workflow smoke check:
+- executes `run-q2-compatibility-workflow.sh all` to generate a deterministic run root,
+- executes `run-q2-compatibility-workflow.sh validate` for that run root,
+- confirms `q2-completion-manifest.json` status is `complete`, then removes the temporary smoke root.
 
 No regressions were introduced versus the previous continuation run.
 
@@ -168,8 +175,9 @@ desktop and explicit user workflow. Evidence:
 - Q2 workflow script added: `Scripts/run-q2-compatibility-workflow.sh`
 
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005811Z-goalmode-continuation-current.log`
-  (clean `Scripts/check.sh` pass that included full S0–S13 package checks and
-  universal app build verification; recorded after this continuation step).
+  (clean `Scripts/check.sh` pass that included full S0–S13 package checks, full Xcode
+  build smoke, and now a dedicated Q2 workflow smoke validation; recorded after this
+  continuation step).
 
 This lane added reusable compatibility planning outputs for:
 
@@ -239,6 +247,9 @@ Additional runbook evidence captured in this continuation:
   (`all` + `validate` verification run now emits `q2-completion-manifest.json` with
   required/missing paths and machine-readable `status`; observed status is `complete`
   with `required=9`, `missing=0`).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005436Z-goalmode-q2-smoke.log`
+  (`Scripts/check.sh` full local smoke run now verifies `run-q2-compatibility-workflow.sh`
+  output structure and checks `q2-completion-manifest.json` in-process for `complete`).
 
 - Q2 workflow planning execution scaffold has been run once:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-sandbox-20260731T004121Z/` containing

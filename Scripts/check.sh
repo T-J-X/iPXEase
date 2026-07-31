@@ -264,6 +264,24 @@ run_xcodebuild() {
   return "$build_status"
 }
 
+run_q2_compatibility_smoke() {
+  local q2_run_root
+  local q2_completion_manifest
+  local q2_status
+
+  q2_run_root="$(mktemp -d "$project_root/.build/q2-workflow-smoke-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
+  "$project_root/Scripts/run-q2-compatibility-workflow.sh" all "$q2_run_root"
+  q2_completion_manifest="$q2_run_root/q2-completion-manifest.json"
+  require_file "$q2_completion_manifest"
+  q2_status="$(/usr/bin/plutil -extract status raw -o - "$q2_completion_manifest")"
+  if [[ "$q2_status" != "complete" ]]; then
+    echo "Q2 compatibility workflow smoke check failed (status=$q2_status)." >&2
+    echo "Completion manifest: $q2_completion_manifest" >&2
+    exit 65
+  fi
+  /bin/rm -rf "$q2_run_root"
+}
+
 echo "Building and testing with Swift Package Manager"
 cd "$project_root"
 run_swift package resolve
@@ -305,5 +323,9 @@ verify_architectures "$app/Contents/Library/LaunchServices/PXEHTTPServer"
 verify_helper_linkage "$app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_helper_linkage "$app/Contents/Library/LaunchServices/PXEHTTPServer"
 "$project_root/Scripts/verify-production-app-content.sh" "$app"
+
+echo "Running Q2 compatibility workflow smoke validation"
+run_q2_compatibility_smoke
+echo "Q2 compatibility workflow smoke validation passed"
 
 echo "All manifest, SwiftPM, and universal Xcode checks passed."
