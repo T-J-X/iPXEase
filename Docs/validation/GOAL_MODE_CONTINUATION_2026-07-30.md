@@ -35,6 +35,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0046Z-goalmode-continuation-final.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003933Z-continuation-2.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 ```
 
 ```sh
@@ -91,6 +92,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003450Z-goalmode-bash-compat.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003933Z-continuation-2.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
@@ -210,3 +212,8 @@ Additional runbook evidence captured in this continuation:
   (`--no-vmnet --iso-smoke`; refreshed deterministic SeaBIOS/OVMF user-net ISO smoke evidence after the previous bundle set).
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T002241Z`
   (`--iso-smoke`; vmnet probe retried and failed with privilege boundary; SeaBIOS/OVMF user-net ISO smoke evidence retained).
+
+- Q2 workflow planning execution scaffold has been run once:
+  - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-sandbox-20260731T004121Z/` containing
+    `q2-matrix-template.csv`, `manifest.txt`, `plan.txt`, and per-track checklists
+    under `q2-linux/`, `q2-windows/`, and `q2-sb/`.
