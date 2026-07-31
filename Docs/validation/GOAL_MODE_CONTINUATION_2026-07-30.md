@@ -126,6 +126,8 @@ desktop and explicit user workflow. Evidence:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T/`
   (OVMF+ISO CD/DVD smoke run shows EFI shell entry with DVD mapped as `FS0:`, and
   `Boot0001` Not Found fallback to internal shell before timeout).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001633Z`
+  (`--iso-smoke`; vmnet remains permission-blocked outside privileged context, while SeaBIOS/OVMF user-net and ISO smoke probes still execute).
 - Additional historical Q0 raw bundles remain in:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
@@ -164,3 +166,6 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000816Z`
   (`--no-vmnet --iso-smoke`; added SeaBIOS GRUB menu exposure and paired OVMF ISO
   mapping logs, with `Boot0001` not found fallback behavior on first boot path)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001633Z`
+  (`--iso-smoke`; confirmed vmnet permission boundary on `vmnet-bridged` launch and
+  preserved SeaBIOS/OVMF ISO smoke evidence, including GRUB menu and `FS0:` mapping)

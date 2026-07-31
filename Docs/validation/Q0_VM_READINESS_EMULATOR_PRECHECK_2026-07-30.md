@@ -9,6 +9,7 @@ Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner)
 2026-07-30T23:50:20Z (scripted q0-vm-readiness refresh), 2026-07-30T23:52:01Z (scripted q0-vm-readiness refresh with --iso-smoke),
 2026-07-31T00:08:16Z (scripted q0-vm-readiness refresh with --no-vmnet --iso-smoke)
 2026-07-31T00:06:59Z (scripted q0-vm-readiness refresh, --no-vmnet)
+2026-07-31T00:16:33Z (scripted q0-vm-readiness refresh, --iso-smoke)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
 ## Evidence root
@@ -31,6 +32,7 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T` (OVMF + ISO CD/DVD smoke run)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000659Z` (latest scripted refresh, `--no-vmnet`; SeaBIOS/OVMF user-net dry-run logs captured)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000816Z` (`--no-vmnet --iso-smoke`; SeaBIOS GRUB menu and OVMF user-net ISO mapping logs)
+`/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001633Z` (`--iso-smoke`; confirms vmnet permission boundary while keeping SeaBIOS/OVMF ISO smoke probes alive)
 
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)
@@ -99,6 +101,14 @@ A follow-on scripted run at `00:06:59Z` used `run-q0-vm-readiness.sh --no-vmnet`
 - SeaBIOS user-net dry-run with `iPXE` startup and expected no-bootable-device exit path.
 - OVMF user-net dry-run with EFI shell entry and media not-auto-booted within timeout.
 - The new bundle at `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000659Z` with `manifest.txt`, `logs/qemu-seabios-usernet-e1000-en7.log`, and `logs/qemu-ovmf-e1000e-usernet-en7.log` for reuse before authorization-dependent vmnet testing.
+
+A follow-on scripted run at `00:16:33Z` used `run-q0-vm-readiness.sh --iso-smoke` and added:
+
+- `vmnet-bridged` probe still fails with permission boundary:
+  `cannot create vmnet interface: general failure (possibly not enough privileges)`.
+- SeaBIOS user-net ISO smoke reached iPXE and rendered GRUB menu flow (`Try or Install Ubuntu`) within timeout.
+- OVMF user-net ISO smoke reached EFI shell with `FS0:` mapping and `Boot0001` not found fallback to internal shell.
+- New bundle path: `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001633Z`.
 
 ### Q0 emulator-path probes
 
