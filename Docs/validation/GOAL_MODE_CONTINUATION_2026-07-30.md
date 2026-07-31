@@ -219,6 +219,10 @@ Additional runbook evidence captured in this continuation:
   (Q2 compatibility workflow `all` execution produced manifest, matrix, plan, and per-track
   `track-manifest.txt` artifacts under `q2-linux/`, `q2-windows/`, and `q2-sb/`).
 
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-check-verify-l64Cv8`
+  (`all` command verification run for the hardened workflow with `run-root`,
+  `track-manifest.txt`, and `track-checklist.txt` outputs under each track folder).
+
 - Q2 workflow planning execution scaffold has been run once:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q2-compatibility-sandbox-20260731T004121Z/` containing
     `q2-matrix-template.csv`, `manifest.txt`, `plan.txt`, and per-track checklists
