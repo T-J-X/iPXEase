@@ -156,3 +156,7 @@ Additional runbook evidence captured in this continuation:
   (additional deterministic preflight/start/stop/after-snapshot phase-0 cycle with
   `capture-start-failed`, consistent BPF permission boundary, and full snapshot
   manifests for follow-on Q1 execution)
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000659Z`
+  (latest non-privileged `run-q0-vm-readiness.sh --no-vmnet` bundle; SeaBIOS/OVMF
+  user-net dry runs reached expected firmware paths and produced updated readiness logs)
