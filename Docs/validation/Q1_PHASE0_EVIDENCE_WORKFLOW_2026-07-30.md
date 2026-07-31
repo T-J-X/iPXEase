@@ -103,6 +103,7 @@ commands each time and preserves:
   in `capture/phase0-en7.log`, while preserving preflight and after-start snapshot artifacts.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T2400Z` records another scripted `full` attempt in this session with explicit `--no-sudo`; capture still fails in-queue (`capture-ready: false`, `capture-start-failed`) with BPF permission denial on `/dev/bpf0`, and snapshots remain collected deterministically.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0200Z` records a later scripted phase-0 cycle (`snapshots/` plus explicit `capture-ready: false`) with the same non-interactive capture boundary from this lane.
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-20260731T001925Z` records the latest scripted `full` cycle in this continuation lane (`--no-sudo`), confirming deterministic preflight/snapshot capture while capture startup remains `capture-ready: false` due BPF permission.
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T0145Z` records a full scripted phase-0 cycle with explicit
   capture failure in-session (`capture-ready: false`) while still preserving all
   preflight, start/stop markers, and snapshot artifacts.

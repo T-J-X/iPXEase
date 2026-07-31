@@ -128,6 +128,8 @@ desktop and explicit user workflow. Evidence:
   `Boot0001` Not Found fallback to internal shell before timeout).
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001633Z`
   (`--iso-smoke`; vmnet remains permission-blocked outside privileged context, while SeaBIOS/OVMF user-net and ISO smoke probes still execute).
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001933Z`
+  (`--no-vmnet --iso-smoke`; updated deterministic SeaBIOS/OVMF ISO smoke logs with GRUB menu and EFI `FS0:` behavior in this non-privileged lane).
 - Additional historical Q0 raw bundles remain in:
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-script-run-2/`
   - `/Users/terry/Documents/PXE-Evidence/2026-07-30/q0-vm-readiness-20260730T230548Z/`
@@ -145,6 +147,8 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T2400Z`
   (additional scripted phase-0 cycle in non-privileged mode with explicit
   `capture-ready: false` and BPF permission-denied details in the capture log)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-20260731T001925Z`
+  (latest scripted `full` phase-0 non-sudo run, deterministic preflight/start/after-snapshot with explicit `capture-ready: false` due BPF permission at `/dev/bpf0`)
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/2026-07-30/phase0-20260730T234431Z`
   (fresh script full-run with a non-privileged `run-phase0-evidence.sh` invocation:
   no-sudo capture blocked by `/dev/bpf*` permissions and explicit `capture-ready: false` in
@@ -169,3 +173,5 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001633Z`
   (`--iso-smoke`; confirmed vmnet permission boundary on `vmnet-bridged` launch and
   preserved SeaBIOS/OVMF ISO smoke evidence, including GRUB menu and `FS0:` mapping)
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T001933Z`
+  (`--no-vmnet --iso-smoke`; refreshed deterministic SeaBIOS/OVMF user-net ISO smoke evidence after the previous bundle set).
