@@ -292,12 +292,16 @@ struct StudioSurfaceBackground: View {
 
     private var fill: AnyShapeStyle {
         if reduceTransparency {
-            return AnyShapeStyle(Color(nsColor: surface == .inspector ? .underPageBackgroundColor : .controlBackgroundColor))
+            return AnyShapeStyle(
+                surface == .inspector
+                    ? Color(nsColor: .underPageBackgroundColor)
+                    : (colorScheme == .dark ? StudioPalette.workspacePanel : Color(nsColor: .controlBackgroundColor))
+            )
         }
         switch surface {
         case .content: return AnyShapeStyle(Color.clear)
-        case .grouped: return AnyShapeStyle(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.74 : 0.88))
-        case .elevated, .inspector: return AnyShapeStyle(.regularMaterial)
+        case .grouped: return AnyShapeStyle(colorScheme == .dark ? StudioPalette.workspacePanel : Color(nsColor: .controlBackgroundColor))
+        case .elevated, .inspector: return AnyShapeStyle(colorScheme == .dark ? StudioPalette.raisedSurface : Color(nsColor: .underPageBackgroundColor))
         }
     }
 
