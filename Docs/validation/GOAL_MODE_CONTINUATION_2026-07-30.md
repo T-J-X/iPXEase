@@ -166,6 +166,11 @@ Additional runbook evidence captured in this continuation:
   (deterministic preflight/snapshot cycle with explicit non-interactive capture
   failure: `capture-ready: false`, BPF permission error in capture log)
 
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260731T004300Z`
+  (programmatic `full` cycle using `./Scripts/run-phase0-evidence.sh` with explicit
+  `capture-start-failed`/`capture-ready: false`, followed by successful preflight,
+  `start` stop, and post-run snapshots with sharing-state handoff artifacts)
+
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/phase0-run/phase0-20260730T2329Z`
   (additional deterministic preflight/start/stop/after-snapshot phase-0 cycle with
   `capture-start-failed`, consistent BPF permission boundary, and full snapshot
