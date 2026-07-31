@@ -82,6 +82,8 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T235817Z-goalmode-zsh-compat-check.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0015Z-goalmode-continue2.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/production-app-verify-20260731T003110Z.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003450Z-goalmode-bash-compat.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
