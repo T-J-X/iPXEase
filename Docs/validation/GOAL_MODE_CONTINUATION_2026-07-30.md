@@ -34,6 +34,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0015Z-goalmode-continue2.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0046Z-goalmode-continuation-final.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003933Z-continuation-2.log
 ```
 
 ```sh
@@ -89,6 +90,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/production-app-verify-20260731T003110Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003450Z-goalmode-bash-compat.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0431Z-goalmode-continuation-final.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T003933Z-continuation-2.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
@@ -113,6 +115,8 @@ desktop and explicit user workflow. Evidence:
 - `Q1` remains unexecuted as a physical test; only phase-0 capture scaffolding
   and runbook evidence are now added locally.
 - `Q2` has not started (compatibility matrix and end-to-end physical/VM evidence pending).
+  - Q2 planning scaffolding now exists via `Docs/validation/Q2_COMPATIBILITY_QUALIFICATION_WORKFLOW_2026-07-31.md`
+    and `Scripts/run-q2-compatibility-workflow.sh`.
 - `S12` still requires live production captures, exact three grounded UI concepts,
   Terry selection, and broad accessibility/perf verification.
 - `S13` local transport/hardening controls and checks are in place; remaining S13
@@ -149,6 +153,17 @@ desktop and explicit user workflow. Evidence:
 
 - Reusable evidence runbook: `Docs/validation/Q1_PHASE0_EVIDENCE_WORKFLOW_2026-07-30.md`
 - Local evidence script: `Scripts/run-phase0-evidence.sh`
+
+### Q2 compatibility workflow scaffold
+
+- Q2 execution plan added: `Docs/validation/Q2_COMPATIBILITY_QUALIFICATION_WORKFLOW_2026-07-31.md`
+- Q2 workflow script added: `Scripts/run-q2-compatibility-workflow.sh`
+
+This lane added reusable compatibility planning outputs for:
+
+- matrix generation (`matrix` command),
+- deterministic preflight manifest emission (`preflight` command),
+- and per-track checklists (`track` command) for `Q2-Linux`, `Q2-Windows`, and `Q2-SB`.
 
 Additional runbook evidence captured in this continuation:
 
