@@ -6,7 +6,8 @@ Date (UTC): 2026-07-30T22:54:00Z (initial), 2026-07-30T22:52:00Z (script-runner)
 2026-07-30T23:26:22Z (script-generated refresh),
 2026-07-30T23:33:54Z (script-generated refresh), 2026-07-30T23:37:21Z (script-generated refresh), 2026-07-30T23:43:12Z (script-generated refresh),
 2026-07-31T00:39:36Z (scripted local Ubuntu ISO boot smoke run), 2026-07-30T23:40:33Z (OVMF ISO smoke run),
-2026-07-30T23:50:20Z (scripted q0-vm-readiness refresh), 2026-07-30T23:52:01Z (scripted q0-vm-readiness refresh with --iso-smoke)
+2026-07-30T23:50:20Z (scripted q0-vm-readiness refresh), 2026-07-30T23:52:01Z (scripted q0-vm-readiness refresh with --iso-smoke),
+2026-07-31T00:08:16Z (scripted q0-vm-readiness refresh with --no-vmnet --iso-smoke)
 2026-07-31T00:06:59Z (scripted q0-vm-readiness refresh, --no-vmnet)
 Task: complete local VM-path smoke checks for Q0 prerequisites.
 
@@ -29,6 +30,7 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-ubuntu-iso-smoke-20260731T` (local ISO boot smoke run)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-uvm-iso-smoke-20260731T` (OVMF + ISO CD/DVD smoke run)
 `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000659Z` (latest scripted refresh, `--no-vmnet`; SeaBIOS/OVMF user-net dry-run logs captured)
+`/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000816Z` (`--no-vmnet --iso-smoke`; SeaBIOS GRUB menu and OVMF user-net ISO mapping logs)
 
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)
@@ -85,6 +87,12 @@ A follow-on scripted refresh at `23:43:12Z` used `run-q0-vm-readiness.sh` and ag
 A follow-on scripted run at `23:52:01Z` used `run-q0-vm-readiness.sh --iso-smoke` and added
 paired SeaBIOS + OVMF CD/DVD smoke probes using `-boot d -cdrom` against the Ubuntu ISO,
 writing both iso-specific logs and preserving prior SeaBIOS/OVMF user-net pre-boot checks.
+
+A follow-on scripted run at `00:08:16Z` used `run-q0-vm-readiness.sh --no-vmnet --iso-smoke` and added:
+
+- SeaBIOS user-net ISO dry-run reached iPXE boot path and presented the GRUB menu (`Try or Install Ubuntu`) within the timeout window.
+- OVMF user-net ISO dry-run reached EFI interactive shell and exposed the DVD as `FS0:` in mapping, with `Boot0001` not found and fallback to internal shell.
+- The new bundle at `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000816Z` includes `manifest.txt`, SeaBIOS+OVMF ISO logs, and helper metadata.
 
 A follow-on scripted run at `00:06:59Z` used `run-q0-vm-readiness.sh --no-vmnet` and captured:
 

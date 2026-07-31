@@ -160,3 +160,7 @@ Additional runbook evidence captured in this continuation:
 - `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000659Z`
   (latest non-privileged `run-q0-vm-readiness.sh --no-vmnet` bundle; SeaBIOS/OVMF
   user-net dry runs reached expected firmware paths and produced updated readiness logs)
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/q0-vm-readiness-20260731T000816Z`
+  (`--no-vmnet --iso-smoke`; added SeaBIOS GRUB menu exposure and paired OVMF ISO
+  mapping logs, with `Boot0001` not found fallback behavior on first boot path)
