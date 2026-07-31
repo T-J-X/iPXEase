@@ -1,4 +1,4 @@
-# Goal-mode continuation check evidence — 2026-07-31 (UTC 00:29)
+# Goal-mode continuation check evidence — 2026-07-31 (UTC 01:15)
 
 ## Command executed
 
@@ -26,12 +26,12 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T2312ZZ.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
-/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T234844Z-assistant.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T235817Z-goalmode-zsh-compat-check.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T000159Z-goalmode-s12-palette-check.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0015Z-goalmode-continue2.log
 ```
 
 ```sh
@@ -77,11 +77,11 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T232038Z-goalmode-fresh.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0215Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T235000Z-goalmode-continue.log
-/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T234844Z-assistant.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T232748Z-manual.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T233049Z-fullcycle.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-rerun-20260730T234549Z.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260730T235817Z-goalmode-zsh-compat-check.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0015Z-goalmode-continue2.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
