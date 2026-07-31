@@ -38,6 +38,7 @@ cbb5edf Refresh continuation references with latest check and phase-0 evidence r
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004311Z-q2-workflow-hardening.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0050Z-q2-validator-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005811Z-goalmode-continuation-current.log
 ```
 
 ```sh
@@ -97,6 +98,7 @@ The latest continuation check run in this lane also passed and is retained at:
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004128Z-post-q2-script-run.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T004311Z-q2-workflow-hardening.log
 /Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T0050Z-q2-validator-continue.log
+/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005811Z-goalmode-continuation-current.log
 ```
 
 Recent continuation runs include one successful universal x86_64+arm64 build path in `xcodebuild`
@@ -164,6 +166,10 @@ desktop and explicit user workflow. Evidence:
 
 - Q2 execution plan added: `Docs/validation/Q2_COMPATIBILITY_QUALIFICATION_WORKFLOW_2026-07-31.md`
 - Q2 workflow script added: `Scripts/run-q2-compatibility-workflow.sh`
+
+- `/Users/terry/Documents/PXE-Evidence/2026-07-31/goalmode/check-20260731T005811Z-goalmode-continuation-current.log`
+  (clean `Scripts/check.sh` pass that included full S0–S13 package checks and
+  universal app build verification; recorded after this continuation step).
 
 This lane added reusable compatibility planning outputs for:
 
