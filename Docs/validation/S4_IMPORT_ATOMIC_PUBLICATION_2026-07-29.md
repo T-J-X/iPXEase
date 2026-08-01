@@ -28,6 +28,26 @@ S4 covers:
 - preserved post-commit reconciliation, retry, exact-target identity checks, and
   fail-stop handling when the durable catalog outcome cannot be established.
 
+### Removal scope clarification — 2026-08-01
+
+In the original S4 evidence, “removal” meant the then-supported managed ISO and
+extracted-asset targets. The location-semantic slice strengthens that path by
+resolving every selected managed copy to an exact persisted location ID,
+sealing device/inode/type/size/digest identity during preflight, rechecking the
+complete location listing and every sealed identity during execution, staging
+unique exact paths, restoring all staged copies before commit on failure, and
+recording a successfully deleted managed location as Missing. Disclosed exact
+location IDs are audit output; direct selective deletion is blocked so the
+aggregate managed-copy action cannot orphan a secondary copy or create an
+ambiguous recovery state.
+
+This is stronger local evidence for IL-30, but not full closure: the production
+confirmation does not yet present the complete remaining-location model.
+Source-location detachment is still blocked in the authorized removal workflow,
+extracted assets are not yet a complete cache taxonomy, and user-owned
+referenced-file deletion remains unavailable. IL-29, IL-31, and IL-32 are not
+closed by this evidence.
+
 ## Capacity and generation-atomic publication evidence
 
 - A deterministic low-space regression proves rejection happens before an

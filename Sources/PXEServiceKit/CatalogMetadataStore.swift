@@ -321,7 +321,7 @@ extension CatalogStore {
         return result
     }
 
-    private func bumpCatalogRevision(in database: OpaquePointer) throws -> UInt64 {
+    func bumpCatalogRevision(in database: OpaquePointer) throws -> UInt64 {
         let currentText = try recordText(
             "SELECT revision FROM catalog_metadata WHERE singleton = ?",
             value: "1",
@@ -332,7 +332,7 @@ extension CatalogStore {
             throw ServiceError.catalogCorrupt("The catalog revision is invalid.")
         }
         let (next, overflow) = current.addingReportingOverflow(1)
-        guard !overflow else {
+        guard !overflow, next <= UInt64(Int64.max) else {
             throw ServiceError.invalidConfiguration("The catalog revision cannot advance further.")
         }
         let sql = "UPDATE catalog_metadata SET revision = ?, updated_at = ? WHERE singleton = 1"
@@ -347,7 +347,7 @@ extension CatalogStore {
         return next
     }
 
-    private func catalogRevision(in database: OpaquePointer) throws -> UInt64 {
+    func catalogRevision(in database: OpaquePointer) throws -> UInt64 {
         let text = try recordText(
             "SELECT revision FROM catalog_metadata WHERE singleton = ?",
             value: "1",

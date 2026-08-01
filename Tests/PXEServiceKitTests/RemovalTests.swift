@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import PXECore
+import SQLite3
 import Testing
 @testable import PXEServiceKit
 
@@ -238,6 +239,28 @@ struct RemovalTests {
     func removesOnlyConfirmedManagedTargets() async throws {
         let fixture = try await makeRemovalFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondaryISO = fixture.root.appendingPathComponent("Images/secondary-managed.iso")
+        try Data("secondary-managed".utf8).write(to: secondaryISO)
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        let secondaryLocation = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .managed,
+            storedFilename: secondaryISO.lastPathComponent,
+            createdAt: Date(timeIntervalSince1970: 1_800_000_001)
+        )
+        try insertRemovalLocationFixture(
+            secondaryLocation,
+            expectedRevision: 10,
+            at: fixture.root.appendingPathComponent("catalog.sqlite3")
+        )
+        let referencedLocation = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .referenced,
+            bookmarkData: Data("opaque-referenced-only-bookmark".utf8),
+            volumeIdentifierHint: "User Media",
+            createdAt: Date(timeIntervalSince1970: 1_800_000_002)
+        )
+        _ = try await store.attachImageLocation(referencedLocation, expectedRevision: 11)
         let library = try ManagedLibrary(root: fixture.root, mounter: nil)
         let preflight = try await library.preflightRemoval(
             ImageRemovalPreflightRequest(
@@ -247,7 +270,13 @@ struct RemovalTests {
             activeWorkCount: 0
         )
         #expect(preflight.canExecute)
-        #expect(preflight.resolvedTargets.count == 3)
+        #expect(preflight.resolvedTargets.count == 4)
+        #expect(preflight.catalogRevision == 13)
+        #expect(Set(preflight.resolvedTargets.compactMap(\.exactPath)) == Set([
+            fixture.iso.path,
+            secondaryISO.path,
+            fixture.assets.path,
+        ]))
         #expect(preflight.resolvedTargets.filter { $0.ownership == .pxeStudioManaged }.allSatisfy {
             $0.exactPath?.hasPrefix(fixture.root.path) == true
         })
@@ -258,9 +287,10 @@ struct RemovalTests {
             activeWorkCount: 0
         )
         #expect(!result.cleanupPending)
-        #expect(result.removedTargets.count == 3)
+        #expect(result.removedTargets.count == 4)
         #expect(try await library.catalogSnapshot().images.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(!FileManager.default.fileExists(atPath: secondaryISO.path))
         #expect(!FileManager.default.fileExists(atPath: fixture.assets.path))
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
     }
@@ -316,10 +346,151 @@ struct RemovalTests {
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
     }
 
+    @Test("deleting a managed ISO records its exact location as missing")
+    func managedISODeletionDemotesLocation() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let preflight = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedISOCopy]),
+            activeWorkCount: 0
+        )
+        #expect(preflight.canExecute)
+        #expect(preflight.resolvedTargets.map(\.target) == [.managedImageLocation(fixture.image.id)])
+
+        _ = try await library.executeRemoval(
+            confirmationToken: try #require(preflight.confirmationToken),
+            operationID: UUID(),
+            activeWorkCount: 0
+        )
+        let retained = try #require(try await library.catalogSnapshot().images.first)
+        #expect(retained.state == .actionRequired)
+        #expect(retained.sourceIntegrityState == .failed)
+        #expect(!FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+
+        let listing = try await CatalogStore(
+            catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3")
+        ).listImageLocations(for: fixture.image.id)
+        #expect(listing.locations.count == 1)
+        #expect(listing.locations[0].availability == .missing)
+    }
+
+    @Test("legacy combined hybrid rows block managed-byte removal until normalized")
+    func legacyHybridManagedRemovalIsBlocked() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let hybridISO = fixture.root.appendingPathComponent("Images/legacy-hybrid.iso")
+        try Data("legacy-hybrid".utf8).write(to: hybridISO)
+        let hybrid = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .legacyHybrid,
+            storedFilename: hybridISO.lastPathComponent,
+            bookmarkData: Data("legacy-hybrid-bookmark".utf8)
+        )
+        try insertRemovalLocationFixture(
+            hybrid,
+            expectedRevision: 10,
+            at: fixture.root.appendingPathComponent("catalog.sqlite3")
+        )
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let preflight = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedISOCopy]),
+            activeWorkCount: 0
+        )
+
+        #expect(!preflight.canExecute)
+        #expect(preflight.blockers.contains { $0.contains("legacy combined hybrid") })
+        #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: hybridISO.path))
+    }
+
+    @Test("a location mutation after preflight invalidates the exact removal token")
+    func locationMutationInvalidatesRemovalPreflight() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let preflight = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedISOCopy]),
+            activeWorkCount: 0
+        )
+        #expect(preflight.canExecute)
+
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        let concurrentLocation = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .referenced,
+            bookmarkData: Data("concurrent-bookmark".utf8),
+            createdAt: Date(timeIntervalSince1970: 1_800_000_004)
+        )
+        _ = try await store.attachImageLocation(
+            concurrentLocation,
+            expectedRevision: preflight.catalogRevision
+        )
+
+        await #expect(throws: ServiceError.self) {
+            _ = try await library.executeRemoval(
+                confirmationToken: try #require(preflight.confirmationToken),
+                operationID: UUID(),
+                activeWorkCount: 0
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+        #expect(try await store.listImageLocations(for: fixture.image.id).locations.contains {
+            $0.id == concurrentLocation.id
+        })
+    }
+
+    @Test("same-path replacement after preflight never deletes unconfirmed bytes")
+    func samePathReplacementInvalidatesRemovalPreflight() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let preflight = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedISOCopy]),
+            activeWorkCount: 0
+        )
+        #expect(preflight.canExecute)
+
+        let replacement = Data("replacement-at-confirmed-path".utf8)
+        try FileManager.default.removeItem(at: fixture.iso)
+        try replacement.write(to: fixture.iso)
+
+        await #expect(throws: LibraryOperationJournalError.self) {
+            _ = try await library.executeRemoval(
+                confirmationToken: try #require(preflight.confirmationToken),
+                operationID: UUID(),
+                activeWorkCount: 0
+            )
+        }
+        #expect(try Data(contentsOf: fixture.iso) == replacement)
+        let unchanged = try await library.catalogSnapshot()
+        #expect(unchanged.revision == preflight.catalogRevision)
+        #expect(unchanged.images.map(\.id) == [fixture.image.id])
+        #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+    }
+
     @Test("a pre-commit fault restores staged managed bytes")
     func restoresFilesBeforeCatalogCommit() async throws {
         let fixture = try await makeRemovalFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondaryISO = fixture.root.appendingPathComponent("Images/rollback-secondary.iso")
+        try Data("rollback-secondary".utf8).write(to: secondaryISO)
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        let secondaryLocation = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .managed,
+            storedFilename: secondaryISO.lastPathComponent,
+            createdAt: Date(timeIntervalSince1970: 1_800_000_003)
+        )
+        try insertRemovalLocationFixture(
+            secondaryLocation,
+            expectedRevision: 10,
+            at: fixture.root.appendingPathComponent("catalog.sqlite3")
+        )
         let library = try ManagedLibrary(
             root: fixture.root,
             mounter: nil,
@@ -340,8 +511,12 @@ struct RemovalTests {
             )
         }
         #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: secondaryISO.path))
         #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
         #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+        let restoredLocations = try await store.listImageLocations(for: fixture.image.id)
+        #expect(restoredLocations.locations.map(\.id) == [fixture.image.id, secondaryLocation.id])
+        #expect(restoredLocations.locations.allSatisfy { $0.availability == .available })
     }
 
     @Test("cancelling a removal before commit restores bytes and records cancellation")
@@ -459,3 +634,110 @@ private func makeRemovalFixture() async throws -> (
 private func removalSHA256(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }
+
+private func insertRemovalLocationFixture(
+    _ location: PXECore.ImageLocation,
+    expectedRevision: UInt64,
+    at databaseURL: URL
+) throws {
+    try location.validateForPersistence()
+    guard location.hasManagedCopy, let storedFilename = location.storedFilename else {
+        throw RemovalSQLiteFixtureError.invalidLocation
+    }
+    var database: OpaquePointer?
+    let openStatus = sqlite3_open_v2(
+        databaseURL.path,
+        &database,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+        nil
+    )
+    guard openStatus == SQLITE_OK, let database else {
+        if let database { sqlite3_close_v2(database) }
+        throw RemovalSQLiteFixtureError.sqlite("open failed with status \(openStatus)")
+    }
+    defer { sqlite3_close_v2(database) }
+
+    guard sqlite3_exec(database, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
+        throw RemovalSQLiteFixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+    }
+    var committed = false
+    defer { if !committed { sqlite3_exec(database, "ROLLBACK", nil, nil, nil) } }
+
+    var insert: OpaquePointer?
+    let insertSQL = """
+        INSERT INTO image_location(
+            id, canonical_image_id, ownership, stored_filename, bookmark, bookmark_sha256,
+            volume_identifier_hint, availability, is_primary, verified_at, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, 'available', 0, NULL, ?)
+        """
+    guard sqlite3_prepare_v2(database, insertSQL, -1, &insert, nil) == SQLITE_OK,
+          let insert else {
+        throw RemovalSQLiteFixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+    }
+    guard sqlite3_bind_text(insert, 1, location.id.uuidString, -1, removalSQLiteTransient) == SQLITE_OK,
+          sqlite3_bind_text(insert, 2, location.canonicalImageID.uuidString, -1, removalSQLiteTransient) == SQLITE_OK,
+          sqlite3_bind_text(insert, 3, location.ownership.rawValue, -1, removalSQLiteTransient) == SQLITE_OK,
+          sqlite3_bind_text(insert, 4, storedFilename, -1, removalSQLiteTransient) == SQLITE_OK,
+          bindRemovalFixtureData(location.bookmarkData, at: 5, to: insert) == SQLITE_OK,
+          bindRemovalFixtureText(location.bookmarkSHA256, at: 6, to: insert) == SQLITE_OK,
+          bindRemovalFixtureText(location.volumeIdentifierHint, at: 7, to: insert) == SQLITE_OK,
+          sqlite3_bind_double(insert, 8, location.createdAt.timeIntervalSince1970) == SQLITE_OK,
+          sqlite3_step(insert) == SQLITE_DONE else {
+        sqlite3_finalize(insert)
+        throw RemovalSQLiteFixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+    }
+    sqlite3_finalize(insert)
+
+    var revision: OpaquePointer?
+    let revisionSQL = """
+        UPDATE catalog_metadata
+        SET revision = ?, updated_at = ?
+        WHERE singleton = 1 AND revision = ?
+        """
+    guard sqlite3_prepare_v2(database, revisionSQL, -1, &revision, nil) == SQLITE_OK,
+          let revision else {
+        throw RemovalSQLiteFixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+    }
+    let nextRevision = expectedRevision + 1
+    guard sqlite3_bind_text(revision, 1, String(nextRevision), -1, removalSQLiteTransient) == SQLITE_OK,
+          sqlite3_bind_double(revision, 2, Date().timeIntervalSince1970) == SQLITE_OK,
+          sqlite3_bind_text(revision, 3, String(expectedRevision), -1, removalSQLiteTransient) == SQLITE_OK,
+          sqlite3_step(revision) == SQLITE_DONE,
+          sqlite3_changes(database) == 1 else {
+        sqlite3_finalize(revision)
+        throw RemovalSQLiteFixtureError.staleRevision
+    }
+    sqlite3_finalize(revision)
+    guard sqlite3_exec(database, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+        throw RemovalSQLiteFixtureError.sqlite(String(cString: sqlite3_errmsg(database)))
+    }
+    committed = true
+}
+
+private func bindRemovalFixtureText(
+    _ value: String?,
+    at index: Int32,
+    to statement: OpaquePointer
+) -> Int32 {
+    guard let value else { return sqlite3_bind_null(statement, index) }
+    return sqlite3_bind_text(statement, index, value, -1, removalSQLiteTransient)
+}
+
+private func bindRemovalFixtureData(
+    _ value: Data?,
+    at index: Int32,
+    to statement: OpaquePointer
+) -> Int32 {
+    guard let value else { return sqlite3_bind_null(statement, index) }
+    return value.withUnsafeBytes { bytes in
+        sqlite3_bind_blob(statement, index, bytes.baseAddress, Int32(bytes.count), removalSQLiteTransient)
+    }
+}
+
+private enum RemovalSQLiteFixtureError: Error {
+    case invalidLocation
+    case staleRevision
+    case sqlite(String)
+}
+
+private let removalSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)

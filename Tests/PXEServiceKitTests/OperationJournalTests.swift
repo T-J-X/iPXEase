@@ -337,7 +337,9 @@ struct OperationJournalTests {
             publicationRequired: true
         )
         let stagedISO = fixture.libraryRoot
-            .appendingPathComponent(".RemovalStaging/\(operationID.uuidString)/managed.iso")
+            .appendingPathComponent(
+                ".RemovalStaging/\(operationID.uuidString)/managed-\(fixture.image.id.uuidString).iso"
+            )
         #expect(!FileManager.default.fileExists(atPath: fixture.iso.path))
         #expect(FileManager.default.fileExists(atPath: stagedISO.path))
 
@@ -429,7 +431,8 @@ struct OperationJournalTests {
         let target = try LibraryOperationTarget.capture(
             role: .managedISO,
             originalURL: fixture.iso,
-            stagedURL: staging
+            stagedURL: staging,
+            imageLocationID: fixture.image.id
         )
         let journal = try LibraryOperationJournal(
             journalURL: fixture.parent.appendingPathComponent("State/library-operations.json")
@@ -450,6 +453,7 @@ struct OperationJournalTests {
         _ = try await restarted.reconcileOperations()
         let failed = try #require(await restarted.operationRecord(operationID))
         #expect(failed.stage == .failed)
+        #expect(failed.targets.map(\.imageLocationID) == [fixture.image.id])
         #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
         #expect(!FileManager.default.fileExists(atPath: staging.path))
 

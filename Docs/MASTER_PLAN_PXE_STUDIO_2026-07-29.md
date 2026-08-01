@@ -254,6 +254,30 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 
 “Started” means precursor code exists. It does not mean a phase gate passed.
 
+### Image Library V2 location status — 2026-08-01
+
+The historical S2 and S6 local gates remain valid for their bounded schema,
+migration, source-observation, taxonomy, and bulk-metadata criteria. They did
+not prove the complete storage and deletion contract in IL-11–IL-15 and
+IL-29–IL-32.
+
+The 2026-08-01 semantic slice makes every persisted image-location row
+inspectable through a revision-bound service-layer contract, derives managed,
+referenced, or hybrid storage state, preserves multiple managed locations,
+supports transactional referenced-location attachment/detachment and primary
+selection across migration-preserved managed locations, and resolves the
+aggregate managed-copy scope to exact location IDs. Confirmed managed deletion
+seals every selected path's file identity during preflight, stages every copy,
+restores it on a pre-commit failure, and records the deleted location as Missing
+after commit. Direct selective deletion by disclosed location ID is blocked.
+
+This is not yet a user-facing referenced/hybrid workflow. No XPC or native-app
+location-management flow, scanner-to-canonical hash reconciliation, referenced
+boot path, cache-class deletion model, or authorized user-owned file-deletion
+flow exists. Source-location detachment remains deliberately blocked in the
+authorized removal workflow. Accordingly IL-11–IL-15 and IL-29–IL-32 remain
+partial or open; this slice must not be cited as closing Image Library V2.
+
 ---
 
 ## 7. Phase contracts

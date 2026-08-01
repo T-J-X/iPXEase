@@ -3,6 +3,23 @@ import Foundation
 import PXECore
 import SQLite3
 
+private final class CatalogSchemaLockRegistry: @unchecked Sendable {
+    private let registryLock = NSLock()
+    private var locksByPath: [String: NSLock] = [:]
+
+    func lock(for catalogURL: URL) -> NSLock {
+        let path = catalogURL.standardizedFileURL.path
+        registryLock.lock()
+        defer { registryLock.unlock() }
+        if let existing = locksByPath[path] {
+            return existing
+        }
+        let created = NSLock()
+        locksByPath[path] = created
+        return created
+    }
+}
+
 /// Durable metadata storage for the managed image library.
 ///
 /// ISO bytes and extracted assets remain ordinary files in the managed library.
@@ -23,6 +40,7 @@ public actor CatalogStore {
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
     private static let maximumNormalizedRecords = 250_000
+    private static let schemaMigrationLocks = CatalogSchemaLockRegistry()
     private static let legacyFilename = "catalog.json"
     private static let legacyBackupFilename = "catalog.json.migrated-backup"
 
@@ -111,7 +129,11 @@ public actor CatalogStore {
         let catalog = try withDatabase(allowCreate: legacyExists) { database in
             try configureAndMigrate(database, operation: .read)
             if let predecodedLegacy {
-                try writeNormalizedCatalog(predecodedLegacy, to: database)
+                try writeNormalizedCatalog(
+                    predecodedLegacy,
+                    revisionPolicy: .legacyImportIntoEmptyCatalog,
+                    to: database
+                )
                 migratedLegacy = true
                 return predecodedLegacy
             }
@@ -132,7 +154,11 @@ public actor CatalogStore {
             }
 
             guard let legacy else { return ImageCatalog() }
-            try writeNormalizedCatalog(legacy, to: database)
+            try writeNormalizedCatalog(
+                legacy,
+                revisionPolicy: .legacyImportIntoEmptyCatalog,
+                to: database
+            )
             migratedLegacy = true
             return legacy
         }
@@ -144,36 +170,386 @@ public actor CatalogStore {
     }
 
     public func save(_ catalog: ImageCatalog) throws {
+        try persistNormalizedCatalog(catalog, revisionPolicy: .initialOrNext)
+    }
+
+    func saveAfterImageRemoval(
+        _ catalog: ImageCatalog,
+        managedLocationIDsMarkedMissing: Set<UUID>
+    ) throws {
+        try persistNormalizedCatalog(
+            catalog,
+            managedLocationIDsMarkedMissing: managedLocationIDsMarkedMissing,
+            revisionPolicy: .exactNext
+        )
+    }
+
+    private func persistNormalizedCatalog(
+        _ catalog: ImageCatalog,
+        managedLocationIDsMarkedMissing: Set<UUID> = [],
+        revisionPolicy: CatalogRevisionWritePolicy
+    ) throws {
         guard catalog.schemaVersion == ImageCatalog.currentSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "Unsupported catalog document schema version \(catalog.schemaVersion)."
             )
         }
-
         // A direct writer must not strand or silently replace a legacy catalog.
         // ManagedLibrary normally loads before mutating, but CatalogStore's
         // public API preserves the same migration guarantee on its own.
-        if !FileManager.default.fileExists(atPath: catalogURL.path),
-           let legacyURL = legacyCatalogURL,
-           FileManager.default.fileExists(atPath: legacyURL.path) {
-            _ = try load()
-        }
-
-        let directory = catalogURL.deletingLastPathComponent()
-        do {
-            try FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
-            throw ServiceError.importFailed("Could not create the catalog directory: \(error.localizedDescription)")
-        }
-
+        try prepareForRelationalMutation()
         try withDatabase(allowCreate: true) { database in
             try configureAndMigrate(database, operation: .write)
-            try writeNormalizedCatalog(catalog, to: database)
+            try writeNormalizedCatalog(
+                catalog,
+                managedLocationIDsMarkedMissing: managedLocationIDsMarkedMissing,
+                revisionPolicy: revisionPolicy,
+                to: database
+            )
         }
+    }
+
+    // MARK: - Image locations
+
+    public func listImageLocations(for imageID: UUID) throws -> PXECore.ImageLocationListing {
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.invalidConfiguration("The canonical image does not exist.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var committed = false
+            try execute("BEGIN", on: database, operation: .read)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+            let listing = try readImageLocationListing(for: imageID, from: database)
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+            return listing
+        }
+    }
+
+    public func attachImageLocation(
+        _ location: PXECore.ImageLocation,
+        expectedRevision: UInt64
+    ) throws -> PXECore.ImageLocationListing {
+        try location.validateForPersistence()
+        guard location.ownership == .referenced else {
+            throw ServiceError.invalidConfiguration(
+                "Managed locations can only be created by a verified managed-library workflow; "
+                + "represent hybrid storage with separate managed and referenced locations."
+            )
+        }
+        guard !location.isPrimary else {
+            throw ServiceError.invalidConfiguration(
+                "Attach a location as secondary, then explicitly select it as primary."
+            )
+        }
+        try prepareForRelationalMutation()
+        return try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireCatalogRevision(expectedRevision, in: database)
+            _ = try canonicalImageDisplayName(location.canonicalImageID, in: database)
+
+            let sql = """
+                INSERT INTO image_location(
+                    id, canonical_image_id, ownership, stored_filename, bookmark, bookmark_sha256,
+                    volume_identifier_hint, availability, is_primary, verified_at, created_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                throw currentSQLiteError(database, context: "prepare an image location", operation: .write)
+            }
+            defer { sqlite3_finalize(statement) }
+            guard bind(location.id.uuidString, at: 1, to: statement) == SQLITE_OK,
+                  bind(location.canonicalImageID.uuidString, at: 2, to: statement) == SQLITE_OK,
+                  bind(location.ownership.rawValue, at: 3, to: statement) == SQLITE_OK,
+                  bind(location.storedFilename, at: 4, to: statement) == SQLITE_OK,
+                  bind(location.bookmarkData, at: 5, to: statement) == SQLITE_OK,
+                  bind(location.bookmarkSHA256, at: 6, to: statement) == SQLITE_OK,
+                  bind(location.volumeIdentifierHint, at: 7, to: statement) == SQLITE_OK,
+                  bind(location.availability.rawValue, at: 8, to: statement) == SQLITE_OK,
+                  bind(location.verifiedAt, at: 9, to: statement) == SQLITE_OK,
+                  bind(location.createdAt, at: 10, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "attach an image location", operation: .write)
+            }
+            _ = try bumpCatalogRevision(in: database)
+            let listing = try readImageLocationListing(for: location.canonicalImageID, from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return listing
+        }
+    }
+
+    public func detachImageLocation(
+        id: UUID,
+        from imageID: UUID,
+        expectedRevision: UInt64
+    ) throws -> PXECore.ImageLocationListing {
+        try prepareForRelationalMutation()
+        return try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireCatalogRevision(expectedRevision, in: database)
+            let prior = try readImageLocation(id: id, imageID: imageID, from: database)
+            guard !prior.hasManagedCopy else {
+                throw ServiceError.invalidConfiguration(
+                    "Managed-copy metadata can only change through the exact managed-removal workflow."
+                )
+            }
+            guard !prior.isPrimary else {
+                throw ServiceError.invalidConfiguration(
+                    "Select another managed primary before detaching the current primary location."
+                )
+            }
+
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "DELETE FROM image_location WHERE id = ? AND canonical_image_id = ?",
+                -1,
+                &statement,
+                nil
+            ) == SQLITE_OK, let statement else {
+                throw currentSQLiteError(database, context: "prepare image-location detachment", operation: .write)
+            }
+            defer { sqlite3_finalize(statement) }
+            guard bind(id.uuidString, at: 1, to: statement) == SQLITE_OK,
+                  bind(imageID.uuidString, at: 2, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "detach an image location", operation: .write)
+            }
+            _ = try bumpCatalogRevision(in: database)
+            let listing = try readImageLocationListing(for: imageID, from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return listing
+        }
+    }
+
+    public func setPrimaryImageLocation(
+        id: UUID,
+        for imageID: UUID,
+        expectedRevision: UInt64
+    ) throws -> PXECore.ImageLocationListing {
+        try prepareForRelationalMutation()
+        return try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireCatalogRevision(expectedRevision, in: database)
+            let selected = try readImageLocation(id: id, imageID: imageID, from: database)
+            guard selected.storedFilename != nil else {
+                throw ServiceError.invalidConfiguration(
+                    "The compatibility primary location must contain a managed copy."
+                )
+            }
+            guard !selected.isPrimary else {
+                throw ServiceError.invalidConfiguration("The selected image location is already primary.")
+            }
+
+            var unset: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "UPDATE image_location SET is_primary = 0 WHERE canonical_image_id = ? AND is_primary = 1",
+                -1,
+                &unset,
+                nil
+            ) == SQLITE_OK, let unset else {
+                throw currentSQLiteError(database, context: "prepare primary image-location replacement", operation: .write)
+            }
+            guard bind(imageID.uuidString, at: 1, to: unset) == SQLITE_OK,
+                  sqlite3_step(unset) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                sqlite3_finalize(unset)
+                throw currentSQLiteError(database, context: "unset the primary image location", operation: .write)
+            }
+            sqlite3_finalize(unset)
+
+            var set: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "UPDATE image_location SET is_primary = 1 WHERE id = ? AND canonical_image_id = ?",
+                -1,
+                &set,
+                nil
+            ) == SQLITE_OK, let set else {
+                throw currentSQLiteError(database, context: "prepare the new primary image location", operation: .write)
+            }
+            defer { sqlite3_finalize(set) }
+            guard bind(id.uuidString, at: 1, to: set) == SQLITE_OK,
+                  bind(imageID.uuidString, at: 2, to: set) == SQLITE_OK,
+                  sqlite3_step(set) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "set the primary image location", operation: .write)
+            }
+            _ = try bumpCatalogRevision(in: database)
+            let listing = try readImageLocationListing(for: imageID, from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return listing
+        }
+    }
+
+    private func requireCatalogRevision(_ expectedRevision: UInt64, in database: OpaquePointer) throws {
+        guard expectedRevision <= UInt64(Int64.max) else {
+            throw ServiceError.invalidConfiguration("The expected image catalog revision is invalid.")
+        }
+        let currentRevision = try catalogRevision(in: database)
+        guard currentRevision == expectedRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The image catalog changed before the location mutation was committed. Refresh and try again."
+            )
+        }
+    }
+
+    private func canonicalImageDisplayName(_ imageID: UUID, in database: OpaquePointer) throws -> String {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT display_name FROM canonical_image WHERE id = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare canonical image identity", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(imageID.uuidString, at: 1, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind canonical image identity", operation: .read)
+        }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let displayName = text(at: 0, from: statement),
+              !displayName.isEmpty,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw ServiceError.invalidConfiguration("The canonical image does not exist or is invalid.")
+        }
+        return displayName
+    }
+
+    private func readImageLocationListing(
+        for imageID: UUID,
+        from database: OpaquePointer
+    ) throws -> PXECore.ImageLocationListing {
+        let revision = try catalogRevision(in: database)
+        let displayName = try canonicalImageDisplayName(imageID, in: database)
+        let sql = """
+            SELECT id, canonical_image_id, ownership, stored_filename, bookmark, bookmark_sha256,
+                   volume_identifier_hint, availability, is_primary, verified_at, created_at
+            FROM image_location
+            WHERE canonical_image_id = ?
+            ORDER BY is_primary DESC, created_at, id
+            LIMIT \(Self.maximumChildRecordsPerImage + 1)
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(database, context: "prepare image locations", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(imageID.uuidString, at: 1, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind image locations", operation: .read)
+        }
+
+        var locations: [PXECore.ImageLocation] = []
+        try readRows(from: statement, database: database, context: "read image locations") {
+            guard locations.count < Self.maximumChildRecordsPerImage else {
+                throw ServiceError.catalogCorrupt("A canonical image exceeds the location-count safety limit.")
+            }
+            locations.append(try decodeImageLocation(from: statement))
+        }
+        guard !locations.isEmpty,
+              locations.filter(\.isPrimary).count == 1,
+              locations[0].isPrimary else {
+            throw ServiceError.catalogCorrupt(
+                "A canonical image must have exactly one ordered primary location."
+            )
+        }
+        return PXECore.ImageLocationListing(
+            revision: revision,
+            canonicalImageID: imageID,
+            canonicalDisplayName: displayName,
+            locations: locations
+        )
+    }
+
+    private func readImageLocation(
+        id: UUID,
+        imageID: UUID,
+        from database: OpaquePointer
+    ) throws -> PXECore.ImageLocation {
+        let sql = """
+            SELECT id, canonical_image_id, ownership, stored_filename, bookmark, bookmark_sha256,
+                   volume_identifier_hint, availability, is_primary, verified_at, created_at
+            FROM image_location
+            WHERE id = ? AND canonical_image_id = ?
+            LIMIT 1
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(database, context: "prepare the selected image location", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(id.uuidString, at: 1, to: statement) == SQLITE_OK,
+              bind(imageID.uuidString, at: 2, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind the selected image location", operation: .read)
+        }
+        let status = sqlite3_step(statement)
+        guard status == SQLITE_ROW else {
+            if status != SQLITE_DONE {
+                throw currentSQLiteError(database, context: "read the selected image location", operation: .read)
+            }
+            throw ServiceError.invalidConfiguration(
+                "The selected image location does not belong to the canonical image."
+            )
+        }
+        let location = try decodeImageLocation(from: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "finish reading the selected image location", operation: .read)
+        }
+        return location
+    }
+
+    private func decodeImageLocation(from statement: OpaquePointer) throws -> PXECore.ImageLocation {
+        guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
+              let imageIDText = text(at: 1, from: statement),
+              let imageID = UUID(uuidString: imageIDText),
+              let ownershipText = text(at: 2, from: statement),
+              let ownership = PXECore.ImageLocationOwnership(rawValue: ownershipText),
+              let availabilityText = text(at: 7, from: statement),
+              let availability = PXECore.ImageLocationAvailability(rawValue: availabilityText) else {
+            throw ServiceError.catalogCorrupt("An image location has an invalid identity or state.")
+        }
+        let location = PXECore.ImageLocation(
+            id: id,
+            canonicalImageID: imageID,
+            ownership: ownership,
+            storedFilename: text(at: 3, from: statement),
+            bookmarkData: data(at: 4, from: statement),
+            bookmarkSHA256: text(at: 5, from: statement),
+            volumeIdentifierHint: text(at: 6, from: statement),
+            availability: availability,
+            isPrimary: sqlite3_column_int(statement, 8) == 1,
+            verifiedAt: date(at: 9, from: statement),
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10))
+        )
+        do {
+            try location.validateForPersistence()
+        } catch {
+            throw ServiceError.catalogCorrupt(
+                "Stored image-location metadata is invalid: \(error.localizedDescription)"
+            )
+        }
+        return location
     }
 
     // MARK: - Library sources
@@ -1678,6 +2054,13 @@ public actor CatalogStore {
         _ database: OpaquePointer,
         operation: DatabaseOperation
     ) throws {
+        // Multiple CatalogStore actors can open the same fresh database during
+        // daemon startup or tests. Serialize version discovery and the complete
+        // migration chain so no connection acts on a pre-lock user_version.
+        let schemaMigrationLock = Self.schemaMigrationLocks.lock(for: catalogURL)
+        schemaMigrationLock.lock()
+        defer { schemaMigrationLock.unlock() }
+
         try execute("PRAGMA foreign_keys = ON", on: database, operation: operation)
         try verifyIntegrity(of: database)
 
@@ -2857,14 +3240,41 @@ public actor CatalogStore {
         return ImageCatalog(revision: revision, images: images)
     }
 
-    private func writeNormalizedCatalog(_ catalog: ImageCatalog, to database: OpaquePointer) throws {
+    private enum CatalogRevisionWritePolicy: Equatable {
+        case legacyImportIntoEmptyCatalog
+        case initialOrNext
+        case exactNext
+    }
+
+    private func writeNormalizedCatalog(
+        _ catalog: ImageCatalog,
+        managedLocationIDsMarkedMissing: Set<UUID> = [],
+        revisionPolicy: CatalogRevisionWritePolicy,
+        to database: OpaquePointer
+    ) throws {
         try validateCatalogForPersistence(catalog)
         var committed = false
         try execute("BEGIN IMMEDIATE", on: database, operation: .write)
         defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+        let existingIDs = Set(try canonicalImageIDs(in: database))
+        let currentRevision = try catalogRevision(in: database)
+        let isUninitializedCatalog = currentRevision == 0 && existingIDs.isEmpty
+        let acceptsRevision = switch revisionPolicy {
+        case .legacyImportIntoEmptyCatalog:
+            isUninitializedCatalog && catalog.revision <= UInt64(Int64.max)
+        case .initialOrNext where isUninitializedCatalog:
+            catalog.revision > 0 && catalog.revision <= UInt64(Int64.max)
+        case .initialOrNext, .exactNext:
+            currentRevision < UInt64(Int64.max)
+                && catalog.revision == currentRevision + 1
+        }
+        guard acceptsRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The image catalog changed before this save was committed. Refresh and try again."
+            )
+        }
         try upsertCatalogMetadata(catalog, into: database)
 
-        let existingIDs = Set(try canonicalImageIDs(in: database))
         let retainedIDs = Set(catalog.images.map(\.id))
         for existingID in existingIDs where !retainedIDs.contains(existingID) {
             try deleteCanonicalImage(existingID, from: database)
@@ -2876,6 +3286,24 @@ public actor CatalogStore {
             if !existingIDs.contains(image.id) {
                 try ensureInitialProfile(for: image, in: database)
             }
+        }
+        for locationID in managedLocationIDsMarkedMissing {
+            var statement: OpaquePointer?
+            let sql = """
+                UPDATE image_location
+                SET availability = 'missing', verified_at = NULL
+                WHERE id = ? AND ownership IN ('managed', 'hybrid')
+                """
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                throw currentSQLiteError(database, context: "prepare removed image-location state", operation: .write)
+            }
+            guard bind(locationID.uuidString, at: 1, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                sqlite3_finalize(statement)
+                throw currentSQLiteError(database, context: "record removed image-location state", operation: .write)
+            }
+            sqlite3_finalize(statement)
         }
         try execute("COMMIT", on: database, operation: .write)
         committed = true
@@ -2930,6 +3358,9 @@ public actor CatalogStore {
         }
         guard catalog.images.count <= Self.maximumCatalogImages else {
             throw ServiceError.importFailed("The catalog exceeds the image-count safety limit.")
+        }
+        guard catalog.revision <= UInt64(Int64.max) else {
+            throw ServiceError.invalidConfiguration("The image catalog revision is invalid or exhausted.")
         }
         let encodedCatalog: Data
         do {
@@ -3140,18 +3571,128 @@ public actor CatalogStore {
     }
 
     private func upsertPrimaryManagedLocation(for image: ManagedBootImage, into database: OpaquePointer) throws {
-        var statement: OpaquePointer?
-        let unsetSQL = "UPDATE image_location SET is_primary = 0 WHERE canonical_image_id = ? AND id <> ? AND is_primary = 1"
-        guard sqlite3_prepare_v2(database, unsetSQL, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw currentSQLiteError(database, context: "prepare primary image location", operation: .write)
+        var matched: OpaquePointer?
+        let matchedSQL = """
+            SELECT id FROM image_location
+            WHERE canonical_image_id = ? AND stored_filename = ? AND ownership IN ('managed', 'hybrid')
+            ORDER BY is_primary DESC, created_at, id
+            LIMIT 2
+            """
+        guard sqlite3_prepare_v2(database, matchedSQL, -1, &matched, nil) == SQLITE_OK,
+              let matched else {
+            throw currentSQLiteError(database, context: "prepare compatible primary image location", operation: .read)
         }
-        guard sqlite3_bind_text(statement, 1, image.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
-              sqlite3_bind_text(statement, 2, image.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
-              sqlite3_step(statement) == SQLITE_DONE else {
-            sqlite3_finalize(statement)
-            throw currentSQLiteError(database, context: "replace primary image location", operation: .write)
+        guard bind(image.id.uuidString, at: 1, to: matched) == SQLITE_OK,
+              bind(image.storedFilename, at: 2, to: matched) == SQLITE_OK else {
+            sqlite3_finalize(matched)
+            throw currentSQLiteError(database, context: "bind compatible primary image location", operation: .read)
         }
-        sqlite3_finalize(statement)
+        let matchedStep = sqlite3_step(matched)
+        let matchedID: String?
+        if matchedStep == SQLITE_ROW {
+            matchedID = text(at: 0, from: matched)
+            guard matchedID != nil, sqlite3_step(matched) == SQLITE_DONE else {
+                sqlite3_finalize(matched)
+                throw ServiceError.catalogCorrupt("A managed image filename resolves to multiple locations.")
+            }
+        } else if matchedStep == SQLITE_DONE {
+            matchedID = nil
+        } else {
+            sqlite3_finalize(matched)
+            throw currentSQLiteError(database, context: "read compatible primary image location", operation: .read)
+        }
+        sqlite3_finalize(matched)
+
+        if let matchedID {
+            var unset: OpaquePointer?
+            let unsetSQL = """
+                UPDATE image_location SET is_primary = 0
+                WHERE canonical_image_id = ? AND id <> ? AND is_primary = 1
+                """
+            guard sqlite3_prepare_v2(database, unsetSQL, -1, &unset, nil) == SQLITE_OK,
+                  let unset else {
+                throw currentSQLiteError(database, context: "prepare primary image location", operation: .write)
+            }
+            guard bind(image.id.uuidString, at: 1, to: unset) == SQLITE_OK,
+                  bind(matchedID, at: 2, to: unset) == SQLITE_OK,
+                  sqlite3_step(unset) == SQLITE_DONE else {
+                sqlite3_finalize(unset)
+                throw currentSQLiteError(database, context: "replace primary image location", operation: .write)
+            }
+            sqlite3_finalize(unset)
+
+            var select: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "UPDATE image_location SET is_primary = 1 WHERE id = ? AND canonical_image_id = ?",
+                -1,
+                &select,
+                nil
+            ) == SQLITE_OK, let select else {
+                throw currentSQLiteError(database, context: "prepare selected primary image location", operation: .write)
+            }
+            defer { sqlite3_finalize(select) }
+            guard bind(matchedID, at: 1, to: select) == SQLITE_OK,
+                  bind(image.id.uuidString, at: 2, to: select) == SQLITE_OK,
+                  sqlite3_step(select) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "select primary image location", operation: .write)
+            }
+            return
+        }
+
+        var primary: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT id FROM image_location WHERE canonical_image_id = ? AND is_primary = 1",
+            -1,
+            &primary,
+            nil
+        ) == SQLITE_OK, let primary else {
+            throw currentSQLiteError(database, context: "prepare existing primary image location", operation: .read)
+        }
+        guard bind(image.id.uuidString, at: 1, to: primary) == SQLITE_OK else {
+            sqlite3_finalize(primary)
+            throw currentSQLiteError(database, context: "bind existing primary image location", operation: .read)
+        }
+        let primaryStep = sqlite3_step(primary)
+        let primaryID: String?
+        if primaryStep == SQLITE_ROW {
+            primaryID = text(at: 0, from: primary)
+            guard primaryID != nil, sqlite3_step(primary) == SQLITE_DONE else {
+                sqlite3_finalize(primary)
+                throw ServiceError.catalogCorrupt("A canonical image has multiple primary locations.")
+            }
+        } else if primaryStep == SQLITE_DONE {
+            primaryID = nil
+        } else {
+            sqlite3_finalize(primary)
+            throw currentSQLiteError(database, context: "read existing primary image location", operation: .read)
+        }
+        sqlite3_finalize(primary)
+
+        if let primaryID {
+            var rename: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "UPDATE image_location SET stored_filename = ? WHERE id = ? AND canonical_image_id = ?",
+                -1,
+                &rename,
+                nil
+            ) == SQLITE_OK, let rename else {
+                throw currentSQLiteError(database, context: "prepare primary image filename", operation: .write)
+            }
+            defer { sqlite3_finalize(rename) }
+            guard bind(image.storedFilename, at: 1, to: rename) == SQLITE_OK,
+                  bind(primaryID, at: 2, to: rename) == SQLITE_OK,
+                  bind(image.id.uuidString, at: 3, to: rename) == SQLITE_OK,
+                  sqlite3_step(rename) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "update primary image filename", operation: .write)
+            }
+            return
+        }
+
         try insertManagedLocation(
             id: image.id,
             canonicalImageID: image.id,
@@ -3176,11 +3717,15 @@ public actor CatalogStore {
                 volume_identifier_hint, availability, is_primary, verified_at, created_at
             ) VALUES(?, ?, 'managed', ?, NULL, NULL, NULL, 'available', ?, NULL, ?)
             ON CONFLICT(id) DO UPDATE SET
-                canonical_image_id = excluded.canonical_image_id,
                 ownership = excluded.ownership,
                 stored_filename = excluded.stored_filename,
+                bookmark = NULL,
+                bookmark_sha256 = NULL,
+                volume_identifier_hint = NULL,
                 availability = excluded.availability,
-                is_primary = excluded.is_primary
+                is_primary = excluded.is_primary,
+                verified_at = NULL
+            WHERE image_location.canonical_image_id = excluded.canonical_image_id
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -3194,6 +3739,11 @@ public actor CatalogStore {
               sqlite3_bind_double(statement, 5, createdAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write a managed image location", operation: .write)
+        }
+        guard sqlite3_changes(database) == 1 else {
+            throw ServiceError.catalogCorrupt(
+                "A managed image-location identifier belongs to another canonical image."
+            )
         }
     }
 
@@ -3646,6 +4196,28 @@ public actor CatalogStore {
             operation: .read
         ) == 1 else {
             throw ServiceError.catalogCorrupt("SQLite schema 8 must contain exactly one catalog metadata row.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*) FROM canonical_image AS image
+            WHERE (SELECT count(*) FROM image_location AS location
+                   WHERE location.canonical_image_id = image.id AND location.is_primary = 1) != 1
+            """,
+            on: database,
+            operation: .read
+        ) == 0,
+        try scalarInt32(
+            """
+            SELECT count(*) FROM image_location
+            WHERE (ownership = 'managed' AND (stored_filename IS NULL OR bookmark IS NOT NULL OR bookmark_sha256 IS NOT NULL))
+               OR (ownership = 'referenced' AND (stored_filename IS NOT NULL OR bookmark IS NULL OR bookmark_sha256 IS NULL))
+               OR (ownership = 'hybrid' AND (stored_filename IS NULL OR bookmark IS NULL OR bookmark_sha256 IS NULL))
+               OR (is_primary = 1 AND stored_filename IS NULL)
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 8 contains an invalid image-location ownership shape.")
         }
         guard try scalarInt32(
             """

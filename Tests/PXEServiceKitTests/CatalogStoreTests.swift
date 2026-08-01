@@ -358,6 +358,221 @@ func catalogSchemaThreeDuplicateReconciliation() async throws {
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM canonical_image") == 1)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_location") == 2)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_observation") == 2)
+
+    let locations = try await store.listImageLocations(for: first.id)
+    #expect(locations.revision == 8)
+    #expect(locations.storageMode == .managed)
+    #expect(locations.locations.map(\.id) == [first.id, second.id])
+    #expect(locations.locations.map(\.storedFilename) == [first.storedFilename, second.storedFilename])
+    #expect(locations.locations.map(\.isPrimary) == [true, false])
+}
+
+@Test("image locations attach and detach transactionally without changing legacy image projection")
+func imageLocationAttachDetachContract() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let externalFile = root.appendingPathComponent("user-owned.iso")
+    try Data("user-owned".utf8).write(to: externalFile)
+    let store = CatalogStore(catalogURL: databaseURL)
+    let image = catalogTestImage()
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+
+    let bookmark = Data("opaque-security-scoped-bookmark".utf8)
+    let referenced = PXECore.ImageLocation(
+        canonicalImageID: image.id,
+        ownership: .referenced,
+        bookmarkData: bookmark,
+        volumeIdentifierHint: "External Media",
+        createdAt: Date(timeIntervalSince1970: 1_700_000_100)
+    )
+    let attached = try await store.attachImageLocation(referenced, expectedRevision: 1)
+    #expect(attached.revision == 2)
+    #expect(attached.storageMode == .hybrid)
+    #expect(attached.locations.map(\.id) == [image.id, referenced.id])
+    #expect(try await store.load() == ImageCatalog(revision: 2, images: [image]))
+
+    let stale = PXECore.ImageLocation(
+        canonicalImageID: image.id,
+        ownership: .managed,
+        storedFilename: "stale.iso"
+    )
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.attachImageLocation(stale, expectedRevision: 1)
+    }
+    #expect(try await store.listImageLocations(for: image.id) == attached)
+    await #expect(throws: ServiceError.self) {
+        try await store.save(ImageCatalog(revision: 2, images: []))
+    }
+    #expect(try await store.listImageLocations(for: image.id) == attached)
+
+    let detached = try await store.detachImageLocation(
+        id: referenced.id,
+        from: image.id,
+        expectedRevision: 2
+    )
+    #expect(detached.revision == 3)
+    #expect(detached.storageMode == .managed)
+    #expect(detached.locations.map(\.id) == [image.id])
+    #expect(FileManager.default.fileExists(atPath: externalFile.path))
+
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.detachImageLocation(id: image.id, from: image.id, expectedRevision: 3)
+    }
+    #expect(try await store.listImageLocations(for: image.id) == detached)
+}
+
+@Test("a selected managed primary survives a later legacy catalog save")
+func imageLocationPrimarySurvivesCatalogSave() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let image = catalogTestImage()
+    let secondary = catalogTestImage(
+        id: UUID(uuidString: "110B3A0C-9B1C-483F-BD34-85082BDF87A9")!,
+        storedFilename: "alternate-managed.iso",
+        sha256: image.sha256
+    )
+    try createExactCatalogSchemaTwo(
+        at: databaseURL,
+        catalog: ImageCatalog(revision: 1, images: [image, secondary])
+    )
+    let store = CatalogStore(catalogURL: databaseURL)
+    _ = try await store.load()
+    let selected = try await store.setPrimaryImageLocation(
+        id: secondary.id,
+        for: image.id,
+        expectedRevision: 1
+    )
+    #expect(selected.revision == 2)
+    #expect(selected.locations.map(\.id) == [secondary.id, image.id])
+
+    var projected = try await store.load()
+    #expect(projected.revision == 2)
+    #expect(projected.images[0].storedFilename == secondary.storedFilename)
+    projected.revision = 3
+    projected.images[0].statusMessage = "Legacy projection updated."
+    try await store.save(projected)
+
+    let reopened = try await CatalogStore(catalogURL: databaseURL).listImageLocations(for: image.id)
+    #expect(reopened.revision == 3)
+    #expect(reopened.locations.map(\.id) == [secondary.id, image.id])
+    #expect(reopened.locations.filter(\.isPrimary).first?.storedFilename == secondary.storedFilename)
+}
+
+@Test("a location ID collision cannot reassign another image's location")
+func imageLocationIDCannotMoveAcrossCanonicalImages() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+    let first = catalogTestImage()
+    let second = catalogTestImage(
+        id: UUID(uuidString: "C5EF86D3-4B30-4E32-A61A-99A5F91673B2")!,
+        storedFilename: "second.iso",
+        sha256: String(repeating: "b", count: 64)
+    )
+    try await store.save(ImageCatalog(revision: 1, images: [first]))
+    let collidingReference = PXECore.ImageLocation(
+        id: second.id,
+        canonicalImageID: first.id,
+        ownership: .referenced,
+        bookmarkData: Data("collision-bookmark".utf8)
+    )
+    _ = try await store.attachImageLocation(collidingReference, expectedRevision: 1)
+
+    await expectCatalogCorrupt {
+        try await store.save(ImageCatalog(revision: 3, images: [first, second]))
+    }
+    #expect(try await store.load() == ImageCatalog(revision: 2, images: [first]))
+    let listing = try await store.listImageLocations(for: first.id)
+    #expect(listing.locations.contains { $0.id == second.id && $0.ownership == .referenced })
+}
+
+@Test("concurrent first writers cannot both overwrite the initial catalog")
+func concurrentInitialCatalogWritersSerializeRevisionTruth() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let first = ImageCatalog(revision: 1, images: [catalogTestImage()])
+    let second = ImageCatalog(revision: 1, images: [catalogTestImage(
+        id: UUID(uuidString: "3D73E669-4B4A-408E-89FD-B0451101D4C2")!,
+        storedFilename: "concurrent.iso",
+        sha256: String(repeating: "c", count: 64)
+    )])
+
+    let outcomes = await withTaskGroup(of: Bool.self, returning: [Bool].self) { group in
+        group.addTask {
+            do {
+                try await CatalogStore(catalogURL: databaseURL).save(first)
+                return true
+            } catch {
+                return false
+            }
+        }
+        group.addTask {
+            do {
+                try await CatalogStore(catalogURL: databaseURL).save(second)
+                return true
+            } catch {
+                return false
+            }
+        }
+        var values: [Bool] = []
+        for await value in group { values.append(value) }
+        return values
+    }
+    #expect(outcomes.filter { $0 }.count == 1)
+    let committed = try await CatalogStore(catalogURL: databaseURL).load()
+    #expect(committed == first || committed == second)
+}
+
+@Test("image-location conflicts and malformed ownership shapes fail closed")
+func imageLocationConflictsFailClosed() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+    let image = catalogTestImage()
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+
+    let conflict = PXECore.ImageLocation(
+        canonicalImageID: image.id,
+        ownership: .managed,
+        storedFilename: image.storedFilename
+    )
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.attachImageLocation(conflict, expectedRevision: 1)
+    }
+    #expect(try await store.listImageLocations(for: image.id).revision == 1)
+
+    let malformed = PXECore.ImageLocation(
+        canonicalImageID: image.id,
+        ownership: .referenced,
+        storedFilename: "must-not-be-managed.iso",
+        bookmarkData: Data("bookmark".utf8)
+    )
+    await #expect(throws: ImageLocationContractError.self) {
+        _ = try await store.attachImageLocation(malformed, expectedRevision: 1)
+    }
+    #expect(try await store.listImageLocations(for: image.id).locations.count == 1)
+
+    let hybrid = PXECore.ImageLocation(
+        canonicalImageID: image.id,
+        ownership: .legacyHybrid,
+        storedFilename: "unsupported-hybrid.iso",
+        bookmarkData: Data("hybrid-bookmark".utf8)
+    )
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.attachImageLocation(hybrid, expectedRevision: 1)
+    }
+    #expect(try await store.listImageLocations(for: image.id).revision == 1)
+
+    try SQLiteCatalogProbe.execute(
+        at: databaseURL,
+        sql: "UPDATE image_location SET stored_filename = NULL WHERE is_primary = 1"
+    )
+    await expectCatalogCorrupt { _ = try await store.load() }
 }
 
 @Test("legacy JSON catalog migrates once without discarding its backup")
@@ -1041,7 +1256,8 @@ func normalizedMetadataImageDeletionCascadesAndRetainsHistory() async throws {
     _ = try await store.applyCatalogMetadataMutation(.upsertTag(tag))
     _ = try await store.applyCatalogMetadataMutation(.setImageTags(imageID: image.id, tagIDs: [tag.id]))
 
-    try await store.save(ImageCatalog(revision: 2, images: []))
+    let revisionAfterMetadata = try await store.load().revision
+    try await store.save(ImageCatalog(revision: revisionAfterMetadata + 1, images: []))
     let snapshot = try await CatalogStore(catalogURL: databaseURL).catalogMetadataSnapshot()
     #expect(snapshot.profiles.isEmpty)
     #expect(snapshot.tagMemberships.isEmpty)

@@ -252,23 +252,27 @@ public struct LibraryOperationTarget: Codable, Hashable, Sendable {
     public var originalPath: String
     public var stagedPath: String
     public var identity: LibraryOperationTargetIdentity
+    public var imageLocationID: UUID?
 
     public init(
         role: LibraryOperationTargetRole,
         originalPath: String,
         stagedPath: String,
-        identity: LibraryOperationTargetIdentity
+        identity: LibraryOperationTargetIdentity,
+        imageLocationID: UUID? = nil
     ) {
         self.role = role
         self.originalPath = originalPath
         self.stagedPath = stagedPath
         self.identity = identity
+        self.imageLocationID = imageLocationID
     }
 
     public static func capture(
         role: LibraryOperationTargetRole,
         originalURL: URL,
-        stagedURL: URL
+        stagedURL: URL,
+        imageLocationID: UUID? = nil
     ) throws -> Self {
         let original = originalURL.standardizedFileURL
         let staged = stagedURL.standardizedFileURL
@@ -282,7 +286,8 @@ public struct LibraryOperationTarget: Codable, Hashable, Sendable {
             role: role,
             originalPath: original.path,
             stagedPath: staged.path,
-            identity: try LibraryOperationTargetIdentity.capture(at: original)
+            identity: try LibraryOperationTargetIdentity.capture(at: original),
+            imageLocationID: imageLocationID
         )
     }
 
@@ -792,6 +797,7 @@ public actor LibraryOperationJournal {
         guard record.targets.allSatisfy({
             $0.originalPath.hasPrefix("/") && $0.stagedPath.hasPrefix("/")
                 && !$0.identity.sha256.isEmpty && $0.identity.byteCount >= 0
+                && ($0.imageLocationID == nil || $0.role == .managedISO)
         }) else {
             throw LibraryOperationJournalError.invalidRecord(
                 "A library operation contains an incomplete exact-target identity."

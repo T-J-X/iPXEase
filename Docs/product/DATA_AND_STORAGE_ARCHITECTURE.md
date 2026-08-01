@@ -1,5 +1,22 @@
 # Data and storage architecture
 
+## Implementation status — 2026-08-01
+
+This document describes the final authority and lifecycle contract. The current
+implementation now persists and lists every schema-8 image-location row,
+derives managed/referenced/hybrid storage state, applies revision-bound
+referenced-location mutations, selects a primary across migration-preserved
+managed locations, and resolves aggregate managed deletion to exact location
+IDs and preflight-sealed file identities. Public creation of managed/hybrid
+locations and selective deletion by a disclosed location ID remain blocked
+until a verified managed-library workflow exists. Legacy combined hybrid rows
+remain readable but block managed-byte removal until normalized into separate
+managed and referenced rows. The production XPC/app
+workflow, scan-observation hashing and canonical attachment, referenced boot
+access, complete cache taxonomy, and authorized user-owned file deletion are
+not implemented. Sections below that describe those behaviors remain
+target-state design unless they explicitly name an implemented slice.
+
 ## Authority and roots
 
 The privileged daemon is the sole writer for machine-wide catalog, configuration, owner policy, scan/download state, and session ledgers. The sandboxed app owns user interaction and security-scoped bookmark creation, but cannot directly mutate daemon databases. Large ISO/WIM/tree bytes remain regular files.

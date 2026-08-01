@@ -12,6 +12,15 @@ public enum ImageRemovalTarget: Codable, Hashable, Sendable {
     case userOwnedReferencedFile(UUID)
 }
 
+public enum ResolvedImageRemovalTargetKind: Codable, Hashable, Sendable {
+    case catalogRecord
+    case sourceLocation(UUID)
+    case managedImageLocation(UUID)
+    case managedISOCopy
+    case extractedAssets
+    case userOwnedReferencedFile(UUID)
+}
+
 public enum RemovalTargetOwnership: String, Codable, Hashable, Sendable {
     case metadata
     case pxeStudioManaged
@@ -19,13 +28,13 @@ public enum RemovalTargetOwnership: String, Codable, Hashable, Sendable {
 }
 
 public struct ResolvedImageRemovalTarget: Codable, Hashable, Sendable {
-    public var target: ImageRemovalTarget
+    public var target: ResolvedImageRemovalTargetKind
     public var ownership: RemovalTargetOwnership
     public var exactPath: String?
     public var exists: Bool
 
     public init(
-        target: ImageRemovalTarget,
+        target: ResolvedImageRemovalTargetKind,
         ownership: RemovalTargetOwnership,
         exactPath: String? = nil,
         exists: Bool

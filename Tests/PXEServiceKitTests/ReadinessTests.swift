@@ -159,7 +159,7 @@ struct ReadinessTests {
         legacy.extractedAssetIntegrityState = nil
         legacy.extractedAssetIntegrity = nil
         try await CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
-            .save(ImageCatalog(images: [legacy]))
+            .save(ImageCatalog(revision: 1, images: [legacy]))
 
         let library = try ManagedLibrary(root: fixture.root, mounter: nil)
         let loaded = try #require(try await library.catalogSnapshot().images.first)

@@ -33,6 +33,16 @@ Focused tests cover recursive/nonrecursive traversal, filtering, symlink
 rejection, stable identity, balanced security-scoped access on cancellation,
 missing/changed/offline transitions, and stale revision rejection.
 
+### Canonical-location boundary — 2026-08-01
+
+`DiscoveredLibraryImage` records remain source observations. They are not
+automatically canonical referenced locations, and scan reconciliation does not
+yet hash and attach them to canonical images. The later image-location APIs are
+currently service-layer persistence operations only; they have no XPC/native
+app workflow and do not make referenced media bootable. The S6 source,
+taxonomy, and bulk-metadata gate remains valid, but it is not evidence that
+IL-13–IL-15 are complete.
+
 ## Durable taxonomy and bulk evidence
 
 Catalog schema 5 adds source revisions and discovery availability timestamps

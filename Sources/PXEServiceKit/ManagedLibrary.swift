@@ -48,9 +48,26 @@ public actor ManagedLibrary {
     private var cachedCatalog: ImageCatalog?
     private var startupReconciled = false
     private var catalogMutationInProgress = false
+    private struct ManagedRemovalLocationSnapshot: Hashable {
+        var id: UUID
+        var ownership: PXECore.ImageLocationOwnership
+        var storedFilename: String?
+        var availability: PXECore.ImageLocationAvailability
+        var isPrimary: Bool
+
+        init(_ location: PXECore.ImageLocation) {
+            id = location.id
+            ownership = location.ownership
+            storedFilename = location.storedFilename
+            availability = location.availability
+            isPrimary = location.isPrimary
+        }
+    }
     private struct PendingRemoval {
         var preflight: PXECore.ImageRemovalPreflight
         var targets: Set<PXECore.ImageRemovalTarget>
+        var managedLocations: [ManagedRemovalLocationSnapshot]
+        var preparedTargets: [LibraryOperationTarget]
     }
     private var pendingRemovals: [UUID: PendingRemoval] = [:]
 
@@ -600,7 +617,9 @@ public actor ManagedLibrary {
         _ request: PXECore.ImageMetadataBulkRequest,
         commandID: UUID
     ) async throws -> PXECore.ImageMetadataBulkResult {
-        try await catalogStore.applyImageMetadataBulk(request, commandID: commandID)
+        let result = try await catalogStore.applyImageMetadataBulk(request, commandID: commandID)
+        cachedCatalog?.revision = result.catalogRevision
+        return result
     }
 
     public func catalogMetadataSnapshot() async throws -> PXECore.CatalogMetadataSnapshot {
@@ -1190,11 +1209,40 @@ public actor ManagedLibrary {
             )
         }
 
-        let isoURL = imagesDirectory.appendingPathComponent(image.storedFilename).standardizedFileURL
+        let locationListing = try await catalogStore.listImageLocations(for: image.id)
+        if locationListing.revision != catalog.revision {
+            blockers.append("The image catalog changed while removal targets were being resolved. Refresh and try again.")
+        }
         let assetsURL = assetsDirectory.appendingPathComponent(image.id.uuidString, isDirectory: true).standardizedFileURL
-        let isoExists = FileManager.default.fileExists(atPath: isoURL.path)
         let assetsExist = FileManager.default.fileExists(atPath: assetsURL.path)
-        if (targets.contains(.managedISOCopy) && isoExists)
+
+        let managedLocations = locationListing.locations.filter(\.hasManagedCopy)
+        if targets.contains(.managedISOCopy),
+           managedLocations.contains(where: { $0.ownership == .legacyHybrid }) {
+            blockers.append(
+                "A legacy combined hybrid location must be normalized into separate managed and referenced "
+                + "locations before its managed bytes can be removed."
+            )
+        }
+        let selectedManagedIDs = targets.contains(.managedISOCopy)
+            ? Set(managedLocations.map(\.id))
+            : []
+        var resolvedManaged: [PXECore.ResolvedImageRemovalTarget] = []
+        for location in managedLocations where selectedManagedIDs.contains(location.id) {
+            guard let filename = location.storedFilename else {
+                blockers.append("Managed image location \(location.id.uuidString) has no safe filename.")
+                continue
+            }
+            let url = imagesDirectory.appendingPathComponent(filename).standardizedFileURL
+            resolvedManaged.append(.init(
+                target: .managedImageLocation(location.id),
+                ownership: .pxeStudioManaged,
+                exactPath: url.path,
+                exists: FileManager.default.fileExists(atPath: url.path)
+            ))
+        }
+
+        if resolvedManaged.contains(where: { $0.ownership == .pxeStudioManaged && $0.exists })
             || (targets.contains(.extractedAssets) && assetsExist) {
             do {
                 _ = try await BootScriptPublisher(libraryRoot: root)
@@ -1209,32 +1257,49 @@ public actor ManagedLibrary {
         for target in targets.sorted(by: removalTargetOrder) {
             switch target {
             case .catalogRecord:
-                resolved.append(.init(target: target, ownership: .metadata, exists: true))
+                resolved.append(.init(target: .catalogRecord, ownership: .metadata, exists: true))
             case .managedISOCopy:
-                resolved.append(.init(
-                    target: target,
-                    ownership: .pxeStudioManaged,
-                    exactPath: isoURL.path,
-                    exists: isoExists
-                ))
+                break
             case .extractedAssets:
                 resolved.append(.init(
-                    target: target,
+                    target: .extractedAssets,
                     ownership: .pxeStudioManaged,
                     exactPath: assetsURL.path,
                     exists: assetsExist
                 ))
-            case .sourceLocation:
-                blockers.append("Source-location removal requires an ImageLocation record from the V2 source schema.")
-                resolved.append(.init(target: target, ownership: .metadata, exists: false))
-            case .userOwnedReferencedFile:
+            case .sourceLocation(let id):
+                let exists = locationListing.locations.contains {
+                    $0.id == id && $0.hasReferencedFile
+                }
+                blockers.append(
+                    exists
+                        ? "Source-location detachment is not yet connected to the authorized removal workflow."
+                        : "The selected source location does not belong to this canonical image."
+                )
+                resolved.append(.init(target: .sourceLocation(id), ownership: .metadata, exists: exists))
+            case .userOwnedReferencedFile(let id):
                 blockers.append("A user-owned referenced source file is never deleted by catalog removal.")
-                resolved.append(.init(target: target, ownership: .userOwned, exists: false))
+                resolved.append(.init(target: .userOwnedReferencedFile(id), ownership: .userOwned, exists: false))
             }
         }
+        resolved.append(contentsOf: resolvedManaged.sorted {
+            ($0.exactPath ?? "", resolvedManagedLocationID($0)?.uuidString ?? "")
+                < ($1.exactPath ?? "", resolvedManagedLocationID($1)?.uuidString ?? "")
+        })
         if targets.contains(.catalogRecord) {
-            if isoExists, !targets.contains(.managedISOCopy) {
-                blockers.append("Removing the catalog record also requires an explicit decision for its managed ISO copy.")
+            let unselectedExistingManaged = managedLocations.filter { location in
+                guard !selectedManagedIDs.contains(location.id), let filename = location.storedFilename else {
+                    return false
+                }
+                return FileManager.default.fileExists(
+                    atPath: imagesDirectory.appendingPathComponent(filename).standardizedFileURL.path
+                )
+            }
+            if !unselectedExistingManaged.isEmpty {
+                blockers.append(
+                    "Removing \(locationListing.canonicalDisplayName) also requires an explicit decision for all "
+                    + "\(unselectedExistingManaged.count) remaining managed ISO copies."
+                )
             }
             if assetsExist, !targets.contains(.extractedAssets) {
                 blockers.append("Removing the catalog record also requires an explicit decision for extracted assets.")
@@ -1249,12 +1314,33 @@ public actor ManagedLibrary {
         )
         if preflight.blockers.isEmpty {
             let token = UUID()
-            preflight.confirmationToken = token
-            preflight.expiresAt = now.addingTimeInterval(60)
-            if pendingRemovals.count >= 32, let oldest = pendingRemovals.keys.first {
-                pendingRemovals.removeValue(forKey: oldest)
+            let identityStagingRoot = root.appendingPathComponent(
+                ".RemovalStaging/\(token.uuidString)",
+                isDirectory: true
+            )
+            do {
+                let preparedTargets = try prepareRemovalTargets(
+                    preflight.resolvedTargets,
+                    image: image,
+                    stagingRoot: identityStagingRoot
+                )
+                preflight.confirmationToken = token
+                preflight.expiresAt = now.addingTimeInterval(60)
+                if pendingRemovals.count >= 32, let oldest = pendingRemovals.keys.first {
+                    pendingRemovals.removeValue(forKey: oldest)
+                }
+                pendingRemovals[token] = PendingRemoval(
+                    preflight: preflight,
+                    targets: targets,
+                    managedLocations: managedLocations.map(ManagedRemovalLocationSnapshot.init),
+                    preparedTargets: preparedTargets
+                )
+            } catch {
+                preflight.blockers = [
+                    "A managed removal target could not be bound to an immutable file identity: "
+                    + error.localizedDescription
+                ]
             }
-            pendingRemovals[token] = PendingRemoval(preflight: preflight, targets: targets)
         }
         return preflight
     }
@@ -1292,13 +1378,28 @@ public actor ManagedLibrary {
             throw ServiceError.invalidConfiguration("The catalog image no longer exists.")
         }
         let image = catalog.images[index]
+        let currentLocationListing = try await catalogStore.listImageLocations(for: image.id)
+        let currentManagedLocations = currentLocationListing.locations
+            .filter(\.hasManagedCopy)
+            .map(ManagedRemovalLocationSnapshot.init)
+        guard currentLocationListing.revision == pending.preflight.catalogRevision,
+              currentManagedLocations == pending.managedLocations else {
+            throw ServiceError.invalidConfiguration(
+                "The image locations changed after removal preflight; run preflight again."
+            )
+        }
         let stagingRoot = root.appendingPathComponent(".RemovalStaging/\(operationID.uuidString)", isDirectory: true)
+        let exactTargets = try prepareConfirmedRemovalTargets(
+            pending.preparedTargets,
+            stagingRoot: stagingRoot
+        )
         try Task.checkCancellation()
         try await operationJournal.begin(LibraryOperationRecord(
             id: operationID,
             kind: .removeImage,
             imageID: image.id,
             sourceFilename: image.originalFilename,
+            targets: exactTargets,
             publicationRequired: publicationRequired,
             catalogRecordRemovalRequested: pending.targets.contains(.catalogRecord),
             expectedCatalogRevision: catalog.revision &+ 1,
@@ -1308,16 +1409,6 @@ public actor ManagedLibrary {
         var catalogCommitAttempted = false
         do {
             try Task.checkCancellation()
-            let exactTargets = try prepareRemovalTargets(
-                pending.targets,
-                image: image,
-                stagingRoot: stagingRoot
-            )
-            _ = try await operationJournal.setPreparedTargets(
-                operationID,
-                targets: exactTargets,
-                expectedCatalogRevision: catalog.revision &+ 1
-            )
             try faultInjector(.removalTargetsPrepared)
             try Task.checkCancellation()
             try stageRemovalTargets(exactTargets)
@@ -1329,10 +1420,20 @@ public actor ManagedLibrary {
             try faultInjector(.validatedPersisted)
             try Task.checkCancellation()
 
+            let removedManagedLocationIDs = Set(pending.preflight.resolvedTargets.compactMap { target -> UUID? in
+                guard case .managedImageLocation(let id) = target.target,
+                      target.ownership == .pxeStudioManaged else { return nil }
+                return id
+            })
+            guard removedManagedLocationIDs.isEmpty || pending.targets.contains(.managedISOCopy) else {
+                throw ServiceError.invalidConfiguration(
+                    "Managed image locations must be removed through the aggregate managed-copy scope."
+                )
+            }
             if pending.targets.contains(.catalogRecord) {
                 catalog.images.remove(at: index)
             } else {
-                if pending.targets.contains(.managedISOCopy) {
+                if pending.targets.contains(.managedISOCopy), !removedManagedLocationIDs.isEmpty {
                     catalog.images[index].sourceIntegrityState = .failed
                     catalog.images[index].state = .actionRequired
                     catalog.images[index].statusMessage = "The managed ISO copy was explicitly deleted."
@@ -1345,7 +1446,10 @@ public actor ManagedLibrary {
             }
             catalog.revision &+= 1
             catalogCommitAttempted = true
-            try await catalogStore.save(catalog)
+            try await catalogStore.saveAfterImageRemoval(
+                catalog,
+                managedLocationIDsMarkedMissing: removedManagedLocationIDs
+            )
             try faultInjector(.catalogSaved)
             cachedCatalog = catalog
             _ = try await operationJournal.transition(
@@ -1677,9 +1781,14 @@ public actor ManagedLibrary {
             resolvedTargets.append(.init(target: .catalogRecord, ownership: .metadata, exists: true))
         }
         for target in record.targets {
-            let removalTarget: PXECore.ImageRemovalTarget = target.role == .managedISO
-                ? .managedISOCopy
-                : .extractedAssets
+            let removalTarget: PXECore.ResolvedImageRemovalTargetKind
+            if target.role == .managedISO,
+               let locationID = target.imageLocationID
+                    ?? managedLocationID(fromStagedPath: target.stagedPath) {
+                removalTarget = .managedImageLocation(locationID)
+            } else {
+                removalTarget = target.role == .managedISO ? .managedISOCopy : .extractedAssets
+            }
             resolvedTargets.append(.init(
                 target: removalTarget,
                 ownership: .pxeStudioManaged,
@@ -1700,35 +1809,120 @@ public actor ManagedLibrary {
         )
     }
 
+    private func managedLocationID(fromStagedPath path: String) -> UUID? {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        let prefix = "managed-"
+        let suffix = ".iso"
+        guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
+        let start = name.index(name.startIndex, offsetBy: prefix.count)
+        let end = name.index(name.endIndex, offsetBy: -suffix.count)
+        return UUID(uuidString: String(name[start..<end]))
+    }
+
     private func prepareRemovalTargets(
-        _ requested: Set<PXECore.ImageRemovalTarget>,
+        _ resolved: [PXECore.ResolvedImageRemovalTarget],
         image: ManagedBootImage,
         stagingRoot: URL
     ) throws -> [LibraryOperationTarget] {
         var targets: [LibraryOperationTarget] = []
-        if requested.contains(.managedISOCopy) {
-            let original = imagesDirectory.appendingPathComponent(image.storedFilename).standardizedFileURL
-            if FileManager.default.fileExists(atPath: original.path) {
+        var originalPaths = Set<String>()
+        var stagedPaths = Set<String>()
+        for (index, disclosed) in resolved.enumerated() where disclosed.ownership == .pxeStudioManaged {
+            guard let exactPath = disclosed.exactPath else {
+                throw ServiceError.invalidConfiguration("A managed removal target has no disclosed exact path.")
+            }
+            let original = URL(fileURLWithPath: exactPath).standardizedFileURL
+            let currentlyExists = FileManager.default.fileExists(atPath: original.path)
+            guard currentlyExists == disclosed.exists else {
+                throw ServiceError.invalidConfiguration(
+                    "A managed removal target changed after preflight; run preflight again."
+                )
+            }
+            guard disclosed.exists else { continue }
+            guard originalPaths.insert(original.path).inserted else {
+                throw ServiceError.invalidConfiguration("A managed removal target was disclosed more than once.")
+            }
+
+            switch disclosed.target {
+            case .managedImageLocation(let locationID):
                 try validateManagedRemovalTarget(original, root: imagesDirectory, expectedType: S_IFREG)
+                let staged = stagingRoot.appendingPathComponent("managed-\(locationID.uuidString).iso")
+                guard stagedPaths.insert(staged.path).inserted else {
+                    throw ServiceError.invalidConfiguration("Managed removal staging identities are not unique.")
+                }
                 targets.append(try LibraryOperationTarget.capture(
                     role: .managedISO,
                     originalURL: original,
-                    stagedURL: stagingRoot.appendingPathComponent("managed.iso")
+                    stagedURL: staged,
+                    imageLocationID: locationID
                 ))
-            }
-        }
-        if requested.contains(.extractedAssets) {
-            let original = assetsDirectory.appendingPathComponent(image.id.uuidString, isDirectory: true).standardizedFileURL
-            if FileManager.default.fileExists(atPath: original.path) {
+            case .managedISOCopy:
+                try validateManagedRemovalTarget(original, root: imagesDirectory, expectedType: S_IFREG)
+                let staged = stagingRoot.appendingPathComponent("managed-legacy-\(index).iso")
+                guard stagedPaths.insert(staged.path).inserted else {
+                    throw ServiceError.invalidConfiguration("Managed removal staging identities are not unique.")
+                }
+                targets.append(try LibraryOperationTarget.capture(
+                    role: .managedISO,
+                    originalURL: original,
+                    stagedURL: staged
+                ))
+            case .extractedAssets:
+                let expected = assetsDirectory
+                    .appendingPathComponent(image.id.uuidString, isDirectory: true)
+                    .standardizedFileURL
+                guard original == expected else {
+                    throw ServiceError.unsafePath("The disclosed extracted-assets target changed identity.")
+                }
                 try validateManagedRemovalTarget(original, root: assetsDirectory, expectedType: S_IFDIR)
+                let staged = stagingRoot.appendingPathComponent("assets", isDirectory: true)
+                guard stagedPaths.insert(staged.path).inserted else {
+                    throw ServiceError.invalidConfiguration("Managed removal staging identities are not unique.")
+                }
                 targets.append(try LibraryOperationTarget.capture(
                     role: .extractedAssets,
                     originalURL: original,
-                    stagedURL: stagingRoot.appendingPathComponent("assets", isDirectory: true)
+                    stagedURL: staged
                 ))
+            case .catalogRecord, .sourceLocation, .userOwnedReferencedFile:
+                throw ServiceError.invalidConfiguration(
+                    "A non-managed removal target was incorrectly authorized for filesystem deletion."
+                )
             }
         }
         return targets.sorted { $0.role.rawValue < $1.role.rawValue }
+    }
+
+    private func prepareConfirmedRemovalTargets(
+        _ preparedTargets: [LibraryOperationTarget],
+        stagingRoot: URL
+    ) throws -> [LibraryOperationTarget] {
+        var stagedPaths = Set<String>()
+        return try preparedTargets.map { prepared in
+            let original = URL(fileURLWithPath: prepared.originalPath).standardizedFileURL
+            switch prepared.role {
+            case .managedISO:
+                try validateManagedRemovalTarget(original, root: imagesDirectory, expectedType: S_IFREG)
+            case .extractedAssets:
+                try validateManagedRemovalTarget(original, root: assetsDirectory, expectedType: S_IFDIR)
+            }
+            try prepared.verifyCurrentTarget(at: original)
+
+            let component = URL(fileURLWithPath: prepared.stagedPath).lastPathComponent
+            let staged = stagingRoot
+                .appendingPathComponent(component, isDirectory: prepared.role == .extractedAssets)
+                .standardizedFileURL
+            guard stagedPaths.insert(staged.path).inserted else {
+                throw ServiceError.invalidConfiguration("Managed removal staging identities are not unique.")
+            }
+            return LibraryOperationTarget(
+                role: prepared.role,
+                originalPath: prepared.originalPath,
+                stagedPath: staged.path,
+                identity: prepared.identity,
+                imageLocationID: prepared.imageLocationID
+            )
+        }
     }
 
     private func stageRemovalTargets(_ targets: [LibraryOperationTarget]) throws {
@@ -2150,6 +2344,13 @@ public actor ManagedLibrary {
         case .extractedAssets: 3
         case .userOwnedReferencedFile: 4
         }
+    }
+
+    private func resolvedManagedLocationID(
+        _ target: PXECore.ResolvedImageRemovalTarget
+    ) -> UUID? {
+        guard case .managedImageLocation(let id) = target.target else { return nil }
+        return id
     }
 
     private func validateManagedRemovalTarget(_ url: URL, root: URL, expectedType: mode_t) throws {

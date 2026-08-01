@@ -25,6 +25,14 @@ public enum DiscoveredLibraryImageAvailability: String, Codable, CaseIterable, H
     case permissionBlocked
 }
 
+public enum OpaqueBookmarkGrant {
+    public static let maximumBytes = 64 * 1_024
+
+    public static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 public enum LibrarySourceContractError: Error, LocalizedError, Sendable, Equatable {
     case invalid(String)
 
@@ -38,7 +46,7 @@ public enum LibrarySourceContractError: Error, LocalizedError, Sendable, Equatab
 /// A user-selected folder grant. `folderDisplayHint` is presentation-only and
 /// must never be used as filesystem authority by the daemon.
 public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
-    public static let maximumBookmarkBytes = 64 * 1_024
+    public static let maximumBookmarkBytes = OpaqueBookmarkGrant.maximumBytes
     public static let maximumPatterns = 32
 
     public var id: UUID
@@ -137,7 +145,7 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
     }
 
     public static func digest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        OpaqueBookmarkGrant.digest(data)
     }
 
     private static func validatePatterns(_ patterns: [String], field: String) throws {
