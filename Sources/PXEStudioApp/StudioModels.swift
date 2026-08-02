@@ -709,16 +709,23 @@ struct StudioImageRemovalPreflight: Sendable {
     let catalogRevision: UInt64
     let resolvedTargets: [StudioResolvedImageRemovalTarget]
     let blockers: [String]
+    let managedCopyConsequence: PXECore.ManagedCopyRemovalConsequence?
     let confirmationToken: UUID?
     let expiresAt: Date?
 
     var canExecute: Bool { blockers.isEmpty && confirmationToken != nil }
+
+    func canExecute(at date: Date) -> Bool {
+        guard canExecute, let expiresAt else { return false }
+        return date <= expiresAt
+    }
 
     init(core preflight: PXECore.ImageRemovalPreflight) {
         imageID = preflight.imageID
         catalogRevision = preflight.catalogRevision
         resolvedTargets = preflight.resolvedTargets.map(StudioResolvedImageRemovalTarget.init)
         blockers = preflight.blockers
+        managedCopyConsequence = preflight.managedCopyConsequence
         confirmationToken = preflight.confirmationToken
         expiresAt = preflight.expiresAt
     }
@@ -732,6 +739,7 @@ struct StudioImageRemovalPreflight: Sendable {
         catalogRevision: UInt64,
         resolvedTargets: [StudioResolvedImageRemovalTarget],
         blockers: [String],
+        managedCopyConsequence: PXECore.ManagedCopyRemovalConsequence? = nil,
         confirmationToken: UUID?,
         expiresAt: Date?
     ) {
@@ -739,6 +747,7 @@ struct StudioImageRemovalPreflight: Sendable {
         self.catalogRevision = catalogRevision
         self.resolvedTargets = resolvedTargets
         self.blockers = blockers
+        self.managedCopyConsequence = managedCopyConsequence
         self.confirmationToken = confirmationToken
         self.expiresAt = expiresAt
     }

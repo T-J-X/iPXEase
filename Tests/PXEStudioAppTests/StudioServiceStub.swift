@@ -38,6 +38,10 @@ final class StudioServiceStub: StudioServiceFacade {
     var imageLocationAttachmentCalls: [(url: URL, imageID: UUID, expectedRevision: UInt64)] = []
     var imageLocationDetachmentCalls: [(locationID: UUID, imageID: UUID, expectedRevision: UInt64)] = []
     var imageLocationPrimaryCalls: [(locationID: UUID, imageID: UUID, expectedRevision: UInt64)] = []
+    var managedCopyRemovalPreflightResults: [Result<StudioImageRemovalPreflight, any Error>] = []
+    var managedCopyRemovalPreflightCalls: [(imageID: UUID, locationID: UUID)] = []
+    var imageRemovalExecutionResults: [Result<StudioSnapshot, any Error>] = []
+    var imageRemovalExecutionCalls: [StudioImageRemovalPreflight] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
     var bulkMetadataResults: [Result<PXECore.ImageMetadataBulkResult, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
@@ -149,6 +153,15 @@ final class StudioServiceStub: StudioServiceFacade {
         return try imageLocationMutationResults.removeFirst().get()
     }
 
+    func preflightManagedCopyRemoval(
+        imageID: UUID,
+        locationID: UUID
+    ) async throws -> StudioImageRemovalPreflight {
+        managedCopyRemovalPreflightCalls.append((imageID, locationID))
+        guard !managedCopyRemovalPreflightResults.isEmpty else { throw StubError.unimplemented }
+        return try managedCopyRemovalPreflightResults.removeFirst().get()
+    }
+
     func createDownloadJob(_ request: DownloadJobCreationRequest) async throws -> DownloadJobMutationResult {
         downloadCreationCalls.append(request)
         guard !downloadMutationResults.isEmpty else { throw StubError.unimplemented }
@@ -210,8 +223,10 @@ final class StudioServiceStub: StudioServiceFacade {
         throw StubError.unimplemented
     }
 
-    func executeImageRemoval(_: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
-        throw StubError.unimplemented
+    func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
+        imageRemovalExecutionCalls.append(preflight)
+        guard !imageRemovalExecutionResults.isEmpty else { throw StubError.unimplemented }
+        return try imageRemovalExecutionResults.removeFirst().get()
     }
 
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {

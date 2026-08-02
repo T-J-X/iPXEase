@@ -39,6 +39,12 @@ struct ImageLocationPrimaryCandidate: Equatable, Sendable {
     let location: PXECore.ImageLocationDisclosure
 }
 
+enum ImageRemovalCatalogMutation: Equatable, Sendable {
+    case none
+    case aggregateManagedCopy(imageID: UUID, locationIDs: Set<UUID>)
+    case selectiveManagedCopy(imageID: UUID, locationID: UUID)
+}
+
 /// Durable metadata storage for the managed image library.
 ///
 /// ISO bytes and extracted assets remain ordinary files in the managed library.
@@ -198,18 +204,27 @@ public actor CatalogStore {
 
     func saveAfterImageRemoval(
         _ catalog: ImageCatalog,
-        managedLocationIDsMarkedMissing: Set<UUID>
+        mutation: ImageRemovalCatalogMutation
     ) throws {
-        try persistNormalizedCatalog(
-            catalog,
-            managedLocationIDsMarkedMissing: managedLocationIDsMarkedMissing,
-            revisionPolicy: .exactNext
-        )
+        switch mutation {
+        case .selectiveManagedCopy(let imageID, let locationID):
+            try persistSelectiveManagedCopyRemoval(
+                catalog,
+                imageID: imageID,
+                locationID: locationID
+            )
+        case .none, .aggregateManagedCopy:
+            try persistNormalizedCatalog(
+                catalog,
+                imageRemovalMutation: mutation,
+                revisionPolicy: .exactNext
+            )
+        }
     }
 
     private func persistNormalizedCatalog(
         _ catalog: ImageCatalog,
-        managedLocationIDsMarkedMissing: Set<UUID> = [],
+        imageRemovalMutation: ImageRemovalCatalogMutation = .none,
         revisionPolicy: CatalogRevisionWritePolicy
     ) throws {
         guard catalog.schemaVersion == ImageCatalog.currentSchemaVersion else {
@@ -225,10 +240,124 @@ public actor CatalogStore {
             try configureAndMigrate(database, operation: .write)
             try writeNormalizedCatalog(
                 catalog,
-                managedLocationIDsMarkedMissing: managedLocationIDsMarkedMissing,
+                imageRemovalMutation: imageRemovalMutation,
                 revisionPolicy: revisionPolicy,
                 to: database
             )
+        }
+    }
+
+    private func persistSelectiveManagedCopyRemoval(
+        _ catalog: ImageCatalog,
+        imageID: UUID,
+        locationID: UUID
+    ) throws {
+        guard catalog.schemaVersion == ImageCatalog.currentSchemaVersion else {
+            throw ServiceError.catalogCorrupt(
+                "Unsupported catalog document schema version \(catalog.schemaVersion)."
+            )
+        }
+        try validateCatalogForPersistence(catalog)
+        guard catalog.images.contains(where: { $0.id == imageID }), catalog.revision > 0 else {
+            throw ServiceError.invalidConfiguration(
+                "Selective managed-copy deletion lost its canonical catalog identity."
+            )
+        }
+
+        try prepareForRelationalMutation()
+        try withDatabase(allowCreate: true) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+
+            let currentRevision = try catalogRevision(in: database)
+            guard currentRevision < UInt64(Int64.max), catalog.revision == currentRevision + 1 else {
+                throw ServiceError.invalidConfiguration(
+                    "The image catalog changed before this selective deletion was committed. Refresh and try again."
+                )
+            }
+
+            let updateSQL = """
+                UPDATE image_location
+                SET availability = 'missing', verified_at = NULL
+                WHERE id = ? AND canonical_image_id = ?
+                    AND ownership = 'managed' AND is_primary = 0 AND availability = 'available'
+                """
+            var update: OpaquePointer?
+            guard sqlite3_prepare_v2(database, updateSQL, -1, &update, nil) == SQLITE_OK,
+                  let update else {
+                throw currentSQLiteError(
+                    database,
+                    context: "prepare selective managed-copy removal",
+                    operation: .write
+                )
+            }
+            guard bind(locationID.uuidString, at: 1, to: update) == SQLITE_OK,
+                  bind(imageID.uuidString, at: 2, to: update) == SQLITE_OK,
+                  sqlite3_step(update) == SQLITE_DONE else {
+                sqlite3_finalize(update)
+                throw currentSQLiteError(
+                    database,
+                    context: "record selective managed-copy removal",
+                    operation: .write
+                )
+            }
+            sqlite3_finalize(update)
+            guard sqlite3_changes(database) == 1 else {
+                throw ServiceError.invalidConfiguration(
+                    "The selected managed image location changed before deletion was committed."
+                )
+            }
+
+            let primarySQL = """
+                SELECT count(*)
+                FROM image_location
+                WHERE canonical_image_id = ? AND id <> ? AND is_primary = 1
+                    AND ownership = 'managed' AND availability = 'available'
+                """
+            var primary: OpaquePointer?
+            guard sqlite3_prepare_v2(database, primarySQL, -1, &primary, nil) == SQLITE_OK,
+                  let primary else {
+                throw currentSQLiteError(
+                    database,
+                    context: "prepare retained managed primary verification",
+                    operation: .read
+                )
+            }
+            guard bind(imageID.uuidString, at: 1, to: primary) == SQLITE_OK,
+                  bind(locationID.uuidString, at: 2, to: primary) == SQLITE_OK,
+                  sqlite3_step(primary) == SQLITE_ROW else {
+                sqlite3_finalize(primary)
+                throw currentSQLiteError(
+                    database,
+                    context: "verify retained managed primary",
+                    operation: .read
+                )
+            }
+            let retainedPrimaryCount = sqlite3_column_int(primary, 0)
+            guard sqlite3_step(primary) == SQLITE_DONE else {
+                sqlite3_finalize(primary)
+                throw currentSQLiteError(
+                    database,
+                    context: "finish retained managed primary verification",
+                    operation: .read
+                )
+            }
+            sqlite3_finalize(primary)
+            guard retainedPrimaryCount == 1 else {
+                throw ServiceError.invalidConfiguration(
+                    "Selective managed-copy deletion did not preserve an available managed primary."
+                )
+            }
+
+            guard try bumpCatalogRevision(in: database) == catalog.revision else {
+                throw ServiceError.catalogCorrupt(
+                    "Selective managed-copy deletion advanced the catalog to an unexpected revision."
+                )
+            }
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
         }
     }
 
@@ -265,6 +394,143 @@ public actor CatalogStore {
             try execute("COMMIT", on: database, operation: .read)
             committed = true
             return listing
+        }
+    }
+
+    func managedRemovalCommitIsVisible(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64?,
+        locationIDs: Set<UUID>,
+        requireAvailableManagedPrimary: Bool
+    ) throws -> Bool {
+        guard !locationIDs.isEmpty,
+              locationIDs.count <= PXECore.ImageLocationDisclosureListing.maximumLocations else {
+            throw ServiceError.invalidConfiguration(
+                "Managed-removal commit evidence has an invalid exact-location scope."
+            )
+        }
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.catalogCorrupt(
+                "The image catalog disappeared while managed-removal commit evidence was being read."
+            )
+        }
+
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var committed = false
+            try execute("BEGIN", on: database, operation: .read)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+
+            let revision = try catalogRevision(in: database)
+            if let expectedCatalogRevision, revision < expectedCatalogRevision {
+                try execute("COMMIT", on: database, operation: .read)
+                committed = true
+                return false
+            }
+
+            let locationSQL = """
+                SELECT ownership, availability, is_primary
+                FROM image_location
+                WHERE id = ? AND canonical_image_id = ?
+                """
+            var location: OpaquePointer?
+            guard sqlite3_prepare_v2(database, locationSQL, -1, &location, nil) == SQLITE_OK,
+                  let location else {
+                throw currentSQLiteError(
+                    database,
+                    context: "prepare managed-removal commit evidence",
+                    operation: .read
+                )
+            }
+            defer { sqlite3_finalize(location) }
+
+            var visible = true
+            for locationID in locationIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
+                sqlite3_reset(location)
+                sqlite3_clear_bindings(location)
+                guard bind(locationID.uuidString, at: 1, to: location) == SQLITE_OK,
+                      bind(imageID.uuidString, at: 2, to: location) == SQLITE_OK else {
+                    throw currentSQLiteError(
+                        database,
+                        context: "bind managed-removal commit evidence",
+                        operation: .read
+                    )
+                }
+                let step = sqlite3_step(location)
+                if step == SQLITE_DONE {
+                    visible = false
+                    break
+                }
+                guard step == SQLITE_ROW,
+                      let ownership = text(at: 0, from: location),
+                      let availability = text(at: 1, from: location) else {
+                    throw currentSQLiteError(
+                        database,
+                        context: "read managed-removal commit evidence",
+                        operation: .read
+                    )
+                }
+                let isPrimary = sqlite3_column_int(location, 2) != 0
+                guard sqlite3_step(location) == SQLITE_DONE else {
+                    throw currentSQLiteError(
+                        database,
+                        context: "finish managed-removal commit evidence",
+                        operation: .read
+                    )
+                }
+                let allowedOwnership = requireAvailableManagedPrimary
+                    ? ownership == PXECore.ImageLocationOwnership.managed.rawValue
+                    : ownership == PXECore.ImageLocationOwnership.managed.rawValue
+                        || ownership == PXECore.ImageLocationOwnership.legacyHybrid.rawValue
+                if !allowedOwnership
+                    || availability != PXECore.ImageLocationAvailability.missing.rawValue
+                    || (requireAvailableManagedPrimary && isPrimary) {
+                    visible = false
+                    break
+                }
+            }
+
+            if visible, requireAvailableManagedPrimary {
+                let primarySQL = """
+                    SELECT count(*)
+                    FROM image_location
+                    WHERE canonical_image_id = ? AND is_primary = 1
+                        AND ownership = 'managed' AND availability = 'available'
+                    """
+                var primary: OpaquePointer?
+                guard sqlite3_prepare_v2(database, primarySQL, -1, &primary, nil) == SQLITE_OK,
+                      let primary else {
+                    throw currentSQLiteError(
+                        database,
+                        context: "prepare retained-primary commit evidence",
+                        operation: .read
+                    )
+                }
+                guard bind(imageID.uuidString, at: 1, to: primary) == SQLITE_OK,
+                      sqlite3_step(primary) == SQLITE_ROW else {
+                    sqlite3_finalize(primary)
+                    throw currentSQLiteError(
+                        database,
+                        context: "read retained-primary commit evidence",
+                        operation: .read
+                    )
+                }
+                let count = sqlite3_column_int(primary, 0)
+                guard sqlite3_step(primary) == SQLITE_DONE else {
+                    sqlite3_finalize(primary)
+                    throw currentSQLiteError(
+                        database,
+                        context: "finish retained-primary commit evidence",
+                        operation: .read
+                    )
+                }
+                sqlite3_finalize(primary)
+                visible = count == 1
+            }
+
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+            return visible
         }
     }
 
@@ -3755,7 +4021,7 @@ public actor CatalogStore {
 
     private func writeNormalizedCatalog(
         _ catalog: ImageCatalog,
-        managedLocationIDsMarkedMissing: Set<UUID> = [],
+        imageRemovalMutation: ImageRemovalCatalogMutation = .none,
         revisionPolicy: CatalogRevisionWritePolicy,
         to database: OpaquePointer
     ) throws {
@@ -3794,23 +4060,45 @@ public actor CatalogStore {
                 try ensureInitialProfile(for: image, in: database)
             }
         }
-        for locationID in managedLocationIDsMarkedMissing {
-            var statement: OpaquePointer?
-            let sql = """
-                UPDATE image_location
-                SET availability = 'missing', verified_at = NULL
-                WHERE id = ? AND ownership IN ('managed', 'hybrid')
-                """
-            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
-                  let statement else {
-                throw currentSQLiteError(database, context: "prepare removed image-location state", operation: .write)
-            }
-            guard bind(locationID.uuidString, at: 1, to: statement) == SQLITE_OK,
-                  sqlite3_step(statement) == SQLITE_DONE else {
+        if case .selectiveManagedCopy = imageRemovalMutation {
+            throw ServiceError.invalidConfiguration(
+                "Selective managed-copy deletion must use its bounded relational transaction."
+            )
+        }
+        if case .aggregateManagedCopy(let imageID, let locationIDs) = imageRemovalMutation {
+            for locationID in locationIDs {
+                var statement: OpaquePointer?
+                let sql = """
+                    UPDATE image_location
+                    SET availability = 'missing', verified_at = NULL
+                    WHERE id = ? AND canonical_image_id = ?
+                        AND ownership IN ('managed', 'hybrid')
+                    """
+                guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                      let statement else {
+                    throw currentSQLiteError(
+                        database,
+                        context: "prepare removed image-location state",
+                        operation: .write
+                    )
+                }
+                guard bind(locationID.uuidString, at: 1, to: statement) == SQLITE_OK,
+                      bind(imageID.uuidString, at: 2, to: statement) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE else {
+                    sqlite3_finalize(statement)
+                    throw currentSQLiteError(
+                        database,
+                        context: "record removed image-location state",
+                        operation: .write
+                    )
+                }
                 sqlite3_finalize(statement)
-                throw currentSQLiteError(database, context: "record removed image-location state", operation: .write)
+                guard sqlite3_changes(database) == 1 else {
+                    throw ServiceError.invalidConfiguration(
+                        "The selected managed image location changed before deletion was committed."
+                    )
+                }
             }
-            sqlite3_finalize(statement)
         }
         try execute("COMMIT", on: database, operation: .write)
         committed = true

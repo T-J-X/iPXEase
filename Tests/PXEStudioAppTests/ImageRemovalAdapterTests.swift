@@ -64,4 +64,54 @@ struct ImageRemovalAdapterTests {
         #expect(snapshot.images.isEmpty)
         #expect(snapshot.activity.isEmpty)
     }
+
+    @Test("preflight adapter retains the exact managed-copy consequence")
+    func managedCopyConsequenceAdapter() {
+        let imageID = UUID(uuidString: "89000000-0000-0000-0000-000000000001")!
+        let primary = ImageLocationDisclosure(
+            id: UUID(uuidString: "89000000-0000-0000-0000-000000000002")!,
+            canonicalImageID: imageID,
+            ownership: .managed,
+            storedFilename: "primary.iso",
+            availability: .available,
+            isPrimary: true,
+            createdAt: Date(timeIntervalSince1970: 48_000)
+        )
+        let affected = ImageLocationDisclosure(
+            id: UUID(uuidString: "89000000-0000-0000-0000-000000000003")!,
+            canonicalImageID: imageID,
+            ownership: .managed,
+            storedFilename: "secondary.iso",
+            availability: .available,
+            isPrimary: false,
+            createdAt: Date(timeIntervalSince1970: 48_001)
+        )
+        let consequence = ManagedCopyRemovalConsequence(
+            canonicalDisplayName: "Ubuntu Rescue",
+            affectedLocation: affected,
+            remainingLocations: [primary],
+            reclaimedByteCount: 2_147_483_648
+        )
+        let core = ImageRemovalPreflight(
+            imageID: imageID,
+            catalogRevision: 11,
+            resolvedTargets: [
+                ResolvedImageRemovalTarget(
+                    target: .managedImageLocation(affected.id),
+                    ownership: .pxeStudioManaged,
+                    exactPath: "/Library/Images/secondary.iso",
+                    exists: true
+                )
+            ],
+            blockers: [],
+            managedCopyConsequence: consequence,
+            confirmationToken: UUID(),
+            expiresAt: Date(timeIntervalSince1970: 50_300)
+        )
+
+        let adapted = StudioImageRemovalPreflight(core: core)
+
+        #expect(adapted.managedCopyConsequence == consequence)
+        #expect(adapted.canExecute)
+    }
 }

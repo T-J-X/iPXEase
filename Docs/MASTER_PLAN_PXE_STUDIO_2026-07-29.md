@@ -273,16 +273,20 @@ foundation preserves multiple managed locations and resolves aggregate
 managed-copy removal to exact location IDs. Confirmed managed deletion seals
 every selected path's file identity during preflight, stages every copy, restores
 it on a pre-commit failure, and records the deleted location as Missing after
-commit. Direct selective managed deletion by disclosed location ID is still
-blocked.
+commit. A disclosed available non-primary managed location can now be deleted
+independently through a protocol-v13 exact-target preflight. The helper verifies
+the retained primary's canonical bytes, returns the complete redacted
+remaining-location consequence, preserves canonical readiness and referenced
+user files, and proves crash recovery/replay from the exact location's durable
+Missing state.
 
 This is now a real user-facing managed/hybrid location-management workflow, but
 not complete Image Library V2. Scanner-to-canonical hash reconciliation,
-referenced-only import and boot, per-location managed-copy deletion, a complete
-cache-class deletion model, and authorized user-owned file deletion remain
+referenced-only import and boot, a complete cache-class deletion model, and
+authorized user-owned file deletion remain
 absent or deliberately fail closed. Accordingly IL-11–IL-15 and IL-29–IL-32
-remain partial or open; these slices must not be cited as closing Image Library
-V2.
+are not collectively closed, although IL-12 and IL-30 now have complete local
+evidence. These slices must not be cited as closing Image Library V2.
 
 ---
 

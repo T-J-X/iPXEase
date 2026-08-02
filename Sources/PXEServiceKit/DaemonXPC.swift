@@ -414,6 +414,22 @@ private extension PXECore.ImageRemovalPreflightRequest {
         guard Set(targets).count == targets.count else {
             throw ServiceError.invalidConfiguration("The image-removal preflight contains duplicated targets.")
         }
+        let exactManagedLocationIDs = targets.compactMap(\.managedImageLocationID)
+        let containsAggregateManagedScope = targets.contains { target in
+            if case .managedISOCopy = target { return true }
+            return false
+        }
+        guard exactManagedLocationIDs.isEmpty || !containsAggregateManagedScope else {
+            throw ServiceError.invalidConfiguration(
+                "An exact managed-copy target cannot be mixed with the aggregate managed-copy scope."
+            )
+        }
+        guard exactManagedLocationIDs.isEmpty
+                || (exactManagedLocationIDs.count == 1 && targets.count == 1) else {
+            throw ServiceError.invalidConfiguration(
+                "Selective managed-copy deletion requires exactly one exact managed location and no other removal scope."
+            )
+        }
     }
 }
 
@@ -430,8 +446,64 @@ private extension PXECore.ImageRemovalPreflightResponse {
         guard case .preflightImageRemoval(let preflightRequest) = request else {
             throw DaemonXPCContractError.kindMismatch
         }
+        try preflightRequest.validate()
         guard preflight.imageID == preflightRequest.imageID else {
             throw ServiceError.invalidConfiguration("The image-removal preflight response is not bound to the request image.")
+        }
+
+        let exactManagedLocationIDs = preflightRequest.targets.compactMap(\.managedImageLocationID)
+        guard let exactLocationID = exactManagedLocationIDs.first else {
+            guard preflight.managedCopyConsequence == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "An aggregate image-removal preflight cannot contain a selective managed-copy consequence."
+                )
+            }
+            return
+        }
+        guard preflight.canExecute else {
+            guard !preflight.blockers.isEmpty,
+                  preflight.confirmationToken == nil,
+                  preflight.managedCopyConsequence == nil,
+                  preflight.resolvedTargets.count <= 1 else {
+                throw ServiceError.invalidConfiguration(
+                    "A blocked selective managed-copy preflight contains executable consequence state."
+                )
+            }
+            if let resolved = preflight.resolvedTargets.first {
+                guard resolved.managedImageLocationID == exactLocationID,
+                      resolved.ownership == .pxeStudioManaged else {
+                    throw ServiceError.invalidConfiguration(
+                        "The blocked selective managed-copy preflight is not bound to its requested location."
+                    )
+                }
+            }
+            return
+        }
+        guard let consequence = preflight.managedCopyConsequence else {
+            throw ServiceError.invalidConfiguration(
+                "The selective managed-copy preflight has no authoritative consequence."
+            )
+        }
+        do {
+            try consequence.validate()
+        } catch let error as PXECore.ImageLocationContractError {
+            throw ServiceError.invalidConfiguration(error.localizedDescription)
+        }
+        guard consequence.affectedLocation.id == exactLocationID,
+              consequence.affectedLocation.canonicalImageID == preflightRequest.imageID,
+              preflight.resolvedTargets.count == 1,
+              let resolved = preflight.resolvedTargets.first,
+              resolved.managedImageLocationID == exactLocationID,
+              resolved.ownership == .pxeStudioManaged,
+              resolved.exists,
+              let exactPath = resolved.exactPath,
+              let storedFilename = consequence.affectedLocation.storedFilename,
+              exactPath.hasPrefix("/"),
+              URL(fileURLWithPath: exactPath).lastPathComponent
+                == storedFilename else {
+            throw ServiceError.invalidConfiguration(
+                "The selective managed-copy preflight is not bound to its exact requested location and resolved target."
+            )
         }
     }
 }

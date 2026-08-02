@@ -376,6 +376,90 @@ struct RemovalTests {
         #expect(listing.locations[0].availability == .missing)
     }
 
+    @Test("aggregate managed-copy replay supports more than the request target limit")
+    func aggregateRemovalPostCommitReplayExceedsRequestTargetCount() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+
+        var secondaryCopies: [(
+            location: PXECore.ImageLocation,
+            url: URL,
+            data: Data
+        )] = []
+        for index in 0..<32 {
+            secondaryCopies.append(try addSecondaryManagedRemovalCopy(
+                to: fixture.root,
+                imageID: fixture.image.id,
+                expectedRevision: UInt64(10 + index),
+                filename: String(format: "aggregate-replay-%02d.iso", index)
+            ))
+        }
+        let expectedLocationIDs = Set(
+            [fixture.image.id] + secondaryCopies.map { $0.location.id }
+        )
+        #expect(expectedLocationIDs.count == 33)
+
+        let operationID = UUID()
+        let library = try ManagedLibrary(
+            root: fixture.root,
+            mounter: nil,
+            faultInjector: { point in
+                if point == .catalogSaved { throw RemovalFault.injected }
+            }
+        )
+        let preflight = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedISOCopy]),
+            activeWorkCount: 0
+        )
+        let resolvedLocationIDs: Set<UUID> = Set(preflight.resolvedTargets.compactMap { target in
+            guard case .managedImageLocation(let locationID) = target.target else {
+                return nil
+            }
+            return locationID
+        })
+        #expect(preflight.canExecute)
+        #expect(resolvedLocationIDs == expectedLocationIDs)
+
+        let first = try await library.executeRemoval(
+            confirmationToken: try #require(preflight.confirmationToken),
+            operationID: operationID,
+            activeWorkCount: 0
+        )
+        #expect(first.cleanupPending)
+        #expect(!FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(secondaryCopies.allSatisfy {
+            !FileManager.default.fileExists(atPath: $0.url.path)
+        })
+
+        let restarted = try ManagedLibrary(root: fixture.root, mounter: nil)
+        _ = try await restarted.reconcileOperations()
+        let replay = try await restarted.executeRemoval(
+            confirmationToken: UUID(),
+            operationID: operationID,
+            activeWorkCount: 0
+        )
+        let replayedLocationIDs: Set<UUID> = Set(replay.removedTargets.compactMap { target in
+            guard case .managedImageLocation(let locationID) = target.target else {
+                return nil
+            }
+            return locationID
+        })
+        #expect(!replay.cleanupPending)
+        #expect(replayedLocationIDs == expectedLocationIDs)
+
+        let retained = try #require(try await restarted.catalogSnapshot().images.first)
+        #expect(retained.state == .actionRequired)
+        #expect(retained.sourceIntegrityState == .failed)
+        #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+
+        let listing = try await CatalogStore(
+            catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3")
+        ).listImageLocations(for: fixture.image.id)
+        #expect(Set(listing.locations.map(\.id)) == expectedLocationIDs)
+        #expect(listing.locations.allSatisfy { $0.availability == .missing })
+    }
+
     @Test("legacy combined hybrid rows block managed-byte removal until normalized")
     func legacyHybridManagedRemovalIsBlocked() async throws {
         let fixture = try await makeRemovalFixture()
@@ -519,6 +603,275 @@ struct RemovalTests {
         #expect(restoredLocations.locations.allSatisfy { $0.availability == .available })
     }
 
+    @Test("selective deletion removes one secondary copy and preserves canonical boot readiness")
+    func selectiveManagedCopyDeletionPreservesCanonicalImage() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondary = try addSecondaryManagedRemovalCopy(
+            to: fixture.root,
+            imageID: fixture.image.id,
+            expectedRevision: 10
+        )
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        let referenced = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .referenced,
+            bookmarkData: Data("selective-user-bookmark".utf8),
+            volumeIdentifierHint: "User Archive",
+            createdAt: Date(timeIntervalSince1970: 1_800_000_020)
+        )
+        _ = try await store.attachImageLocation(referenced, expectedRevision: 11)
+
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let preflight = try await library.preflightRemoval(
+            .init(
+                imageID: fixture.image.id,
+                targets: [.managedImageLocation(secondary.location.id)]
+            ),
+            activeWorkCount: 0
+        )
+        let consequence = try #require(preflight.managedCopyConsequence)
+        #expect(preflight.canExecute)
+        #expect(consequence.canonicalDisplayName == fixture.image.classification.displayName)
+        #expect(consequence.affectedLocation.id == secondary.location.id)
+        #expect(consequence.reclaimedByteCount == Int64(secondary.data.count))
+        #expect(consequence.remainingLocations.map(\.id) == [fixture.image.id, referenced.id])
+        #expect(consequence.remainingLocations.first?.isPrimary == true)
+
+        let result = try await library.executeRemoval(
+            confirmationToken: try #require(preflight.confirmationToken),
+            operationID: UUID(),
+            activeWorkCount: 0
+        )
+        #expect(result.removedTargets.map(\.target) == [.managedImageLocation(secondary.location.id)])
+        #expect(!FileManager.default.fileExists(atPath: secondary.url.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+
+        let retained = try #require(try await library.catalogSnapshot().images.first)
+        #expect(retained.id == fixture.image.id)
+        #expect(retained.state == .ready)
+        #expect(retained.sourceIntegrityState == .verified)
+        #expect(retained.extractedAssetIntegrityState == .verified)
+        #expect(retained.storedFilename == fixture.image.storedFilename)
+
+        let listing = try await store.listImageLocations(for: fixture.image.id)
+        #expect(listing.revision == preflight.catalogRevision + 1)
+        #expect(listing.locations.first?.id == fixture.image.id)
+        #expect(listing.locations.first?.availability == .available)
+        #expect(listing.locations.first?.isPrimary == true)
+        #expect(listing.locations.first(where: { $0.id == secondary.location.id })?.availability == .missing)
+        #expect(listing.locations.first(where: { $0.id == referenced.id })?.bookmarkData == referenced.bookmarkData)
+    }
+
+    @Test("selective deletion blocks primary, foreign, referenced, and missing locations")
+    func selectiveManagedCopyDeletionBlockers() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondary = try addSecondaryManagedRemovalCopy(
+            to: fixture.root,
+            imageID: fixture.image.id,
+            expectedRevision: 10
+        )
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        let referenced = PXECore.ImageLocation(
+            canonicalImageID: fixture.image.id,
+            ownership: .referenced,
+            bookmarkData: Data("blocked-reference-bookmark".utf8)
+        )
+        _ = try await store.attachImageLocation(referenced, expectedRevision: 11)
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+
+        let primary = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedImageLocation(fixture.image.id)]),
+            activeWorkCount: 0
+        )
+        #expect(!primary.canExecute)
+        #expect(primary.managedCopyConsequence == nil)
+        #expect(primary.blockers.contains { $0.localizedCaseInsensitiveContains("primary") })
+
+        let foreign = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedImageLocation(UUID())]),
+            activeWorkCount: 0
+        )
+        #expect(!foreign.canExecute)
+        #expect(foreign.blockers.contains { $0.contains("does not belong") })
+
+        let referencedAttempt = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedImageLocation(referenced.id)]),
+            activeWorkCount: 0
+        )
+        #expect(!referencedAttempt.canExecute)
+        #expect(referencedAttempt.blockers.contains { $0.contains("normalized") })
+
+        try FileManager.default.removeItem(at: secondary.url)
+        let missing = try await library.preflightRemoval(
+            .init(imageID: fixture.image.id, targets: [.managedImageLocation(secondary.location.id)]),
+            activeWorkCount: 0
+        )
+        #expect(!missing.canExecute)
+        #expect(missing.managedCopyConsequence == nil)
+        #expect(missing.blockers.contains { $0.localizedCaseInsensitiveContains("missing") })
+        #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userSource.path))
+    }
+
+    @Test("retained primary replacement invalidates selective deletion before staging")
+    func retainedPrimaryReplacementInvalidatesSelectiveRemoval() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondary = try addSecondaryManagedRemovalCopy(
+            to: fixture.root,
+            imageID: fixture.image.id,
+            expectedRevision: 10
+        )
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let preflight = try await library.preflightRemoval(
+            .init(
+                imageID: fixture.image.id,
+                targets: [.managedImageLocation(secondary.location.id)]
+            ),
+            activeWorkCount: 0
+        )
+        #expect(preflight.canExecute)
+
+        let originalPrimaryBytes = try Data(contentsOf: fixture.iso)
+        try FileManager.default.removeItem(at: fixture.iso)
+        try originalPrimaryBytes.write(to: fixture.iso)
+
+        await #expect(throws: ServiceError.self) {
+            _ = try await library.executeRemoval(
+                confirmationToken: try #require(preflight.confirmationToken),
+                operationID: UUID(),
+                activeWorkCount: 0
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: secondary.url.path))
+        #expect(try Data(contentsOf: secondary.url) == secondary.data)
+        let listing = try await CatalogStore(
+            catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3")
+        ).listImageLocations(for: fixture.image.id)
+        #expect(listing.revision == preflight.catalogRevision)
+        #expect(listing.locations.first(where: { $0.id == secondary.location.id })?.availability == .available)
+    }
+
+    @Test("post-commit selective deletion is recognized and replayed from location evidence")
+    func selectiveRemovalPostCommitReplay() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondary = try addSecondaryManagedRemovalCopy(
+            to: fixture.root,
+            imageID: fixture.image.id,
+            expectedRevision: 10
+        )
+        let operationID = UUID()
+        let library = try ManagedLibrary(
+            root: fixture.root,
+            mounter: nil,
+            faultInjector: { point in
+                if point == .catalogSaved { throw RemovalFault.injected }
+            }
+        )
+        let preflight = try await library.preflightRemoval(
+            .init(
+                imageID: fixture.image.id,
+                targets: [.managedImageLocation(secondary.location.id)]
+            ),
+            activeWorkCount: 0
+        )
+        let first = try await library.executeRemoval(
+            confirmationToken: try #require(preflight.confirmationToken),
+            operationID: operationID,
+            activeWorkCount: 0
+        )
+        #expect(first.cleanupPending)
+        #expect(!FileManager.default.fileExists(atPath: secondary.url.path))
+
+        let restarted = try ManagedLibrary(root: fixture.root, mounter: nil)
+        _ = try await restarted.reconcileOperations()
+        let replay = try await restarted.executeRemoval(
+            confirmationToken: UUID(),
+            operationID: operationID,
+            activeWorkCount: 0
+        )
+        #expect(!replay.cleanupPending)
+        #expect(replay.removedTargets.contains {
+            $0.target == .managedImageLocation(secondary.location.id)
+        })
+        let retained = try #require(try await restarted.catalogSnapshot().images.first)
+        #expect(retained.state == .ready)
+        #expect(retained.sourceIntegrityState == .verified)
+        #expect(FileManager.default.fileExists(atPath: fixture.iso.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.assets.path))
+    }
+
+    @Test("a failed removal command stays failed after a later command removes the same copy")
+    func failedRemovalReplayIsNotAttributedToLaterCommit() async throws {
+        let fixture = try await makeRemovalFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root.deletingLastPathComponent()) }
+        let secondary = try addSecondaryManagedRemovalCopy(
+            to: fixture.root,
+            imageID: fixture.image.id,
+            expectedRevision: 10
+        )
+        let failedOperationID = UUID()
+        let failingLibrary = try ManagedLibrary(
+            root: fixture.root,
+            mounter: nil,
+            faultInjector: { point in
+                if point == .removalTargetsStaged { throw RemovalFault.injected }
+            }
+        )
+        let failedPreflight = try await failingLibrary.preflightRemoval(
+            .init(
+                imageID: fixture.image.id,
+                targets: [.managedImageLocation(secondary.location.id)]
+            ),
+            activeWorkCount: 0
+        )
+        await #expect(throws: RemovalFault.self) {
+            _ = try await failingLibrary.executeRemoval(
+                confirmationToken: try #require(failedPreflight.confirmationToken),
+                operationID: failedOperationID,
+                activeWorkCount: 0
+            )
+        }
+        #expect(await failingLibrary.operationRecord(failedOperationID)?.stage == .failed)
+        #expect(FileManager.default.fileExists(atPath: secondary.url.path))
+
+        let succeedingLibrary = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let successfulPreflight = try await succeedingLibrary.preflightRemoval(
+            .init(
+                imageID: fixture.image.id,
+                targets: [.managedImageLocation(secondary.location.id)]
+            ),
+            activeWorkCount: 0
+        )
+        _ = try await succeedingLibrary.executeRemoval(
+            confirmationToken: try #require(successfulPreflight.confirmationToken),
+            operationID: UUID(),
+            activeWorkCount: 0
+        )
+        #expect(!FileManager.default.fileExists(atPath: secondary.url.path))
+
+        let replayingLibrary = try ManagedLibrary(root: fixture.root, mounter: nil)
+        do {
+            _ = try await replayingLibrary.executeRemoval(
+                confirmationToken: UUID(),
+                operationID: failedOperationID,
+                activeWorkCount: 0
+            )
+            Issue.record("Expected the first command's durable pre-commit failure.")
+        } catch let error as ServiceError {
+            guard case .invalidConfiguration(let message) = error else {
+                Issue.record("Expected an ordinary failed-command response, got \(error).")
+                return
+            }
+            #expect(message.contains("previous removal"))
+        }
+    }
+
     @Test("cancelling a removal before commit restores bytes and records cancellation")
     func cancelledRemovalRestoresFiles() async throws {
         let fixture = try await makeRemovalFixture()
@@ -633,6 +986,32 @@ private func makeRemovalFixture() async throws -> (
 
 private func removalSHA256(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func addSecondaryManagedRemovalCopy(
+    to root: URL,
+    imageID: UUID,
+    expectedRevision: UInt64,
+    filename: String = "selective-secondary.iso"
+) throws -> (location: PXECore.ImageLocation, url: URL, data: Data) {
+    let data = Data("iso".utf8)
+    let url = root.appendingPathComponent("Images/\(filename)")
+    try data.write(to: url)
+    let location = PXECore.ImageLocation(
+        canonicalImageID: imageID,
+        ownership: .managed,
+        storedFilename: filename,
+        availability: .available,
+        isPrimary: false,
+        verifiedAt: Date(timeIntervalSince1970: 1_800_000_010),
+        createdAt: Date(timeIntervalSince1970: 1_800_000_009)
+    )
+    try insertRemovalLocationFixture(
+        location,
+        expectedRevision: expectedRevision,
+        at: root.appendingPathComponent("catalog.sqlite3")
+    )
+    return (location, url, data)
 }
 
 private func insertRemovalLocationFixture(

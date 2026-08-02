@@ -22,6 +22,27 @@ struct StudioImageLocationsSheet: View {
         state.phase.isLoading || model.isImageLocationOperationRunning(image.id)
     }
 
+    private var managedCopyRemovalPresentation: StudioManagedCopyRemovalPresentation? {
+        guard let preflight = model.managedCopyRemovalConfirmation,
+              preflight.imageID == image.id,
+              let consequence = preflight.managedCopyConsequence else { return nil }
+        return StudioManagedCopyRemovalPresentation(
+            preflight: preflight,
+            consequence: consequence
+        )
+    }
+
+    private var managedCopyRemovalPresentationBinding: Binding<StudioManagedCopyRemovalPresentation?> {
+        Binding(
+            get: { managedCopyRemovalPresentation },
+            set: { presentation in
+                if presentation == nil {
+                    model.cancelManagedCopyRemoval()
+                }
+            }
+        )
+    }
+
     var body: some View {
         NavigationStack {
             content
@@ -49,6 +70,13 @@ struct StudioImageLocationsSheet: View {
             allowsMultipleSelection: false,
             onCompletion: handleReferenceSelection
         )
+        .sheet(item: managedCopyRemovalPresentationBinding) { presentation in
+            StudioManagedCopyRemovalConfirmationSheet(
+                preflight: presentation.preflight,
+                consequence: presentation.consequence
+            )
+            .environment(model)
+        }
         .confirmationDialog(
             "Detach this referenced ISO?",
             isPresented: Binding(
@@ -107,15 +135,47 @@ struct StudioImageLocationsSheet: View {
     private func locationList(
         _ listing: PXECore.ImageLocationDisclosureListing
     ) -> some View {
-        List {
+        let managedLocations = listing.locations.filter(\.hasManagedCopy)
+        let referencedLocations = listing.locations.filter(\.hasReferencedFile)
+        return List {
             Section("Summary") {
                 LabeledContent("Image", value: listing.canonicalDisplayName)
                 LabeledContent("Storage", value: listing.storageMode.studioTitle)
-                LabeledContent("Locations", value: "\(listing.locations.count)")
                 LabeledContent(
-                    "Available",
-                    value: "\(listing.locations.filter { $0.availability == .available }.count)"
+                    "Boot copy",
+                    value: listing.locations.first(where: \.isPrimary).map {
+                        "\($0.studioTitle) · \($0.availability.studioTitle)"
+                    } ?? "Unavailable"
                 )
+                LabeledContent(
+                    "Managed copies",
+                    value: "\(managedLocations.filter { $0.availability == .available }.count) available · "
+                        + "\(managedLocations.count) recorded"
+                )
+                LabeledContent(
+                    "Referenced files",
+                    value: "\(referencedLocations.filter { $0.availability == .available }.count) available · "
+                        + "\(referencedLocations.count) recorded"
+                )
+            }
+
+            if isWorking {
+                Section {
+                    HStack(spacing: StudioSpacing.small) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(
+                            model.imageLocationOperationLabel(for: image.id)
+                                ?? (state.phase.isLoading
+                                    ? "Refreshing image locations…"
+                                    : "Updating image locations…")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("images.locations.mutationProgress")
+                }
             }
 
             if let failure = state.failure {
@@ -176,6 +236,33 @@ struct StudioImageLocationsSheet: View {
         _ location: PXECore.ImageLocationDisclosure,
         totalCount: Int
     ) -> some View {
+        Group {
+            if hasLocationActions(location) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                        locationIdentity(location)
+                        Spacer(minLength: StudioSpacing.small)
+                        locationActions(location)
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        locationIdentity(location)
+                        HStack {
+                            Spacer(minLength: 0)
+                            locationActions(location)
+                        }
+                    }
+                }
+            } else {
+                locationIdentity(location)
+            }
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("imageLocation.\(location.id.uuidString)")
+        .accessibilityHint(locationAccessibilityHint(location, totalCount: totalCount))
+    }
+
+    private func locationIdentity(_ location: PXECore.ImageLocationDisclosure) -> some View {
         HStack(alignment: .top, spacing: StudioSpacing.medium) {
             Image(systemName: ownershipSymbol(location.ownership))
                 .font(.title3)
@@ -199,7 +286,7 @@ struct StudioImageLocationsSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Label(
-                    availabilityTitle(location.availability),
+                    StudioImageLocationStatusPresentation.title(for: location),
                     systemImage: availabilitySymbol(location.availability)
                 )
                 .font(.caption)
@@ -211,41 +298,46 @@ struct StudioImageLocationsSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
 
-            Spacer(minLength: StudioSpacing.small)
+    private func hasLocationActions(_ location: PXECore.ImageLocationDisclosure) -> Bool {
+        location.ownership == .referenced
+            || (!location.isPrimary && location.hasManagedCopy && location.ownership != .legacyHybrid)
+    }
 
-            if location.ownership != .legacyHybrid,
-               (location.ownership == .referenced || (!location.isPrimary && location.hasManagedCopy)) {
-                Menu("Location Actions", systemImage: "ellipsis.circle") {
-                    if location.ownership == .referenced {
-                        Button("Detach Reference…", systemImage: "link.badge.minus", role: .destructive) {
-                            pendingDetachment = location
-                        }
-                        .accessibilityIdentifier("imageLocation.\(location.id.uuidString).detach")
-                    }
-                    if !location.isPrimary, location.hasManagedCopy {
-                        Button("Use as Primary Managed Copy", systemImage: "checkmark.circle") {
-                            model.setPrimaryImageLocation(location.id, for: image.id)
-                        }
-                        .disabled(
-                            location.availability != .available
-                                || !model.canSelectPrimaryImageLocation
-                                || isWorking
-                        )
-                        .help(primarySelectionHelp(for: location))
-                        .accessibilityIdentifier("imageLocation.\(location.id.uuidString).makePrimary")
-                    }
+    private func locationActions(_ location: PXECore.ImageLocationDisclosure) -> some View {
+        Menu("Location Actions", systemImage: "ellipsis.circle") {
+            if location.ownership == .referenced {
+                Button("Detach Reference…", systemImage: "link.badge.minus", role: .destructive) {
+                    pendingDetachment = location
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(isWorking || !model.canManageImageLocations)
-                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).actions")
+                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).detach")
+            }
+            if !location.isPrimary, location.hasManagedCopy {
+                Button("Use as Primary Managed Copy", systemImage: "checkmark.circle") {
+                    model.setPrimaryImageLocation(location.id, for: image.id)
+                }
+                .disabled(
+                    location.availability != .available
+                        || !model.canSelectPrimaryImageLocation
+                        || isWorking
+                )
+                .help(primarySelectionHelp(for: location))
+                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).makePrimary")
+            }
+            if model.canDeleteManagedCopy(location) {
+                Divider()
+                Button("Delete Managed Copy…", systemImage: "trash", role: .destructive) {
+                    model.prepareManagedCopyRemoval(location.id, from: image.id)
+                }
+                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).deleteManagedCopy")
             }
         }
-        .padding(.vertical, StudioSpacing.xSmall)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("imageLocation.\(location.id.uuidString)")
-        .accessibilityHint(locationAccessibilityHint(location, totalCount: totalCount))
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(isWorking || !model.canManageImageLocations)
+        .accessibilityIdentifier("imageLocation.\(location.id.uuidString).actions")
     }
 
     private func handleReferenceSelection(_ result: Result<[URL], Error>) {
@@ -273,24 +365,37 @@ struct StudioImageLocationsSheet: View {
         guard let pendingDetachment, let listing else {
             return "The original ISO stays where it is and will not be deleted."
         }
-        let remaining = max(0, listing.locations.count - 1)
+        let remainingLocations = listing.locations.filter { $0.id != pendingDetachment.id }
+        let managedCopies = remainingLocations.filter(\.hasManagedCopy).count
+        let availableManagedCopies = remainingLocations.filter {
+            $0.hasManagedCopy && $0.availability == .available
+        }.count
+        let referencedFiles = remainingLocations.filter(\.hasReferencedFile).count
         let locationName = locationTitle(pendingDetachment)
-        return "PXE Studio will forget \(locationName) for “\(image.name)”. "
+        let primaryDetail = remainingLocations.first(where: \.isPrimary).map {
+            " PXE boot continues to use \($0.studioTitle) (\($0.availability.studioTitle))."
+        } ?? ""
+        return "PXE Studio will forget \(locationName) for “\(listing.canonicalDisplayName)”. "
             + "The original ISO stays where it is and will not be deleted. "
-            + "\(remaining) other \(remaining == 1 ? "location remains" : "locations remain") recorded."
+            + "\(remainingLocations.count) \(remainingLocations.count == 1 ? "location remains" : "locations remain") recorded: "
+            + "\(managedCopies) managed \(managedCopies == 1 ? "copy" : "copies") "
+            + "(\(availableManagedCopies) available) and "
+            + "\(referencedFiles) referenced \(referencedFiles == 1 ? "file" : "files")."
+            + primaryDetail
     }
 
     private func locationTitle(_ location: PXECore.ImageLocationDisclosure) -> String {
-        if let storedFilename = location.storedFilename { return storedFilename }
-        if let hint = location.volumeIdentifierHint, !hint.isEmpty { return hint }
-        return "Referenced ISO"
+        location.studioTitle
     }
 
     private func locationAccessibilityHint(
         _ location: PXECore.ImageLocationDisclosure,
         totalCount: Int
     ) -> String {
-        var parts = [ownershipTitle(location.ownership), availabilityTitle(location.availability)]
+        var parts = [
+            ownershipTitle(location.ownership),
+            StudioImageLocationStatusPresentation.title(for: location),
+        ]
         if location.isPrimary { parts.append("Primary managed copy") }
         if location.ownership == .referenced {
             parts.append("Detaching preserves the user-owned file; \(max(0, totalCount - 1)) other locations remain")
@@ -308,11 +413,7 @@ struct StudioImageLocationsSheet: View {
     }
 
     private func ownershipTitle(_ ownership: PXECore.ImageLocationOwnership) -> String {
-        switch ownership {
-        case .managed: "PXE Studio-managed copy"
-        case .referenced: "User-owned referenced ISO"
-        case .legacyHybrid: "Legacy combined managed and referenced location"
-        }
+        ownership.studioTitle
     }
 
     private func ownershipSymbol(_ ownership: PXECore.ImageLocationOwnership) -> String {
@@ -331,16 +432,6 @@ struct StudioImageLocationsSheet: View {
         }
     }
 
-    private func availabilityTitle(_ availability: PXECore.ImageLocationAvailability) -> String {
-        switch availability {
-        case .available: "Available"
-        case .offline: "Volume offline"
-        case .missing: "Missing"
-        case .changed: "Changed — verify again"
-        case .permissionBlocked: "Permission blocked"
-        }
-    }
-
     private func availabilitySymbol(_ availability: PXECore.ImageLocationAvailability) -> String {
         switch availability {
         case .available: "checkmark.circle.fill"
@@ -356,6 +447,222 @@ struct StudioImageLocationsSheet: View {
         case .available: StudioPalette.mint
         case .offline, .changed: StudioPalette.amber
         case .missing, .permissionBlocked: StudioPalette.rose
+        }
+    }
+}
+
+private struct StudioManagedCopyRemovalPresentation: Identifiable {
+    let preflight: StudioImageRemovalPreflight
+    let consequence: PXECore.ManagedCopyRemovalConsequence
+
+    var id: UUID {
+        preflight.confirmationToken ?? consequence.affectedLocation.id
+    }
+}
+
+private struct StudioManagedCopyRemovalConfirmationSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(StudioAppModel.self) private var model
+    @AccessibilityFocusState private var isNoticeFocused: Bool
+
+    let preflight: StudioImageRemovalPreflight
+    let consequence: PXECore.ManagedCopyRemovalConsequence
+
+    private var isWorking: Bool {
+        model.isImageLocationOperationRunning(preflight.imageID)
+    }
+
+    private var affectedFilename: String {
+        consequence.affectedLocation.storedFilename ?? consequence.affectedLocation.studioTitle
+    }
+
+    private var retainedBootCopy: PXECore.ImageLocationDisclosure? {
+        consequence.remainingLocations.first(where: \.isPrimary)
+    }
+
+    private var reclaimedSize: String {
+        ByteCountFormatter.string(
+            fromByteCount: consequence.reclaimedByteCount,
+            countStyle: .file
+        )
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            NavigationStack {
+                List {
+                    Section("Review") {
+                        StudioNotice(
+                            title: "Only this managed ISO file will be deleted",
+                            detail: "User-owned referenced originals are untouched. The deleted copy remains recorded as Missing.",
+                            symbol: "trash.circle.fill",
+                            tint: StudioPalette.rose
+                        )
+                        .accessibilityFocused($isNoticeFocused)
+
+                        LabeledContent("Image", value: consequence.canonicalDisplayName)
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.canonicalImage")
+                        LabeledContent("Managed ISO file", value: affectedFilename)
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.affectedFilename")
+                        LabeledContent("Space reclaimed", value: reclaimedSize)
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.reclaimedBytes")
+
+                        if let expiresAt = preflight.expiresAt {
+                            LabeledContent(
+                                "Confirmation valid until",
+                                value: expiresAt.formatted(date: .omitted, time: .standard)
+                            )
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.expiresAt")
+                        }
+
+                        if let retainedBootCopy {
+                            LabeledContent(
+                                "Boot copy retained",
+                                value: retainedBootCopy.studioTitle
+                                    + " · \(retainedBootCopy.ownership.studioTitle)"
+                                    + " · \(StudioImageLocationStatusPresentation.title(for: retainedBootCopy))"
+                            )
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.bootCopy")
+                        }
+                    }
+
+                    Section("Confirm deletion") {
+                        if !preflight.canExecute(at: context.date) {
+                            StudioNotice(
+                                title: "Confirmation expired",
+                                detail: "Return to Image Locations and choose Delete Managed Copy again.",
+                                symbol: "clock.badge.exclamationmark",
+                                tint: StudioPalette.amber
+                            )
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.expired")
+                        }
+
+                        HStack(spacing: StudioSpacing.medium) {
+                            Button(
+                                preflight.canExecute(at: context.date) ? "Cancel" : "Review Locations",
+                                role: .cancel,
+                                action: cancel
+                            )
+                            .keyboardShortcut(.cancelAction)
+                            .disabled(isWorking)
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.cancel")
+
+                            Spacer(minLength: StudioSpacing.medium)
+
+                            if isWorking {
+                                ProgressView("Deleting managed copy…")
+                                    .controlSize(.small)
+                            }
+
+                            Button(
+                                "Delete Managed Copy",
+                                role: .destructive,
+                                action: model.executeManagedCopyRemoval
+                            )
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isWorking || !preflight.canExecute(at: context.date))
+                            .accessibilityIdentifier("images.locations.managedCopyRemoval.execute")
+                        }
+                    }
+
+                    Section("Remaining locations (\(consequence.remainingLocations.count))") {
+                        ForEach(consequence.remainingLocations) { location in
+                            StudioManagedCopyRemovalLocationRow(location: location)
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .navigationTitle("Delete Managed Copy")
+            }
+        }
+        .frame(minWidth: 560, idealWidth: 720, minHeight: 440, idealHeight: 640)
+        .interactiveDismissDisabled(isWorking)
+        .onAppear {
+            isNoticeFocused = true
+        }
+        .accessibilityIdentifier("images.locations.managedCopyRemoval.confirmation")
+    }
+
+    private func cancel() {
+        model.cancelManagedCopyRemoval()
+        dismiss()
+    }
+}
+
+private struct StudioManagedCopyRemovalLocationRow: View {
+    let location: PXECore.ImageLocationDisclosure
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            HStack(spacing: StudioSpacing.small) {
+                Text(location.studioTitle)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                if location.isPrimary {
+                    Text("Primary")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(StudioPalette.cyan)
+                }
+            }
+            Text(
+                "\(location.ownership.studioTitle) · "
+                    + StudioImageLocationStatusPresentation.title(for: location)
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(
+            "imageLocation.managedCopyRemoval.remaining.\(location.id.uuidString)"
+        )
+    }
+}
+
+enum StudioImageLocationStatusPresentation {
+    static func title(
+        for location: PXECore.ImageLocationDisclosure
+    ) -> String {
+        switch (location.ownership, location.availability) {
+        case (.referenced, .changed):
+            "Changed — detach and reattach"
+        case (.referenced, .permissionBlocked):
+            "Permission needed — detach and reattach"
+        case (.managed, .changed):
+            "Changed — restore or reimport"
+        case (.managed, .permissionBlocked):
+            "Managed copy access blocked"
+        default:
+            location.availability.studioTitle
+        }
+    }
+}
+
+private extension PXECore.ImageLocationDisclosure {
+    var studioTitle: String {
+        if let storedFilename { return storedFilename }
+        if let volumeIdentifierHint, !volumeIdentifierHint.isEmpty { return volumeIdentifierHint }
+        return "Referenced ISO"
+    }
+}
+
+private extension PXECore.ImageLocationOwnership {
+    var studioTitle: String {
+        switch self {
+        case .managed: "PXE Studio-managed copy"
+        case .referenced: "User-owned referenced ISO"
+        case .legacyHybrid: "Legacy combined managed and referenced location"
+        }
+    }
+}
+
+private extension PXECore.ImageLocationAvailability {
+    var studioTitle: String {
+        switch self {
+        case .available: "Available"
+        case .offline: "Volume offline"
+        case .missing: "Missing"
+        case .changed: "Changed since verification"
+        case .permissionBlocked: "Access denied"
         }
     }
 }

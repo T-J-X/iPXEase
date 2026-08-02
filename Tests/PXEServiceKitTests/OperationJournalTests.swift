@@ -243,6 +243,43 @@ struct OperationJournalTests {
         #expect(try await restarted.catalogSnapshot().images.isEmpty)
     }
 
+    @Test("reconciliation defers while an import owns the catalog mutation lane")
+    func reconciliationDefersDuringActiveImport() async throws {
+        let parent = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("concurrent-reconciliation.iso")
+        try Data(repeating: 0x6b, count: 8 * 1_024 * 1_024).write(to: source)
+        let libraryRoot = parent.appendingPathComponent("Library", isDirectory: true)
+        let operationID = UUID()
+        let pause = ImportCancellationPause()
+        let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+
+        let importTask = Task {
+            try await library.importISO(
+                from: source,
+                options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0),
+                operationID: operationID,
+                progress: { progress in
+                    guard progress.phase == .copying else { return }
+                    await pause.pauseOnce()
+                }
+            )
+        }
+        await pause.waitUntilPaused()
+
+        let pending = try await library.reconcileOperations()
+        #expect(pending.map(\.id) == [operationID])
+        #expect(await library.operationRecord(operationID)?.stage == .requested)
+
+        await pause.resume()
+        let imported = try await importTask.value
+        #expect(await library.operationRecord(operationID)?.stage == .complete)
+        #expect(try await library.catalogSnapshot().images.map(\.id) == [imported.id])
+        #expect(FileManager.default.fileExists(
+            atPath: libraryRoot.appendingPathComponent("Images/\(imported.storedFilename)").path
+        ))
+    }
+
     @Test("low capacity rejects an import before journalling or writing managed bytes")
     func lowCapacityFailsBeforeEffects() async throws {
         let parent = try operationJournalTemporaryDirectory()

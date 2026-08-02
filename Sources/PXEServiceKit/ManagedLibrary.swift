@@ -72,11 +72,17 @@ public actor ManagedLibrary {
         var changedSeconds: Int64
         var changedNanoseconds: Int64
     }
+    private struct RetainedManagedPrimarySnapshot: Equatable, Sendable {
+        var id: UUID
+        var storedFilename: String
+        var seal: DescriptorSeal
+    }
     private struct PendingRemoval {
         var preflight: PXECore.ImageRemovalPreflight
         var targets: Set<PXECore.ImageRemovalTarget>
         var managedLocations: [ManagedRemovalLocationSnapshot]
         var preparedTargets: [LibraryOperationTarget]
+        var retainedPrimary: RetainedManagedPrimarySnapshot?
     }
     private var pendingRemovals: [UUID: PendingRemoval] = [:]
 
@@ -717,7 +723,7 @@ public actor ManagedLibrary {
                 "Select an available secondary managed copy as the compatibility primary."
             )
         }
-        try await verifyManagedPrimaryCandidate(
+        _ = try await verifyManagedPrimaryCandidate(
             storedFilename,
             matches: candidate.canonicalImage
         )
@@ -806,7 +812,7 @@ public actor ManagedLibrary {
     private func verifyManagedPrimaryCandidate(
         _ storedFilename: String,
         matches image: CanonicalImageContentIdentity
-    ) async throws {
+    ) async throws -> DescriptorSeal {
         let candidateURL = imagesDirectory.appendingPathComponent(storedFilename)
         let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else {
@@ -827,6 +833,36 @@ public actor ManagedLibrary {
               Self.descriptorSeal(pathMetadata) == seal else {
             throw ServiceError.invalidConfiguration(
                 "The selected managed copy changed before it could become primary."
+            )
+        }
+        return seal
+    }
+
+    private func verifyRetainedManagedPrimary(
+        _ retained: RetainedManagedPrimarySnapshot
+    ) throws {
+        let candidateURL = imagesDirectory
+            .appendingPathComponent(retained.storedFilename)
+            .standardizedFileURL
+        try validateManagedRemovalTarget(candidateURL, root: imagesDirectory, expectedType: S_IFREG)
+        let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The retained managed primary disappeared after removal preflight."
+            )
+        }
+        defer { close(descriptor) }
+        let descriptorIdentity = try Self.descriptorSeal(
+            descriptor,
+            failureMessage: "The retained managed primary is no longer a regular file."
+        )
+        var pathMetadata = stat()
+        guard descriptorIdentity == retained.seal,
+              lstat(candidateURL.path, &pathMetadata) == 0,
+              pathMetadata.st_mode & S_IFMT == S_IFREG,
+              Self.descriptorSeal(pathMetadata) == retained.seal else {
+            throw ServiceError.invalidConfiguration(
+                "The retained managed primary changed after removal preflight; run it again."
             )
         }
     }
@@ -1068,10 +1104,15 @@ public actor ManagedLibrary {
     public func reconcileOperations(
         publish: PublicationHandler? = nil
     ) async throws -> [LibraryOperationRecord] {
-        let catalog = try await catalogStore.load()
+        guard !catalogMutationInProgress else {
+            return await operationJournal.records(includeTerminal: false)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+
         for record in await operationJournal.records(includeTerminal: false) {
             do {
-                try await reconcileOperation(record, catalog: catalog, publish: publish)
+                try await reconcileOperation(record, publish: publish)
             } catch {
                 _ = try? await operationJournal.noteRetry(
                     record.id,
@@ -1458,7 +1499,7 @@ public actor ManagedLibrary {
                     )
                 }
                 let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
-                if operationCommitIsVisible(record, in: authoritativeCatalog),
+                if try await queryOperationCommitVisibility(record, in: authoritativeCatalog),
                    let authoritativeImage = authoritativeCatalog.images.first(where: { $0.id == record.imageID }) {
                     cachedCatalog = authoritativeCatalog
                     do {
@@ -1542,24 +1583,57 @@ public actor ManagedLibrary {
             )
         }
 
-        let locationListing = try await catalogStore.listImageLocations(for: image.id)
+        var locationListing = try await catalogStore.listImageLocations(for: image.id)
         if locationListing.revision != catalog.revision {
             blockers.append("The image catalog changed while removal targets were being resolved. Refresh and try again.")
         }
         let assetsURL = assetsDirectory.appendingPathComponent(image.id.uuidString, isDirectory: true).standardizedFileURL
         let assetsExist = FileManager.default.fileExists(atPath: assetsURL.path)
 
-        let managedLocations = locationListing.locations.filter(\.hasManagedCopy)
-        if targets.contains(.managedISOCopy),
+        let aggregateManagedRemoval = targets.contains(.managedISOCopy)
+        let requestedExactManagedLocationIDs = request.targets.compactMap(\.managedImageLocationID)
+        let exactManagedLocationID = requestedExactManagedLocationIDs.count == 1
+            ? requestedExactManagedLocationIDs[0]
+            : nil
+        if requestedExactManagedLocationIDs.count > 1
+            || (!requestedExactManagedLocationIDs.isEmpty
+                && (aggregateManagedRemoval || targets.count != 1)) {
+            blockers.append(
+                "Selective managed-copy deletion requires one exact managed location and no other removal scope."
+            )
+        }
+
+        var managedLocations = locationListing.locations.filter(\.hasManagedCopy)
+        if aggregateManagedRemoval,
            managedLocations.contains(where: { $0.ownership == .legacyHybrid }) {
             blockers.append(
                 "A legacy combined hybrid location must be normalized into separate managed and referenced "
                 + "locations before its managed bytes can be removed."
             )
         }
-        let selectedManagedIDs = targets.contains(.managedISOCopy)
+        if let exactID = exactManagedLocationID {
+            guard let exactLocation = locationListing.locations.first(where: { $0.id == exactID }) else {
+                blockers.append("The selected managed image location does not belong to this canonical image.")
+                return PXECore.ImageRemovalPreflight(
+                    imageID: request.imageID,
+                    catalogRevision: catalog.revision,
+                    resolvedTargets: [],
+                    blockers: Array(Set(blockers)).sorted()
+                )
+            }
+            if exactLocation.ownership != .managed {
+                blockers.append("Only a normalized PXE Studio-managed copy can be deleted selectively.")
+            }
+            if exactLocation.isPrimary {
+                blockers.append("Select another available managed copy as primary before deleting this copy.")
+            }
+            if exactLocation.availability != .available {
+                blockers.append("Only an available managed copy can be deleted selectively.")
+            }
+        }
+        let selectedManagedIDs = aggregateManagedRemoval
             ? Set(managedLocations.map(\.id))
-            : []
+            : exactManagedLocationID.map { Set([$0]) } ?? []
         var resolvedManaged: [PXECore.ResolvedImageRemovalTarget] = []
         for location in managedLocations where selectedManagedIDs.contains(location.id) {
             guard let filename = location.storedFilename else {
@@ -1574,8 +1648,51 @@ public actor ManagedLibrary {
                 exists: FileManager.default.fileExists(atPath: url.path)
             ))
         }
+        if exactManagedLocationID != nil,
+           resolvedManaged.first?.exists != true {
+            blockers.append("The selected managed copy is missing or cannot be opened safely.")
+        }
 
-        if resolvedManaged.contains(where: { $0.ownership == .pxeStudioManaged && $0.exists })
+        var retainedPrimary: RetainedManagedPrimarySnapshot?
+        if exactManagedLocationID != nil, blockers.isEmpty {
+            guard let primary = managedLocations.first(where: \.isPrimary),
+                  primary.ownership == .managed,
+                  primary.availability == .available,
+                  !selectedManagedIDs.contains(primary.id),
+                  let filename = primary.storedFilename else {
+                blockers.append(
+                    "A verified available managed primary must remain after selective deletion."
+                )
+                return PXECore.ImageRemovalPreflight(
+                    imageID: request.imageID,
+                    catalogRevision: catalog.revision,
+                    resolvedTargets: resolvedManaged,
+                    blockers: Array(Set(blockers)).sorted()
+                )
+            }
+            do {
+                let seal = try await verifyManagedPrimaryCandidate(
+                    filename,
+                    matches: CanonicalImageContentIdentity(
+                        id: image.id,
+                        byteCount: image.byteCount,
+                        sha256: image.sha256
+                    )
+                )
+                retainedPrimary = RetainedManagedPrimarySnapshot(
+                    id: primary.id,
+                    storedFilename: filename,
+                    seal: seal
+                )
+            } catch {
+                blockers.append(
+                    "The retained managed primary could not be verified: \(error.localizedDescription)"
+                )
+            }
+        }
+
+        if blockers.isEmpty,
+           resolvedManaged.contains(where: { $0.ownership == .pxeStudioManaged && $0.exists })
             || (targets.contains(.extractedAssets) && assetsExist) {
             do {
                 _ = try await BootScriptPublisher(libraryRoot: root)
@@ -1591,7 +1708,7 @@ public actor ManagedLibrary {
             switch target {
             case .catalogRecord:
                 resolved.append(.init(target: .catalogRecord, ownership: .metadata, exists: true))
-            case .managedISOCopy:
+            case .managedISOCopy, .managedImageLocation:
                 break
             case .extractedAssets:
                 resolved.append(.init(
@@ -1616,8 +1733,8 @@ public actor ManagedLibrary {
             }
         }
         resolved.append(contentsOf: resolvedManaged.sorted {
-            ($0.exactPath ?? "", resolvedManagedLocationID($0)?.uuidString ?? "")
-                < ($1.exactPath ?? "", resolvedManagedLocationID($1)?.uuidString ?? "")
+            ($0.exactPath ?? "", $0.managedImageLocationID?.uuidString ?? "")
+                < ($1.exactPath ?? "", $1.managedImageLocationID?.uuidString ?? "")
         })
         if targets.contains(.catalogRecord) {
             let unselectedExistingManaged = managedLocations.filter { location in
@@ -1639,6 +1756,27 @@ public actor ManagedLibrary {
             }
         }
 
+        if blockers.isEmpty {
+            let refreshedListing = try await catalogStore.listImageLocations(for: image.id)
+            let refreshedManaged = refreshedListing.locations
+                .filter(\.hasManagedCopy)
+                .map(ManagedRemovalLocationSnapshot.init)
+            guard refreshedListing.revision == locationListing.revision,
+                  refreshedManaged == managedLocations.map(ManagedRemovalLocationSnapshot.init) else {
+                blockers.append(
+                    "The image locations changed while managed-copy deletion was being verified. Refresh and try again."
+                )
+                return PXECore.ImageRemovalPreflight(
+                    imageID: request.imageID,
+                    catalogRevision: catalog.revision,
+                    resolvedTargets: resolved,
+                    blockers: Array(Set(blockers)).sorted()
+                )
+            }
+            locationListing = refreshedListing
+            managedLocations = refreshedListing.locations.filter(\.hasManagedCopy)
+        }
+
         var preflight = PXECore.ImageRemovalPreflight(
             imageID: request.imageID,
             catalogRevision: catalog.revision,
@@ -1657,6 +1795,24 @@ public actor ManagedLibrary {
                     image: image,
                     stagingRoot: identityStagingRoot
                 )
+                if let exactID = exactManagedLocationID {
+                    guard let affected = locationListing.locations.first(where: { $0.id == exactID }),
+                          let prepared = preparedTargets.first(where: { $0.imageLocationID == exactID }) else {
+                        throw ServiceError.invalidConfiguration(
+                            "The exact managed-copy consequence could not be bound to its filesystem identity."
+                        )
+                    }
+                    let consequence = PXECore.ManagedCopyRemovalConsequence(
+                        canonicalDisplayName: locationListing.canonicalDisplayName,
+                        affectedLocation: PXECore.ImageLocationDisclosure(affected),
+                        remainingLocations: locationListing.locations
+                            .filter { $0.id != exactID }
+                            .map(PXECore.ImageLocationDisclosure.init),
+                        reclaimedByteCount: prepared.identity.byteCount
+                    )
+                    try consequence.validate()
+                    preflight.managedCopyConsequence = consequence
+                }
                 preflight.confirmationToken = token
                 preflight.expiresAt = now.addingTimeInterval(60)
                 if pendingRemovals.count >= 32, let oldest = pendingRemovals.keys.first {
@@ -1666,7 +1822,8 @@ public actor ManagedLibrary {
                     preflight: preflight,
                     targets: targets,
                     managedLocations: managedLocations.map(ManagedRemovalLocationSnapshot.init),
-                    preparedTargets: preparedTargets
+                    preparedTargets: preparedTargets,
+                    retainedPrimary: retainedPrimary
                 )
             } catch {
                 preflight.blockers = [
@@ -1721,6 +1878,15 @@ public actor ManagedLibrary {
                 "The image locations changed after removal preflight; run preflight again."
             )
         }
+        if let retainedPrimary = pending.retainedPrimary {
+            guard currentLocationListing.locations.first(where: \.isPrimary)?.id
+                    == retainedPrimary.id else {
+                throw ServiceError.invalidConfiguration(
+                    "The retained managed primary identity changed after removal preflight; run it again."
+                )
+            }
+            try verifyRetainedManagedPrimary(retainedPrimary)
+        }
         let stagingRoot = root.appendingPathComponent(".RemovalStaging/\(operationID.uuidString)", isDirectory: true)
         let exactTargets = try prepareConfirmedRemovalTargets(
             pending.preparedTargets,
@@ -1753,14 +1919,18 @@ public actor ManagedLibrary {
             try faultInjector(.validatedPersisted)
             try Task.checkCancellation()
 
-            let removedManagedLocationIDs = Set(pending.preflight.resolvedTargets.compactMap { target -> UUID? in
-                guard case .managedImageLocation(let id) = target.target,
-                      target.ownership == .pxeStudioManaged else { return nil }
-                return id
+            let removedManagedLocationIDs = Set(pending.preflight.resolvedTargets.compactMap { target in
+                target.ownership == .pxeStudioManaged ? target.managedImageLocationID : nil
             })
-            guard removedManagedLocationIDs.isEmpty || pending.targets.contains(.managedISOCopy) else {
+            let exactRequestedManagedLocationIDs = Set(
+                pending.targets.compactMap(\.managedImageLocationID)
+            )
+            let aggregateManagedRemoval = pending.targets.contains(.managedISOCopy)
+            guard removedManagedLocationIDs.isEmpty
+                    || aggregateManagedRemoval
+                    || removedManagedLocationIDs == exactRequestedManagedLocationIDs else {
                 throw ServiceError.invalidConfiguration(
-                    "Managed image locations must be removed through the aggregate managed-copy scope."
+                    "The confirmed managed image locations do not match the requested exact deletion scope."
                 )
             }
             if pending.targets.contains(.catalogRecord) {
@@ -1778,10 +1948,27 @@ public actor ManagedLibrary {
                 }
             }
             catalog.revision &+= 1
+            let catalogMutation: ImageRemovalCatalogMutation
+            if pending.targets.contains(.catalogRecord) {
+                catalogMutation = .none
+            } else if aggregateManagedRemoval {
+                catalogMutation = .aggregateManagedCopy(
+                    imageID: image.id,
+                    locationIDs: removedManagedLocationIDs
+                )
+            } else if exactRequestedManagedLocationIDs.count == 1,
+                      let exactLocationID = exactRequestedManagedLocationIDs.first {
+                catalogMutation = .selectiveManagedCopy(
+                    imageID: image.id,
+                    locationID: exactLocationID
+                )
+            } else {
+                catalogMutation = .none
+            }
             catalogCommitAttempted = true
             try await catalogStore.saveAfterImageRemoval(
                 catalog,
-                managedLocationIDsMarkedMissing: removedManagedLocationIDs
+                mutation: catalogMutation
             )
             try faultInjector(.catalogSaved)
             cachedCatalog = catalog
@@ -1808,7 +1995,7 @@ public actor ManagedLibrary {
                     )
                 }
                 let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
-                if operationCommitIsVisible(record, in: authoritativeCatalog) {
+                if try await queryOperationCommitVisibility(record, in: authoritativeCatalog) {
                     cachedCatalog = authoritativeCatalog
                     do {
                         _ = try await ensurePostCommitJournalState(
@@ -1887,12 +2074,15 @@ public actor ManagedLibrary {
 
     private func reconcileOperation(
         _ original: LibraryOperationRecord,
-        catalog: ImageCatalog,
         publish: PublicationHandler?
     ) async throws {
         var record = try requireOperationRecord(original.id, await operationJournal.record(original.id))
+        // Read catalog truth only after this operation has entered the shared
+        // mutation lane. A snapshot captured before an in-flight commit must
+        // never authorize destructive rollback of that commit's files.
+        let catalog = try await catalogStore.load()
         if record.stage == .requested || record.stage == .staged || record.stage == .validated {
-            if operationCommitIsVisible(record, in: catalog) {
+            if try await queryOperationCommitVisibility(record, in: catalog) {
                 if record.stage == .requested {
                     record = try await operationJournal.transition(
                         record.id,
@@ -2016,10 +2206,10 @@ public actor ManagedLibrary {
         }
     }
 
-    private func operationCommitIsVisible(
+    private func queryOperationCommitVisibility(
         _ operation: LibraryOperationRecord,
         in catalog: ImageCatalog
-    ) -> Bool {
+    ) async throws -> Bool {
         if let expected = operation.expectedCatalogRevision, catalog.revision < expected { return false }
         switch operation.kind {
         case .importImage:
@@ -2031,8 +2221,19 @@ public actor ManagedLibrary {
                 return !catalog.images.contains(where: { $0.id == operation.imageID })
             }
             guard let image = catalog.images.first(where: { $0.id == operation.imageID }) else { return false }
-            let sourceMatches = !operation.targets.contains(where: { $0.role == .managedISO })
-                || image.sourceIntegrityState == .failed
+            let managedTargets = operation.targets.filter { $0.role == .managedISO }
+            let managedLocationIDs = Set(managedTargets.compactMap(\.imageLocationID))
+            let sourceMatches: Bool
+            if !managedTargets.isEmpty, managedLocationIDs.count == managedTargets.count {
+                sourceMatches = try await catalogStore.managedRemovalCommitIsVisible(
+                    imageID: operation.imageID,
+                    expectedCatalogRevision: operation.expectedCatalogRevision,
+                    locationIDs: managedLocationIDs,
+                    requireAvailableManagedPrimary: image.sourceIntegrityState != .failed
+                )
+            } else {
+                sourceMatches = managedTargets.isEmpty || image.sourceIntegrityState == .failed
+            }
             let assetsMatch = !operation.targets.contains(where: { $0.role == .extractedAssets })
                 || image.extractedAssetIntegrityState == .failed
             return sourceMatches && assetsMatch
@@ -2054,7 +2255,7 @@ public actor ManagedLibrary {
             )
         }
         let catalog = try await catalogStore.load()
-        let commitVisible = operationCommitIsVisible(record, in: catalog)
+        let commitVisible = try await queryOperationCommitVisibility(record, in: catalog)
         if record.stage == .failed {
             guard !commitVisible else {
                 throw ServiceError.catalogCorrupt(
@@ -2089,18 +2290,13 @@ public actor ManagedLibrary {
                 "The command ID is already journaled for a different library operation."
             )
         }
-        let catalog = try await catalogStore.load()
-        let commitVisible = operationCommitIsVisible(record, in: catalog)
         if record.stage == .failed {
-            guard !commitVisible else {
-                throw ServiceError.catalogCorrupt(
-                    "A terminal pre-commit removal journal record conflicts with a committed catalog mutation."
-                )
-            }
             throw ServiceError.invalidConfiguration(
                 "The previous removal with this command ID was recovered before commit; run preflight again with a new command ID."
             )
         }
+        let catalog = try await catalogStore.load()
+        let commitVisible = try await queryOperationCommitVisibility(record, in: catalog)
         guard commitVisible, let catalogRevision = record.catalogRevision else {
             if record.stage.isTerminal {
                 throw ServiceError.catalogCorrupt(
@@ -2674,16 +2870,10 @@ public actor ManagedLibrary {
         case .catalogRecord: 0
         case .sourceLocation: 1
         case .managedISOCopy: 2
-        case .extractedAssets: 3
-        case .userOwnedReferencedFile: 4
+        case .managedImageLocation: 3
+        case .extractedAssets: 4
+        case .userOwnedReferencedFile: 5
         }
-    }
-
-    private func resolvedManagedLocationID(
-        _ target: PXECore.ResolvedImageRemovalTarget
-    ) -> UUID? {
-        guard case .managedImageLocation(let id) = target.target else { return nil }
-        return id
     }
 
     private func validateManagedRemovalTarget(_ url: URL, root: URL, expectedType: mode_t) throws {

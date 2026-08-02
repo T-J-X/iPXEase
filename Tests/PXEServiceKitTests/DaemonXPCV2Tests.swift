@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v12 contract")
+@Suite("Daemon XPC v13 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -1373,10 +1373,207 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("selective managed-copy preflight is exact-scope and consequence bound")
+    func selectiveManagedCopyRemovalTransportValidation() throws {
+        let now = Date()
+        let imageID = UUID(uuidString: "6B100000-0000-0000-0000-000000000001")!
+        let primaryID = UUID(uuidString: "6B100000-0000-0000-0000-000000000002")!
+        let affectedID = UUID(uuidString: "6B100000-0000-0000-0000-000000000003")!
+        let primary = ImageLocationDisclosure(
+            id: primaryID,
+            canonicalImageID: imageID,
+            ownership: .managed,
+            storedFilename: "primary.iso",
+            availability: .available,
+            isPrimary: true,
+            createdAt: now
+        )
+        let affected = ImageLocationDisclosure(
+            id: affectedID,
+            canonicalImageID: imageID,
+            ownership: .managed,
+            storedFilename: "secondary.iso",
+            availability: .available,
+            isPrimary: false,
+            createdAt: now
+        )
+        let consequence = ManagedCopyRemovalConsequence(
+            canonicalDisplayName: "Ubuntu 24.04 LTS",
+            affectedLocation: affected,
+            remainingLocations: [primary],
+            reclaimedByteCount: 8_589_934_592
+        )
+        let request = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .preflightImageRemoval(.init(
+                imageID: imageID,
+                targets: [.managedImageLocation(affectedID)]
+            ))
+        )
+        try request.validate(at: now)
+
+        let decodedRequest = try JSONDecoder().decode(
+            DaemonXPCRequest.self,
+            from: JSONEncoder().encode(request)
+        )
+        #expect(decodedRequest == request)
+
+        let preflight = ImageRemovalPreflight(
+            imageID: imageID,
+            catalogRevision: 22,
+            resolvedTargets: [.init(
+                target: .managedImageLocation(affectedID),
+                ownership: .pxeStudioManaged,
+                exactPath: "/Library/Images/secondary.iso",
+                exists: true
+            )],
+            blockers: [],
+            managedCopyConsequence: consequence,
+            confirmationToken: UUID(),
+            expiresAt: now.addingTimeInterval(60)
+        )
+        let validResponse = DaemonXPCResponse.success(
+            for: request,
+            payload: .imageRemovalPrepared(.init(
+                commandID: request.commandID,
+                preflight: preflight
+            )),
+            completedAt: now.addingTimeInterval(1)
+        )
+        try validResponse.validate(for: request)
+
+        let blockedPreflight = ImageRemovalPreflight(
+            imageID: imageID,
+            catalogRevision: 22,
+            resolvedTargets: [.init(
+                target: .managedImageLocation(affectedID),
+                ownership: .pxeStudioManaged,
+                exactPath: "/Library/Images/secondary.iso",
+                exists: false
+            )],
+            blockers: ["The selected managed copy is missing."]
+        )
+        try DaemonXPCResponse.success(
+            for: request,
+            payload: .imageRemovalPrepared(.init(
+                commandID: request.commandID,
+                preflight: blockedPreflight
+            )),
+            completedAt: now.addingTimeInterval(1)
+        ).validate(for: request)
+
+        let invalidTargetSets: [[ImageRemovalTarget]] = [
+            [.managedISOCopy, .managedImageLocation(affectedID)],
+            [.catalogRecord, .managedImageLocation(affectedID)],
+            [.extractedAssets, .managedImageLocation(affectedID)],
+            [.sourceLocation(UUID()), .managedImageLocation(affectedID)],
+            [.userOwnedReferencedFile(UUID()), .managedImageLocation(affectedID)],
+            [.managedImageLocation(affectedID), .managedImageLocation(UUID())],
+        ]
+        for targets in invalidTargetSets {
+            #expect(throws: ServiceError.self) {
+                try DaemonXPCRequest(
+                    issuedAt: now,
+                    payload: .preflightImageRemoval(.init(imageID: imageID, targets: targets))
+                ).validate(at: now)
+            }
+        }
+
+        var missingConsequence = preflight
+        missingConsequence.managedCopyConsequence = nil
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageRemovalPrepared(.init(
+                    commandID: request.commandID,
+                    preflight: missingConsequence
+                )),
+                completedAt: now.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+
+        var blockedWithConsequence = blockedPreflight
+        blockedWithConsequence.managedCopyConsequence = consequence
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageRemovalPrepared(.init(
+                    commandID: request.commandID,
+                    preflight: blockedWithConsequence
+                )),
+                completedAt: now.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+
+        var wrongResolvedTarget = preflight
+        wrongResolvedTarget.resolvedTargets[0].target = .managedImageLocation(UUID())
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageRemovalPrepared(.init(
+                    commandID: request.commandID,
+                    preflight: wrongResolvedTarget
+                )),
+                completedAt: now.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+
+        var extraResolvedTarget = preflight
+        extraResolvedTarget.resolvedTargets.append(.init(
+            target: .extractedAssets,
+            ownership: .pxeStudioManaged,
+            exactPath: "/Library/Assets/extra",
+            exists: true
+        ))
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageRemovalPrepared(.init(
+                    commandID: request.commandID,
+                    preflight: extraResolvedTarget
+                )),
+                completedAt: now.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+
+        var wrongAffectedLocation = preflight
+        wrongAffectedLocation.managedCopyConsequence?.affectedLocation.id = UUID()
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .imageRemovalPrepared(.init(
+                    commandID: request.commandID,
+                    preflight: wrongAffectedLocation
+                )),
+                completedAt: now.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+
+        let aggregateRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .preflightImageRemoval(.init(
+                imageID: imageID,
+                targets: [.managedISOCopy]
+            ))
+        )
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCResponse.success(
+                for: aggregateRequest,
+                payload: .imageRemovalPrepared(.init(
+                    commandID: aggregateRequest.commandID,
+                    preflight: preflight
+                )),
+                completedAt: now.addingTimeInterval(1)
+            ).validate(for: aggregateRequest)
+        }
+    }
+
     @Test("version and bounded deadline validation fail closed")
     func versionAndDeadlineValidation() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let payload = DaemonXPCRequestPayload.snapshot(.init())
+
+        #expect(BackendCapabilities.protocolVersion == 13)
 
         let wrongVersion = DaemonXPCRequest(
             protocolVersion: 1,

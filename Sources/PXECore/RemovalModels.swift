@@ -8,6 +8,7 @@ public enum ImageRemovalTarget: Codable, Hashable, Sendable {
     case catalogRecord
     case sourceLocation(UUID)
     case managedISOCopy
+    case managedImageLocation(UUID)
     case extractedAssets
     case userOwnedReferencedFile(UUID)
 }
@@ -56,11 +57,76 @@ public struct ImageRemovalPreflightRequest: Codable, Hashable, Sendable {
     }
 }
 
+/// The bounded, least-privilege consequence shown before deleting one
+/// PXE Studio-owned managed ISO copy. Referenced bookmark authority is absent
+/// because every location uses the redacted disclosure contract.
+public struct ManagedCopyRemovalConsequence: Codable, Hashable, Sendable {
+    public var canonicalDisplayName: String
+    public var affectedLocation: ImageLocationDisclosure
+    public var remainingLocations: [ImageLocationDisclosure]
+    public var reclaimedByteCount: Int64
+
+    public init(
+        canonicalDisplayName: String,
+        affectedLocation: ImageLocationDisclosure,
+        remainingLocations: [ImageLocationDisclosure],
+        reclaimedByteCount: Int64
+    ) {
+        self.canonicalDisplayName = canonicalDisplayName
+        self.affectedLocation = affectedLocation
+        self.remainingLocations = remainingLocations
+        self.reclaimedByteCount = reclaimedByteCount
+    }
+
+    public func validate() throws {
+        try affectedLocation.validateForTransport()
+        guard affectedLocation.ownership == .managed,
+              affectedLocation.availability == .available,
+              !affectedLocation.isPrimary else {
+            throw ImageLocationContractError.invalid(
+                "The affected managed-copy location must be an available nonprimary managed location."
+            )
+        }
+        guard reclaimedByteCount > 0 else {
+            throw ImageLocationContractError.invalid(
+                "The managed-copy consequence must report a positive reclaimed byte count."
+            )
+        }
+
+        guard !remainingLocations.isEmpty,
+              remainingLocations.count < ImageLocationDisclosureListing.maximumLocations else {
+            throw ImageLocationContractError.invalid(
+                "The managed-copy consequence has an invalid remaining-location count."
+            )
+        }
+        guard !remainingLocations.contains(where: { $0.id == affectedLocation.id }) else {
+            throw ImageLocationContractError.invalid(
+                "The managed-copy consequence cannot retain the affected location."
+            )
+        }
+        try ImageLocationDisclosureListing(
+            revision: 1,
+            canonicalImageID: affectedLocation.canonicalImageID,
+            canonicalDisplayName: canonicalDisplayName,
+            locations: remainingLocations
+        ).validate()
+
+        guard let primary = remainingLocations.first,
+              primary.ownership == .managed,
+              primary.availability == .available else {
+            throw ImageLocationContractError.invalid(
+                "The managed-copy consequence requires one ordered, available managed primary location."
+            )
+        }
+    }
+}
+
 public struct ImageRemovalPreflight: Codable, Hashable, Sendable {
     public var imageID: UUID
     public var catalogRevision: UInt64
     public var resolvedTargets: [ResolvedImageRemovalTarget]
     public var blockers: [String]
+    public var managedCopyConsequence: ManagedCopyRemovalConsequence?
     public var confirmationToken: UUID?
     public var expiresAt: Date?
 
@@ -69,6 +135,7 @@ public struct ImageRemovalPreflight: Codable, Hashable, Sendable {
         catalogRevision: UInt64,
         resolvedTargets: [ResolvedImageRemovalTarget],
         blockers: [String],
+        managedCopyConsequence: ManagedCopyRemovalConsequence? = nil,
         confirmationToken: UUID? = nil,
         expiresAt: Date? = nil
     ) {
@@ -76,6 +143,7 @@ public struct ImageRemovalPreflight: Codable, Hashable, Sendable {
         self.catalogRevision = catalogRevision
         self.resolvedTargets = resolvedTargets
         self.blockers = blockers
+        self.managedCopyConsequence = managedCopyConsequence
         self.confirmationToken = confirmationToken
         self.expiresAt = expiresAt
     }

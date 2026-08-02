@@ -198,6 +198,7 @@ final class StudioAppModel {
     var isShowingBulkOrganizer = false
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
+    var managedCopyRemovalConfirmation: StudioImageRemovalPreflight?
     private var imageLocationStates: [UUID: StudioLoadableState<PXECore.ImageLocationDisclosureListing?>] = [:]
     var imageLocationManagerImageID: UUID?
     var isRefreshingLibrarySources: Bool { librarySourceState.phase.isLoading }
@@ -404,6 +405,16 @@ final class StudioAppModel {
         operations.isActive(.imageLocation(imageID))
     }
 
+    func imageLocationOperationLabel(for imageID: UUID) -> String? {
+        operations.active[.imageLocation(imageID)]?.label
+    }
+
+    func canDeleteManagedCopy(_ location: PXECore.ImageLocationDisclosure) -> Bool {
+        location.ownership == .managed
+            && location.availability == .available
+            && !location.isPrimary
+    }
+
     func imageLocationState(
         for imageID: UUID
     ) -> StudioLoadableState<PXECore.ImageLocationDisclosureListing?> {
@@ -459,6 +470,10 @@ final class StudioAppModel {
         }
         if let imageID = imageRemovalPreflight?.imageID, !visibleImageIDs.contains(imageID) {
             imageRemovalPreflight = nil
+        }
+        if let imageID = managedCopyRemovalConfirmation?.imageID,
+           !visibleImageIDs.contains(imageID) {
+            managedCopyRemovalConfirmation = nil
         }
         return true
     }
@@ -830,7 +845,15 @@ final class StudioAppModel {
                 finishOperation(.imageRemoval(imageID), id: operationID, outcome: outcome)
             }
             do {
-                imageRemovalPreflight = try await service.preflightImageRemoval(imageID: imageID)
+                let preflight = try await service.preflightImageRemoval(imageID: imageID)
+                if preflight.canExecute, !preflight.canExecute(at: currentDate()) {
+                    let message = "The image-removal confirmation expired before it could be presented. Review the removal scope and try again."
+                    outcome = .failed(message)
+                    presentedError = message
+                    imageRemovalPreflight = nil
+                } else {
+                    imageRemovalPreflight = preflight
+                }
             } catch {
                 outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "prepare image removal")
@@ -846,6 +869,11 @@ final class StudioAppModel {
         }
         guard preflight.canExecute else {
             presentedError = "Image removal was blocked: \(preflight.blockers.joined(separator: ", "))"
+            return
+        }
+        guard preflight.canExecute(at: currentDate()) else {
+            imageRemovalPreflight = nil
+            presentedError = "The image-removal confirmation expired. Review the removal scope and confirm again."
             return
         }
         guard admitPrivilegedOperation("remove an image"),
@@ -881,12 +909,14 @@ final class StudioAppModel {
             presentedError = "The selected image no longer exists."
             return
         }
+        managedCopyRemovalConfirmation = nil
         imageLocationManagerImageID = imageID
         guard canManageImageLocations else { return }
         Task { await refreshImageLocations(for: imageID) }
     }
 
     func closeImageLocationManager() {
+        managedCopyRemovalConfirmation = nil
         imageLocationManagerImageID = nil
     }
 
@@ -976,6 +1006,145 @@ final class StudioAppModel {
         }
     }
 
+    func prepareManagedCopyRemoval(_ locationID: UUID, from imageID: UUID) {
+        guard admitPrivilegedOperation("prepare managed-copy deletion"),
+              admitPrivilegedServiceAuthority("prepare managed-copy deletion") else { return }
+        guard let listing = imageLocationState(for: imageID).value else {
+            presentedError = "Refresh image locations before preparing managed-copy deletion."
+            return
+        }
+        guard let location = listing.locations.first(where: { $0.id == locationID }),
+              canDeleteManagedCopy(location) else {
+            presentedError = "Only an available, nonprimary PXE Studio-managed copy can be deleted."
+            return
+        }
+
+        let operationKey = StudioOperationKey.imageLocation(imageID)
+        guard let operationID = beginOperation(
+            operationKey,
+            label: "Preparing managed-copy deletion…"
+        ) else { return }
+        managedCopyRemovalConfirmation = nil
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            var shouldRefreshLocations = false
+            do {
+                let preflight = try await service.preflightManagedCopyRemoval(
+                    imageID: imageID,
+                    locationID: locationID
+                )
+                guard preflight.imageID == imageID else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                if preflight.catalogRevision != listing.revision {
+                    let message = "Image locations changed while deletion was prepared. Review the refreshed locations and choose the copy again."
+                    outcome = .failed(message)
+                    var state = imageLocationState(for: imageID)
+                    state.fail(message)
+                    imageLocationStates[imageID] = state
+                    presentedError = message
+                    shouldRefreshLocations = true
+                } else if !preflight.canExecute {
+                    let detail = preflight.blockers.isEmpty
+                        ? "The helper did not authorize this deletion."
+                        : preflight.blockers.joined(separator: ", ")
+                    let message = "Managed-copy deletion was blocked: \(detail)"
+                    outcome = .failed(message)
+                    presentedError = message
+                } else if !preflight.canExecute(at: currentDate()) {
+                    let message = "The managed-copy deletion confirmation expired before it could be presented. Review the image locations and choose the copy again."
+                    outcome = .failed(message)
+                    presentedError = message
+                } else {
+                    guard let consequence = preflight.managedCopyConsequence,
+                          consequence.affectedLocation.id == locationID else {
+                        throw DaemonXPCContractError.kindMismatch
+                    }
+                    try consequence.validate()
+                    managedCopyRemovalConfirmation = preflight
+                }
+            } catch is CancellationError {
+                outcome = .cancelled
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                recordImageLocationMutationFailure(
+                    error,
+                    imageID: imageID,
+                    action: "prepare managed-copy deletion"
+                )
+                managedCopyRemovalConfirmation = nil
+            }
+            finishOperation(operationKey, id: operationID, outcome: outcome)
+            if shouldRefreshLocations {
+                await refreshImageLocations(for: imageID, presentsError: false)
+            }
+        }
+    }
+
+    func executeManagedCopyRemoval() {
+        guard let preflight = managedCopyRemovalConfirmation,
+              let consequence = preflight.managedCopyConsequence else {
+            presentedError = "Prepare managed-copy deletion first."
+            return
+        }
+        guard preflight.canExecute else {
+            presentedError = "Managed-copy deletion was blocked: \(preflight.blockers.joined(separator: ", "))"
+            return
+        }
+        guard preflight.canExecute(at: currentDate()) else {
+            managedCopyRemovalConfirmation = nil
+            presentedError = "The managed-copy deletion confirmation expired. Review the image locations and choose the copy again."
+            return
+        }
+        guard canDeleteManagedCopy(consequence.affectedLocation) else {
+            presentedError = "Only an available, nonprimary PXE Studio-managed copy can be deleted."
+            return
+        }
+        guard admitPrivilegedOperation("delete a managed copy"),
+              admitPrivilegedServiceAuthority("delete a managed copy") else { return }
+
+        let imageID = preflight.imageID
+        let operationKey = StudioOperationKey.imageLocation(imageID)
+        guard let operationID = beginOperation(
+            operationKey,
+            label: "Deleting managed copy…"
+        ) else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            var shouldRefreshLocations = false
+            do {
+                let authoritative = try await service.executeImageRemoval(preflight)
+                guard authoritative.images.contains(where: { $0.id == imageID }) else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                _ = applySnapshot(authoritative)
+                managedCopyRemovalConfirmation = nil
+                shouldRefreshLocations = true
+            } catch is CancellationError {
+                outcome = .cancelled
+                managedCopyRemovalConfirmation = nil
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                managedCopyRemovalConfirmation = nil
+                recordImageLocationMutationFailure(
+                    error,
+                    imageID: imageID,
+                    action: "delete managed copy"
+                )
+            }
+            finishOperation(operationKey, id: operationID, outcome: outcome)
+            if shouldRefreshLocations {
+                await refreshImageLocations(for: imageID, presentsError: true)
+            }
+        }
+    }
+
+    func cancelManagedCopyRemoval() {
+        guard let imageID = managedCopyRemovalConfirmation?.imageID,
+              !isImageLocationOperationRunning(imageID) else { return }
+        managedCopyRemovalConfirmation = nil
+    }
+
     private func performImageLocationMutation(
         for imageID: UUID,
         action: String,
@@ -1024,8 +1193,13 @@ final class StudioAppModel {
         _ listing: PXECore.ImageLocationDisclosureListing
     ) {
         var state = imageLocationState(for: listing.canonicalImageID)
-        _ = state.succeed(with: listing, revision: listing.revision)
+        let didApply = state.succeed(with: listing, revision: listing.revision)
         imageLocationStates[listing.canonicalImageID] = state
+        if didApply,
+           managedCopyRemovalConfirmation?.imageID == listing.canonicalImageID,
+           managedCopyRemovalConfirmation?.catalogRevision != listing.revision {
+            managedCopyRemovalConfirmation = nil
+        }
     }
 
     private func recordImageLocationMutationFailure(

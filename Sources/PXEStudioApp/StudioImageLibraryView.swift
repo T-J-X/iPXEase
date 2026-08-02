@@ -54,24 +54,31 @@ struct StudioImageLibraryView: View {
             }
         )) {
             if let preflight = model.imageRemovalPreflight {
-                StudioCard {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Remove \(selectedRemovalImageName)?")
-                                    .font(StudioTypography.sectionTitle)
-                                Text("Selected image: \(selectedRemovalImageName)")
-                                    .font(.body.weight(.semibold))
-                                    .lineLimit(nil)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text("Decision: \(removalDecision(for: preflight))")
-                                    .font(.caption)
-                                    .foregroundStyle(
-                                        preflight.canExecute && preflight.blockers.isEmpty
-                                            ? StudioPalette.mint
-                                            : StudioPalette.amber
-                                    )
-                            }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    StudioCard {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Remove \(selectedRemovalImageName)?")
+                                        .font(StudioTypography.sectionTitle)
+                                    Text("Selected image: \(selectedRemovalImageName)")
+                                        .font(.body.weight(.semibold))
+                                        .lineLimit(nil)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text("Decision: \(removalDecision(for: preflight, at: context.date))")
+                                        .font(.caption)
+                                        .foregroundStyle(
+                                            preflight.canExecute(at: context.date)
+                                                ? StudioPalette.mint
+                                                : StudioPalette.amber
+                                        )
+                                    if preflight.canExecute, !preflight.canExecute(at: context.date) {
+                                        Text("This confirmation expired. Cancel this review and choose Remove Image again.")
+                                            .font(.caption)
+                                            .foregroundStyle(StudioPalette.amber)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Removal scope")
@@ -162,14 +169,18 @@ struct StudioImageLibraryView: View {
                                     model.executeImageRemoval()
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(model.isImageRemovalRunning(preflight.imageID) || !preflight.canExecute || !preflight.blockers.isEmpty)
+                                .disabled(
+                                    model.isImageRemovalRunning(preflight.imageID)
+                                        || !preflight.canExecute(at: context.date)
+                                )
                             }
+                            }
+                            .padding(StudioSpacing.large)
                         }
-                        .padding(StudioSpacing.large)
                     }
+                    .interactiveDismissDisabled(model.isImageRemovalRunning(preflight.imageID))
+                    .frame(maxWidth: 740)
                 }
-                .interactiveDismissDisabled(model.isImageRemovalRunning(preflight.imageID))
-                .frame(maxWidth: 740)
             }
         }
         .sheet(isPresented: $model.isShowingBulkOrganizer) {
@@ -410,11 +421,11 @@ struct StudioImageLibraryView: View {
     }
 
     private var referencedOriginalText: String {
-        "Not reported"
+        "User-owned referenced files stay in place"
     }
 
     private var reclaimedStorageText: String {
-        "Not reported"
+        "Exact size isn’t included in this preflight"
     }
 
     private var selectedRemovalImageName: String {
@@ -433,7 +444,11 @@ struct StudioImageLibraryView: View {
     }
 
     private func targetTypeLabel(_ raw: String) -> String {
-        switch raw.lowercased() {
+        let normalized = raw.lowercased()
+        if normalized.hasPrefix("managedimagelocation(") {
+            return "Managed ISO copy"
+        }
+        switch normalized {
         case "catalogrecord", "catalog_record": return "Catalog record"
         case "managedisocopy", "managed_iso_copy": return "Managed ISO copy"
         case "extractedassets", "extracted_assets": return "Extracted assets"
@@ -446,8 +461,13 @@ struct StudioImageLibraryView: View {
         }
     }
 
-    private func removalDecision(for preflight: StudioImageRemovalPreflight) -> String {
-        preflight.canExecute && preflight.blockers.isEmpty ? "Allowed" : "Blocked"
+    private func removalDecision(
+        for preflight: StudioImageRemovalPreflight,
+        at date: Date
+    ) -> String {
+        if preflight.canExecute(at: date) { return "Allowed" }
+        if preflight.canExecute { return "Expired — review again" }
+        return "Blocked"
     }
 
     private func targetStateLabel(_ exists: Bool) -> String {

@@ -36,6 +36,10 @@ protocol StudioServiceFacade: AnyObject {
         for imageID: UUID,
         expectedRevision: UInt64
     ) async throws -> PXECore.ImageLocationDisclosureListing
+    func preflightManagedCopyRemoval(
+        imageID: UUID,
+        locationID: UUID
+    ) async throws -> StudioImageRemovalPreflight
     func installUserTrustedDownloadSource(
         _ request: PXECore.UserTrustedDownloadSourceInstallRequest
     ) async throws -> PXECore.DownloadSourceMutationResult
@@ -523,11 +527,26 @@ final class ProductionStudioService: StudioServiceFacade {
     }
 
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
-        try await connect()
-        let payload = PXECore.ImageRemovalPreflightRequest(
+        try await imageRemovalPreflight(for: PXECore.ImageRemovalPreflightRequest(
             imageID: imageID,
             targets: [.catalogRecord, .managedISOCopy, .extractedAssets]
-        )
+        ))
+    }
+
+    func preflightManagedCopyRemoval(
+        imageID: UUID,
+        locationID: UUID
+    ) async throws -> StudioImageRemovalPreflight {
+        try await imageRemovalPreflight(for: PXECore.ImageRemovalPreflightRequest(
+            imageID: imageID,
+            targets: [.managedImageLocation(locationID)]
+        ))
+    }
+
+    private func imageRemovalPreflight(
+        for payload: PXECore.ImageRemovalPreflightRequest
+    ) async throws -> StudioImageRemovalPreflight {
+        try await connect()
         let request = DaemonXPCRequest(
             payload: .preflightImageRemoval(payload)
         )
