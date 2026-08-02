@@ -156,12 +156,13 @@ Material abuse cases and controls:
 | History/provider payload exhaustion | Manifest, provider, artifact, job, event, redirect, retry, and XPC envelope limits |
 | Query-token disclosure | Credentials are rejected and persisted URLs drop query and fragment components |
 
-Residual scope is explicit. S8 ships one official provider first. Community or
-user-configured provider installation UX, revocation/expiry distribution,
-periodic online metadata refresh, and a bookmarked export destination follow
-only after their trust UX is specified; Download Only currently retains verified
-media inside PXE Studio's managed downloads area. Publisher OpenPGP verification
-is an evidence/build-time pin rather than a per-job runtime operation. Denial of
+Residual scope is explicit. S8 ships one official provider plus the bounded
+explicit-local-trust custom-source workflow documented in the 2026-08-02
+continuation below. Community-signed provider installation, revocation/expiry
+distribution, periodic online metadata refresh, and a bookmarked export
+destination remain future work; Download Only currently retains verified media
+inside PXE Studio's managed downloads area. Publisher OpenPGP verification is
+an evidence/build-time pin rather than a per-job runtime operation. Denial of
 service by a hostile local administrator and confidentiality/authentication of
 the later PXE transfer are outside this home-LAN phase.
 
@@ -258,12 +259,15 @@ listing remains bounded to 32 active providers, no more than four of which may
 be signed/built-in providers, plus the existing 32-job history bound and wire
 size validation.
 
-The native workspace exposes Add Verified Source, source provenance and trust
+The native workspace exposes Add Custom Source, source provenance and trust
 state, removal, every provider-supplied current or historical artifact,
 Download Only, Download & Import, progress, pause/resume/cancel/retry, and
-history removal. The complete Swift package gate passed 416 tests (18
-integration, 94 app, 252 service, and 52 core), including malicious URL/trust
-shapes, stale revisions, wrong bytes, forged publisher-looking envelopes,
+history removal. Catalog schema 10 records this explicit local trust as
+unsigned canonical metadata plus a durable SHA-256, and atomically converts the
+former one-shot-signature label while preserving linked job history. The
+complete Swift package gate passed 422 tests (18 integration, 94 app, 258
+service, and 52 core), including malicious URL/trust
+shapes, stale revisions, wrong bytes, forged publisher-looking metadata,
 restart durability, owner mismatch, and history-blocked removal.
 
 The visual gate remains pending because macOS Automation Mode requires local

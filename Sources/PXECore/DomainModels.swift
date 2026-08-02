@@ -73,10 +73,41 @@ public enum AutomatedInstallAdapter: String, Codable, CaseIterable, Hashable, Se
     /// No unattended adapter has completed publication, recovery, VM, and
     /// physical qualification yet. Keeping this metadata beside the typed
     /// adapter lets native UI explain the unavailable state without guessing.
-    public var isPublicationAvailable: Bool { false }
+    public var publicationBlockReason: AutomatedInstallPublicationBlockReason? {
+        .adapterNotQualified
+    }
+
+    public var isPublicationAvailable: Bool { publicationBlockReason == nil }
 
     public var availabilityHelp: String {
         "\(displayName) configuration can be prepared as a signed, hash-bound bundle, but its production PXE publication adapter is not yet available."
+    }
+}
+
+public enum AutomatedInstallPublicationBlockReason: String, Codable, Hashable, Sendable {
+    case configurationMissing
+    case adapterNotQualified
+
+    public var serviceMessage: String {
+        switch self {
+        case .configurationMissing:
+            "An automated boot profile has no exact configuration-bundle reference."
+        case .adapterNotQualified:
+            "Automated PXE publication has not completed its required security, recovery, VM, and physical qualification."
+        }
+    }
+}
+
+public enum BootInstallPublicationPolicy {
+    public static func blockReason(
+        for profile: BootProfile
+    ) -> AutomatedInstallPublicationBlockReason? {
+        switch profile.installMode {
+        case .manual:
+            nil
+        case .automated:
+            profile.automatedInstall?.adapter.publicationBlockReason ?? .configurationMissing
+        }
     }
 }
 

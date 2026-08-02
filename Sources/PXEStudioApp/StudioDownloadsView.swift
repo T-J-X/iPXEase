@@ -32,7 +32,7 @@ struct StudioDownloadsView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 StudioPageHeader(
                     title: "Downloads",
-                    subtitle: "Verified installation media from installed provider catalogs.",
+                    subtitle: "Installation media from installed catalogs, verified before use.",
                     symbol: StudioDestination.downloads.symbol,
                     accessibilityIdentifier: "screen.downloads"
                 )
@@ -71,7 +71,7 @@ struct StudioDownloadsView: View {
             )
         }
         .confirmationDialog(
-            "Remove verified source?",
+            "Remove custom source?",
             isPresented: Binding(
                 get: { sourcePendingRemoval != nil },
                 set: { if !$0 { sourcePendingRemoval = nil } }
@@ -112,9 +112,9 @@ struct StudioDownloadsView: View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
-                    "Verified sources",
+                    "Custom sources",
                     subtitle: "Add a credential-free HTTPS ISO only with exact integrity metadata and an explicit local trust decision.",
-                    actionTitle: "Add Verified Source…",
+                    actionTitle: "Add Custom Source…",
                     actionDisabled: !model.canManageDownloads,
                     action: { isShowingSourceEditor = true }
                 )
@@ -157,7 +157,7 @@ struct StudioDownloadsView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
                     "Provider catalog",
-                    subtitle: "Every version exposed by the currently installed, verified provider manifests.",
+                    subtitle: "Every version exposed by the currently installed provider manifests.",
                     actionTitle: model.isRefreshingDownloads ? "Refreshing…" : "Refresh",
                     actionDisabled: model.isRefreshingDownloads,
                     action: refresh
@@ -173,7 +173,7 @@ struct StudioDownloadsView: View {
                 if model.isRefreshingDownloads, model.downloadListing.providers.isEmpty {
                     HStack(spacing: StudioSpacing.small) {
                         ProgressView().controlSize(.small)
-                        Text("Loading verified provider manifests…")
+                        Text("Loading provider manifests…")
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 150)
@@ -265,15 +265,8 @@ struct StudioDownloadsView: View {
 
     private func remove(_ provider: DownloadProviderManifest) {
         sourcePendingRemoval = nil
-        let suffix = provider.providerID.dropFirst(
-            UserTrustedDownloadSourceInstallRequest.providerIDPrefix.count
-        )
-        guard let sourceID = UUID(uuidString: String(suffix)) else { return }
         Task { @MainActor in
-            _ = await model.removeUserTrustedDownloadSource(
-                sourceID: sourceID,
-                providerID: provider.providerID
-            )
+            _ = await model.removeUserTrustedDownloadSource(providerID: provider.providerID)
         }
     }
 

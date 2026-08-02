@@ -72,6 +72,22 @@ enum StudioServiceEnvironment {
     }
 }
 
+private protocol StudioCommandMutationResult {
+    func validateStudioCommand(_ commandID: UUID) throws
+}
+
+extension PXECore.DownloadJobMutationResult: StudioCommandMutationResult {
+    fileprivate func validateStudioCommand(_ commandID: UUID) throws {
+        try validate(commandID: commandID)
+    }
+}
+
+extension PXECore.RecipePackMutationResult: StudioCommandMutationResult {
+    fileprivate func validateStudioCommand(_ commandID: UUID) throws {
+        try validate(commandID: commandID)
+    }
+}
+
 /// Production composition root for the signed launch daemon. Constructing this
 /// adapter only creates inert registration/connection objects; it never installs
 /// the helper or starts a listener. Privileged work begins only after an explicit
@@ -225,7 +241,7 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.DownloadJobCreationRequest
     ) async throws -> PXECore.DownloadJobMutationResult {
         try request.validate()
-        return try await downloadMutation(.createDownloadJob(request)) { payload in
+        return try await typedMutation(.createDownloadJob(request)) { payload in
             guard case .downloadJobCreated(let result) = payload else { return nil }
             return result
         }
@@ -235,7 +251,7 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.UserTrustedDownloadSourceInstallRequest
     ) async throws -> PXECore.DownloadSourceMutationResult {
         try request.validate()
-        return try await downloadSourceMutation(.installUserTrustedDownloadSource(request)) { payload in
+        return try await typedMutation(.installUserTrustedDownloadSource(request)) { payload in
             guard case .userTrustedDownloadSourceInstalled(let result) = payload else { return nil }
             return result
         }
@@ -245,7 +261,7 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.UserTrustedDownloadSourceRemovalRequest
     ) async throws -> PXECore.DownloadSourceMutationResult {
         try request.validate()
-        return try await downloadSourceMutation(.removeUserTrustedDownloadSource(request)) { payload in
+        return try await typedMutation(.removeUserTrustedDownloadSource(request)) { payload in
             guard case .userTrustedDownloadSourceRemoved(let result) = payload else { return nil }
             return result
         }
@@ -255,16 +271,16 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.DownloadJobControlRequest
     ) async throws -> PXECore.DownloadJobMutationResult {
         try request.validate()
-        return try await downloadMutation(.controlDownloadJob(request)) { payload in
+        return try await typedMutation(.controlDownloadJob(request)) { payload in
             guard case .downloadJobControlled(let result) = payload else { return nil }
             return result
         }
     }
 
-    private func downloadMutation(
+    private func typedMutation<Result: StudioCommandMutationResult>(
         _ payload: DaemonXPCRequestPayload,
-        decode: (DaemonXPCResponsePayload) -> PXECore.DownloadJobMutationResult?
-    ) async throws -> PXECore.DownloadJobMutationResult {
+        decode: (DaemonXPCResponsePayload) -> Result?
+    ) async throws -> Result {
         try await connect()
         let request = DaemonXPCRequest(payload: payload)
         let response = try await sendWithReconnectRetry(request)
@@ -272,22 +288,7 @@ final class ProductionStudioService: StudioServiceFacade {
         guard let result = decode(responsePayload) else {
             throw DaemonXPCContractError.kindMismatch
         }
-        try result.validate(commandID: request.commandID)
-        return result
-    }
-
-    private func downloadSourceMutation(
-        _ payload: DaemonXPCRequestPayload,
-        decode: (DaemonXPCResponsePayload) -> PXECore.DownloadSourceMutationResult?
-    ) async throws -> PXECore.DownloadSourceMutationResult {
-        try await connect()
-        let request = DaemonXPCRequest(payload: payload)
-        let response = try await sendWithReconnectRetry(request)
-        let responsePayload = try response.successPayload(for: request)
-        guard let result = decode(responsePayload) else {
-            throw DaemonXPCContractError.kindMismatch
-        }
-        try result.validate(commandID: request.commandID)
+        try result.validateStudioCommand(request.commandID)
         return result
     }
 
@@ -295,7 +296,7 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.RecipePackInstallRequest
     ) async throws -> PXECore.RecipePackMutationResult {
         try request.validate()
-        return try await recipePackMutation(.installRecipePack(request)) { payload in
+        return try await typedMutation(.installRecipePack(request)) { payload in
             guard case .recipePackInstalled(let result) = payload else { return nil }
             return result
         }
@@ -305,7 +306,7 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.RecipePackActivationRequest
     ) async throws -> PXECore.RecipePackMutationResult {
         try request.validate()
-        return try await recipePackMutation(.activateRecipePack(request)) { payload in
+        return try await typedMutation(.activateRecipePack(request)) { payload in
             guard case .recipePackActivated(let result) = payload else { return nil }
             return result
         }
@@ -315,7 +316,7 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.RecipePackRollbackRequest
     ) async throws -> PXECore.RecipePackMutationResult {
         try request.validate()
-        return try await recipePackMutation(.rollbackRecipePack(request)) { payload in
+        return try await typedMutation(.rollbackRecipePack(request)) { payload in
             guard case .recipePackRolledBack(let result) = payload else { return nil }
             return result
         }
@@ -325,25 +326,10 @@ final class ProductionStudioService: StudioServiceFacade {
         _ request: PXECore.RecipePackRemovalRequest
     ) async throws -> PXECore.RecipePackMutationResult {
         try request.validate()
-        return try await recipePackMutation(.removeRecipePack(request)) { payload in
+        return try await typedMutation(.removeRecipePack(request)) { payload in
             guard case .recipePackRemoved(let result) = payload else { return nil }
             return result
         }
-    }
-
-    private func recipePackMutation(
-        _ payload: DaemonXPCRequestPayload,
-        decode: (DaemonXPCResponsePayload) -> PXECore.RecipePackMutationResult?
-    ) async throws -> PXECore.RecipePackMutationResult {
-        try await connect()
-        let request = DaemonXPCRequest(payload: payload)
-        let response = try await sendWithReconnectRetry(request)
-        let responsePayload = try response.successPayload(for: request)
-        guard let result = decode(responsePayload) else {
-            throw DaemonXPCContractError.kindMismatch
-        }
-        try result.validate(commandID: request.commandID)
-        return result
     }
 
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {

@@ -550,11 +550,8 @@ extension CatalogStore {
         database: OpaquePointer
     ) throws {
         guard profile.isEnabled else { return }
-        guard profile.installMode == .manual else {
-            throw ServiceError.invalidConfiguration(
-                profile.automatedInstall?.adapter.availabilityHelp
-                    ?? "Automated PXE publication is not available in this build."
-            )
+        if let reason = BootInstallPublicationPolicy.blockReason(for: profile) {
+            throw ServiceError.invalidConfiguration(reason.serviceMessage)
         }
         guard profile.customScript == nil else {
             throw ServiceError.invalidConfiguration(

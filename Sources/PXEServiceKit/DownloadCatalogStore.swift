@@ -2,6 +2,29 @@ import Foundation
 import PXECore
 import SQLite3
 
+enum DownloadPartialFileState: Equatable, Sendable {
+    case missing
+    case regular(byteCount: Int64)
+    case unsafe
+}
+
+struct DownloadPartialFileObservation: Equatable, Sendable {
+    var stagingRelativePath: String
+    var state: DownloadPartialFileState
+
+    var regularFileByteCount: Int64? {
+        guard case .regular(let byteCount) = state else { return nil }
+        return byteCount
+    }
+}
+
+struct DownloadJobControlCommit: Sendable {
+    var listing: DownloadListing
+    var previousJob: DownloadJob
+    var shouldRemoveStagingFile: Bool
+    var requiresHistoryRemovalFinalization: Bool
+}
+
 extension CatalogStore {
     public func downloadListing() throws -> DownloadListing {
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return DownloadListing() }
@@ -85,10 +108,10 @@ extension CatalogStore {
             throw ServiceError.invalidConfiguration("Only an exact verified download provider can be installed.")
         }
         if provider.manifest.trustTier == .userTrusted {
-            guard provider.signatureAlgorithm == .ed25519,
+            guard provider.signatureAlgorithm == .none,
                   provider.keyID == DownloadProviderVerifier.explicitLocalUserTrustKeyID else {
                 throw ServiceError.invalidConfiguration(
-                    "A user-trusted provider must use the explicit local request-integrity envelope."
+                    "A user-trusted provider must use the bounded explicit-local-trust acceptance path."
                 )
             }
             do { try provider.manifest.validateExplicitLocalUserTrustedSource() }
@@ -315,6 +338,277 @@ extension CatalogStore {
         _ job: DownloadJob,
         advanceRevision: Bool
     ) throws -> DownloadListing {
+        guard let listing = try updateDownloadJob(
+            job,
+            advanceRevision: advanceRevision,
+            replacing: nil,
+            allowReceivedByteCountRegression: false,
+            returnListing: true
+        ) else {
+            throw ServiceError.catalogCorrupt("A download mutation did not return its authoritative listing.")
+        }
+        return listing
+    }
+
+    /// Internal transfer-state persistence does not need to reconstruct every
+    /// provider, job, and event merely to discard the resulting listing.
+    public func updateDownloadJobWithoutListing(
+        _ job: DownloadJob,
+        advanceRevision: Bool
+    ) throws {
+        _ = try updateDownloadJob(
+            job,
+            advanceRevision: advanceRevision,
+            replacing: nil,
+            allowReceivedByteCountRegression: false,
+            returnListing: false
+        )
+    }
+
+    /// Applies a full-row transfer mutation only while the durable state and
+    /// latest event still match the snapshot it replaces.
+    /// Progress-only writes do not append events, so their latest byte count is
+    /// merged rather than overwritten by an otherwise-current transition.
+    @discardableResult
+    func updateDownloadJob(
+        _ job: DownloadJob,
+        replacing expectedJob: DownloadJob,
+        advanceRevision: Bool,
+        allowReceivedByteCountRegression: Bool = false
+    ) throws -> DownloadListing {
+        guard let listing = try updateDownloadJob(
+            job,
+            advanceRevision: advanceRevision,
+            replacing: expectedJob,
+            allowReceivedByteCountRegression: allowReceivedByteCountRegression,
+            returnListing: true
+        ) else {
+            throw ServiceError.catalogCorrupt("A guarded download mutation did not return its authoritative listing.")
+        }
+        return listing
+    }
+
+    func updateDownloadJobWithoutListing(
+        _ job: DownloadJob,
+        replacing expectedJob: DownloadJob,
+        advanceRevision: Bool,
+        allowReceivedByteCountRegression: Bool = false
+    ) throws {
+        _ = try updateDownloadJob(
+            job,
+            advanceRevision: advanceRevision,
+            replacing: expectedJob,
+            allowReceivedByteCountRegression: allowReceivedByteCountRegression,
+            returnListing: false
+        )
+    }
+
+    /// Commits only monotonic progress for the exact latest durable attempt
+    /// event. A pause, cancel, retry, mirror change, or resumed generation adds
+    /// a new event, so an already queued callback becomes a no-op atomically in
+    /// SQLite instead of rewriting a stale full job row.
+    func recordDownloadProgress(
+        jobID: UUID,
+        attemptEventID: UUID,
+        receivedByteCount: Int64,
+        observedAt: Date
+    ) throws -> Bool {
+        guard receivedByteCount >= 0, observedAt.timeIntervalSince1970.isFinite else {
+            throw ServiceError.invalidConfiguration("Download progress metadata is invalid.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            let sql = """
+                UPDATE download_job
+                SET received_byte_count = ?, updated_at = ?
+                WHERE id = ?
+                  AND state = 'downloading'
+                  AND received_byte_count < ?
+                  AND ? <= expected_byte_count
+                  AND (
+                      SELECT id FROM download_job_event
+                      WHERE job_id = download_job.id
+                      ORDER BY length(sequence) DESC, sequence DESC
+                      LIMIT 1
+                  ) = ?
+                """
+            return try withStatement(
+                sql,
+                database: database,
+                context: "record guarded download progress",
+                operation: .write
+            ) { statement in
+                guard sqlite3_bind_int64(statement, 1, receivedByteCount) == SQLITE_OK,
+                      bind(observedAt, at: 2, to: statement) == SQLITE_OK,
+                      bind(jobID.uuidString, at: 3, to: statement) == SQLITE_OK,
+                      sqlite3_bind_int64(statement, 4, receivedByteCount) == SQLITE_OK,
+                      sqlite3_bind_int64(statement, 5, receivedByteCount) == SQLITE_OK,
+                      bind(attemptEventID.uuidString, at: 6, to: statement) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE else {
+                    throw currentSQLiteError(
+                        database,
+                        context: "record guarded download progress",
+                        operation: .write
+                    )
+                }
+                let changeCount = sqlite3_changes(database)
+                guard changeCount == 0 || changeCount == 1 else {
+                    throw ServiceError.catalogCorrupt("A download progress update matched duplicate jobs.")
+                }
+                return changeCount == 1
+            }
+        }
+    }
+
+    /// Applies a user control to the latest durable job inside the same
+    /// revision-checked transaction. The caller's filesystem observation is
+    /// used only after its immutable staging path is matched to that latest row.
+    func commitDownloadJobControl(
+        _ request: DownloadJobControlRequest,
+        partial observation: DownloadPartialFileObservation,
+        proposedAt: Date
+    ) throws -> DownloadJobControlCommit {
+        do { try request.validate() }
+        catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        guard proposedAt.timeIntervalSince1970.isFinite else {
+            throw ServiceError.invalidConfiguration("Download control metadata is invalid.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            try requireDownloadRevision(request.expectedRevision, in: database)
+            guard var job = try readDownloadJob(id: request.jobID, from: database) else {
+                throw ServiceError.invalidConfiguration("The download job no longer exists.")
+            }
+            guard observation.stagingRelativePath == job.stagingRelativePath else {
+                throw ServiceError.invalidConfiguration("Immutable download-job staging identity changed.")
+            }
+            let previousJob = job
+            let now = max(proposedAt, job.updatedAt)
+            var shouldRemoveStagingFile = false
+            var removeHistory = false
+
+            switch request.action {
+            case .pause:
+                guard job.state == .queued || job.state == .preflighting || job.state == .downloading else {
+                    throw ServiceError.invalidConfiguration("Only queued or transferring download work can be paused.")
+                }
+                job.state = .paused
+                job.completedAt = nil
+                job.updatedAt = now
+                try appendDownloadJobEvent(.paused, "Download paused.", at: now, to: &job)
+            case .resume:
+                guard job.state == .paused || job.state == .interrupted else {
+                    throw ServiceError.invalidConfiguration("Only paused or interrupted work can resume.")
+                }
+                if !downloadPartialIsReusable(job: job, observation: observation) {
+                    discardDownloadPartialMetadata(from: &job)
+                    shouldRemoveStagingFile = true
+                    try appendDownloadJobEvent(
+                        .restarted,
+                        "Unsafe or unverifiable partial bytes were discarded before retry.",
+                        at: now,
+                        to: &job
+                    )
+                }
+                job.state = .queued
+                job.completedAt = nil
+                job.failureCode = nil
+                job.failureMessage = nil
+                job.updatedAt = now
+                try appendDownloadJobEvent(
+                    .queued,
+                    "Download queued to resume after source revalidation.",
+                    at: now,
+                    to: &job
+                )
+            case .cancel:
+                guard job.state == .queued || job.state == .preflighting || job.state == .downloading ||
+                        job.state == .paused || job.state == .interrupted else {
+                    throw ServiceError.invalidConfiguration(
+                        "Only queued, transferring, paused, or interrupted download work can be cancelled."
+                    )
+                }
+                let mayKeep = request.keepReusablePartial &&
+                    downloadPartialIsReusable(job: job, observation: observation)
+                if !mayKeep {
+                    discardDownloadPartialMetadata(from: &job)
+                    job.verificationState = .pending
+                    job.actualSHA256 = nil
+                    shouldRemoveStagingFile = true
+                }
+                job.state = .cancelled
+                job.completedAt = now
+                job.failureCode = nil
+                job.failureMessage = nil
+                job.updatedAt = now
+                try appendDownloadJobEvent(
+                    .cancelled,
+                    mayKeep
+                        ? "Download cancelled; reusable validated partial retained."
+                        : "Download cancelled; job-owned partial cleanup requested.",
+                    at: now,
+                    to: &job
+                )
+            case .retry:
+                guard job.state == .failed || job.state == .cancelled else {
+                    throw ServiceError.invalidConfiguration("Only failed or cancelled download work can be retried.")
+                }
+                guard job.retryCount < 16 else {
+                    throw ServiceError.invalidConfiguration("This download reached its bounded retry limit.")
+                }
+                if !downloadPartialIsReusable(job: job, observation: observation) {
+                    discardDownloadPartialMetadata(from: &job)
+                    shouldRemoveStagingFile = true
+                    try appendDownloadJobEvent(
+                        .restarted,
+                        "Unsafe or unverifiable partial bytes were discarded before retry.",
+                        at: now,
+                        to: &job
+                    )
+                }
+                job.state = .queued
+                job.verificationState = .pending
+                job.actualSHA256 = nil
+                job.completedAt = nil
+                job.failureCode = nil
+                job.failureMessage = nil
+                job.updatedAt = now
+                try appendDownloadJobEvent(.queued, "Download retry queued.", at: now, to: &job)
+            case .removeHistory:
+                guard job.state.isTerminal else {
+                    throw ServiceError.invalidConfiguration("Only terminal download history can be removed.")
+                }
+                shouldRemoveStagingFile = true
+                removeHistory = true
+            }
+
+            if !removeHistory {
+                try job.validate()
+                try writeDownloadJob(job, insert: false, into: database)
+                try advanceDownloadRevision(in: database)
+            }
+            let listing = try readDownloadListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return DownloadJobControlCommit(
+                listing: listing,
+                previousJob: previousJob,
+                shouldRemoveStagingFile: shouldRemoveStagingFile,
+                requiresHistoryRemovalFinalization: removeHistory
+            )
+        }
+    }
+
+    private func updateDownloadJob(
+        _ job: DownloadJob,
+        advanceRevision: Bool,
+        replacing expectedJob: DownloadJob?,
+        allowReceivedByteCountRegression: Bool,
+        returnListing: Bool
+    ) throws -> DownloadListing? {
         try job.validate()
         return try withDatabase(allowCreate: false) { database in
             try configureAndMigrate(database, operation: .write)
@@ -333,9 +627,27 @@ extension CatalogStore {
                   stored.stagingRelativePath == job.stagingRelativePath else {
                 throw ServiceError.invalidConfiguration("Immutable download-job identity changed.")
             }
-            try writeDownloadJob(job, insert: false, into: database)
+            var committedJob = job
+            if let expectedJob {
+                guard expectedJob.id == job.id,
+                      stored.state == expectedJob.state,
+                      let expectedEventID = expectedJob.events.last?.id,
+                      stored.events.last?.id == expectedEventID,
+                      job.events.contains(where: { $0.id == expectedEventID }) else {
+                    throw ServiceError.invalidConfiguration(
+                        "Download state changed while applying the requested transition. Refresh and try again."
+                    )
+                }
+                if !allowReceivedByteCountRegression,
+                   stored.receivedByteCount > committedJob.receivedByteCount {
+                    committedJob.receivedByteCount = stored.receivedByteCount
+                }
+                committedJob.updatedAt = max(committedJob.updatedAt, stored.updatedAt)
+                try committedJob.validate()
+            }
+            try writeDownloadJob(committedJob, insert: false, into: database)
             if advanceRevision { try advanceDownloadRevision(in: database) }
-            let listing = try readDownloadListing(from: database)
+            let listing = returnListing ? try readDownloadListing(from: database) : nil
             try execute("COMMIT", on: database, operation: .write)
             committed = true
             return listing
@@ -364,17 +676,14 @@ extension CatalogStore {
 
     private func readDownloadListing(from database: OpaquePointer) throws -> DownloadListing {
         let revision = try downloadRevision(in: database)
-        let providers = try readActiveDownloadProviders(from: database)
+        let providerRecords = try readActiveDownloadProviders(from: database)
+        var providers: [DownloadProviderManifest] = []
         var digests: [String: String] = [:]
-        for provider in providers {
-            guard let digest = try downloadProviderDigest(
-                providerID: provider.providerID,
-                version: provider.version,
-                in: database
-            ) else {
-                throw ServiceError.catalogCorrupt("An active download provider has no manifest digest.")
+        for record in providerRecords {
+            guard digests.updateValue(record.manifestSHA256, forKey: record.manifest.providerID) == nil else {
+                throw ServiceError.catalogCorrupt("An active download provider identity is duplicated.")
             }
-            digests[provider.providerID] = digest
+            providers.append(record.manifest)
         }
         let jobs = try readDownloadJobs(from: database, limit: DownloadListing.maximumJobs)
         let listing = DownloadListing(
@@ -388,7 +697,9 @@ extension CatalogStore {
         return listing
     }
 
-    private func readActiveDownloadProviders(from database: OpaquePointer) throws -> [DownloadProviderManifest] {
+    private func readActiveDownloadProviders(
+        from database: OpaquePointer
+    ) throws -> [(manifest: DownloadProviderManifest, manifestSHA256: String)] {
         let sql = """
             SELECT provider_id, version, manifest_sha256, publisher, provenance,
                    trust_tier, manifest_json
@@ -397,7 +708,7 @@ extension CatalogStore {
             ORDER BY provider_id
             LIMIT \(DownloadListing.maximumProviders + 1)
             """
-        var result: [DownloadProviderManifest] = []
+        var result: [(manifest: DownloadProviderManifest, manifestSHA256: String)] = []
         try withStatement(sql, database: database, context: "read active download providers", operation: .read) { statement in
             while true {
                 switch sqlite3_step(statement) {
@@ -426,7 +737,7 @@ extension CatalogStore {
                           manifest.trustTier == trustTier else {
                         throw ServiceError.catalogCorrupt("An active download-provider row disagrees with its manifest.")
                     }
-                    result.append(manifest)
+                    result.append((manifest, manifestSHA256))
                 case SQLITE_DONE: return
                 default:
                     throw currentSQLiteError(database, context: "read active download providers", operation: .read)
@@ -854,6 +1165,49 @@ extension CatalogStore {
     ) throws {
         guard try downloadProviderDigest(providerID: providerID, version: version, in: database) == manifestSHA256 else {
             throw ServiceError.invalidConfiguration("The selected immutable download provider is unavailable.")
+        }
+    }
+
+    private func downloadPartialIsReusable(
+        job: DownloadJob,
+        observation: DownloadPartialFileObservation
+    ) -> Bool {
+        job.receivedByteCount > 0 &&
+            job.etag.map(DownloadTransferRequest.isStrongETag) == true &&
+            observation.regularFileByteCount == job.receivedByteCount
+    }
+
+    private func discardDownloadPartialMetadata(from job: inout DownloadJob) {
+        job.receivedByteCount = 0
+        job.etag = nil
+        job.lastModified = nil
+        job.resolvedURL = nil
+    }
+
+    private func appendDownloadJobEvent(
+        _ kind: DownloadJobEventKind,
+        _ message: String,
+        at timestamp: Date,
+        to job: inout DownloadJob
+    ) throws {
+        let sequence: UInt64
+        if let maximum = job.events.map(\.sequence).max() {
+            let advanced = maximum.addingReportingOverflow(1)
+            guard !advanced.overflow, advanced.partialValue <= UInt64(Int64.max) else {
+                throw ServiceError.invalidConfiguration("Download history reached its sequence limit.")
+            }
+            sequence = advanced.partialValue
+        } else {
+            sequence = 0
+        }
+        job.events.append(.init(
+            sequence: sequence,
+            timestamp: timestamp,
+            kind: kind,
+            message: String(message.prefix(1_024))
+        ))
+        if job.events.count > DownloadJob.maximumEvents {
+            job.events.removeFirst(job.events.count - DownloadJob.maximumEvents)
         }
     }
 

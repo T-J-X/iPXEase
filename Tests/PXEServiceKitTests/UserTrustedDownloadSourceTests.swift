@@ -98,7 +98,7 @@ struct UserTrustedDownloadSourceTests {
         #expect(listing.providers.allSatisfy { $0.trustTier != .userTrusted })
     }
 
-    @Test("catalog rejects publisher-looking or malformed local-trust envelopes")
+    @Test("catalog rejects publisher-looking or malformed local-trust records")
     func catalogRejectsTrustShapeBypass() async throws {
         let fixture = try UserSourceFixture()
         defer { fixture.cleanup() }
@@ -122,7 +122,7 @@ struct UserTrustedDownloadSourceTests {
             manifest: malformedManifest,
             canonicalManifest: malformedCanonical,
             manifestSHA256: DownloadProviderVerifier.sha256(malformedCanonical),
-            signatureAlgorithm: .ed25519,
+            signatureAlgorithm: .none,
             keyID: DownloadProviderVerifier.explicitLocalUserTrustKeyID
         )
         await #expect(throws: ServiceError.self) {
@@ -144,7 +144,7 @@ struct UserTrustedDownloadSourceTests {
             manifest: misleadingManifest,
             canonicalManifest: misleadingCanonical,
             manifestSHA256: DownloadProviderVerifier.sha256(misleadingCanonical),
-            signatureAlgorithm: .ed25519,
+            signatureAlgorithm: .none,
             keyID: DownloadProviderVerifier.explicitLocalUserTrustKeyID
         )
         await #expect(throws: ServiceError.self) {

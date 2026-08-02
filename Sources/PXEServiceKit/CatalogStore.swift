@@ -34,10 +34,12 @@ private final class CatalogSchemaLockRegistry: @unchecked Sendable {
 /// persists exact qualified Windows-media metadata in normalized catalog rows.
 /// Schema 9 adds a manual-by-default unattended-install profile foundation that
 /// stores only signed configuration-bundle identity and digests, never payloads.
+/// Schema 10 records explicit local-user trust without mislabelling that bounded
+/// acceptance path as a publisher signature.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 9
+    private static let databaseSchemaVersion: Int32 = 10
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -2158,6 +2160,10 @@ public actor CatalogStore {
             try migrateFromVersionEight(database, operation: operation)
             migratedVersion = 9
         }
+        if migratedVersion == 9 {
+            try migrateFromVersionNine(database, operation: operation)
+            migratedVersion = 10
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -2229,6 +2235,9 @@ public actor CatalogStore {
                 "Could not complete the pre-migration catalog backup: \(String(cString: sqlite3_errmsg(destination)))."
             )
         }
+        // sqlite3_backup copies the source header's WAL mode. A retained backup
+        // must remain independently readable without mutable -wal/-shm sidecars.
+        try execute("PRAGMA journal_mode = DELETE", on: destination, operation: .write)
         guard sqlite3_db_cacheflush(destination) == SQLITE_OK else {
             throw ServiceError.importFailed("Could not flush the pre-migration catalog backup.")
         }
@@ -2247,7 +2256,16 @@ public actor CatalogStore {
         }
 
         var database: OpaquePointer?
-        let status = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil)
+        // Older retained backups may carry a WAL-mode header. Immutable URI
+        // mode validates their checkpointed main database without creating or
+        // trusting mutable sidecar files beside the evidence artifact.
+        let immutableURI = url.absoluteString + "?immutable=1"
+        let status = sqlite3_open_v2(
+            immutableURI,
+            &database,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_URI,
+            nil
+        )
         guard status == SQLITE_OK, let database else {
             let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite could not open the backup."
             if let database { sqlite3_close_v2(database) }
@@ -3124,6 +3142,108 @@ public actor CatalogStore {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }
         try execute("PRAGMA user_version = 9", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionNine(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        // SQLite cannot widen an existing CHECK constraint in place. Rebuild
+        // only the provider table while foreign-key enforcement is temporarily
+        // disabled, then verify every relationship before committing.
+        try execute("PRAGMA foreign_keys = OFF", on: database, operation: operation)
+        defer { try? execute("PRAGMA foreign_keys = ON", on: database, operation: .write) }
+
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            """
+            CREATE TABLE download_provider_v10 (
+                provider_id TEXT NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 255),
+                version TEXT NOT NULL CHECK (length(version) BETWEEN 5 AND 128),
+                manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64),
+                publisher TEXT NOT NULL CHECK (length(publisher) BETWEEN 1 AND 255),
+                provenance TEXT NOT NULL CHECK (length(provenance) BETWEEN 1 AND 2048),
+                trust_tier TEXT NOT NULL CHECK (
+                    trust_tier IN ('officialBuiltIn', 'officialUserConfigured', 'communitySigned', 'userTrusted')
+                ),
+                signature_algorithm TEXT NOT NULL CHECK (
+                    signature_algorithm IN ('none', 'applicationBundleSeal', 'ed25519')
+                ),
+                key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 255),
+                lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('installed', 'previous', 'active')),
+                manifest_json BLOB NOT NULL CHECK (length(manifest_json) BETWEEN 1 AND 1048576),
+                artifact_count INTEGER NOT NULL CHECK (artifact_count BETWEEN 1 AND 512),
+                installed_at REAL NOT NULL,
+                activated_at REAL,
+                CHECK (
+                    (trust_tier = 'officialBuiltIn'
+                        AND signature_algorithm = 'applicationBundleSeal'
+                        AND key_id = 'application-bundle')
+                    OR (trust_tier IN ('officialUserConfigured', 'communitySigned')
+                        AND signature_algorithm = 'ed25519')
+                    OR (trust_tier = 'userTrusted'
+                        AND signature_algorithm = 'none'
+                        AND key_id = 'explicit-local-user-trust')
+                ),
+                PRIMARY KEY(provider_id, version)
+            ) WITHOUT ROWID
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            INSERT INTO download_provider_v10(
+                provider_id, version, manifest_sha256, publisher, provenance,
+                trust_tier, signature_algorithm, key_id, lifecycle_state,
+                manifest_json, artifact_count, installed_at, activated_at
+            )
+            SELECT provider_id, version, manifest_sha256, publisher, provenance,
+                   trust_tier,
+                   CASE WHEN trust_tier = 'userTrusted'
+                        AND signature_algorithm = 'ed25519'
+                        AND key_id = 'explicit-local-user-trust'
+                        THEN 'none'
+                        ELSE signature_algorithm
+                   END,
+                   key_id, lifecycle_state,
+                   manifest_json, artifact_count, installed_at, activated_at
+            FROM download_provider
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute("DROP TABLE download_provider", on: database, operation: operation)
+        try execute(
+            "ALTER TABLE download_provider_v10 RENAME TO download_provider",
+            on: database,
+            operation: operation
+        )
+        for statement in [
+            "CREATE UNIQUE INDEX download_provider_manifest_digest ON download_provider(manifest_sha256)",
+            "CREATE UNIQUE INDEX download_provider_one_active ON download_provider(provider_id) WHERE lifecycle_state = 'active'",
+            "CREATE UNIQUE INDEX download_provider_one_previous ON download_provider(provider_id) WHERE lifecycle_state = 'previous'",
+            "CREATE INDEX download_provider_listing ON download_provider(lifecycle_state, provider_id, version)",
+        ] {
+            try execute(statement, on: database, operation: operation)
+        }
+        guard try scalarInt32(
+            "SELECT count(*) FROM pragma_foreign_key_check",
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 10 migration produced an invalid relationship.")
+        }
+        if failMigrationToVersion == 10 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 10", on: database, operation: operation)
         try execute("COMMIT", on: database, operation: operation)
         committed = true
     }
@@ -4278,7 +4398,7 @@ public actor CatalogStore {
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 9 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 10 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -4302,14 +4422,14 @@ public actor CatalogStore {
               try indexExists("download_job_listing", in: database),
               try indexExists("download_job_state", in: database),
               try indexExists("download_job_event_order", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 9 is missing a required table or index.")
+            throw ServiceError.catalogCorrupt("SQLite schema 10 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 9 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 10 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -4331,7 +4451,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 9 contains an invalid image-location ownership shape.")
+            throw ServiceError.catalogCorrupt("SQLite schema 10 contains an invalid image-location ownership shape.")
         }
         guard try scalarInt32(
             """
@@ -4391,7 +4511,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 9 contains an invalid boot profile default, revision, or install mode."
+                "SQLite schema 10 contains an invalid boot profile default, revision, or install mode."
             )
         }
         guard try scalarInt32(
@@ -4461,7 +4581,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 9 contains inconsistent recipe-pack lifecycle state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 10 contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
               try scalarInt32(
@@ -4500,6 +4620,23 @@ public actor CatalogStore {
               ) == 0,
               try scalarInt32(
                 """
+                SELECT count(*) FROM download_provider
+                WHERE NOT (
+                    (trust_tier = 'officialBuiltIn'
+                        AND signature_algorithm = 'applicationBundleSeal'
+                        AND key_id = 'application-bundle')
+                    OR (trust_tier IN ('officialUserConfigured', 'communitySigned')
+                        AND signature_algorithm = 'ed25519')
+                    OR (trust_tier = 'userTrusted'
+                        AND signature_algorithm = 'none'
+                        AND key_id = 'explicit-local-user-trust')
+                )
+                """,
+                on: database,
+                operation: .read
+              ) == 0,
+              try scalarInt32(
+                """
                 SELECT count(*) FROM download_job
                 WHERE received_byte_count > expected_byte_count
                    OR (failure_code IS NULL) != (failure_message IS NULL)
@@ -4510,7 +4647,7 @@ public actor CatalogStore {
                 on: database,
                 operation: .read
               ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 9 contains inconsistent download state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 10 contains inconsistent download state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

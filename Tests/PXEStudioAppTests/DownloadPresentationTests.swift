@@ -159,10 +159,7 @@ struct DownloadPresentationTests {
         #expect(service.downloadSourceInstallCalls[0].expectedRevision == 11)
         #expect(model.downloadListing.revision == 12)
 
-        #expect(await model.removeUserTrustedDownloadSource(
-            sourceID: sourceID,
-            providerID: request.providerID
-        ))
+        #expect(await model.removeUserTrustedDownloadSource(providerID: request.providerID))
         #expect(service.downloadSourceRemovalCalls.count == 1)
         #expect(service.downloadSourceRemovalCalls[0].expectedRevision == 12)
         #expect(model.downloadListing.revision == 13)

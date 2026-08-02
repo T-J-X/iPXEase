@@ -28,6 +28,14 @@ struct AutomatedInstallModelTests {
         automated.installMode = .automated
         automated.automatedInstall = try configurationReference()
         try automated.validateForPersistence()
+
+        #expect(BootInstallPublicationPolicy.blockReason(for: manual) == nil)
+        #expect(
+            BootInstallPublicationPolicy.blockReason(for: missingBundle) == .configurationMissing
+        )
+        #expect(
+            BootInstallPublicationPolicy.blockReason(for: automated) == .adapterNotQualified
+        )
     }
 
     @Test("configuration references contain identity and digests but no configuration payload")

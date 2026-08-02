@@ -23,9 +23,10 @@ configuration bytes:
 - the exact canonical recipe-pack manifest SHA-256;
 - one support-asset relative path, exact byte count, and SHA-256 from that pack.
 
-Catalog schema 9 stores only that immutable reference. Migration defaults all
-existing profiles to Manual, retains a pre-migration backup, and rolls back
-without partially adding the new columns when migration fails.
+Catalog schema 9 introduced storage for only that immutable reference; schema
+10 retains it unchanged. Migration defaults all existing profiles to Manual,
+retains a pre-migration backup, and rolls back without partially adding the new
+columns when migration fails.
 
 Persistence rejects a missing bundle, malformed paths/digests, the wrong OS
 family, an inactive or different recipe-pack version, a changed manifest, or a
@@ -63,7 +64,7 @@ The new automated-install coverage verifies:
 - preservation of the previous active boot generation on rejection.
 
 With the verified-download-source and UI integration in the same working tree,
-the complete Swift package gate passed 416 tests: 18 integration, 94 app, 252
+the complete Swift package gate passed 422 tests: 18 integration, 94 app, 258
 service, and 52 core tests. `git diff --check` also passed.
 
 ## Remaining gate

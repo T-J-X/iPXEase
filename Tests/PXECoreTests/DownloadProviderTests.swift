@@ -52,6 +52,13 @@ struct DownloadProviderTests {
         #expect(throws: DownloadProviderError.canonicalBytesMismatch) {
             _ = try DownloadProviderVerifier.verify(altered, trustStore: trust, context: .init())
         }
+
+        var unsignedArchive = archive
+        unsignedArchive.signatureAlgorithm = .none
+        unsignedArchive.signature = Data()
+        #expect(throws: DownloadProviderError.signatureInvalid) {
+            _ = try DownloadProviderVerifier.verify(unsignedArchive, trustStore: trust, context: .init())
+        }
     }
 
     @Test("provider and job validation reject unsafe mirrors and inconsistent completion")
@@ -97,7 +104,7 @@ struct DownloadProviderTests {
         #expect(verified.manifest.trustTier == .userTrusted)
         #expect(verified.manifest.publisher == "Local user-configured source")
         #expect(verified.manifest.releaseNotes.contains("publisher authenticity is not asserted"))
-        #expect(verified.signatureAlgorithm == .ed25519)
+        #expect(verified.signatureAlgorithm == .none)
         #expect(verified.keyID == DownloadProviderVerifier.explicitLocalUserTrustKeyID)
         #expect(artifact.publisherVerification.kind == .explicitLocalUserTrustDigest)
         #expect(artifact.publisherVerification.checksumDocumentURL == request.provenanceURL)

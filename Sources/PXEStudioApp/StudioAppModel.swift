@@ -877,10 +877,10 @@ final class StudioAppModel {
         var request = submittedRequest
         request.expectedRevision = downloadListing.revision
         let operationKey = StudioOperationKey.download("source-install:\(request.sourceID.uuidString)")
-        guard admitPrivilegedOperation("add a verified download source"),
-              admitPrivilegedServiceAuthority("add a verified download source"),
+        guard admitPrivilegedOperation("add a custom download source"),
+              admitPrivilegedServiceAuthority("add a custom download source"),
               !isRefreshingDownloads,
-              let operationID = beginOperation(operationKey, label: "Adding verified source…") else {
+              let operationID = beginOperation(operationKey, label: "Adding custom source…") else {
             return false
         }
         var outcome: StudioOperationOutcome = .succeeded
@@ -894,7 +894,7 @@ final class StudioAppModel {
             return true
         } catch {
             outcome = .failed(error.localizedDescription)
-            let message = mapServiceError(error, action: "add the verified download source")
+            let message = mapServiceError(error, action: "add the custom download source")
             downloadState.fail(message)
             downloadFailure = message
             presentedError = message
@@ -903,10 +903,7 @@ final class StudioAppModel {
     }
 
     @discardableResult
-    func removeUserTrustedDownloadSource(
-        sourceID: UUID,
-        providerID: String
-    ) async -> Bool {
+    func removeUserTrustedDownloadSource(providerID: String) async -> Bool {
         let operationKey = StudioOperationKey.download("source-remove:\(providerID)")
         guard admitPrivilegedOperation("remove a download source"),
               admitPrivilegedServiceAuthority("remove a download source"),
@@ -917,6 +914,13 @@ final class StudioAppModel {
         var outcome: StudioOperationOutcome = .succeeded
         defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
         do {
+            let prefix = PXECore.UserTrustedDownloadSourceInstallRequest.providerIDPrefix
+            guard providerID.hasPrefix(prefix),
+                  let sourceID = UUID(uuidString: String(providerID.dropFirst(prefix.count))) else {
+                throw PXECore.DownloadProviderError.invalidManifest(
+                    "The selected download source identity is invalid."
+                )
+            }
             let request = PXECore.UserTrustedDownloadSourceRemovalRequest(
                 sourceID: sourceID,
                 expectedRevision: downloadListing.revision

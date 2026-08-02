@@ -25,7 +25,7 @@ struct StudioDownloadsSettingsView: View {
             }
 
             Section("Provider configuration") {
-                Text("Use Add Verified Source in Downloads to configure a direct HTTPS ISO. PXE Studio requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
+                Text("Use Add Custom Source in Downloads to configure a direct HTTPS ISO. PXE Studio requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -63,7 +63,7 @@ struct StudioUserTrustedDownloadSourceRow: View {
 
     private var removalFailure: String? {
         if isReferencedByHistory {
-            return "Remove this source's completed or cancelled download history before removing the source."
+            return "Remove all download jobs and history for this source before removing the source."
         }
         if isBusy { return "Wait for the current source operation to finish." }
         return authorityFailure
@@ -246,7 +246,7 @@ struct StudioUserTrustedDownloadSourceEditor: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Add Verified Source")
+            .navigationTitle("Add Custom Source")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -448,7 +448,7 @@ struct StudioDownloadArtifactRow: View {
 
     private var sourceCount: some View {
         Label(
-            artifact.sources.count == 1 ? "1 verified source" : "\(artifact.sources.count) verified sources",
+            artifact.sources.count == 1 ? "1 download endpoint" : "\(artifact.sources.count) download endpoints",
             systemImage: "point.3.connected.trianglepath.dotted"
         )
     }

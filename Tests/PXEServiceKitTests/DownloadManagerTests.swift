@@ -289,6 +289,359 @@ struct DownloadManagerTests {
         #expect(await transport.maximumActiveTransfers() == 1)
     }
 
+    @Test("late progress from a paused attempt cannot update its resumed generation")
+    func staleProgressCannotCrossResumeGeneration() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [
+            .waitForCancellationRetainingProgress,
+            .waitForReleaseThenSuccess(etag: "\"fixture-v1\""),
+        ])
+        let manager = try fixture.manager(transport: transport)
+        var listing = try await manager.listing()
+        listing = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id,
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            expectedRevision: listing.revision
+        ), commandID: fixture.jobID)
+        _ = try await waitForDownload(manager, id: fixture.jobID, state: .downloading)
+        listing = try await manager.controlJob(.init(
+            jobID: fixture.jobID,
+            action: .pause,
+            expectedRevision: listing.revision
+        ))
+        _ = try await manager.controlJob(.init(
+            jobID: fixture.jobID,
+            action: .resume,
+            expectedRevision: listing.revision
+        ))
+        _ = try await waitForDownload(manager, id: fixture.jobID, state: .downloading)
+
+        #expect(await transport.emitRetainedProgress(Int64(fixture.bytes.count - 1)) == 1)
+        try await Task.sleep(for: .milliseconds(250))
+        let resumed = try #require(try await manager.listing().jobs.first(where: {
+            $0.id == fixture.jobID
+        }))
+        #expect(resumed.receivedByteCount == 0)
+
+        await transport.releaseWaitingTransfer()
+        let completed = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        #expect(completed.receivedByteCount == Int64(fixture.bytes.count))
+        #expect(await transport.maximumActiveTransfers() == 1)
+    }
+
+    @Test("progress and control transitions reject stale durable attempts atomically")
+    func progressPersistenceUsesLatestDurableAttemptEvent() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        var listing = try await store.downloadListing()
+        listing = try await store.installDownloadProvider(
+            fixture.provider,
+            activate: true,
+            expectedRevision: listing.revision
+        )
+        let startedAt = Date()
+        var job = fixture.job(state: .queued, at: startedAt)
+        listing = try await store.insertDownloadJob(job, expectedRevision: listing.revision)
+        let queuedJob = job
+        job.state = .downloading
+        job.updatedAt = startedAt.addingTimeInterval(1)
+        job.events.append(.init(
+            sequence: 1,
+            timestamp: job.updatedAt,
+            kind: .sourceSelected,
+            message: "Selected the first durable attempt."
+        ))
+        try await store.updateDownloadJobWithoutListing(
+            job,
+            replacing: queuedJob,
+            advanceRevision: false
+        )
+        let firstAttemptJob = job
+        let firstAttemptEventID = try #require(job.events.last?.id)
+        #expect(try await store.recordDownloadProgress(
+            jobID: job.id,
+            attemptEventID: firstAttemptEventID,
+            receivedByteCount: 128,
+            observedAt: startedAt.addingTimeInterval(2)
+        ))
+        let pauseCommit = try await store.commitDownloadJobControl(
+            .init(jobID: job.id, action: .pause, expectedRevision: listing.revision),
+            partial: .init(
+                stagingRelativePath: job.stagingRelativePath,
+                state: .regular(byteCount: 128)
+            ),
+            proposedAt: startedAt.addingTimeInterval(3)
+        )
+        var stored = try #require(try await store.downloadJob(id: job.id))
+        #expect(stored.state == .paused)
+        #expect(stored.receivedByteCount == 128)
+        #expect(stored.events.map(\.kind) == [.queued, .sourceSelected, .paused])
+        #expect(pauseCommit.listing.revision == listing.revision + 1)
+        #expect(try await store.recordDownloadProgress(
+            jobID: job.id,
+            attemptEventID: firstAttemptEventID,
+            receivedByteCount: 256,
+            observedAt: startedAt.addingTimeInterval(4)
+        ) == false)
+
+        var staleCompletion = firstAttemptJob
+        staleCompletion.state = .completed
+        staleCompletion.verificationState = .verified
+        staleCompletion.receivedByteCount = staleCompletion.expectedByteCount
+        staleCompletion.actualSHA256 = staleCompletion.expectedSHA256
+        staleCompletion.completedAt = startedAt.addingTimeInterval(5)
+        staleCompletion.updatedAt = staleCompletion.completedAt!
+        staleCompletion.events.append(.init(
+            sequence: 2,
+            timestamp: staleCompletion.updatedAt,
+            kind: .completed,
+            message: "Stale completion."
+        ))
+        await #expect(throws: ServiceError.self) {
+            try await store.updateDownloadJobWithoutListing(
+                staleCompletion,
+                replacing: firstAttemptJob,
+                advanceRevision: true
+            )
+        }
+        stored = try #require(try await store.downloadJob(id: job.id))
+        #expect(stored.state == .paused)
+        #expect(stored.receivedByteCount == 128)
+        #expect(stored.events.map(\.kind) == [.queued, .sourceSelected, .paused])
+
+        job = stored
+        job.state = .downloading
+        job.completedAt = nil
+        job.updatedAt = startedAt.addingTimeInterval(6)
+        job.events.append(.init(
+            sequence: 3,
+            timestamp: job.updatedAt,
+            kind: .sourceSelected,
+            message: "Selected the resumed durable attempt."
+        ))
+        try await store.updateDownloadJobWithoutListing(
+            job,
+            replacing: stored,
+            advanceRevision: false
+        )
+        let resumedAttemptEventID = try #require(job.events.last?.id)
+        #expect(try await store.recordDownloadProgress(
+            jobID: job.id,
+            attemptEventID: firstAttemptEventID,
+            receivedByteCount: 200,
+            observedAt: startedAt.addingTimeInterval(7)
+        ) == false)
+        #expect(try await store.recordDownloadProgress(
+            jobID: job.id,
+            attemptEventID: resumedAttemptEventID,
+            receivedByteCount: 300,
+            observedAt: startedAt.addingTimeInterval(8)
+        ))
+
+        let resumedJob = job
+        var verifyingJob = job
+        verifyingJob.state = .verifying
+        verifyingJob.receivedByteCount = verifyingJob.expectedByteCount
+        verifyingJob.updatedAt = startedAt.addingTimeInterval(9)
+        try await store.updateDownloadJobWithoutListing(
+            verifyingJob,
+            replacing: resumedJob,
+            advanceRevision: false
+        )
+        await #expect(throws: ServiceError.self) {
+            try await store.commitDownloadJobControl(
+                .init(
+                    jobID: job.id,
+                    action: .pause,
+                    expectedRevision: pauseCommit.listing.revision
+                ),
+                partial: .init(
+                    stagingRelativePath: job.stagingRelativePath,
+                    state: .regular(byteCount: verifyingJob.expectedByteCount)
+                ),
+                proposedAt: startedAt.addingTimeInterval(10)
+            )
+        }
+        stored = try #require(try await store.downloadJob(id: job.id))
+        #expect(stored.state == .verifying)
+        #expect(stored.receivedByteCount == verifyingJob.expectedByteCount)
+        #expect(stored.events.map(\.id) == verifyingJob.events.map(\.id))
+
+        var completedJob = verifyingJob
+        completedJob.state = .completed
+        completedJob.verificationState = .verified
+        completedJob.actualSHA256 = completedJob.expectedSHA256
+        completedJob.completedAt = startedAt.addingTimeInterval(11)
+        completedJob.updatedAt = completedJob.completedAt!
+        completedJob.events.append(.init(
+            sequence: 4,
+            timestamp: completedJob.updatedAt,
+            kind: .completed,
+            message: "Completed."
+        ))
+        listing = try await store.updateDownloadJob(
+            completedJob,
+            replacing: verifyingJob,
+            advanceRevision: true
+        )
+        await #expect(throws: ServiceError.self) {
+            try await store.commitDownloadJobControl(
+                .init(jobID: job.id, action: .cancel, expectedRevision: listing.revision),
+                partial: .init(
+                    stagingRelativePath: job.stagingRelativePath,
+                    state: .regular(byteCount: completedJob.expectedByteCount)
+                ),
+                proposedAt: startedAt.addingTimeInterval(12)
+            )
+        }
+        stored = try #require(try await store.downloadJob(id: job.id))
+        #expect(stored.state == .completed)
+        #expect(stored.events.map(\.id) == completedJob.events.map(\.id))
+    }
+
+    @Test("a committed resume is scheduled even when its first cleanup attempt fails")
+    func cleanupFailureDoesNotStrandResumedWork() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let remover = OneShotFailingFileRemover()
+        let transport = ScriptedDownloadTransport(
+            bytes: fixture.bytes,
+            steps: [.success(etag: "\"fixture-v1\"")]
+        )
+        let manager = try fixture.manager(
+            transport: transport,
+            managedFileRemover: { try remover.remove($0) }
+        )
+        var listing = try await manager.listing()
+        let prefix = fixture.bytes.prefix(fixture.bytes.count / 8)
+        try Data(prefix).write(to: fixture.partialURL)
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        let startedAt = Date()
+        var job = fixture.job(state: .queued, at: startedAt)
+        listing = try await store.insertDownloadJob(job, expectedRevision: listing.revision)
+        job.state = .paused
+        job.updatedAt = startedAt.addingTimeInterval(1)
+        job.events.append(.init(
+            sequence: 1,
+            timestamp: job.updatedAt,
+            kind: .paused,
+            message: "Paused before cleanup retry."
+        ))
+        listing = try await store.updateDownloadJob(job, advanceRevision: true)
+
+        await #expect(throws: InjectedDownloadCleanupFailure.self) {
+            try await manager.controlJob(.init(
+                jobID: job.id,
+                action: .resume,
+                expectedRevision: listing.revision
+            ))
+        }
+        let completed = try await waitForDownload(manager, id: job.id, state: .completed)
+        #expect(completed.receivedByteCount == completed.expectedByteCount)
+        #expect(remover.callCount >= 2)
+    }
+
+    @Test("history removal remains replayable when completed-file cleanup fails")
+    func historyRemovalCleanupFailurePreservesDurableHistory() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let remover = OneShotFailingFileRemover()
+        let transport = ScriptedDownloadTransport(
+            bytes: fixture.bytes,
+            steps: [.success(etag: "\"fixture-v1\"")]
+        )
+        let manager = try fixture.manager(
+            transport: transport,
+            managedFileRemover: { try remover.remove($0) }
+        )
+        var listing = try await manager.listing()
+        listing = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id,
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            expectedRevision: listing.revision
+        ), commandID: fixture.jobID)
+        let completed = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        let completedRelativePath = try #require(completed.completedRelativePath)
+        let completedURL = fixture.libraryRoot.appendingPathComponent(
+            "Support/Downloads/\(completedRelativePath)"
+        )
+        listing = try await manager.listing()
+
+        await #expect(throws: InjectedDownloadCleanupFailure.self) {
+            try await manager.controlJob(.init(
+                jobID: completed.id,
+                action: .removeHistory,
+                expectedRevision: listing.revision
+            ))
+        }
+        let retained = try await manager.listing()
+        #expect(retained.revision == listing.revision)
+        #expect(retained.jobs.contains(where: { $0.id == completed.id }))
+        #expect(FileManager.default.fileExists(atPath: completedURL.path))
+
+        let removed = try await manager.controlJob(.init(
+            jobID: completed.id,
+            action: .removeHistory,
+            expectedRevision: retained.revision
+        ))
+        #expect(!removed.jobs.contains(where: { $0.id == completed.id }))
+        #expect(!FileManager.default.fileExists(atPath: completedURL.path))
+        #expect(remover.callCount == 2)
+    }
+
+    @Test("cancel cleanup is retried from durable zero-byte intent after failure")
+    func cancelCleanupFailureIsReconciledOnListing() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let remover = OneShotFailingFileRemover()
+        let manager = try fixture.manager(
+            transport: ScriptedDownloadTransport(bytes: fixture.bytes, steps: []),
+            managedFileRemover: { try remover.remove($0) }
+        )
+        var listing = try await manager.listing()
+        let prefix = Data(fixture.bytes.prefix(fixture.bytes.count / 8))
+        try prefix.write(to: fixture.partialURL)
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        let startedAt = Date()
+        var job = fixture.job(state: .queued, at: startedAt)
+        listing = try await store.insertDownloadJob(job, expectedRevision: listing.revision)
+        job.state = .paused
+        job.receivedByteCount = Int64(prefix.count)
+        job.updatedAt = startedAt.addingTimeInterval(1)
+        job.events.append(.init(
+            sequence: 1,
+            timestamp: job.updatedAt,
+            kind: .paused,
+            message: "Paused before cancellation."
+        ))
+        listing = try await store.updateDownloadJob(job, advanceRevision: true)
+
+        await #expect(throws: InjectedDownloadCleanupFailure.self) {
+            try await manager.controlJob(.init(
+                jobID: job.id,
+                action: .cancel,
+                expectedRevision: listing.revision
+            ))
+        }
+        #expect(FileManager.default.fileExists(atPath: fixture.partialURL.path))
+
+        let reconciled = try await manager.listing()
+        let cancelled = try #require(reconciled.jobs.first(where: { $0.id == job.id }))
+        #expect(cancelled.state == .cancelled)
+        #expect(cancelled.receivedByteCount == 0)
+        #expect(cancelled.events.last?.message.contains("cleanup requested") == true)
+        #expect(!FileManager.default.fileExists(atPath: fixture.partialURL.path))
+        #expect(remover.callCount == 2)
+    }
+
     @Test("one-at-a-time scheduling keeps a second job queued until cancellation releases the lane")
     func boundedConcurrencyAndCancellation() async throws {
         let fixture = try DownloadFixture()
@@ -426,6 +779,8 @@ private actor ScriptedDownloadTransport: DownloadTransport {
         case failure(any Error)
         case waitForCancellation
         case waitForCancellationWithDelayedCleanup
+        case waitForCancellationRetainingProgress
+        case waitForReleaseThenSuccess(etag: String?)
     }
 
     private var steps: [Step]
@@ -433,6 +788,8 @@ private actor ScriptedDownloadTransport: DownloadTransport {
     private let bytes: Data
     private var activeTransfers = 0
     private var maximumActive = 0
+    private var retainedProgressCallbacks: [@Sendable (Int64) -> Void] = []
+    private var waitingTransferReleased = false
 
     init(bytes: Data, steps: [Step]) {
         self.bytes = bytes
@@ -441,6 +798,13 @@ private actor ScriptedDownloadTransport: DownloadTransport {
 
     func requests() -> [DownloadTransferRequest] { observed }
     func maximumActiveTransfers() -> Int { maximumActive }
+    func emitRetainedProgress(_ receivedByteCount: Int64) -> Int {
+        for callback in retainedProgressCallbacks {
+            callback(receivedByteCount)
+        }
+        return retainedProgressCallbacks.count
+    }
+    func releaseWaitingTransfer() { waitingTransferReleased = true }
 
     func transfer(
         _ request: DownloadTransferRequest,
@@ -468,6 +832,19 @@ private actor ScriptedDownloadTransport: DownloadTransport {
                 try? await Task.sleep(for: .milliseconds(250))
             }.value
             throw CancellationError()
+        case .waitForCancellationRetainingProgress:
+            retainedProgressCallbacks.append(progress)
+            while true {
+                try Task.checkCancellation()
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        case .waitForReleaseThenSuccess(let etag):
+            while !waitingTransferReleased {
+                try Task.checkCancellation()
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            waitingTransferReleased = false
+            return try write(bytes, for: request, etag: etag, progress: progress)
         case .success(let etag):
             return try write(bytes, for: request, etag: etag, progress: progress)
         case .successBytes(let suppliedBytes, let etag):
@@ -561,14 +938,18 @@ private struct DownloadFixture {
         artifact = try provider.manifest.artifact(id: "fixture.iso")
     }
 
-    func manager(transport: ScriptedDownloadTransport) throws -> DownloadManager {
+    func manager(
+        transport: ScriptedDownloadTransport,
+        managedFileRemover: DownloadManager.ManagedFileRemover? = nil
+    ) throws -> DownloadManager {
         return try DownloadManager(
             libraryRoot: libraryRoot,
             library: library,
             transport: transport,
             seedProvider: provider,
             minimumFreeSpaceReserve: 0,
-            availableCapacity: { _ in .max }
+            availableCapacity: { _ in .max },
+            managedFileRemover: managedFileRemover ?? { try FileManager.default.removeItem(at: $0) }
         )
     }
 
@@ -594,6 +975,26 @@ private struct DownloadFixture {
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: root) }
+}
+
+private struct InjectedDownloadCleanupFailure: Error {}
+
+private final class OneShotFailingFileRemover: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    var callCount: Int {
+        lock.withLock { calls }
+    }
+
+    func remove(_ url: URL) throws {
+        let shouldFail = lock.withLock {
+            calls += 1
+            return calls == 1
+        }
+        if shouldFail { throw InjectedDownloadCleanupFailure() }
+        try FileManager.default.removeItem(at: url)
+    }
 }
 
 private func waitForDownload(
