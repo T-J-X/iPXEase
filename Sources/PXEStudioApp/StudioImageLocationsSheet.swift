@@ -628,7 +628,7 @@ enum StudioImageLocationStatusPresentation {
            location.availability == .available {
             return "Available — preparation required"
         }
-        switch (location.ownership, location.availability) {
+        return switch (location.ownership, location.availability) {
         case (.referenced, .changed):
             "Changed — detach and reattach"
         case (.referenced, .permissionBlocked):

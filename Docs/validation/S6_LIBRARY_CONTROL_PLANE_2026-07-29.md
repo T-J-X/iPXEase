@@ -65,6 +65,25 @@ evidence for referenced-only canonical creation or boot. Its implementation
 boundary and passing complete local gate are recorded in
 [`SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md`](SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md).
 
+### Explicit referenced admission extension — 2026-08-02
+
+Protocol v15/catalog schema 12 adds a separate **Add to Library as Reference**
+intent after an unmatched observation has passed Verify Identity. The request
+must repeat the exact prior fingerprint, digest, and byte count; the helper
+rehashes and revalidates the current descriptor/bookmark/path authority before
+the short transaction. A matching canonical image created in the meantime is
+reused. Otherwise the catalog creates one referenced-only canonical image whose
+sole location is the user-owned primary reference.
+
+That record remains unknown and `Action Required`. It has no managed ISO path,
+recipe, profile, extracted assets, integrity/readiness claim, or boot publication,
+and no user-owned bytes are copied or deleted. Schema-12 replay receipts bind
+the command intent and admission evidence while migrated schema-11 receipts stay
+verify-only. This is a later Image Library extension, not a change to the
+historical S6 gate. Its complete repository software gate passes; populated
+rendered-UI and runtime accessibility evidence remain pending in
+[`REFERENCED_IMAGE_ADMISSION_2026-08-02.md`](REFERENCED_IMAGE_ADMISSION_2026-08-02.md).
+
 ## Durable taxonomy and bulk evidence
 
 Catalog schema 5 adds source revisions and discovery availability timestamps

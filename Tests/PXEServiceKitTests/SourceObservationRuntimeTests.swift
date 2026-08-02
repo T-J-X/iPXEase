@@ -56,6 +56,108 @@ struct SourceObservationRuntimeTests {
         #expect(state.observation.identity == result.identity)
     }
 
+    @Test("explicit admission creates a referenced-only Action Required canonical without copying bytes")
+    func explicitAdmissionCreatesReferencedCanonical() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+        let imagesRoot = fixture.baseRoot.appendingPathComponent("Library/Images", isDirectory: true)
+        let assetsRoot = fixture.baseRoot.appendingPathComponent("Library/Assets", isDirectory: true)
+        let bootRoot = fixture.baseRoot.appendingPathComponent("Library/Boot", isDirectory: true)
+        let initialImages = try sourceObservationRuntimeDirectoryContents(imagesRoot)
+        let initialAssets = try sourceObservationRuntimeDirectoryContents(assetsRoot)
+        let initialBoot = try sourceObservationRuntimeDirectoryContents(bootRoot)
+        let warmSnapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
+        let warmSnapshotResponse = await runtime.handle(warmSnapshotRequest, client: fixture.owner)
+        guard case .snapshot(let warmSnapshot) = try warmSnapshotResponse.successPayload(
+            for: warmSnapshotRequest
+        ) else {
+            Issue.record("The cache-warming snapshot returned an unexpected payload")
+            return
+        }
+        #expect(warmSnapshot.images.isEmpty)
+
+        let verificationRequest = fixture.daemonRequest(
+            commandID: UUID(uuidString: "20A5BAE5-3480-49A0-BC4E-CFD7110B084B")!
+        )
+        let verificationDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let verificationResponse = await runtime.reconcileLibrarySourceObservation(
+            verificationRequest,
+            readOnlyFileHandle: verificationDescriptor,
+            client: fixture.owner
+        )
+        try verificationDescriptor.close()
+        let verified = try sourceObservationRuntimeResult(
+            verificationResponse,
+            for: verificationRequest
+        )
+        #expect(verified.disposition == .verifiedUnmatched)
+
+        var admissionPayload = fixture.reconciliation
+        admissionPayload.expectedSourceRevision = verified.sourceRevision
+        admissionPayload.intent = .addReference
+        admissionPayload.admissionEvidence = .init(identity: verified.identity)
+        let admissionRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "B77872F8-7307-405A-B2D6-2E91998C7D4A")!,
+            payload: .reconcileLibrarySourceObservation(admissionPayload)
+        )
+        let admissionDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let admissionResponse = await runtime.reconcileLibrarySourceObservation(
+            admissionRequest,
+            readOnlyFileHandle: admissionDescriptor,
+            client: fixture.owner
+        )
+        try admissionDescriptor.close()
+        let admitted = try sourceObservationRuntimeResult(admissionResponse, for: admissionRequest)
+
+        #expect(admitted.disposition == .admittedReferenced)
+        #expect(admitted.sourceRevision == verified.sourceRevision + 1)
+        let imageID = try #require(admitted.canonicalImageID)
+        let locationID = try #require(admitted.imageLocationID)
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        let image = try #require(try await store.load().images.first { $0.id == imageID })
+        #expect(image.storedFilename == nil)
+        #expect(image.state == .actionRequired)
+        #expect(image.classification.family == .unknown)
+        #expect(image.sourceIntegrity == nil)
+        #expect(image.extractedAssetIntegrity == nil)
+
+        let listing = try await store.listImageLocations(for: imageID)
+        #expect(listing.storageMode == .referenced)
+        #expect(listing.locations.count == 1)
+        let location = try #require(listing.locations.first)
+        #expect(location.id == locationID)
+        #expect(location.ownership == .referenced)
+        #expect(location.isPrimary)
+        #expect(location.availability == .available)
+        #expect(location.storedFilename == nil)
+        #expect(location.bookmarkSHA256 == admissionPayload.bookmarkSHA256)
+
+        let refreshedSnapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
+        let refreshedSnapshotResponse = await runtime.handle(
+            refreshedSnapshotRequest,
+            client: fixture.owner
+        )
+        guard case .snapshot(let refreshedSnapshot) = try refreshedSnapshotResponse.successPayload(
+            for: refreshedSnapshotRequest
+        ) else {
+            Issue.record("The post-admission snapshot returned an unexpected payload")
+            return
+        }
+        let projected = try #require(refreshedSnapshot.images.first { $0.id == imageID })
+        #expect(projected.status == .actionRequired)
+        #expect(projected.relativeISOPath == nil)
+        #expect(projected.assets.isEmpty)
+        #expect(refreshedSnapshot.profiles.allSatisfy { $0.imageID != imageID })
+
+        let current = try await fixture.catalogState()
+        #expect(current.observation.identity == admitted.identity)
+        #expect(try sourceObservationRuntimeDirectoryContents(imagesRoot) == initialImages)
+        #expect(try sourceObservationRuntimeDirectoryContents(assetsRoot) == initialAssets)
+        #expect(try sourceObservationRuntimeDirectoryContents(bootRoot) == initialBoot)
+        #expect(try Data(contentsOf: fixture.observedISO) == fixture.observedBytes)
+    }
+
     @Test("an expired queued reconciliation cannot commit hidden identity state")
     func deadlineExpiryBeforeCommitLeavesCatalogUnchanged() async throws {
         let fixture = try await SourceObservationRuntimeFixture.make()
@@ -558,6 +660,11 @@ private func sourceObservationRuntimeArchive(
 
 private func sourceObservationRuntimeSHA256(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func sourceObservationRuntimeDirectoryContents(_ directory: URL) throws -> [String] {
+    guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+    return try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
 }
 
 private enum SourceObservationRuntimeTestError: Error {

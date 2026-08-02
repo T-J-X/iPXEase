@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v14 contract")
+@Suite("Daemon XPC v15 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -1573,7 +1573,7 @@ struct DaemonXPCV2Tests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let payload = DaemonXPCRequestPayload.snapshot(.init())
 
-        #expect(BackendCapabilities.protocolVersion == 14)
+        #expect(BackendCapabilities.protocolVersion == 15)
 
         let wrongVersion = DaemonXPCRequest(
             protocolVersion: 1,

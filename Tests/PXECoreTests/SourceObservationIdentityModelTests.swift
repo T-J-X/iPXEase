@@ -157,6 +157,7 @@ struct SourceObservationIdentityModelTests {
             "expectedSourceRevision",
             "bookmarkData",
             "bookmarkSHA256",
+            "intent",
         ]))
         let json = String(decoding: encoded, as: UTF8.self)
         #expect(!json.contains("absolutePath"))
@@ -222,6 +223,73 @@ struct SourceObservationIdentityModelTests {
         unmatched.imageLocationID = nil
         try unmatched.validate(commandID: commandID, for: request)
         #expect(unmatched.identity.state == .verifiedUnmatched)
+    }
+
+    @Test("referenced admission requires prior verification evidence and binds the committed result")
+    func referencedAdmissionBinding() throws {
+        let currentObservation = observation()
+        let evidence = LibrarySourceObservationAdmissionEvidence(
+            observationFingerprintSHA256: currentObservation.observationFingerprintSHA256,
+            contentSHA256: contentSHA256,
+            verifiedByteCount: currentObservation.byteCount
+        )
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: sourceID,
+            observationID: observationID,
+            expectedSourceRevision: 7,
+            bookmarkData: Data([0x01, 0x02, 0x03]),
+            intent: .addReference,
+            admissionEvidence: evidence
+        )
+        try request.validate()
+
+        var missingEvidence = request
+        missingEvidence.admissionEvidence = nil
+        #expect(throws: LibrarySourceContractError.self) { try missingEvidence.validate() }
+
+        var verifyOnlyWithEvidence = request
+        verifyOnlyWithEvidence.intent = .verifyOnly
+        #expect(throws: LibrarySourceContractError.self) { try verifyOnlyWithEvidence.validate() }
+
+        var invalidEvidence = request
+        invalidEvidence.admissionEvidence?.verifiedByteCount = 0
+        #expect(throws: LibrarySourceContractError.self) { try invalidEvidence.validate() }
+
+        let commandID = UUID()
+        let admitted = LibrarySourceObservationReconciliationResult(
+            commandID: commandID,
+            sourceID: sourceID,
+            observationID: observationID,
+            sourceRevision: request.expectedSourceRevision + 1,
+            observationFingerprintSHA256: evidence.observationFingerprintSHA256,
+            contentSHA256: evidence.contentSHA256,
+            verifiedByteCount: evidence.verifiedByteCount,
+            verifiedAt: timestamp,
+            disposition: .admittedReferenced,
+            canonicalImageID: imageID,
+            imageLocationID: locationID,
+            catalogRevision: 1
+        )
+        try admitted.validate(commandID: commandID, for: request)
+        #expect(admitted.identity.state == .attached)
+
+        var wrongEvidenceResult = admitted
+        wrongEvidenceResult.contentSHA256 = String(repeating: "b", count: 64)
+        #expect(throws: LibrarySourceContractError.self) {
+            try wrongEvidenceResult.validate(commandID: commandID, for: request)
+        }
+
+        var unmatchedResult = admitted
+        unmatchedResult.disposition = .verifiedUnmatched
+        unmatchedResult.canonicalImageID = nil
+        unmatchedResult.imageLocationID = nil
+        #expect(throws: LibrarySourceContractError.self) {
+            try unmatchedResult.validate(commandID: commandID, for: request)
+        }
+
+        #expect(throws: LibrarySourceContractError.self) {
+            try admitted.validate(commandID: commandID, for: reconciliationRequest())
+        }
     }
 
     @Test("optional identity round-trips without adding bookmark authority to observations")

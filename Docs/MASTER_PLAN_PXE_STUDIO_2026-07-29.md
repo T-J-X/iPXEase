@@ -131,6 +131,7 @@ Every phase, recipe, UI badge, and handoff must use one of these states:
 |---|---|
 | `FOUNDATION_PRESENT` | Useful precursor code exists, but the phase contract is incomplete. |
 | `IMPLEMENTED_LOCAL` | Required code exists and relevant deterministic local tests pass. |
+| `GATE_SOFTWARE_PASSED_VISUAL_PENDING` | The complete deterministic software/build gate passed, but required populated-state visual, accessibility, or performance evidence remains open. |
 | `GATE_PASSED_LOCAL` | The complete local phase gate, including build and negative cases, passed. |
 | `VM_VERIFIED` | The declared VM, firmware, media digest, topology, and entrypoint passed with retained evidence. |
 | `PHYSICAL_VERIFIED` | The declared physical client path passed with retained PCAP/runtime/cleanup evidence. |
@@ -280,8 +281,8 @@ remaining-location consequence, preserves canonical readiness and referenced
 user files, and proves crash recovery/replay from the exact location's durable
 Missing state.
 
-The current bounded slice adds protocol-v14, descriptor-verified source-observation
-reconciliation and catalog schema 11. The helper independently binds the saved
+The descriptor-verification foundation added protocol v14 and catalog schema 11.
+The helper independently binds the saved
 source-folder bookmark, validated relative path, per-file bookmark, and read-only
 XPC descriptor to one file, then hashes it outside the runtime and catalog
 mutation lanes. The short commit rechecks the source revision and complete
@@ -295,7 +296,7 @@ recorded in
 [`validation/SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md`](validation/SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md);
 its complete local gate passes.
 
-The schema-11 commit is protected by a post-hash descriptor/bookmark authority
+That schema-11 commit is protected by a post-hash descriptor/bookmark authority
 recheck and a final cancellation/deadline gate. Its bounded command receipt is
 written atomically with the source, identity, location, and catalog revisions,
 survives daemon restart and mutable source deletion, rejects command collisions,
@@ -303,14 +304,35 @@ and replays the exact committed response without rehashing. Late XPC cancellatio
 cannot replace a terminal committed result, and client retry is limited to
 transport interruption or an indeterminate local deadline.
 
-This is now a real user-facing managed/hybrid location-management workflow, but
-not complete Image Library V2. Explicit source hashing can now reconcile with an
-existing canonical identity, but it cannot create or boot a referenced-only
-canonical image. A complete cache-class deletion model and separately authorized
-user-owned file deletion also remain absent or deliberately fail closed.
-Accordingly IL-11–IL-15 and IL-29–IL-32 are not collectively closed, although
-IL-12 and IL-30 have complete local evidence. These slices must not be cited as
-closing Image Library V2.
+The current extension advances the control plane to protocol v15 and catalog
+schema 12. After Verify Identity produces `verifiedUnmatched`, the ISO Folders
+sheet offers a separate **Add to Library as Reference** action. Admission carries
+the exact prior observation fingerprint, SHA-256, and byte count, then repeats
+the descriptor/bookmark/path seal and byte verification. The atomic transaction
+either attaches the reference to a concurrently existing exact canonical digest
+or creates a referenced-only canonical image with that location as its primary.
+Schema-12 receipts bind the command intent and admission evidence; migrated
+schema-11 receipts remain verify-only.
+
+The new canonical record is deliberately unknown and `Action Required`, with no
+managed ISO filename, recipe, boot profile, extracted assets, integrity/readiness
+claims, or boot publication. Its user-owned file is neither copied nor deleted.
+Readiness, publisher, Windows-session, and runtime consumers continue to require
+a managed ISO path. Its complete repository software gate, universal unsigned
+build, production-content checks, Q2 workflow smoke, and repeatable XcodeGen
+output pass, with exact evidence retained in the linked validation record. The
+built app's real empty/disconnected states were inspected
+without visible overlap; populated ISO/reference rows and runtime accessibility
+evidence remain, so the slice is `GATE_SOFTWARE_PASSED_VISUAL_PENDING`; see
+[`validation/REFERENCED_IMAGE_ADMISSION_2026-08-02.md`](validation/REFERENCED_IMAGE_ADMISSION_2026-08-02.md).
+
+This is now a real user-facing managed/referenced/hybrid catalog workflow, but
+not complete Image Library V2 or referenced-media boot support. A separately
+verified preparation path for referenced media, a complete cache-class deletion
+model, and separately authorized user-owned file deletion remain absent or fail
+closed. Accordingly IL-11–IL-15 and IL-29–IL-32 are not collectively closed,
+although IL-12 and IL-30 have complete local evidence. These slices must not be
+cited as closing Image Library V2, Q0/Q1/Q2, or iVentoy parity.
 
 ---
 

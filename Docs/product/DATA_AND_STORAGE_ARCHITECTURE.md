@@ -1,21 +1,26 @@
 # Data and storage architecture
 
-## Implementation status — 2026-08-01
+## Implementation status — 2026-08-02
 
 This document describes the final authority and lifecycle contract. The current
-implementation now persists and lists every schema-8 image-location row,
+implementation now persists and lists every image-location row in catalog
+schema 12,
 derives managed/referenced/hybrid storage state, applies revision-bound
 referenced-location mutations, selects a primary across migration-preserved
 managed locations, and resolves aggregate managed deletion to exact location
-IDs and preflight-sealed file identities. Public creation of managed/hybrid
-locations and selective deletion by a disclosed location ID remain blocked
-until a verified managed-library workflow exists. Legacy combined hybrid rows
-remain readable but block managed-byte removal until normalized into separate
-managed and referenced rows. The production XPC/app
-workflow, scan-observation hashing and canonical attachment, referenced boot
-access, complete cache taxonomy, and authorized user-owned file deletion are
-not implemented. Sections below that describe those behaviors remain
-target-state design unless they explicitly name an implemented slice.
+IDs and preflight-sealed file identities. Descriptor-verified scan observations
+can attach to an existing canonical image, and an explicit second action can
+admit an exactly reverified unmatched observation as a referenced-only canonical
+record. Selective deletion by a disclosed non-primary managed location ID is
+implemented. Legacy combined hybrid rows remain readable but block managed-byte
+removal until normalized into separate managed and referenced rows.
+
+Referenced-only admission is intentionally not referenced-media boot support:
+the record remains unknown and `Action Required`, with no managed path, recipe,
+profile, support assets, readiness claim, or publication. Complete cache
+taxonomy and authorized user-owned file deletion are not implemented. Sections
+below that describe those behaviors remain target-state design unless they
+explicitly name an implemented slice.
 
 ## Authority and roots
 

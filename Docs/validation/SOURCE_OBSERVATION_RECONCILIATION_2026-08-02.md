@@ -2,10 +2,14 @@
 
 ## Status
 
-The bounded source-observation identity slice is `GATE_PASSED_LOCAL`. The
-focused suites, complete repository gate, generated-project repeatability, and
-universal unsigned Xcode build pass. No running-app visual inspection is claimed
-for this slice.
+The protocol-v14/catalog-schema-11 verify-only source-observation identity slice
+is `GATE_PASSED_LOCAL`. The focused suites, complete repository gate,
+generated-project repeatability, and universal unsigned Xcode build pass. The
+later protocol-v15/schema-12 explicit referenced-admission extension is tracked
+separately in
+[`REFERENCED_IMAGE_ADMISSION_2026-08-02.md`](REFERENCED_IMAGE_ADMISSION_2026-08-02.md)
+and must not inherit this earlier gate result. No running-app visual inspection
+is claimed for either slice.
 
 ## Contract and trust boundary
 
@@ -76,7 +80,8 @@ timestamps exactly while retaining the indexed schema-11 decision time. The
 reader remains compatible with the earlier schema-11 result-only receipt shape
 and fails closed if a versioned payload and its indexed timestamp disagree.
 
-Reconciliation is deliberately limited to existing canonical content:
+The default protocol-v14 verify-only reconciliation is deliberately limited to
+existing canonical content:
 
 - If SHA-256 and byte count match an existing canonical image, the catalog
   creates or safely reuses an `available`, referenced, non-primary image
@@ -84,6 +89,8 @@ Reconciliation is deliberately limited to existing canonical content:
 - If there is no exact match, the catalog records `verifiedUnmatched` evidence
   only. It does not create a canonical image, create a location, copy the ISO,
   mark anything Ready, publish a menu item, or make the observed ISO bootable.
+  Protocol v15 preserves this behavior for `verifyOnly`; it adds a distinct,
+  evidence-bound `addReference` intent rather than weakening verification.
 - A changed observation makes its identity `stale` and its linked location
   `changed`. A later explicit verification is required before it can be trusted
   again.
@@ -136,10 +143,29 @@ The retained local gate on 2026-08-02 records:
   project SHA-256,
   `33ce307f4e502df6d3e5ae96afa21c0281933a45b6103b5d4f4ae731f60506c4`.
 
+## Later explicit referenced admission
+
+Protocol v15/schema 12 builds on this passed foundation without changing its
+verify-only semantics. Only an observation still carrying the exact prior
+`verifiedUnmatched` fingerprint, content SHA-256, and byte count may request
+**Add to Library as Reference**. The helper repeats the same descriptor,
+bookmark, relative-path, metadata, and byte checks. The transaction then either
+attaches to an exact canonical digest created in the meantime or creates one
+referenced-only canonical record. The latter stays unknown, `Action Required`,
+unpublished, and non-bootable, with no managed ISO filename, recipe, profile,
+assets, or readiness claims. Schema-12 receipts bind the new intent and evidence;
+schema-11 receipts migrate as verify-only.
+
+This extension has its own software-gate and visual-pending record in
+[`REFERENCED_IMAGE_ADMISSION_2026-08-02.md`](REFERENCED_IMAGE_ADMISSION_2026-08-02.md).
+That record owns the exact current repository-gate counts and verifies the
+admission path; do not cite the earlier result or the current empty-state visual
+inspection as populated UI evidence.
+
 ## Remaining Image Library V2 work
 
-This slice does not implement referenced-only canonical-image creation or boot
-authority. It also does not complete cache taxonomy/deletion, separately
-authorized deletion of user-owned files, or the external VM/physical/release
-gates. Those items remain fail closed and prevent a collective Image Library V2
-completion claim.
+The later extension implements referenced-only canonical-image creation, but not
+referenced-media preparation or boot authority. Cache taxonomy/deletion,
+separately authorized deletion of user-owned files, runtime UI/accessibility
+evidence, and the external VM/physical/release gates also remain open. Those
+items prevent a collective Image Library V2 or iVentoy-parity claim.

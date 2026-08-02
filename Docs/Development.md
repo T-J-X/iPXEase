@@ -38,7 +38,7 @@ This validates property lists, parses the runtime JSON manifest, verifies all pi
 
 ## Source-observation reconciliation development
 
-The protocol-v14 source-observation path must use the dedicated read-only
+The protocol-v15 source-observation path must use the dedicated read-only
 file-handle XPC method. Tests or adapters must not route that payload through the
 ordinary request method, and the helper must never elevate an app-supplied path
 string into filesystem authority. Preserve the four-way binding between the
@@ -46,18 +46,25 @@ saved source-folder bookmark, validated relative path, per-file bookmark, and
 read-only descriptor.
 
 Keep multi-gigabyte hashing outside actor/runtime mutation lanes. Only the
-revision- and fingerprint-checked schema-11 transaction belongs in the serialized
+revision- and fingerprint-checked schema-12 transaction belongs in the serialized
 library mutation section. A missing canonical digest-and-size match must remain
-`verifiedUnmatched`; tests must not manufacture a canonical image, Ready state,
-or boot publication for that case.
+`verifiedUnmatched` for the default verify-only intent. The separate
+`addReference` intent may create a referenced-only canonical image only when the
+request is bound to the exact prior `verifiedUnmatched` fingerprint, digest, and
+byte count and the helper independently revalidates the current file. That image
+must remain unknown, `Action Required`, without a managed ISO path, recipe,
+profile, extracted assets, integrity claims, or boot publication. If the digest
+already exists, attach the verified reference to that canonical image instead of
+creating another one.
 
 Preserve command-bound receipt lookup before descriptor hashing and mutable
 source preflight. The final transaction gate must revalidate descriptor authority,
 check cancellation/deadline, insert the immutable receipt, and then commit with
 completion winning over late cancellation. New receipts use their versioned
 payload for exact response timestamps; the indexed decision time remains an
-integrity/retention field and legacy result-only schema-11 receipts remain
-readable.
+integrity/retention field. Schema-12 receipts bind request intent and admission
+evidence; legacy result-only schema-11 receipts remain readable as verify-only
+requests.
 
 Useful focused filters while editing this path are:
 

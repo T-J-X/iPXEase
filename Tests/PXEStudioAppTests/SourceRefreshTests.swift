@@ -289,6 +289,187 @@ struct SourceRefreshTests {
         #expect(model.presentedError == nil)
     }
 
+    @Test("only a verified unmatched ISO is eligible for referenced admission")
+    func referenceAdmissionRequiresVerifiedUnmatchedIdentity() {
+        let source = makeSource()
+        let observedAt = Date(timeIntervalSince1970: 1_786_200_000)
+        let unverified = makeObservation(
+            source: source,
+            filename: "unverified.iso",
+            observedAt: observedAt
+        )
+        var attached = makeVerifiedUnmatchedObservation(
+            source: source,
+            filename: "attached.iso",
+            observedAt: observedAt.addingTimeInterval(1)
+        )
+        attached.identity?.state = .attached
+        attached.identity?.canonicalImageID = UUID()
+        attached.identity?.imageLocationID = UUID()
+        var stale = makeVerifiedUnmatchedObservation(
+            source: source,
+            filename: "stale.iso",
+            observedAt: observedAt.addingTimeInterval(2)
+        )
+        stale.identity?.state = .stale
+
+        let service = StudioServiceStub()
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [unverified, attached, stale]
+
+        for observation in model.discoveredLibraryImages {
+            model.addLibrarySourceObservationAsReference(observation.id)
+        }
+
+        #expect(service.admittedLibrarySourceObservations.isEmpty)
+        #expect(model.operations.history.isEmpty)
+        #expect(!model.isScanningLibrarySource)
+    }
+
+    @Test("adding a verified unmatched ISO refreshes both authoritative projections")
+    func referenceAdmissionRefreshesSnapshotAndSourceListing() async throws {
+        var source = makeSource()
+        source.revision = 12
+        let observedAt = Date(timeIntervalSince1970: 1_786_300_000)
+        let observation = makeVerifiedUnmatchedObservation(
+            source: source,
+            filename: "ubuntu-server.iso",
+            observedAt: observedAt
+        )
+        let priorIdentity = try #require(observation.identity)
+        let canonicalImageID = UUID()
+        let imageLocationID = UUID()
+        let result = try makeAdmissionResult(
+            source: source,
+            observation: observation,
+            verifiedAt: observedAt.addingTimeInterval(10),
+            canonicalImageID: canonicalImageID,
+            imageLocationID: imageLocationID
+        )
+        var refreshedSource = source
+        refreshedSource.revision = result.sourceRevision
+        var refreshedObservation = observation
+        refreshedObservation.identity = result.identity
+
+        let service = StudioServiceStub()
+        service.librarySourceReferenceAdmissionResults = [.success(result)]
+        service.librarySourceListingResults = [.success(.init(
+            sources: [refreshedSource],
+            discoveredImages: [refreshedObservation]
+        ))]
+        let model = authorizedModel(service: service)
+        var refreshedSnapshot = model.snapshot
+        refreshedSnapshot.revision += 1
+        refreshedSnapshot.generatedAt = model.snapshot.generatedAt.addingTimeInterval(1)
+        refreshedSnapshot.images = [makeReferencedImage(
+            id: canonicalImageID,
+            checksum: priorIdentity.contentSHA256,
+            importedAt: result.verifiedAt
+        )]
+        service.refreshSnapshotResults = [.success(refreshedSnapshot)]
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [observation]
+
+        model.addLibrarySourceObservationAsReference(observation.id)
+        await waitUntil {
+            service.admittedLibrarySourceObservations.count == 1
+                && !model.isScanningLibrarySource
+        }
+
+        let call = try #require(service.admittedLibrarySourceObservations.first)
+        #expect(call.source.id == source.id)
+        #expect(call.observation.id == observation.id)
+        #expect(call.observation.identity == priorIdentity)
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(model.snapshot.images.map(\.id) == [canonicalImageID])
+        #expect(model.snapshot.images.first?.family == .custom)
+        #expect(model.snapshot.images.first?.readiness == .actionRequired)
+        #expect(model.librarySources.first?.revision == result.sourceRevision)
+        #expect(model.discoveredLibraryImages.first?.identity == result.identity)
+        #expect(model.librarySourceFailure == nil)
+        #expect(model.presentedError == nil)
+        #expect(model.operations.history.first?.label == "Adding ubuntu-server.iso as a reference…")
+        #expect(model.operations.history.first?.outcome == .succeeded)
+    }
+
+    @Test("a failed referenced admission retains verified unmatched evidence")
+    func referenceAdmissionFailureRetainsVerificationEvidence() async throws {
+        let source = makeSource()
+        let observedAt = Date(timeIntervalSince1970: 1_786_400_000)
+        let observation = makeVerifiedUnmatchedObservation(
+            source: source,
+            filename: "debian.iso",
+            observedAt: observedAt
+        )
+        let priorIdentity = try #require(observation.identity)
+        let service = StudioServiceStub()
+        service.librarySourceReferenceAdmissionResults = [
+            .failure(StudioServiceError.helperUnavailable),
+        ]
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [observation]
+
+        model.addLibrarySourceObservationAsReference(observation.id)
+        await waitUntil {
+            service.admittedLibrarySourceObservations.count == 1
+                && !model.isScanningLibrarySource
+        }
+
+        #expect(model.discoveredLibraryImages.first?.identity == priorIdentity)
+        #expect(model.librarySources.first?.revision == source.revision)
+        #expect(service.refreshSnapshotCalls == 0)
+        #expect(model.librarySourceFailure?.phase == .addingReference)
+        #expect(model.presentedError?.contains("add discovered ISO as a reference") == true)
+        #expect(model.operations.history.first?.outcome == .failed(
+            StudioServiceError.helperUnavailable.localizedDescription
+        ))
+    }
+
+    @Test("a committed referenced admission survives both projection refresh failures")
+    func referenceAdmissionRefreshFailuresRetainCommittedResult() async throws {
+        var source = makeSource()
+        source.revision = 20
+        let observedAt = Date(timeIntervalSince1970: 1_786_500_000)
+        let observation = makeVerifiedUnmatchedObservation(
+            source: source,
+            filename: "rescue.iso",
+            observedAt: observedAt
+        )
+        let result = try makeAdmissionResult(
+            source: source,
+            observation: observation,
+            verifiedAt: observedAt.addingTimeInterval(15),
+            canonicalImageID: UUID(),
+            imageLocationID: UUID()
+        )
+        let service = StudioServiceStub()
+        service.librarySourceReferenceAdmissionResults = [.success(result)]
+        service.refreshSnapshotResults = [.failure(StudioServiceError.helperUnavailable)]
+        service.librarySourceListingResults = [.failure(StudioServiceError.helperUnavailable)]
+        let model = authorizedModel(service: service)
+        let priorSnapshot = model.snapshot
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [observation]
+
+        model.addLibrarySourceObservationAsReference(observation.id)
+        await waitUntil {
+            service.admittedLibrarySourceObservations.count == 1
+                && !model.isScanningLibrarySource
+        }
+
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(model.snapshot.revision == priorSnapshot.revision)
+        #expect(model.discoveredLibraryImages.first?.identity == result.identity)
+        #expect(model.librarySources.first?.revision == result.sourceRevision)
+        #expect(model.librarySourcesAreStale)
+        #expect(model.librarySourceFailure?.phase == .listing)
+        #expect(model.librarySourceFailure?.recoverySuggestion.contains("entry is retained") == true)
+        #expect(model.presentedError?.contains("Reference was added") == true)
+        #expect(model.operations.history.first?.outcome == .succeeded)
+    }
+
     private func makeSource() -> StudioLibrarySource {
         let bookmark = Data("bookmark".utf8)
         return StudioLibrarySource(
@@ -297,6 +478,102 @@ struct SourceRefreshTests {
             bookmarkData: bookmark,
             bookmarkSHA256: LibrarySource.digest(bookmark),
             folderDisplayHint: "Install Media"
+        )
+    }
+
+    private func makeObservation(
+        source: StudioLibrarySource,
+        filename: String,
+        observedAt: Date
+    ) -> StudioDiscoveredLibraryImage {
+        StudioDiscoveredLibraryImage(
+            core: makeCoreObservation(
+                source: source,
+                filename: filename,
+                observedAt: observedAt
+            ),
+            sourceName: source.name
+        )
+    }
+
+    private func makeCoreObservation(
+        source: StudioLibrarySource,
+        filename: String,
+        observedAt: Date
+    ) -> DiscoveredLibraryImage {
+        DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: source.id,
+            relativePath: "linux/\(filename)",
+            filename: filename,
+            byteCount: 4_096,
+            modificationDate: observedAt,
+            discoveredAt: observedAt,
+            lastSeenAt: observedAt
+        )
+    }
+
+    private func makeVerifiedUnmatchedObservation(
+        source: StudioLibrarySource,
+        filename: String,
+        observedAt: Date
+    ) -> StudioDiscoveredLibraryImage {
+        let core = makeCoreObservation(
+            source: source,
+            filename: filename,
+            observedAt: observedAt
+        )
+        var observation = StudioDiscoveredLibraryImage(core: core, sourceName: source.name)
+        observation.identity = LibrarySourceObservationIdentity(
+            state: .verifiedUnmatched,
+            observationFingerprintSHA256: core.observationFingerprintSHA256,
+            contentSHA256: String(repeating: "c", count: 64),
+            verifiedByteCount: core.byteCount,
+            verifiedAt: observedAt.addingTimeInterval(5)
+        )
+        return observation
+    }
+
+    private func makeAdmissionResult(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        verifiedAt: Date,
+        canonicalImageID: UUID,
+        imageLocationID: UUID
+    ) throws -> LibrarySourceObservationReconciliationResult {
+        let identity = try #require(observation.identity)
+        return LibrarySourceObservationReconciliationResult(
+            commandID: UUID(),
+            sourceID: source.id,
+            observationID: observation.id,
+            sourceRevision: source.revision + 1,
+            observationFingerprintSHA256: identity.observationFingerprintSHA256,
+            contentSHA256: identity.contentSHA256,
+            verifiedByteCount: identity.verifiedByteCount,
+            verifiedAt: verifiedAt,
+            disposition: .admittedReferenced,
+            canonicalImageID: canonicalImageID,
+            imageLocationID: imageLocationID,
+            catalogRevision: 1
+        )
+    }
+
+    private func makeReferencedImage(
+        id: UUID,
+        checksum: String,
+        importedAt: Date
+    ) -> StudioBootImage {
+        StudioBootImage(
+            id: id,
+            name: "ubuntu-server.iso",
+            release: "Unknown release",
+            family: .custom,
+            architecture: "unknown",
+            sizeBytes: 4_096,
+            readiness: .actionRequired,
+            secureBoot: false,
+            checksum: checksum,
+            importedAt: importedAt
         )
     }
 

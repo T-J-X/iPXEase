@@ -58,8 +58,8 @@ struct ImageLocationModelTests {
         #expect(throws: ImageLocationContractError.self) { try oversized.validate() }
     }
 
-    @Test("disclosure validation preserves one ordered managed primary")
-    func disclosurePrimaryInvariant() {
+    @Test("disclosure validation preserves one ordered primary and isolates referenced-only authority")
+    func disclosurePrimaryInvariant() throws {
         let secondary = disclosedManaged(id: UUID(), imageID: imageID, isPrimary: false)
         let primary = disclosedManaged(id: imageID, imageID: imageID, isPrimary: true)
         let unordered = validListing(locations: [secondary, primary])
@@ -73,9 +73,10 @@ struct ImageLocationModelTests {
             isPrimary: true,
             createdAt: Date()
         )
-        #expect(throws: ImageLocationContractError.self) {
-            try referencedPrimary.validateForTransport()
-        }
+        try referencedPrimary.validateForTransport()
+        try validListing(locations: [referencedPrimary]).validate()
+        let mixedAuthority = validListing(locations: [referencedPrimary, secondary])
+        #expect(throws: ImageLocationContractError.self) { try mixedAuthority.validate() }
     }
 
     @Test("location mutation requests bind safe filenames, bookmarks, and incrementable revisions")

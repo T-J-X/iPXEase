@@ -67,7 +67,7 @@ struct StudioLibrarySourcesManager: View {
     }
 
     private var discoverySafetyHint: String {
-        "Folders are scanned for ISO files. Nothing is served until an image is imported and validated."
+        "Folders are scanned for ISO files. Nothing is served until a library image is prepared and validated."
     }
 
     private var showsAddControl: Bool {

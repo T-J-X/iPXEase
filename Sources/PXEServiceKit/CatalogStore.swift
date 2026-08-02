@@ -121,7 +121,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 12
+    static let databaseSchemaVersion: Int32 = 12
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -5975,7 +5975,7 @@ public actor CatalogStore {
         var primary: OpaquePointer?
         guard sqlite3_prepare_v2(
             database,
-            "SELECT id FROM image_location WHERE canonical_image_id = ? AND is_primary = 1",
+            "SELECT id, ownership FROM image_location WHERE canonical_image_id = ? AND is_primary = 1",
             -1,
             &primary,
             nil
@@ -5988,14 +5988,19 @@ public actor CatalogStore {
         }
         let primaryStep = sqlite3_step(primary)
         let primaryID: String?
+        let primaryOwnership: String?
         if primaryStep == SQLITE_ROW {
             primaryID = text(at: 0, from: primary)
-            guard primaryID != nil, sqlite3_step(primary) == SQLITE_DONE else {
+            primaryOwnership = text(at: 1, from: primary)
+            guard primaryID != nil,
+                  primaryOwnership != nil,
+                  sqlite3_step(primary) == SQLITE_DONE else {
                 sqlite3_finalize(primary)
                 throw ServiceError.catalogCorrupt("A canonical image has multiple primary locations.")
             }
         } else if primaryStep == SQLITE_DONE {
             primaryID = nil
+            primaryOwnership = nil
         } else {
             sqlite3_finalize(primary)
             throw currentSQLiteError(database, context: "read existing primary image location", operation: .read)
@@ -6003,6 +6008,12 @@ public actor CatalogStore {
         sqlite3_finalize(primary)
 
         if let primaryID {
+            guard primaryOwnership == ImageLocationOwnership.managed.rawValue
+                    || primaryOwnership == ImageLocationOwnership.legacyHybrid.rawValue else {
+                throw ServiceError.invalidConfiguration(
+                    "A referenced-only canonical image requires an explicit preparation workflow before it can gain a managed ISO path."
+                )
+            }
             var rename: OpaquePointer?
             guard sqlite3_prepare_v2(
                 database,
@@ -6676,7 +6687,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 11 contains an invalid boot profile default, revision, or install mode."
+                "SQLite schema 12 contains an invalid boot profile default, revision, or install mode."
             )
         }
         guard try scalarInt32(
@@ -6826,7 +6837,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 11 contains inconsistent recipe-pack lifecycle state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 12 contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
               try scalarInt32(
@@ -6892,7 +6903,7 @@ public actor CatalogStore {
                 on: database,
                 operation: .read
               ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 11 contains inconsistent download state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 12 contains inconsistent download state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

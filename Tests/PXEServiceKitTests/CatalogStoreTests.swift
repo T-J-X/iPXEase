@@ -18,7 +18,7 @@ func SQLiteCatalogRoundTrip() async throws {
 
     let header = try Data(contentsOf: databaseURL).prefix(16)
     #expect(header == Data("SQLite format 3\0".utf8))
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.text(at: databaseURL, sql: "PRAGMA journal_mode")?.lowercased() == "wal")
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
@@ -41,8 +41,8 @@ func SQLiteCatalogRoundTrip() async throws {
     #expect(permissions?.intValue == 0o600)
 }
 
-@Test("catalog schema 1 migrates through schema 11 with a retained pre-migration backup")
-func catalogSchemaOneMigratesToEleven() async throws {
+@Test("catalog schema 1 migrates through schema 12 with a retained pre-migration backup")
+func catalogSchemaOneMigratesToTwelve() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -50,7 +50,7 @@ func catalogSchemaOneMigratesToEleven() async throws {
 
     let store = CatalogStore(catalogURL: databaseURL)
     #expect(try await store.listLibrarySources().isEmpty)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'catalog_state'"
@@ -91,11 +91,11 @@ func catalogSchemaTwoMigrationRollback() async throws {
 
     let recoveryStore = CatalogStore(catalogURL: databaseURL)
     #expect(try await recoveryStore.listLibrarySources().isEmpty)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
 }
 
-@Test("catalog schema 2 upgrades byte-preserving metadata into schema 11 normalized rows")
-func catalogSchemaTwoMigratesToEleven() async throws {
+@Test("catalog schema 2 upgrades byte-preserving metadata into schema 12 normalized rows")
+func catalogSchemaTwoMigratesToTwelve() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -108,7 +108,7 @@ func catalogSchemaTwoMigratesToEleven() async throws {
 
     let store = CatalogStore(catalogURL: databaseURL)
     #expect(try await store.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM canonical_image") == 1)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_observation") == 1)
 
@@ -144,7 +144,7 @@ func catalogSchemaThreeMigrationRollback() async throws {
 
     let recoveredStore = CatalogStore(catalogURL: databaseURL)
     #expect(try await recoveredStore.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
 }
 
 @Test("a failed schema 4 migration preserves schema 3 and recovery keeps profile policy")
@@ -165,7 +165,7 @@ func catalogSchemaFourMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(FileManager.default.fileExists(
         atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 3).path
     ))
@@ -198,7 +198,7 @@ func catalogSchemaFiveMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'revision'"
@@ -234,7 +234,7 @@ func catalogSchemaSixMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM recipe_pack_state WHERE singleton = 1 AND revision = '0'"
@@ -274,7 +274,7 @@ func catalogSchemaSevenMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM download_state WHERE singleton = 1 AND revision = '0'"
@@ -306,7 +306,7 @@ func catalogSchemaEightMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('canonical_image') WHERE name = 'windows_media_json'"
@@ -334,7 +334,7 @@ func catalogSchemaNineMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('boot_profile') WHERE name = 'install_mode'"
@@ -430,7 +430,7 @@ func catalogSchemaTenMigrationPreservesLocalTrustAndJobs() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     let listing = try await recovered.downloadListing()
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.text(
         at: databaseURL,
         sql: "SELECT signature_algorithm FROM download_provider WHERE provider_id = '\(provider.manifest.providerID)'"
@@ -485,7 +485,7 @@ func catalogSchemaElevenMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    try expectCurrentCatalogSchema(at: databaseURL)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('source_observation_identity')"
@@ -493,7 +493,7 @@ func catalogSchemaElevenMigrationRollbackAndRecovery() async throws {
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt')"
-    ) == 7)
+    ) == 11)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_foreign_key_list('source_observation_reconciliation_receipt')"
@@ -530,6 +530,53 @@ func catalogSchemaElevenMigrationRollbackAndRecovery() async throws {
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_foreign_key_check"
     ) == 0)
+
+    let reopened = CatalogStore(catalogURL: databaseURL)
+    #expect(try await reopened.load() == expected)
+}
+
+@Test("schema 12 receipt binding migration is additive, rollback-safe, and reopenable")
+func catalogSchemaTwelveMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 12, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let versionElevenBuilder = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 12)
+    await #expect(throws: ServiceError.self) { _ = try await versionElevenBuilder.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt')"
+    ) == 7)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt') WHERE name = 'request_intent'"
+    ) == 0)
+
+    let failingMigration = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 12)
+    await #expect(throws: ServiceError.self) { _ = try await failingMigration.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 11)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt')"
+    ) == 7)
+    let backupURL = preMigrationBackupURL(for: databaseURL, fromVersion: 11)
+    #expect(FileManager.default.fileExists(atPath: backupURL.path))
+    #expect(try SQLiteCatalogProbe.int(at: backupURL, sql: "PRAGMA user_version") == 11)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    #expect(try await recovered.load() == expected)
+    try expectCurrentCatalogSchema(at: databaseURL)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt')"
+    ) == 11)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt') WHERE name IN ('request_intent', 'expected_observation_fingerprint_sha256', 'expected_content_sha256', 'expected_verified_byte_count')"
+    ) == 4)
 
     let reopened = CatalogStore(catalogURL: databaseURL)
     #expect(try await reopened.load() == expected)
@@ -663,6 +710,204 @@ func catalogSchemaElevenIdentityConstraintsRejectInvalidRows() async throws {
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_foreign_key_check"
     ) == 0)
+}
+
+@Test("referenced admission is atomic, pathless, replayable, and intent bound")
+func referencedAdmissionIsAtomicPathlessAndReplayable() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+    let source = LibrarySource(
+        id: UUID(uuidString: "C2000000-0000-0000-0000-000000000001")!,
+        name: "Referenced media",
+        bookmarkData: Data("referenced-source-bookmark".utf8),
+        folderDisplayHint: "/Volumes/Referenced Media",
+        createdAt: Date(timeIntervalSince1970: 1_870_000_000),
+        updatedAt: Date(timeIntervalSince1970: 1_870_000_000)
+    )
+    let observation = DiscoveredLibraryImage(
+        id: UUID(uuidString: "C2000000-0000-0000-0000-000000000002")!,
+        sourceID: source.id,
+        relativePath: "Linux/Unmanaged.iso",
+        filename: "Unmanaged.iso",
+        byteCount: 8_192,
+        modificationDate: Date(timeIntervalSince1970: 1_870_000_001),
+        discoveredAt: Date(timeIntervalSince1970: 1_870_000_002)
+    )
+    let scanTime = Date(timeIntervalSince1970: 1_870_000_003)
+    try await store.upsertLibrarySource(source)
+    try await store.commitLibrarySourceScan(.init(
+        sourceID: source.id,
+        startedAt: scanTime,
+        completedAt: scanTime,
+        outcome: .completed,
+        availability: .available,
+        images: [observation]
+    ))
+
+    let bookmark = Data("referenced-iso-bookmark".utf8)
+    let digest = String(repeating: "c", count: 64)
+    let verificationRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: source.id,
+        observationID: observation.id,
+        expectedSourceRevision: 2,
+        bookmarkData: bookmark
+    )
+    let verificationCommandID = UUID(uuidString: "C2000000-0000-0000-0000-000000000003")!
+    guard case .verify(_, _, let fingerprint) = try await store
+        .librarySourceObservationReconciliationPreflight(
+            verificationRequest,
+            commandID: verificationCommandID
+        ) else {
+        Issue.record("The initial verification unexpectedly replayed a receipt")
+        return
+    }
+    let verified = try await store.commitLibrarySourceObservationReconciliation(
+        verificationRequest,
+        commandID: verificationCommandID,
+        observationFingerprintSHA256: fingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: observation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(1)
+    )
+    #expect(verified.result.disposition == .verifiedUnmatched)
+    #expect(verified.result.sourceRevision == 3)
+    #expect(verified.result.catalogRevision == 1)
+
+    let admissionRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: source.id,
+        observationID: observation.id,
+        expectedSourceRevision: verified.result.sourceRevision,
+        bookmarkData: bookmark,
+        intent: .addReference,
+        admissionEvidence: .init(identity: verified.result.identity)
+    )
+    let admissionCommandID = UUID(uuidString: "C2000000-0000-0000-0000-000000000004")!
+    guard case .verify = try await store.librarySourceObservationReconciliationPreflight(
+        admissionRequest,
+        commandID: admissionCommandID
+    ) else {
+        Issue.record("The initial admission unexpectedly replayed a receipt")
+        return
+    }
+
+    await #expect(throws: CatalogAdmissionProbeError.abort) {
+        _ = try await store.commitLibrarySourceObservationReconciliation(
+            admissionRequest,
+            commandID: admissionCommandID,
+            observationFingerprintSHA256: fingerprint,
+            contentSHA256: digest,
+            verifiedByteCount: observation.byteCount,
+            verifiedAt: scanTime.addingTimeInterval(2),
+            precommitValidation: { throw CatalogAdmissionProbeError.abort }
+        )
+    }
+    #expect((try await store.load()).images.isEmpty)
+    #expect(try await store.listLibrarySources().first?.revision == 3)
+    #expect(
+        try await store.listDiscoveredLibraryImages(sourceID: source.id).first?.identity
+            == verified.result.identity
+    )
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_location") == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM source_observation_reconciliation_receipt"
+    ) == 1)
+
+    let admitted = try await store.commitLibrarySourceObservationReconciliation(
+        admissionRequest,
+        commandID: admissionCommandID,
+        observationFingerprintSHA256: fingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: observation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(3)
+    )
+    #expect(admitted.result.disposition == .admittedReferenced)
+    #expect(admitted.result.sourceRevision == 4)
+    #expect(admitted.result.catalogRevision == 2)
+    let imageID = try #require(admitted.result.canonicalImageID)
+    let locationID = try #require(admitted.result.imageLocationID)
+    let catalog = try await store.load()
+    #expect(catalog.revision == 2)
+    let image = try #require(catalog.images.first(where: { $0.id == imageID }))
+    #expect(image.originalFilename == observation.filename)
+    #expect(image.storedFilename == nil)
+    #expect(image.byteCount == observation.byteCount)
+    #expect(image.sha256 == digest)
+    #expect(image.state == .actionRequired)
+    #expect(image.classification.family == .unknown)
+    #expect(image.classification.recipeID == nil)
+    #expect(image.classification.supportedFirmware.isEmpty)
+    #expect(image.classification.requiredRelativePaths.isEmpty)
+    #expect(image.classification.kernelArguments == nil)
+    #expect(image.sourceIntegrity == nil)
+    #expect(image.extractedAssetIntegrity == nil)
+
+    var invalidPromotion = catalog
+    invalidPromotion.revision += 1
+    invalidPromotion.images[0].storedFilename = "must-require-explicit-preparation.iso"
+    await #expect(throws: ServiceError.self) {
+        try await store.save(invalidPromotion)
+    }
+    #expect(try await store.load() == catalog)
+
+    let locations = try await store.listImageLocations(for: imageID)
+    #expect(locations.revision == 2)
+    #expect(locations.storageMode == .referenced)
+    #expect(locations.locations.count == 1)
+    let location = try #require(locations.locations.first)
+    #expect(location.id == locationID)
+    #expect(location.ownership == .referenced)
+    #expect(location.storedFilename == nil)
+    #expect(location.bookmarkData == bookmark)
+    #expect(location.bookmarkSHA256 == admissionRequest.bookmarkSHA256)
+    #expect(location.isPrimary)
+    #expect(location.availability == .available)
+
+    let attachedObservation = try #require(
+        try await store.listDiscoveredLibraryImages(sourceID: source.id).first
+    )
+    #expect(attachedObservation.identity == admitted.result.identity)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM boot_profile") == 0)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_firmware") == 0)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_required_path") == 0)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_kernel_argument") == 0)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_observation") == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM image_location WHERE ownership = 'referenced' AND stored_filename IS NULL AND is_primary = 1"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.text(
+        at: databaseURL,
+        sql: "SELECT request_intent FROM source_observation_reconciliation_receipt WHERE command_id = '\(admissionCommandID.uuidString)'"
+    ) == "addReference")
+    #expect(try SQLiteCatalogProbe.text(
+        at: databaseURL,
+        sql: "SELECT expected_content_sha256 FROM source_observation_reconciliation_receipt WHERE command_id = '\(admissionCommandID.uuidString)'"
+    ) == digest)
+
+    let replay = try await CatalogStore(catalogURL: databaseURL)
+        .commitLibrarySourceObservationReconciliation(
+            admissionRequest,
+            commandID: admissionCommandID,
+            observationFingerprintSHA256: fingerprint,
+            contentSHA256: digest,
+            verifiedByteCount: observation.byteCount,
+            verifiedAt: scanTime.addingTimeInterval(300)
+        )
+    #expect(replay == admitted)
+    #expect(try await store.listLibrarySources().first?.revision == 4)
+    #expect((try await store.load()).revision == 2)
+
+    var collision = admissionRequest
+    collision.admissionEvidence?.contentSHA256 = String(repeating: "d", count: 64)
+    await #expect(throws: LibrarySourceObservationReconciliationError.duplicateCommand) {
+        _ = try await store.librarySourceObservationReconciliationPreflight(
+            collision,
+            commandID: admissionCommandID
+        )
+    }
 }
 
 @Test("a symbolic-link migration backup is rejected before schema mutation")
@@ -833,8 +1078,12 @@ func managedPrimarySelectionVerifiesCurrentBytes() async throws {
         at: databaseURL,
         catalog: ImageCatalog(revision: 1, images: [primary, secondary])
     )
-    let primaryURL = libraryRoot.appendingPathComponent("Images/\(primary.storedFilename)")
-    let secondaryURL = libraryRoot.appendingPathComponent("Images/\(secondary.storedFilename)")
+    let primaryURL = libraryRoot.appendingPathComponent(
+        "Images/\(try #require(primary.storedFilename))"
+    )
+    let secondaryURL = libraryRoot.appendingPathComponent(
+        "Images/\(try #require(secondary.storedFilename))"
+    )
     try canonicalBytes.write(to: primaryURL)
     var tampered = canonicalBytes
     tampered[tampered.startIndex] ^= 0xFF
@@ -1149,7 +1398,9 @@ func managedLibraryKeepsISOBytesOutOfDatabase() async throws {
         from: sourceURL,
         options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0)
     )
-    let storedISO = libraryRoot.appendingPathComponent("Images/\(image.storedFilename)")
+    let storedISO = libraryRoot.appendingPathComponent(
+        "Images/\(try #require(image.storedFilename))"
+    )
     let databaseURL = libraryRoot.appendingPathComponent("catalog.sqlite3")
     #expect(try Data(contentsOf: storedISO) == payload)
     #expect(FileManager.default.fileExists(atPath: databaseURL.path))
@@ -1817,6 +2068,10 @@ private func expectSQLiteRejection(_ operation: () throws -> Void) {
     }
 }
 
+private enum CatalogAdmissionProbeError: Error {
+    case abort
+}
+
 private enum SQLiteCatalogProbe {
     static func execute(at url: URL, sql: String) throws {
         let database = try open(url)
@@ -1986,7 +2241,14 @@ private func createExactCatalogSchemaTwo(at url: URL, catalog: ImageCatalog) thr
 
 private func preMigrationBackupURL(for databaseURL: URL, fromVersion: Int32) -> URL {
     databaseURL.deletingLastPathComponent().appendingPathComponent(
-        "\(databaseURL.lastPathComponent).pre-migration-v\(fromVersion)-to-v11"
+        "\(databaseURL.lastPathComponent).pre-migration-v\(fromVersion)-to-v\(CatalogStore.databaseSchemaVersion)"
+    )
+}
+
+private func expectCurrentCatalogSchema(at databaseURL: URL) throws {
+    #expect(
+        try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version")
+            == CatalogStore.databaseSchemaVersion
     )
 }
 

@@ -645,7 +645,7 @@ private struct StudioImageLibraryEmptyState: View {
                 }
             }
 
-            Text("Discovered files remain unverified and unserved until you import and validate them.")
+            Text("Discovered files remain unserved until you explicitly add them to the library, prepare them, and validate them.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

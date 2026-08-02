@@ -273,10 +273,11 @@ struct OperationJournalTests {
 
         await pause.resume()
         let imported = try await importTask.value
+        let storedFilename = try #require(imported.storedFilename)
         #expect(await library.operationRecord(operationID)?.stage == .complete)
         #expect(try await library.catalogSnapshot().images.map(\.id) == [imported.id])
         #expect(FileManager.default.fileExists(
-            atPath: libraryRoot.appendingPathComponent("Images/\(imported.storedFilename)").path
+            atPath: libraryRoot.appendingPathComponent("Images/\(storedFilename)").path
         ))
     }
 
