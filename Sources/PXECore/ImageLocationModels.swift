@@ -399,9 +399,17 @@ public struct ImageLocationDisclosureListing: Codable, Hashable, Sendable {
             try location.validateForTransport()
         }
         guard locations.filter(\.isPrimary).count == 1,
-              locations.first?.isPrimary == true else {
+              let primary = locations.first,
+              primary.isPrimary else {
             throw ImageLocationContractError.invalid(
                 "The disclosed image locations require one ordered compatibility primary."
+            )
+        }
+        guard primary.hasManagedCopy
+                || (primary.ownership == .referenced
+                    && !locations.contains(where: \.hasManagedCopy)) else {
+            throw ImageLocationContractError.invalid(
+                "A referenced primary is valid only while the canonical image has no managed copy."
             )
         }
     }

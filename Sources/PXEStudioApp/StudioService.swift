@@ -63,6 +63,10 @@ protocol StudioServiceFacade: AnyObject {
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult
+    func addLibrarySourceObservationAsReference(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult
     func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy
     func removeImageCategory(_ id: UUID) async throws -> StudioLibraryTaxonomy
     func upsertImageTag(_ tag: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy
@@ -663,6 +667,36 @@ final class ProductionStudioService: StudioServiceFacade {
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        try await performLibrarySourceObservationReconciliation(
+            source: source,
+            observation: observation,
+            intent: .verifyOnly,
+            admissionEvidence: nil
+        )
+    }
+
+    func addLibrarySourceObservationAsReference(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        guard let identity = observation.identity,
+              identity.state == .verifiedUnmatched else {
+            throw StudioServiceError.invalidImage
+        }
+        return try await performLibrarySourceObservationReconciliation(
+            source: source,
+            observation: observation,
+            intent: .addReference,
+            admissionEvidence: .init(identity: identity)
+        )
+    }
+
+    private func performLibrarySourceObservationReconciliation(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        intent: PXECore.LibrarySourceObservationReconciliationIntent,
+        admissionEvidence: PXECore.LibrarySourceObservationAdmissionEvidence?
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
         try await connect()
         guard source.id == observation.sourceID,
               source.isEnabled,
@@ -674,7 +708,9 @@ final class ProductionStudioService: StudioServiceFacade {
                 sourceID: source.id,
                 observationID: observation.id,
                 expectedSourceRevision: source.revision,
-                bookmarkData: access.bookmarkData
+                bookmarkData: access.bookmarkData,
+                intent: intent,
+                admissionEvidence: admissionEvidence
             )
             try request.validate()
             let commandID = UUID()

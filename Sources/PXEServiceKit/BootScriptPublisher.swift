@@ -741,7 +741,12 @@ public actor BootScriptPublisher {
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         var result: [BootGenerationAsset] = []
-        let sourceURL = libraryRoot.appendingPathComponent("Images/\(image.storedFilename)")
+        guard let storedFilename = image.storedFilename else {
+            throw ServiceError.invalidConfiguration(
+                "Referenced-only media cannot be included in a boot generation before explicit preparation."
+            )
+        }
+        let sourceURL = libraryRoot.appendingPathComponent("Images/\(storedFilename)")
         try validateRegularFile(
             sourceURL,
             expectedPermissions: nil,

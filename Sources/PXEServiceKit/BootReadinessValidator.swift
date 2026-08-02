@@ -114,7 +114,12 @@ public struct BootReadinessValidator: Sendable {
         }
 
         do {
-            let sourceURL = libraryRoot.appendingPathComponent("Images/\(image.storedFilename)")
+            guard let storedFilename = image.storedFilename else {
+                return failed(
+                    "Referenced-only media remains Action Required until an explicit preparation workflow establishes boot authority."
+                )
+            }
+            let sourceURL = libraryRoot.appendingPathComponent("Images/\(storedFilename)")
             let sourceFile = try inspectRegularFile(sourceURL, containedBy: libraryRoot.appendingPathComponent("Images"))
             guard sourceFile.byteCount == image.byteCount else {
                 return failed("The managed ISO size no longer matches the catalog.")

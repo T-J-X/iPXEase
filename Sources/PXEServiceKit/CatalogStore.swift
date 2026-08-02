@@ -1435,6 +1435,7 @@ public actor CatalogStore {
                 in: database
             )
             try requireReconcileable(source: source, observation: observation)
+            try requireAdmissionEvidence(request, matches: observation)
             let preflight = LibrarySourceObservationReconciliationPreflight.verify(
                 source: source,
                 observation: observation,
@@ -1497,6 +1498,7 @@ public actor CatalogStore {
                 in: database
             )
             try requireReconcileable(source: source, observation: observation)
+            try requireAdmissionEvidence(request, matches: observation)
             guard observation.observationFingerprintSHA256 == observationFingerprintSHA256,
                   observation.byteCount == verifiedByteCount else {
                 throw ServiceError.invalidConfiguration(
@@ -1510,7 +1512,7 @@ public actor CatalogStore {
                 )
             }
 
-            let canonicalImageID = try matchingCanonicalImageID(
+            var canonicalImageID = try matchingCanonicalImageID(
                 contentSHA256: contentSHA256,
                 byteCount: verifiedByteCount,
                 in: database
@@ -1539,7 +1541,7 @@ public actor CatalogStore {
                 )
                 disposition = .attached
                 imageLocationID = locationID
-            } else {
+            } else if request.intent == .verifyOnly {
                 try persistObservationIdentity(
                     observationID: observation.id,
                     state: .verifiedUnmatched,
@@ -1553,6 +1555,30 @@ public actor CatalogStore {
                 )
                 disposition = .verifiedUnmatched
                 imageLocationID = nil
+            } else {
+                let admitted = try insertReferencedCanonicalImage(
+                    observation: observation,
+                    source: source,
+                    request: request,
+                    contentSHA256: contentSHA256,
+                    verifiedByteCount: verifiedByteCount,
+                    verifiedAt: verifiedAt,
+                    in: database
+                )
+                canonicalImageID = admitted.canonicalImageID
+                try persistObservationIdentity(
+                    observationID: observation.id,
+                    state: .attached,
+                    observationFingerprintSHA256: observationFingerprintSHA256,
+                    contentSHA256: contentSHA256,
+                    verifiedByteCount: verifiedByteCount,
+                    verifiedAt: verifiedAt,
+                    canonicalImageID: admitted.canonicalImageID,
+                    imageLocationID: admitted.locationID,
+                    in: database
+                )
+                disposition = .admittedReferenced
+                imageLocationID = admitted.locationID
             }
 
             let sourceRevision = try advanceLibrarySourceRevision(
@@ -2622,7 +2648,9 @@ public actor CatalogStore {
     ) throws -> LibrarySourceObservationReconciliationReceipt? {
         let sql = """
             SELECT command_id, source_id, observation_id, expected_source_revision,
-                   bookmark_sha256, result_json, commit_decided_at
+                   bookmark_sha256, request_intent,
+                   expected_observation_fingerprint_sha256, expected_content_sha256,
+                   expected_verified_byte_count, result_json, commit_decided_at
             FROM source_observation_reconciliation_receipt WHERE command_id = ?
             """
         var statement: OpaquePointer?
@@ -2657,16 +2685,49 @@ public actor CatalogStore {
                   sqlite3_column_int64(statement, 3) > 0,
                   let bookmarkSHA256 = text(at: 4, from: statement),
                   Self.isLowercaseSHA256(bookmarkSHA256),
-                  let resultData = data(at: 5, from: statement),
+                  let intentText = text(at: 5, from: statement),
+                  let intent = PXECore.LibrarySourceObservationReconciliationIntent(rawValue: intentText),
+                  let resultData = data(at: 9, from: statement),
                   !resultData.isEmpty,
                   resultData.count <= 64 * 1_024,
-                  sqlite3_column_type(statement, 6) != SQLITE_NULL else {
+                  sqlite3_column_type(statement, 10) != SQLITE_NULL else {
                 throw ServiceError.catalogCorrupt(
                     "A source-observation reconciliation receipt is invalid."
                 )
             }
+            let admissionEvidence: PXECore.LibrarySourceObservationAdmissionEvidence?
+            let admissionTypes = (6...8).map { sqlite3_column_type(statement, Int32($0)) }
+            if admissionTypes.allSatisfy({ $0 == SQLITE_NULL }) {
+                admissionEvidence = nil
+            } else if admissionTypes.allSatisfy({ $0 != SQLITE_NULL }),
+                      let observationFingerprintSHA256 = text(at: 6, from: statement),
+                      let contentSHA256 = text(at: 7, from: statement) {
+                let evidence = PXECore.LibrarySourceObservationAdmissionEvidence(
+                    observationFingerprintSHA256: observationFingerprintSHA256,
+                    contentSHA256: contentSHA256,
+                    verifiedByteCount: sqlite3_column_int64(statement, 8)
+                )
+                do {
+                    try evidence.validate()
+                } catch {
+                    throw ServiceError.catalogCorrupt(
+                        "A source-observation reconciliation receipt has invalid admission evidence."
+                    )
+                }
+                admissionEvidence = evidence
+            } else {
+                throw ServiceError.catalogCorrupt(
+                    "A source-observation reconciliation receipt has incomplete admission evidence."
+                )
+            }
+            guard (intent == .verifyOnly && admissionEvidence == nil)
+                    || (intent == .addReference && admissionEvidence != nil) else {
+                throw ServiceError.catalogCorrupt(
+                    "A source-observation reconciliation receipt has inconsistent admission intent."
+                )
+            }
             let expectedSourceRevision = UInt64(sqlite3_column_int64(statement, 3))
-            let indexedCommitDecidedAtSeconds = sqlite3_column_double(statement, 6)
+            let indexedCommitDecidedAtSeconds = sqlite3_column_double(statement, 10)
             guard indexedCommitDecidedAtSeconds.isFinite else {
                 throw ServiceError.catalogCorrupt(
                     "A source-observation reconciliation receipt has an invalid decision time."
@@ -2729,6 +2790,8 @@ public actor CatalogStore {
                 observationID: observationID,
                 expectedSourceRevision: expectedSourceRevision,
                 bookmarkSHA256: bookmarkSHA256,
+                intent: intent,
+                admissionEvidence: admissionEvidence,
                 result: result,
                 commitDecidedAt: commitDecidedAt
             )
@@ -2748,7 +2811,9 @@ public actor CatalogStore {
         guard receipt.sourceID == request.sourceID,
               receipt.observationID == request.observationID,
               receipt.expectedSourceRevision == request.expectedSourceRevision,
-              receipt.bookmarkSHA256 == request.bookmarkSHA256 else {
+              receipt.bookmarkSHA256 == request.bookmarkSHA256,
+              receipt.intent == request.intent,
+              receipt.admissionEvidence == request.admissionEvidence else {
             throw LibrarySourceObservationReconciliationError.duplicateCommand
         }
         do {
@@ -2789,8 +2854,10 @@ public actor CatalogStore {
         let sql = """
             INSERT INTO source_observation_reconciliation_receipt(
                 command_id, source_id, observation_id, expected_source_revision,
-                bookmark_sha256, result_json, commit_decided_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                bookmark_sha256, request_intent,
+                expected_observation_fingerprint_sha256, expected_content_sha256,
+                expected_verified_byte_count, result_json, commit_decided_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
@@ -2807,8 +2874,12 @@ public actor CatalogStore {
               bind(request.observationID.uuidString, at: 3, to: statement) == SQLITE_OK,
               sqlite3_bind_int64(statement, 4, Int64(request.expectedSourceRevision)) == SQLITE_OK,
               bind(request.bookmarkSHA256, at: 5, to: statement) == SQLITE_OK,
-              bind(resultData, at: 6, to: statement) == SQLITE_OK,
-              sqlite3_bind_double(statement, 7, commitDecidedAt.timeIntervalSince1970) == SQLITE_OK,
+              bind(request.intent.rawValue, at: 6, to: statement) == SQLITE_OK,
+              bind(request.admissionEvidence?.observationFingerprintSHA256, at: 7, to: statement) == SQLITE_OK,
+              bind(request.admissionEvidence?.contentSHA256, at: 8, to: statement) == SQLITE_OK,
+              bind(request.admissionEvidence?.verifiedByteCount, at: 9, to: statement) == SQLITE_OK,
+              bind(resultData, at: 10, to: statement) == SQLITE_OK,
+              sqlite3_bind_double(statement, 11, commitDecidedAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(
                 database,
@@ -2935,6 +3006,27 @@ public actor CatalogStore {
         }
     }
 
+    private func requireAdmissionEvidence(
+        _ request: PXECore.LibrarySourceObservationReconciliationRequest,
+        matches observation: PXECore.DiscoveredLibraryImage
+    ) throws {
+        guard request.intent == .addReference else { return }
+        guard let expected = request.admissionEvidence,
+              let identity = observation.identity,
+              identity.state == .verifiedUnmatched,
+              identity.canonicalImageID == nil,
+              identity.imageLocationID == nil,
+              identity.observationFingerprintSHA256 == expected.observationFingerprintSHA256,
+              identity.contentSHA256 == expected.contentSHA256,
+              identity.verifiedByteCount == expected.verifiedByteCount,
+              identity.observationFingerprintSHA256 == observation.observationFingerprintSHA256,
+              identity.verifiedByteCount == observation.byteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The discovered ISO no longer has the exact verified unmatched identity selected for admission. Verify it again."
+            )
+        }
+    }
+
     private func matchingCanonicalImageID(
         contentSHA256: String,
         byteCount: Int64,
@@ -2943,7 +3035,7 @@ public actor CatalogStore {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(
             database,
-            "SELECT id FROM canonical_image WHERE content_sha256 = ? AND byte_count = ?",
+            "SELECT id, byte_count FROM canonical_image WHERE content_sha256 = ?",
             -1,
             &statement,
             nil
@@ -2951,17 +3043,26 @@ public actor CatalogStore {
             throw currentSQLiteError(database, context: "prepare canonical content matching", operation: .read)
         }
         defer { sqlite3_finalize(statement) }
-        guard bind(contentSHA256, at: 1, to: statement) == SQLITE_OK,
-              sqlite3_bind_int64(statement, 2, byteCount) == SQLITE_OK else {
+        guard bind(contentSHA256, at: 1, to: statement) == SQLITE_OK else {
             throw currentSQLiteError(database, context: "bind canonical content matching", operation: .read)
         }
         switch sqlite3_step(statement) {
         case SQLITE_ROW:
             guard let idText = text(at: 0, from: statement),
-                  let id = UUID(uuidString: idText),
-                  sqlite3_step(statement) == SQLITE_DONE else {
+                  let id = UUID(uuidString: idText) else {
                 throw ServiceError.catalogCorrupt(
                     "Canonical content identity resolves to an invalid or duplicated image."
+                )
+            }
+            let storedByteCount = sqlite3_column_int64(statement, 1)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt(
+                    "Canonical content identity resolves to an invalid or duplicated image."
+                )
+            }
+            guard storedByteCount == byteCount else {
+                throw ServiceError.catalogCorrupt(
+                    "Canonical content identity has a conflicting byte count."
                 )
             }
             return id
@@ -2970,6 +3071,63 @@ public actor CatalogStore {
         default:
             throw currentSQLiteError(database, context: "match canonical content", operation: .read)
         }
+    }
+
+    private func insertReferencedCanonicalImage(
+        observation: PXECore.DiscoveredLibraryImage,
+        source: PXECore.LibrarySource,
+        request: PXECore.LibrarySourceObservationReconciliationRequest,
+        contentSHA256: String,
+        verifiedByteCount: Int64,
+        verifiedAt: Date,
+        in database: OpaquePointer
+    ) throws -> (canonicalImageID: UUID, locationID: UUID) {
+        let imageCount = try scalarInt64(
+            "SELECT count(*) FROM canonical_image",
+            on: database,
+            operation: .read
+        )
+        guard imageCount >= 0, imageCount < Int64(Self.maximumCatalogImages) else {
+            throw ServiceError.invalidConfiguration(
+                "The image library has reached its canonical image limit."
+            )
+        }
+        let canonicalImageID = UUID()
+        let locationID = UUID()
+        let filenameStem = URL(fileURLWithPath: observation.filename)
+            .deletingPathExtension()
+            .lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = filenameStem.isEmpty ? observation.filename : filenameStem
+        let statusMessage = "Referenced ISO added from \(source.name). Prepare and verify its support assets before creating or enabling a boot profile."
+        let image = ManagedBootImage(
+            id: canonicalImageID,
+            originalFilename: observation.filename,
+            storedFilename: nil,
+            byteCount: verifiedByteCount,
+            sha256: contentSHA256,
+            importedAt: verifiedAt,
+            classification: ISOClassification(
+                family: .unknown,
+                displayName: displayName,
+                recommendation: "Classify and prepare this referenced ISO before advertising it to PXE clients."
+            ),
+            state: .actionRequired,
+            statusMessage: statusMessage
+        )
+        try upsertCanonicalImage(image, sortOrder: Int(imageCount), into: database)
+        try insertReferencedLocation(
+            id: locationID,
+            canonicalImageID: canonicalImageID,
+            bookmarkData: request.bookmarkData,
+            bookmarkSHA256: request.bookmarkSHA256,
+            volumeIdentifierHint: source.volumeIdentifierHint,
+            isPrimary: true,
+            verifiedAt: verifiedAt,
+            createdAt: verifiedAt,
+            into: database
+        )
+        return (canonicalImageID, locationID)
     }
 
     private func replayAttachedLocationIsValid(
@@ -2982,7 +3140,7 @@ public actor CatalogStore {
         let sql = """
             SELECT count(*) FROM image_location
             WHERE id = ? AND canonical_image_id = ? AND ownership = 'referenced'
-              AND is_primary = 0 AND bookmark_sha256 = ?
+              AND bookmark_sha256 = ?
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
@@ -3030,7 +3188,7 @@ public actor CatalogStore {
                     bookmark = ?, bookmark_sha256 = ?, volume_identifier_hint = ?,
                     availability = 'available', verified_at = ?
                 WHERE id = ? AND canonical_image_id = ?
-                  AND ownership = 'referenced' AND is_primary = 0
+                  AND ownership = 'referenced'
                 """
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
@@ -3066,37 +3224,62 @@ public actor CatalogStore {
             )
         }
         let locationID = UUID()
+        try insertReferencedLocation(
+            id: locationID,
+            canonicalImageID: canonicalImageID,
+            bookmarkData: request.bookmarkData,
+            bookmarkSHA256: request.bookmarkSHA256,
+            volumeIdentifierHint: source.volumeIdentifierHint,
+            isPrimary: false,
+            verifiedAt: verifiedAt,
+            createdAt: verifiedAt,
+            into: database
+        )
+        return locationID
+    }
+
+    private func insertReferencedLocation(
+        id: UUID,
+        canonicalImageID: UUID,
+        bookmarkData: Data,
+        bookmarkSHA256: String,
+        volumeIdentifierHint: String?,
+        isPrimary: Bool,
+        verifiedAt: Date,
+        createdAt: Date,
+        into database: OpaquePointer
+    ) throws {
         let sql = """
             INSERT INTO image_location(
                 id, canonical_image_id, ownership, stored_filename, bookmark, bookmark_sha256,
                 volume_identifier_hint, availability, is_primary, verified_at, created_at
-            ) VALUES(?, ?, 'referenced', NULL, ?, ?, ?, 'available', 0, ?, ?)
+            ) VALUES(?, ?, 'referenced', NULL, ?, ?, ?, 'available', ?, ?, ?)
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
               let statement else {
             throw currentSQLiteError(
                 database,
-                context: "prepare reconciled image-location attachment",
+                context: "prepare a referenced image location",
                 operation: .write
             )
         }
         defer { sqlite3_finalize(statement) }
-        guard bind(locationID.uuidString, at: 1, to: statement) == SQLITE_OK,
+        guard bind(id.uuidString, at: 1, to: statement) == SQLITE_OK,
               bind(canonicalImageID.uuidString, at: 2, to: statement) == SQLITE_OK,
-              bind(request.bookmarkData, at: 3, to: statement) == SQLITE_OK,
-              bind(request.bookmarkSHA256, at: 4, to: statement) == SQLITE_OK,
-              bind(source.volumeIdentifierHint, at: 5, to: statement) == SQLITE_OK,
-              sqlite3_bind_double(statement, 6, verifiedAt.timeIntervalSince1970) == SQLITE_OK,
+              bind(bookmarkData, at: 3, to: statement) == SQLITE_OK,
+              bind(bookmarkSHA256, at: 4, to: statement) == SQLITE_OK,
+              bind(volumeIdentifierHint, at: 5, to: statement) == SQLITE_OK,
+              sqlite3_bind_int(statement, 6, isPrimary ? 1 : 0) == SQLITE_OK,
               sqlite3_bind_double(statement, 7, verifiedAt.timeIntervalSince1970) == SQLITE_OK,
+              sqlite3_bind_double(statement, 8, createdAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(
                 database,
-                context: "attach a reconciled image location",
+                context: "write a referenced image location",
                 operation: .write
             )
         }
-        return locationID
     }
 
     private func reusableReferencedLocationID(
@@ -3111,7 +3294,7 @@ public actor CatalogStore {
             let sql = """
                 SELECT id FROM image_location
                 WHERE id = ? AND canonical_image_id = ?
-                  AND ownership = 'referenced' AND is_primary = 0
+                  AND ownership = 'referenced'
                 """
             guard sqlite3_prepare_v2(database, sql, -1, &preferred, nil) == SQLITE_OK,
                   let preferred else {
@@ -3135,7 +3318,6 @@ public actor CatalogStore {
             FROM image_location AS location
             WHERE location.canonical_image_id = ?
               AND location.ownership = 'referenced'
-              AND location.is_primary = 0
               AND location.bookmark_sha256 = ?
               AND NOT EXISTS (
                   SELECT 1 FROM source_observation_identity AS identity
@@ -5187,7 +5369,6 @@ public actor CatalogStore {
             guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
                   let sha256 = text(at: 1, from: statement),
                   let originalFilename = text(at: 2, from: statement),
-                  let storedFilename = text(at: 3, from: statement),
                   let familyText = text(at: 6, from: statement),
                   let family = OperatingSystemFamily(rawValue: familyText),
                   let displayName = text(at: 7, from: statement),
@@ -5286,7 +5467,7 @@ public actor CatalogStore {
             images.append(ManagedBootImage(
                 id: id,
                 originalFilename: originalFilename,
-                storedFilename: storedFilename,
+                storedFilename: text(at: 3, from: statement),
                 byteCount: sqlite3_column_int64(statement, 4),
                 sha256: sha256,
                 importedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
@@ -5416,10 +5597,15 @@ public actor CatalogStore {
             }
             try upsertCanonicalImage(primary, sortOrder: sortOrder, into: database)
             for (index, observed) in ordered.enumerated() {
+                guard let storedFilename = observed.storedFilename else {
+                    throw ServiceError.catalogCorrupt(
+                        "A legacy catalog image is missing its managed ISO filename."
+                    )
+                }
                 try insertManagedLocation(
                     id: observed.id,
                     canonicalImageID: primary.id,
-                    storedFilename: observed.storedFilename,
+                    storedFilename: storedFilename,
                     isPrimary: index == 0,
                     createdAt: observed.importedAt,
                     into: database
@@ -5460,6 +5646,28 @@ public actor CatalogStore {
         var normalizedRecordCount = 0
         for image in catalog.images {
             let digest = image.sha256.lowercased()
+            let managedFilenameIsValid: Bool
+            if let storedFilename = image.storedFilename {
+                managedFilenameIsValid = !storedFilename.isEmpty
+                    && storedFilename.utf8.count <= 255
+                    && URL(fileURLWithPath: storedFilename).lastPathComponent == storedFilename
+            } else {
+                managedFilenameIsValid = image.state == .actionRequired
+                    && image.classification.family == .unknown
+                    && image.classification.architecture == .unknown
+                    && image.classification.supportedFirmware.isEmpty
+                    && image.classification.requiredRelativePaths.isEmpty
+                    && image.classification.recipeID == nil
+                    && image.classification.kernelArguments == nil
+                    && image.classification.recipePackID == nil
+                    && image.classification.recipePackVersion == nil
+                    && image.classification.recipePackManifestSHA256 == nil
+                    && image.classification.windowsMedia == nil
+                    && image.sourceIntegrityState == nil
+                    && image.sourceIntegrity == nil
+                    && image.extractedAssetIntegrityState == nil
+                    && image.extractedAssetIntegrity == nil
+            }
             let childCounts = [
                 image.classification.supportedFirmware.count,
                 image.classification.requiredRelativePaths.count,
@@ -5479,8 +5687,7 @@ public actor CatalogStore {
                   digest.count == 64,
                   digest.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }),
                   !image.originalFilename.isEmpty, image.originalFilename.utf8.count <= 255,
-                  !image.storedFilename.isEmpty, image.storedFilename.utf8.count <= 255,
-                  URL(fileURLWithPath: image.storedFilename).lastPathComponent == image.storedFilename,
+                  managedFilenameIsValid,
                   !image.classification.displayName.isEmpty,
                   image.classification.displayName.utf8.count <= 255 else {
                 throw ServiceError.importFailed("The catalog contains invalid canonical image metadata.")
@@ -5655,6 +5862,46 @@ public actor CatalogStore {
     }
 
     private func upsertPrimaryManagedLocation(for image: ManagedBootImage, into database: OpaquePointer) throws {
+        guard let storedFilename = image.storedFilename else {
+            let sql = """
+                SELECT count(*)
+                FROM image_location AS primary_location
+                WHERE primary_location.canonical_image_id = ?
+                  AND primary_location.is_primary = 1
+                  AND primary_location.ownership = 'referenced'
+                  AND primary_location.stored_filename IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM image_location AS managed
+                      WHERE managed.canonical_image_id = primary_location.canonical_image_id
+                        AND managed.ownership IN ('managed', 'hybrid')
+                  )
+                """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                throw currentSQLiteError(
+                    database,
+                    context: "prepare referenced primary preservation",
+                    operation: .read
+                )
+            }
+            defer { sqlite3_finalize(statement) }
+            guard bind(image.id.uuidString, at: 1, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_ROW else {
+                throw currentSQLiteError(
+                    database,
+                    context: "read referenced primary preservation",
+                    operation: .read
+                )
+            }
+            let count = sqlite3_column_int(statement, 0)
+            guard sqlite3_step(statement) == SQLITE_DONE, count == 1 else {
+                throw ServiceError.invalidConfiguration(
+                    "A referenced-only canonical image must retain its exact referenced primary location."
+                )
+            }
+            return
+        }
         var matched: OpaquePointer?
         let matchedSQL = """
             SELECT id FROM image_location
@@ -5667,7 +5914,7 @@ public actor CatalogStore {
             throw currentSQLiteError(database, context: "prepare compatible primary image location", operation: .read)
         }
         guard bind(image.id.uuidString, at: 1, to: matched) == SQLITE_OK,
-              bind(image.storedFilename, at: 2, to: matched) == SQLITE_OK else {
+              bind(storedFilename, at: 2, to: matched) == SQLITE_OK else {
             sqlite3_finalize(matched)
             throw currentSQLiteError(database, context: "bind compatible primary image location", operation: .read)
         }
@@ -5767,7 +6014,7 @@ public actor CatalogStore {
                 throw currentSQLiteError(database, context: "prepare primary image filename", operation: .write)
             }
             defer { sqlite3_finalize(rename) }
-            guard bind(image.storedFilename, at: 1, to: rename) == SQLITE_OK,
+            guard bind(storedFilename, at: 1, to: rename) == SQLITE_OK,
                   bind(primaryID, at: 2, to: rename) == SQLITE_OK,
                   bind(image.id.uuidString, at: 3, to: rename) == SQLITE_OK,
                   sqlite3_step(rename) == SQLITE_DONE,
@@ -5780,7 +6027,7 @@ public actor CatalogStore {
         try insertManagedLocation(
             id: image.id,
             canonicalImageID: image.id,
-            storedFilename: image.storedFilename,
+            storedFilename: storedFilename,
             isPrimary: true,
             createdAt: image.importedAt,
             into: database
@@ -5836,6 +6083,11 @@ public actor CatalogStore {
         canonicalImageID: UUID,
         into database: OpaquePointer
     ) throws {
+        guard let storedFilename = image.storedFilename else {
+            throw ServiceError.catalogCorrupt(
+                "A legacy catalog observation is missing its managed ISO filename."
+            )
+        }
         let sql = """
             INSERT INTO image_observation(
                 id, canonical_image_id, source_id, kind, observed_at, original_filename,
@@ -5851,7 +6103,7 @@ public actor CatalogStore {
               sqlite3_bind_text(statement, 2, canonicalImageID.uuidString, -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_double(statement, 3, image.importedAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_bind_text(statement, 4, image.originalFilename, -1, sqliteTransient) == SQLITE_OK,
-              sqlite3_bind_text(statement, 5, image.storedFilename, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_bind_text(statement, 5, storedFilename, -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_text(statement, 6, image.sha256.lowercased(), -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_int64(statement, 7, image.byteCount) == SQLITE_OK,
               sqlite3_bind_text(statement, 8, image.state.rawValue, -1, sqliteTransient) == SQLITE_OK,
@@ -6253,12 +6505,14 @@ public actor CatalogStore {
             ],
             "source_observation_reconciliation_receipt": [
                 "command_id", "source_id", "observation_id", "expected_source_revision",
-                "bookmark_sha256", "result_json", "commit_decided_at",
+                "bookmark_sha256", "result_json", "commit_decided_at", "request_intent",
+                "expected_observation_fingerprint_sha256", "expected_content_sha256",
+                "expected_verified_byte_count",
             ],
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 11 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 12 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -6287,14 +6541,14 @@ public actor CatalogStore {
               try indexExists("download_job_listing", in: database),
               try indexExists("download_job_state", in: database),
               try indexExists("download_job_event_order", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 11 is missing a required table, index, or trigger.")
+            throw ServiceError.catalogCorrupt("SQLite schema 12 is missing a required table, index, or trigger.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 11 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 12 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -6307,16 +6561,62 @@ public actor CatalogStore {
         ) == 0,
         try scalarInt32(
             """
-            SELECT count(*) FROM image_location
-            WHERE (ownership = 'managed' AND (stored_filename IS NULL OR bookmark IS NOT NULL OR bookmark_sha256 IS NOT NULL))
-               OR (ownership = 'referenced' AND (stored_filename IS NOT NULL OR bookmark IS NULL OR bookmark_sha256 IS NULL))
-               OR (ownership = 'hybrid' AND (stored_filename IS NULL OR bookmark IS NULL OR bookmark_sha256 IS NULL))
-               OR (is_primary = 1 AND stored_filename IS NULL)
+            SELECT count(*)
+            FROM image_location AS location
+            JOIN canonical_image AS image ON image.id = location.canonical_image_id
+            WHERE (location.ownership = 'managed' AND (location.stored_filename IS NULL OR location.bookmark IS NOT NULL OR location.bookmark_sha256 IS NOT NULL))
+               OR (location.ownership = 'referenced' AND (location.stored_filename IS NOT NULL OR location.bookmark IS NULL OR location.bookmark_sha256 IS NULL))
+               OR (location.ownership = 'hybrid' AND (location.stored_filename IS NULL OR location.bookmark IS NULL OR location.bookmark_sha256 IS NULL))
+               OR (location.is_primary = 1 AND location.stored_filename IS NULL AND (
+                    location.ownership != 'referenced'
+                    OR image.state != 'actionRequired'
+                    OR EXISTS (
+                        SELECT 1 FROM image_location AS managed
+                        WHERE managed.canonical_image_id = image.id
+                          AND managed.ownership IN ('managed', 'hybrid')
+                    )
+               ))
             """,
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 11 contains an invalid image-location ownership shape.")
+            throw ServiceError.catalogCorrupt("SQLite schema 12 contains an invalid image-location ownership shape.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*)
+            FROM canonical_image AS image
+            JOIN image_location AS location
+              ON location.canonical_image_id = image.id AND location.is_primary = 1
+            WHERE location.ownership = 'referenced' AND (
+                image.state != 'actionRequired'
+                OR image.os_family != 'unknown'
+                OR image.architecture != 'unknown'
+                OR image.recipe_id IS NOT NULL
+                OR image.recipe_pack_id IS NOT NULL
+                OR image.recipe_pack_version IS NOT NULL
+                OR image.recipe_pack_manifest_sha256 IS NOT NULL
+                OR image.windows_media_json IS NOT NULL
+                OR image.source_integrity_state IS NOT NULL
+                OR image.source_integrity_byte_count IS NOT NULL
+                OR image.source_integrity_sha256 IS NOT NULL
+                OR image.source_integrity_verified_at IS NOT NULL
+                OR image.extracted_integrity_state IS NOT NULL
+                OR image.extracted_integrity_present != 0
+                OR image.kernel_arguments_present != 0
+                OR EXISTS (SELECT 1 FROM image_firmware WHERE canonical_image_id = image.id)
+                OR EXISTS (SELECT 1 FROM image_required_path WHERE canonical_image_id = image.id)
+                OR EXISTS (SELECT 1 FROM image_kernel_argument WHERE canonical_image_id = image.id)
+                OR EXISTS (SELECT 1 FROM image_asset_integrity WHERE canonical_image_id = image.id)
+                OR EXISTS (SELECT 1 FROM boot_profile WHERE canonical_image_id = image.id)
+            )
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "SQLite schema 12 contains boot claims for a referenced-only canonical image."
+            )
         }
         guard try scalarInt32(
             """
@@ -6443,7 +6743,6 @@ public actor CatalogStore {
                     OR location.id IS NULL
                     OR location.canonical_image_id != image.id
                     OR location.ownership != 'referenced'
-                    OR location.is_primary != 0
                     OR image.content_sha256 != identity.content_sha256
                     OR image.byte_count != identity.verified_byte_count
                ))
@@ -6452,7 +6751,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 11 contains inconsistent source-observation identity state."
+                "SQLite schema 12 contains inconsistent source-observation identity state."
             )
         }
         guard try scalarInt32(
@@ -6466,6 +6765,24 @@ public actor CatalogStore {
                OR length(bookmark_sha256) != 64
                OR lower(bookmark_sha256) != bookmark_sha256
                OR bookmark_sha256 GLOB '*[^0-9a-f]*'
+               OR request_intent NOT IN ('verifyOnly', 'addReference')
+               OR (request_intent = 'verifyOnly' AND (
+                    expected_observation_fingerprint_sha256 IS NOT NULL
+                    OR expected_content_sha256 IS NOT NULL
+                    OR expected_verified_byte_count IS NOT NULL
+               ))
+               OR (request_intent = 'addReference' AND (
+                    expected_observation_fingerprint_sha256 IS NULL
+                    OR length(expected_observation_fingerprint_sha256) != 64
+                    OR lower(expected_observation_fingerprint_sha256) != expected_observation_fingerprint_sha256
+                    OR expected_observation_fingerprint_sha256 GLOB '*[^0-9a-f]*'
+                    OR expected_content_sha256 IS NULL
+                    OR length(expected_content_sha256) != 64
+                    OR lower(expected_content_sha256) != expected_content_sha256
+                    OR expected_content_sha256 GLOB '*[^0-9a-f]*'
+                    OR expected_verified_byte_count IS NULL
+                    OR expected_verified_byte_count < 1
+               ))
                OR typeof(result_json) != 'blob'
                OR length(result_json) < 1
                OR length(result_json) > 65536
@@ -6479,7 +6796,7 @@ public actor CatalogStore {
             operation: .read
         ) <= Int32(Self.maximumSourceObservationReceipts) else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 11 contains invalid or excessive source-observation replay receipts."
+                "SQLite schema 12 contains invalid or excessive source-observation replay receipts."
             )
         }
         guard try scalarInt32(
@@ -6685,7 +7002,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 11 is missing source-observation ownership constraints.")
+            throw ServiceError.catalogCorrupt("SQLite schema 12 is missing source-observation ownership constraints.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM pragma_foreign_key_list('source_observation_reconciliation_receipt')",
@@ -6693,7 +7010,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 11 replay receipts must not depend on mutable catalog rows."
+                "SQLite schema 12 replay receipts must not depend on mutable catalog rows."
             )
         }
         guard try scalarInt32("SELECT count(*) FROM pragma_foreign_key_check", on: database, operation: .read) == 0 else {

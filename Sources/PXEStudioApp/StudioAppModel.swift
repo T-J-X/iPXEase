@@ -437,6 +437,10 @@ final class StudioAppModel {
         operations.isActive(.librarySource(sourceID))
     }
 
+    func librarySourceOperationLabel(for sourceID: UUID) -> String? {
+        operations.active[.librarySource(sourceID)]?.label
+    }
+
     func isProfileOperationRunning(_ profileID: UUID) -> Bool {
         operations.isActive(.profile(profileID))
     }
@@ -1744,6 +1748,65 @@ final class StudioAppModel {
         }
     }
 
+    func addLibrarySourceObservationAsReference(_ observationID: UUID) {
+        guard admitPrivilegedOperation("add a referenced ISO to the library"),
+              admitPrivilegedServiceAuthority("add a referenced ISO to the library"),
+              !isRefreshingLibrarySources,
+              let observation = discoveredLibraryImages.first(where: { $0.id == observationID }),
+              observation.identity?.state == .verifiedUnmatched,
+              let source = librarySources.first(where: { $0.id == observation.sourceID }),
+              source.isEnabled,
+              observation.availability == .available || observation.availability == .changed else { return }
+        let operationKey = StudioOperationKey.librarySource(source.id)
+        guard let operationID = beginOperation(
+            operationKey,
+            label: "Adding \(observation.filename) as a reference…"
+        ) else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            do {
+                let result = try await service.addLibrarySourceObservationAsReference(
+                    source: source,
+                    observation: observation
+                )
+                applyLibrarySourceObservationReconciliation(result)
+
+                var projectionFailures: [String] = []
+                do {
+                    _ = applySnapshot(try await service.refreshSnapshot())
+                } catch {
+                    projectionFailures.append(
+                        mapServiceError(error, action: "refresh the Image Library")
+                    )
+                }
+                do {
+                    applyLibrarySourceListing(try await service.listLibrarySources())
+                } catch {
+                    projectionFailures.append(
+                        mapServiceError(error, action: "refresh ISO Folders")
+                    )
+                    librarySourceState.fail(
+                        "The reference was added, but the latest ISO Folders state is stale."
+                    )
+                }
+                if !projectionFailures.isEmpty {
+                    recordLibrarySourcePostAdmissionRefreshFailure(
+                        projectionFailures,
+                        sourceID: source.id
+                    )
+                }
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                recordLibrarySourceFailure(
+                    error,
+                    phase: .addingReference,
+                    sourceID: source.id
+                )
+            }
+        }
+    }
+
     func runDiagnostics() {
         guard admitPrivilegedOperation("run privileged diagnostics"),
               admitPrivilegedServiceAuthority("run privileged diagnostics") else { return }
@@ -1853,6 +1916,21 @@ final class StudioAppModel {
             isRetryable: true,
             recoverySuggestion: "The verified identity is retained. Refresh ISO Folders when the helper connection is available."
         )
+    }
+
+    private func recordLibrarySourcePostAdmissionRefreshFailure(
+        _ failures: [String],
+        sourceID: UUID
+    ) {
+        let message = "Reference was added, but the latest Image Library or ISO Folders state could not be refreshed: \(failures.joined(separator: " "))"
+        librarySourceFailure = StudioLibrarySourceFailure(
+            sourceID: sourceID,
+            phase: .listing,
+            message: message,
+            isRetryable: true,
+            recoverySuggestion: "The referenced library entry is retained. Refresh the Image Library and ISO Folders when the helper connection is available."
+        )
+        presentedError = message
     }
 
     func saveImageCategory(
@@ -2070,6 +2148,7 @@ final class StudioAppModel {
         case .removing: "remove source"
         case .scanning: "scan source"
         case .reconciling: "verify discovered ISO identity"
+        case .addingReference: "add discovered ISO as a reference"
         }
     }
 

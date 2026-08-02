@@ -667,6 +667,7 @@ enum StudioLibrarySourceFailurePhase: String, Sendable {
     case removing
     case scanning
     case reconciling
+    case addingReference
 }
 
 struct StudioLibrarySourceFailure: Equatable, Sendable {

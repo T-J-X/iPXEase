@@ -142,7 +142,7 @@ struct StudioImageLocationsSheet: View {
                 LabeledContent("Image", value: listing.canonicalDisplayName)
                 LabeledContent("Storage", value: listing.storageMode.studioTitle)
                 LabeledContent(
-                    "Boot copy",
+                    "Primary source",
                     value: listing.locations.first(where: \.isPrimary).map {
                         "\($0.studioTitle) · \($0.availability.studioTitle)"
                     } ?? "Unavailable"
@@ -210,7 +210,7 @@ struct StudioImageLocationsSheet: View {
                 Text(
                     "PXE Studio first verifies the selected file’s exact size and SHA-256. "
                     + "It stores a read-only reference without copying or deleting the file. "
-                    + "PXE boot continues to use the managed primary copy."
+                    + "A referenced-only primary remains Action Required and is not served until an explicit preparation workflow completes."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -276,7 +276,7 @@ struct StudioImageLocationsSheet: View {
                         .font(.body.weight(.semibold))
                         .lineLimit(2)
                     if location.isPrimary {
-                        Text("Primary")
+                        Text(location.hasManagedCopy ? "Primary managed copy" : "Primary reference")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(StudioPalette.cyan)
                             .accessibilityIdentifier("imageLocation.\(location.id.uuidString).primary")
@@ -302,13 +302,13 @@ struct StudioImageLocationsSheet: View {
     }
 
     private func hasLocationActions(_ location: PXECore.ImageLocationDisclosure) -> Bool {
-        location.ownership == .referenced
+        (location.ownership == .referenced && !location.isPrimary)
             || (!location.isPrimary && location.hasManagedCopy && location.ownership != .legacyHybrid)
     }
 
     private func locationActions(_ location: PXECore.ImageLocationDisclosure) -> some View {
         Menu("Location Actions", systemImage: "ellipsis.circle") {
-            if location.ownership == .referenced {
+            if location.ownership == .referenced, !location.isPrimary {
                 Button("Detach Reference…", systemImage: "link.badge.minus", role: .destructive) {
                     pendingDetachment = location
                 }
@@ -396,8 +396,10 @@ struct StudioImageLocationsSheet: View {
             ownershipTitle(location.ownership),
             StudioImageLocationStatusPresentation.title(for: location),
         ]
-        if location.isPrimary { parts.append("Primary managed copy") }
-        if location.ownership == .referenced {
+        if location.isPrimary {
+            parts.append(location.hasManagedCopy ? "Primary managed copy" : "Primary referenced source")
+        }
+        if location.ownership == .referenced, !location.isPrimary {
             parts.append("Detaching preserves the user-owned file; \(max(0, totalCount - 1)) other locations remain")
         }
         return parts.joined(separator: ". ")
@@ -622,6 +624,10 @@ enum StudioImageLocationStatusPresentation {
     static func title(
         for location: PXECore.ImageLocationDisclosure
     ) -> String {
+        if location.ownership == .referenced, location.isPrimary,
+           location.availability == .available {
+            return "Available — preparation required"
+        }
         switch (location.ownership, location.availability) {
         case (.referenced, .changed):
             "Changed — detach and reattach"

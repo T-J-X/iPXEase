@@ -2809,7 +2809,9 @@ public actor DaemonServiceRuntime {
             recipeID: image.classification.recipeID,
             status: status,
             statusMessage: image.statusMessage,
-            relativeISOPath: try PXECore.ManagedRelativePath("Images/\(image.storedFilename)"),
+            relativeISOPath: try image.storedFilename.map {
+                try PXECore.ManagedRelativePath("Images/\($0)")
+            },
             assets: assets,
             supportedFirmware: firmware,
             kernelArguments: image.classification.kernelArguments,

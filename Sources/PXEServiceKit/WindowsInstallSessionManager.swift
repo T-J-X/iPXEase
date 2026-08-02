@@ -194,11 +194,12 @@ public actor WindowsInstallSessionManager {
               }) else {
             throw ServiceError.invalidConfiguration("Windows sessions require an exact bundled media qualification.")
         }
-        let imageURL = imagesRoot.appendingPathComponent(image.storedFilename)
         let expectedFilename = image.id.uuidString + ".iso"
-        guard image.storedFilename == expectedFilename else {
+        guard let storedFilename = image.storedFilename,
+              storedFilename == expectedFilename else {
             throw ServiceError.unsafePath("The qualified Windows ISO does not use its managed image identity.")
         }
+        let imageURL = imagesRoot.appendingPathComponent(storedFilename)
         let ledgerRoot = stateRoot.appendingPathComponent("windows-mounts", isDirectory: true)
         try FileManager.default.createDirectory(
             at: ledgerRoot,

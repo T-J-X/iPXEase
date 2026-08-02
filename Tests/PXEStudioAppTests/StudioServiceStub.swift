@@ -17,10 +17,12 @@ final class StudioServiceStub: StudioServiceFacade {
     var librarySourceRemovalResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceScanCommitResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceReconciliationResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
+    var librarySourceReferenceAdmissionResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
     var upsertedLibrarySources: [StudioLibrarySource] = []
     var removedLibrarySources: [StudioLibrarySource] = []
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
     var reconciledLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
+    var admittedLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
@@ -256,6 +258,15 @@ final class StudioServiceStub: StudioServiceFacade {
         reconciledLibrarySourceObservations.append((source, observation))
         guard !librarySourceReconciliationResults.isEmpty else { throw StubError.unimplemented }
         return try librarySourceReconciliationResults.removeFirst().get()
+    }
+
+    func addLibrarySourceObservationAsReference(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> LibrarySourceObservationReconciliationResult {
+        admittedLibrarySourceObservations.append((source, observation))
+        guard !librarySourceReferenceAdmissionResults.isEmpty else { throw StubError.unimplemented }
+        return try librarySourceReferenceAdmissionResults.removeFirst().get()
     }
 
     func upsertImageCategory(_: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {

@@ -882,7 +882,7 @@ public actor ManagedLibrary {
             source: source,
             observation: observation,
             fileBookmarkData: request.bookmarkData,
-            expectedSHA256: nil,
+            expectedSHA256: request.admissionEvidence?.contentSHA256,
             label: "source-observed ISO"
         )
         return .verified(VerifiedLibrarySourceObservation(
@@ -928,7 +928,13 @@ public actor ManagedLibrary {
                 )
             }
         )
-        cachedCatalog?.revision = result.result.catalogRevision
+        if result.result.disposition == .admittedReferenced {
+            // Admission adds a canonical image outside the legacy whole-catalog
+            // save path. Force the next snapshot to rebuild the projection.
+            cachedCatalog = nil
+        } else {
+            cachedCatalog?.revision = result.result.catalogRevision
+        }
         return result
     }
 
