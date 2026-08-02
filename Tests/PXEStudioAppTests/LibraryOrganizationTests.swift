@@ -10,7 +10,11 @@ struct LibraryOrganizationTests {
     func bulkOrganizationPreservesSelection() async throws {
         let firstID = UUID()
         let secondID = UUID()
+        let observedAt = Date(timeIntervalSince1970: 10_000)
         var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.generatedAt = observedAt
+        initial.staleAfter = 30
         initial.images = [image(id: firstID, name: "Ubuntu"), image(id: secondID, name: "Fedora")]
         let category = ImageCategory(name: "Lab")
         let tag = ImageTag(name: "UEFI")
@@ -39,7 +43,12 @@ struct LibraryOrganizationTests {
         service.initialSnapshot = initial
         service.bulkMetadataResults = [.success(result)]
         service.libraryTaxonomyResults = [.success(taxonomy)]
-        let model = StudioAppModel(service: service)
+        let model = StudioAppModel(
+            service: service,
+            currentDate: { observedAt.addingTimeInterval(1) }
+        )
+        model.helperStatus = .enabled
+        model.hasManagementOwner = true
         model.selectedImageIDs = [firstID, secondID]
 
         model.applyImageMetadataBulk(request)
