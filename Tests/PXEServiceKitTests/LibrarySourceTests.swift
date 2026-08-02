@@ -189,6 +189,369 @@ struct LibrarySourceTests {
         #expect(stabilized.first(where: { $0.id == missingID })?.availability == .missing)
     }
 
+    @Test("verified unmatched observations persist identity and replay without another revision")
+    func verifiedUnmatchedObservationAndReplay() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let source = sourceFixture(name: "Unmatched")
+        let observation = discoveredFixture(
+            sourceID: source.id,
+            filename: "Unknown.iso",
+            byteCount: 4_096
+        )
+        let scannedAt = Date(timeIntervalSince1970: 1_830_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: scannedAt,
+            completedAt: scannedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("unknown-file-bookmark".utf8)
+        )
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        #expect(preflight.source.revision == 2)
+        #expect(preflight.observation.id == observation.id)
+        #expect(preflight.observationFingerprintSHA256 == observation.observationFingerprintSHA256)
+
+        let verifiedAt = scannedAt.addingTimeInterval(5)
+        let digest = String(repeating: "b", count: 64)
+        let commandID = UUID()
+        let committed = try await store.commitLibrarySourceObservationReconciliation(
+            request,
+            commandID: commandID,
+            observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+            contentSHA256: digest,
+            verifiedByteCount: observation.byteCount,
+            verifiedAt: verifiedAt
+        )
+        #expect(committed.disposition == .verifiedUnmatched)
+        #expect(committed.sourceRevision == 3)
+        #expect(committed.catalogRevision == 1)
+        #expect(committed.canonicalImageID == nil)
+        #expect(committed.imageLocationID == nil)
+        #expect((try await store.load()).images.isEmpty)
+
+        let listed = try #require(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first
+        )
+        #expect(listed.identity == committed.identity)
+        #expect(try await store.listLibrarySources().first?.revision == 3)
+
+        let replay = try await store.commitLibrarySourceObservationReconciliation(
+            request,
+            commandID: UUID(),
+            observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+            contentSHA256: digest,
+            verifiedByteCount: observation.byteCount,
+            verifiedAt: verifiedAt.addingTimeInterval(300)
+        )
+        #expect(replay.sourceRevision == committed.sourceRevision)
+        #expect(replay.catalogRevision == committed.catalogRevision)
+        #expect(replay.verifiedAt == committed.verifiedAt)
+        #expect(replay.identity == committed.identity)
+        #expect(try await store.listLibrarySources().first?.revision == 3)
+    }
+
+    @Test("matched observations attach once and scan state propagates without deleting the location")
+    func matchedObservationScanPropagationAndSourceRemoval() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let canonical = sourceCanonicalFixture()
+        try await store.save(ImageCatalog(revision: 1, images: [canonical]))
+
+        let source = sourceFixture(name: "Matched")
+        let initial = discoveredFixture(
+            sourceID: source.id,
+            filename: "Ubuntu.iso",
+            byteCount: canonical.byteCount
+        )
+        let firstScan = Date(timeIntervalSince1970: 1_840_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: firstScan,
+            completedAt: firstScan,
+            outcome: .completed,
+            availability: .available,
+            images: [initial]
+        ))
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: initial.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("matched-file-bookmark".utf8)
+        )
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        let attached = try await store.commitLibrarySourceObservationReconciliation(
+            request,
+            commandID: UUID(),
+            observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+            contentSHA256: canonical.sha256,
+            verifiedByteCount: canonical.byteCount,
+            verifiedAt: firstScan.addingTimeInterval(1)
+        )
+        let linkedLocationID = try #require(attached.imageLocationID)
+        #expect(attached.disposition == .attached)
+        #expect(attached.canonicalImageID == canonical.id)
+        var locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.count == 2)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.ownership == .referenced)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.isPrimary == false)
+
+        let failedAt = firstScan.addingTimeInterval(10)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 3,
+            startedAt: failedAt,
+            completedAt: failedAt,
+            outcome: .failed,
+            availability: .permissionDenied,
+            errorCode: "permissionDenied",
+            errorMessage: "Permission was revoked"
+        ))
+        #expect(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.availability
+                == .permissionBlocked
+        )
+        locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.availability == .permissionBlocked)
+
+        let restoredAt = failedAt.addingTimeInterval(10)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 4,
+            startedAt: restoredAt,
+            completedAt: restoredAt,
+            outcome: .completed,
+            availability: .available,
+            images: [initial]
+        ))
+        var listed = try #require(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first
+        )
+        #expect(listed.availability == .available)
+        #expect(listed.identity?.state == .attached)
+        locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.availability == .available)
+
+        let changedAt = restoredAt.addingTimeInterval(10)
+        let changed = discoveredFixture(
+            id: initial.id,
+            sourceID: source.id,
+            filename: initial.filename,
+            byteCount: initial.byteCount + 1,
+            modificationDate: initial.modificationDate.addingTimeInterval(60)
+        )
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 5,
+            startedAt: changedAt,
+            completedAt: changedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [changed]
+        ))
+        listed = try #require(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first
+        )
+        #expect(listed.availability == .changed)
+        #expect(listed.identity?.state == .stale)
+        locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.availability == .changed)
+
+        // The authoritative scan starts by marking all prior rows missing. A
+        // second unchanged scan of the changed file must restore stale linkage
+        // to `changed`, not leave the extant file falsely marked missing.
+        let stableChangedAt = changedAt.addingTimeInterval(10)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 6,
+            startedAt: stableChangedAt,
+            completedAt: stableChangedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [changed]
+        ))
+        listed = try #require(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first
+        )
+        #expect(listed.availability == .available)
+        #expect(listed.identity?.state == .stale)
+        locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.availability == .changed)
+
+        let missingAt = stableChangedAt.addingTimeInterval(10)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 7,
+            startedAt: missingAt,
+            completedAt: missingAt,
+            outcome: .completed,
+            availability: .available,
+            images: []
+        ))
+        #expect(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.availability == .missing
+        )
+        locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.availability == .missing)
+
+        // Source ownership cascades observation identity only; catalog and user
+        // location metadata survive removal for explicit later management.
+        #expect(try await store.removeLibrarySource(id: source.id, expectedRevision: 8))
+        #expect(try await store.listDiscoveredLibraryImages().isEmpty)
+        locations = try await store.listImageLocations(for: canonical.id)
+        #expect(locations.locations.map(\.id).contains(linkedLocationID))
+    }
+
+    @Test("reconciliation honors the canonical location cap without partial identity state")
+    func reconciliationLocationCap() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let canonical = sourceCanonicalFixture()
+        try await store.save(ImageCatalog(revision: 1, images: [canonical]))
+
+        var catalogRevision: UInt64 = 1
+        for index in 1..<ImageLocationDisclosureListing.maximumLocations {
+            let createdAt = Date(timeIntervalSince1970: 1_845_000_000 + Double(index))
+            let listing = try await store.attachImageLocation(
+                ImageLocation(
+                    canonicalImageID: canonical.id,
+                    ownership: .referenced,
+                    bookmarkData: Data("cap-location-\(index)".utf8),
+                    verifiedAt: createdAt,
+                    createdAt: createdAt
+                ),
+                expectedRevision: catalogRevision
+            )
+            catalogRevision = listing.revision
+        }
+        #expect(
+            try await store.listImageLocations(for: canonical.id).locations.count
+                == ImageLocationDisclosureListing.maximumLocations
+        )
+
+        let source = sourceFixture(name: "At location cap")
+        let observation = discoveredFixture(
+            sourceID: source.id,
+            filename: "AtCap.iso",
+            byteCount: canonical.byteCount
+        )
+        let scannedAt = Date(timeIntervalSince1970: 1_846_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: scannedAt,
+            completedAt: scannedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("overflow-location".utf8)
+        )
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        await #expect(throws: ServiceError.self) {
+            _ = try await store.commitLibrarySourceObservationReconciliation(
+                request,
+                commandID: UUID(),
+                observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+                contentSHA256: canonical.sha256,
+                verifiedByteCount: canonical.byteCount,
+                verifiedAt: scannedAt.addingTimeInterval(1)
+            )
+        }
+        #expect(try await store.listLibrarySources().first?.revision == 2)
+        #expect(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.identity == nil
+        )
+        #expect(try await store.listImageLocations(for: canonical.id).revision == catalogRevision)
+    }
+
+    @Test("reconciliation rejects stale source revisions and observation fingerprints atomically")
+    func reconciliationStaleRace() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let source = sourceFixture(name: "Race")
+        let observation = discoveredFixture(
+            sourceID: source.id,
+            filename: "Race.iso",
+            byteCount: 2_048
+        )
+        let firstScan = Date(timeIntervalSince1970: 1_850_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: firstScan,
+            completedAt: firstScan,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("race-file-bookmark".utf8)
+        )
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        await #expect(throws: ServiceError.self) {
+            _ = try await store.commitLibrarySourceObservationReconciliation(
+                request,
+                commandID: UUID(),
+                observationFingerprintSHA256: String(repeating: "f", count: 64),
+                contentSHA256: String(repeating: "c", count: 64),
+                verifiedByteCount: observation.byteCount,
+                verifiedAt: firstScan.addingTimeInterval(1)
+            )
+        }
+        #expect(try await store.listLibrarySources().first?.revision == 2)
+        #expect(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.identity == nil
+        )
+
+        let racingScan = firstScan.addingTimeInterval(5)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 2,
+            startedAt: racingScan,
+            completedAt: racingScan,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        await #expect(throws: ServiceError.self) {
+            _ = try await store.commitLibrarySourceObservationReconciliation(
+                request,
+                commandID: UUID(),
+                observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+                contentSHA256: String(repeating: "c", count: 64),
+                verifiedByteCount: observation.byteCount,
+                verifiedAt: racingScan.addingTimeInterval(1)
+            )
+        }
+        #expect(try await store.listLibrarySources().first?.revision == 3)
+        #expect((try await store.load()).revision == 0)
+        #expect(
+            (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.identity == nil
+        )
+    }
+
     @Test("stale bookmarks become explicit failed availability without enumeration")
     func staleBookmarkState() async throws {
         let scanner = LibrarySourceScanner(resolver: FailingSourceResolver(error: .staleBookmark))
@@ -263,6 +626,28 @@ private func discoveredFixture(
         byteCount: byteCount,
         modificationDate: modificationDate,
         discoveredAt: Date(timeIntervalSince1970: 1_750_000_010)
+    )
+}
+
+private func sourceCanonicalFixture() -> ManagedBootImage {
+    let id = UUID(uuidString: "D106F6BB-B5CB-4DB3-8DF4-58DAEA6D96C5")!
+    return ManagedBootImage(
+        id: id,
+        originalFilename: "Ubuntu.iso",
+        storedFilename: "\(id.uuidString).iso",
+        byteCount: 1_024,
+        sha256: String(repeating: "a", count: 64),
+        importedAt: Date(timeIntervalSince1970: 1_700_000_000),
+        classification: ISOClassification(
+            family: .ubuntu,
+            displayName: "Ubuntu",
+            architecture: .x86_64,
+            supportedFirmware: [.bios, .uefiX64],
+            requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+            recipeID: "org.pxestudio.ubuntu.test",
+            kernelArguments: ["ip=dhcp"]
+        ),
+        state: .ready
     )
 }
 

@@ -433,6 +433,10 @@ final class StudioAppModel {
         operations.isActive(.librarySource(sourceID)) || isLibrarySourceDomainBusy
     }
 
+    func isLibrarySourceTargetRunning(_ sourceID: UUID) -> Bool {
+        operations.isActive(.librarySource(sourceID))
+    }
+
     func isProfileOperationRunning(_ profileID: UUID) -> Bool {
         operations.isActive(.profile(profileID))
     }
@@ -526,7 +530,7 @@ final class StudioAppModel {
         if helperStatus != .enabled { return "Register and approve the privileged helper to manage source folders." }
         if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper to manage source folders." }
         if !hasManagementOwner { return "Claim the management owner in Security settings to manage source folders." }
-        return "Add a folder to discover ISO files; discovered files remain unserved until imported and validated."
+        return "Add a folder to discover ISO files; verify an exact file before linking it to matching canonical media."
     }
     var canManageImageLocations: Bool {
         canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
@@ -1699,6 +1703,47 @@ final class StudioAppModel {
         }
     }
 
+    func reconcileLibrarySourceObservation(_ observationID: UUID) {
+        guard admitPrivilegedOperation("verify a discovered ISO"),
+              admitPrivilegedServiceAuthority("verify a discovered ISO"),
+              !isRefreshingLibrarySources,
+              let observation = discoveredLibraryImages.first(where: { $0.id == observationID }),
+              let source = librarySources.first(where: { $0.id == observation.sourceID }),
+              source.isEnabled,
+              observation.availability == .available || observation.availability == .changed else { return }
+        let operationKey = StudioOperationKey.librarySource(source.id)
+        guard let operationID = beginOperation(
+            operationKey,
+            label: "Verifying \(observation.filename)…"
+        ) else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            do {
+                let result = try await service.reconcileLibrarySourceObservation(
+                    source: source,
+                    observation: observation
+                )
+                applyLibrarySourceObservationReconciliation(result)
+                do {
+                    applyLibrarySourceListing(try await service.listLibrarySources())
+                } catch {
+                    recordLibrarySourcePostReconciliationRefreshFailure(
+                        error,
+                        sourceID: source.id
+                    )
+                }
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                recordLibrarySourceFailure(
+                    error,
+                    phase: .reconciling,
+                    sourceID: source.id
+                )
+            }
+        }
+    }
+
     func runDiagnostics() {
         guard admitPrivilegedOperation("run privileged diagnostics"),
               admitPrivilegedServiceAuthority("run privileged diagnostics") else { return }
@@ -1776,6 +1821,38 @@ final class StudioAppModel {
     private func applyLibrarySourceListing(_ listing: StudioLibrarySourceListing) {
         librarySourceState.succeed(with: listing)
         librarySourceFailure = nil
+    }
+
+    private func applyLibrarySourceObservationReconciliation(
+        _ result: PXECore.LibrarySourceObservationReconciliationResult
+    ) {
+        var listing = librarySourceState.value
+        if let sourceIndex = listing.sources.firstIndex(where: { $0.id == result.sourceID }) {
+            listing.sources[sourceIndex].revision = result.sourceRevision
+            listing.sources[sourceIndex].updatedAt = result.verifiedAt
+        }
+        if let observationIndex = listing.discoveredImages.firstIndex(where: {
+            $0.id == result.observationID && $0.sourceID == result.sourceID
+        }) {
+            listing.discoveredImages[observationIndex].identity = result.identity
+        }
+        librarySourceState.succeed(with: listing, observedAt: result.verifiedAt)
+        librarySourceFailure = nil
+    }
+
+    private func recordLibrarySourcePostReconciliationRefreshFailure(
+        _ error: any Error,
+        sourceID: UUID
+    ) {
+        let message = "ISO identity was verified, but the latest folder listing could not be refreshed: \(mapServiceError(error, action: "refresh ISO folders"))"
+        librarySourceState.fail(message)
+        librarySourceFailure = StudioLibrarySourceFailure(
+            sourceID: sourceID,
+            phase: .listing,
+            message: message,
+            isRetryable: true,
+            recoverySuggestion: "The verified identity is retained. Refresh ISO Folders when the helper connection is available."
+        )
     }
 
     func saveImageCategory(
@@ -1992,6 +2069,7 @@ final class StudioAppModel {
         case .saving: "save source"
         case .removing: "remove source"
         case .scanning: "scan source"
+        case .reconciling: "verify discovered ISO identity"
         }
     }
 

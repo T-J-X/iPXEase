@@ -43,6 +43,28 @@ app workflow and do not make referenced media bootable. The S6 source,
 taxonomy, and bulk-metadata gate remains valid, but it is not evidence that
 IL-13–IL-15 are complete.
 
+### Source-observation identity extension — 2026-08-02
+
+A later bounded slice now adds explicit descriptor-verified reconciliation for
+an individual discovered ISO. XPC protocol v14 binds the persisted source-folder
+bookmark, the stored safe relative path, a per-file bookmark, and a read-only
+file descriptor to the same regular file before hashing. Multi-gigabyte hashing
+runs outside the runtime mutation lane; the durable schema-11 commit rechecks the
+source revision and complete observation fingerprint.
+
+An exact digest-and-size match may attach or reuse a referenced, non-primary
+location on an existing canonical image. An unmatched observation persists only
+`verifiedUnmatched` evidence and remains non-canonical and non-bootable. Later
+source scans propagate missing, offline, permission-blocked, changed, and
+restored availability to linked locations; changed observations become stale and
+require explicit reverification. The ISO Folders sheet exposes that explicit
+Verify Identity action.
+
+This extension does not alter the historical S6 gate result above and is not
+evidence for referenced-only canonical creation or boot. Its implementation
+boundary and still-pending final local gate are recorded in
+[`SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md`](SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md).
+
 ## Durable taxonomy and bulk evidence
 
 Catalog schema 5 adds source revisions and discovery availability timestamps

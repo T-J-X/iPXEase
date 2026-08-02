@@ -1,6 +1,7 @@
 # PXE Studio V2 backend implementation plan
 
 Status date: 2026-07-26
+Current progress updated: 2026-08-02
 Branch: `codex/iventoy-v2-20260726`
 Baseline: `3070c70283e575a536afbadbd01bba6700c3a8ff`
 
@@ -73,6 +74,12 @@ Each item ends with focused tests, `./Scripts/check.sh`, and a clean commit. A l
 
 Migrations execute one version at a time inside an exclusive transaction, verify expected columns/indexes/foreign keys, and bump `user_version` only at commit. Unknown future versions fail closed. Migration tests create the exact previous schema and verify both success and injected rollback.
 
+The table above preserves the original delivery sequence. The implemented
+catalog has since advanced to schema 11. Schema 11 adds strict
+`source_observation_identity` rows so descriptor-verified observations can be
+recorded as attached, verified-but-unmatched, or stale without creating an
+optimistic canonical image.
+
 ## Test and commit gates
 
 - Focused model/codec tests precede storage tests.
@@ -92,5 +99,5 @@ Migrations execute one version at a time inside an exclusive transaction, verify
 | 0B readiness/removal | Complete | Integrity revalidation, bounded source copying, fail-closed menus, exact removal preflight/staging/rollback tests. |
 | 0C lifecycle/interface | Complete | Admission occurs before task creation with global/client/class caps and a reserved control lane; invalidation cancels owned tasks, runtime waiters are bounded, leases enforce monotonic time, and daemon start requires active Ethernet. Full gate: 45 service + 27 core tests and universal arm64/x86_64 build. |
 | 1 LibrarySource/manual discovery | Complete | Catalog schema 2 migration/rollback, persistent source/discovery metadata, owner-gated XPC CRUD/commit contracts, balanced bookmark resolver, bounded non-recursive manual scanning, stable discovered IDs, filters, cancellation, and stale/unavailable states. Existing descriptor import and boot publication are unchanged. |
-| 2 reconciliation/identity | In progress | Managed-location control plane implemented locally: bounded/redacted listings, native per-image location management, owner-gated revision-bound mutations, descriptor-verified hybrid attachment, byte-preserving reference detachment, offline managed-primary selection, and aggregate plus exact non-primary managed-copy deletion with retained-primary verification, complete consequence disclosure, identity sealing, rollback, and replay. Remaining: source-observation hashing and canonical reconciliation, referenced-only import/boot authority, independent availability propagation, cache taxonomy, high-friction user-file deletion, and final collective IL-11–IL-15/IL-29–IL-32 closure. |
+| 2 reconciliation/identity | In progress | Managed-location control plane implemented locally: bounded/redacted listings, native per-image location management, owner-gated revision-bound mutations, descriptor-verified hybrid attachment, byte-preserving reference detachment, offline managed-primary selection, and aggregate plus exact non-primary managed-copy deletion with retained-primary verification, complete consequence disclosure, identity sealing, rollback, and replay. The current schema-11/protocol-v14 slice adds explicit source-observation hashing, revision/fingerprint-checked matching to existing canonical content, referenced non-primary attachment, verified-unmatched persistence, and linked-location availability propagation; its final local gate is pending. Remaining: referenced-only canonical creation/boot authority, cache taxonomy/deletion, separately authorized user-file deletion, and final collective IL-11–IL-15/IL-29–IL-32 closure. |
 | 3–8 | Not started | Sequential dependencies above. |

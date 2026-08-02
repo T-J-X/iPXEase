@@ -618,6 +618,7 @@ struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
     var availability: PXECore.DiscoveredLibraryImageAvailability
     var lastSeenAt: Date
     var missingSince: Date?
+    var identity: PXECore.LibrarySourceObservationIdentity?
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
@@ -635,6 +636,7 @@ struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
         availability = core.availability
         lastSeenAt = core.lastSeenAt
         missingSince = core.missingSince
+        identity = core.identity
     }
 }
 
@@ -664,6 +666,7 @@ enum StudioLibrarySourceFailurePhase: String, Sendable {
     case saving
     case removing
     case scanning
+    case reconciling
 }
 
 struct StudioLibrarySourceFailure: Equatable, Sendable {

@@ -26,7 +26,21 @@ struct StudioISOFoldersSheet: View {
                         .frame(maxWidth: .infinity, minHeight: 180)
                     } else {
                         ForEach(Array(discoveredImages.enumerated()), id: \.element.id) { index, image in
-                            StudioDiscoveredISOFileRow(image: image)
+                            let sourceIsEnabled = model.librarySources.first(where: {
+                                $0.id == image.sourceID
+                            })?.isEnabled == true
+                            StudioDiscoveredISOFileRow(
+                                image: image,
+                                isRunning: model.isLibrarySourceTargetRunning(image.sourceID),
+                                canVerify: model.canManageLibrarySources
+                                    && sourceIsEnabled
+                                    && (image.availability == .available || image.availability == .changed),
+                                disabledHelp: verificationDisabledHelp(
+                                    for: image,
+                                    sourceIsEnabled: sourceIsEnabled
+                                ),
+                                verify: { model.reconcileLibrarySourceObservation(image.id) }
+                            )
                             if index < discoveredImages.count - 1 {
                                 Divider()
                             }
@@ -52,16 +66,33 @@ struct StudioISOFoldersSheet: View {
     private func discoveredHeader(count: Int) -> some View {
         StudioCountedSectionHeader(
             title: "Discovered ISOs",
-            subtitle: "These files are unverified discovery results. Import and validate one before it can appear in the PXE menu.",
+            subtitle: "Folder scans report availability. Verify Identity hashes the exact read-only file and links it only when an existing canonical image has the same content.",
             symbol: "opticaldiscdrive.fill",
             count: count,
             countAccessibilityLabel: "\(count) discovered ISOs"
         )
     }
+
+    private func verificationDisabledHelp(
+        for image: StudioDiscoveredLibraryImage,
+        sourceIsEnabled: Bool
+    ) -> String {
+        guard sourceIsEnabled else {
+            return "Enable this ISO folder before verifying its files."
+        }
+        guard image.availability == .available || image.availability == .changed else {
+            return "Reconnect or rescan this ISO folder before verifying the file."
+        }
+        return model.librarySourceManagementHelp
+    }
 }
 
 private struct StudioDiscoveredISOFileRow: View {
     let image: StudioDiscoveredLibraryImage
+    let isRunning: Bool
+    let canVerify: Bool
+    let disabledHelp: String
+    let verify: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -76,7 +107,7 @@ private struct StudioDiscoveredISOFileRow: View {
             }
         }
         .padding(.vertical, StudioSpacing.xSmall)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("images.discovered.\(image.id.uuidString)")
     }
 
@@ -112,6 +143,44 @@ private struct StudioDiscoveredISOFileRow: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            StudioStatusPill(
+                text: image.identityStatus.title,
+                symbol: image.identityStatus.symbol,
+                color: image.identityStatus.color
+            )
+            .padding(.top, StudioSpacing.xSmall)
+
+            if image.identity?.state != .attached {
+                if isRunning {
+                    ProgressView("Source busy…")
+                        .controlSize(.small)
+                        .font(.caption)
+                } else {
+                    Button(image.identity == nil ? "Verify Identity" : "Verify Again", action: verify)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!canVerify)
+                        .help(canVerify
+                              ? "Hash this exact ISO and reconcile it with existing canonical images."
+                              : disabledHelp)
+                        .accessibilityIdentifier("images.discovered.\(image.id.uuidString).verifyIdentity")
+                }
+            }
+        }
+    }
+}
+
+private extension StudioDiscoveredLibraryImage {
+    var identityStatus: (title: String, symbol: String, color: Color) {
+        switch identity?.state {
+        case .attached:
+            ("Linked to canonical image", "link.circle.fill", StudioPalette.mint)
+        case .verifiedUnmatched:
+            ("Verified · no existing match", "checkmark.shield.fill", StudioPalette.amber)
+        case .stale:
+            ("Identity needs reverification", "arrow.triangle.2.circlepath.circle.fill", StudioPalette.amber)
+        case nil:
+            ("Identity unverified", "questionmark.diamond.fill", .secondary)
         }
     }
 }

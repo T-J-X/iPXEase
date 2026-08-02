@@ -1,0 +1,209 @@
+import Foundation
+import PXECore
+import Testing
+@testable import PXEServiceKit
+
+@Suite("Library source-observation XPC v14 contract")
+struct SourceObservationXPCTests {
+    private let sourceID = UUID(uuidString: "B2000000-0000-0000-0000-000000000001")!
+    private let observationID = UUID(uuidString: "B2000000-0000-0000-0000-000000000002")!
+    private let imageID = UUID(uuidString: "B2000000-0000-0000-0000-000000000003")!
+    private let locationID = UUID(uuidString: "B2000000-0000-0000-0000-000000000004")!
+    private let timestamp = Date(timeIntervalSince1970: 2_000_300_000)
+
+    @Test("reconciliation request and response round-trip with exact bindings")
+    func roundTripAndResponseBinding() throws {
+        let requestPayload = reconciliationRequest()
+        let request = DaemonXPCRequest(
+            commandID: UUID(uuidString: "B2000000-0000-0000-0000-000000000005")!,
+            correlationID: UUID(uuidString: "B2000000-0000-0000-0000-000000000006")!,
+            issuedAt: timestamp,
+            payload: .reconcileLibrarySourceObservation(requestPayload)
+        )
+        let result = reconciliationResult(commandID: request.commandID)
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .librarySourceObservationReconciled(result),
+            completedAt: timestamp.addingTimeInterval(1)
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let decoder = JSONDecoder()
+        let decodedRequest = try decoder.decode(DaemonXPCRequest.self, from: encoder.encode(request))
+        let decodedResponse = try decoder.decode(DaemonXPCResponse.self, from: encoder.encode(response))
+
+        #expect(decodedRequest == request)
+        #expect(decodedResponse == response)
+        #expect(decodedRequest.kind == .reconcileLibrarySourceObservation)
+        #expect(decodedResponse.kind == .reconcileLibrarySourceObservation)
+        try decodedRequest.validate(at: timestamp)
+        try decodedResponse.validate(for: decodedRequest)
+        #expect(
+            try decodedResponse.successPayload(for: decodedRequest)
+                == .librarySourceObservationReconciled(result)
+        )
+
+        var wrongCommand = result
+        wrongCommand.commandID = UUID()
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .librarySourceObservationReconciled(wrongCommand),
+                completedAt: timestamp.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+
+        var wrongObservation = result
+        wrongObservation.observationID = UUID()
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .librarySourceObservationReconciled(wrongObservation),
+                completedAt: timestamp.addingTimeInterval(1)
+            ).validate(for: request)
+        }
+    }
+
+    @Test("reconciliation uses the long descriptor lane and protocol v14")
+    func timeoutAdmissionAndVersion() throws {
+        let request = DaemonXPCRequest(
+            issuedAt: timestamp,
+            payload: .reconcileLibrarySourceObservation(reconciliationRequest())
+        )
+        #expect(BackendCapabilities.protocolVersion == 14)
+        #expect(request.kind.workClass == .importDescriptor)
+        #expect(request.deadline.timeIntervalSince(request.issuedAt) == 7_200)
+        try request.validate(at: timestamp)
+    }
+
+    @Test("response evidence is redacted from bookmark authority")
+    func responseRedaction() throws {
+        let request = DaemonXPCRequest(
+            issuedAt: timestamp,
+            payload: .reconcileLibrarySourceObservation(reconciliationRequest())
+        )
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .librarySourceObservationReconciled(
+                reconciliationResult(commandID: request.commandID)
+            ),
+            completedAt: timestamp.addingTimeInterval(1)
+        )
+        try response.validate(for: request)
+        let encoded = try JSONEncoder().encode(response)
+        let json = String(decoding: encoded, as: UTF8.self)
+        #expect(!json.contains("bookmarkData"))
+        #expect(!json.contains("bookmarkSHA256"))
+        #expect(!json.contains("absolutePath"))
+    }
+
+    @Test("dedicated file-handle methods reject payloads for the wrong operation")
+    func wrongFileHandleMethod() throws {
+        let service = exportedService()
+        let now = Date()
+        let reconciliation = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .reconcileLibrarySourceObservation(reconciliationRequest())
+        )
+        let attachment = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .attachImageLocation(.init(
+                imageID: imageID,
+                expectedRevision: 1,
+                originalFilename: "selected.iso",
+                bookmarkData: Data([0x11, 0x12])
+            ))
+        )
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        var attachmentMethodData: Data?
+        var attachmentMethodError: NSError?
+        service.attachImageLocation(
+            try encoder.encode(reconciliation),
+            readOnlyFileHandle: .standardInput
+        ) { data, error in
+            attachmentMethodData = data
+            attachmentMethodError = error
+        }
+        #expect(attachmentMethodError == nil)
+        let attachmentMethodResponse = try decoder.decode(
+            DaemonXPCResponse.self,
+            from: try #require(attachmentMethodData)
+        )
+        guard case .failure(let attachmentMethodFailure) = attachmentMethodResponse.result else {
+            Issue.record("Expected the attachment method to reject a reconciliation payload")
+            return
+        }
+        #expect(attachmentMethodFailure.code == "invalidRequestKind")
+
+        var reconciliationMethodData: Data?
+        var reconciliationMethodError: NSError?
+        service.reconcileLibrarySourceObservation(
+            try encoder.encode(attachment),
+            readOnlyFileHandle: .standardInput
+        ) { data, error in
+            reconciliationMethodData = data
+            reconciliationMethodError = error
+        }
+        #expect(reconciliationMethodError == nil)
+        let reconciliationMethodResponse = try decoder.decode(
+            DaemonXPCResponse.self,
+            from: try #require(reconciliationMethodData)
+        )
+        guard case .failure(let reconciliationMethodFailure) = reconciliationMethodResponse.result else {
+            Issue.record("Expected the reconciliation method to reject an attachment payload")
+            return
+        }
+        #expect(reconciliationMethodFailure.code == "invalidRequestKind")
+    }
+
+    private func reconciliationRequest() -> LibrarySourceObservationReconciliationRequest {
+        LibrarySourceObservationReconciliationRequest(
+            sourceID: sourceID,
+            observationID: observationID,
+            expectedSourceRevision: 8,
+            bookmarkData: Data([0x01, 0x02, 0x03])
+        )
+    }
+
+    private func reconciliationResult(
+        commandID: UUID
+    ) -> LibrarySourceObservationReconciliationResult {
+        LibrarySourceObservationReconciliationResult(
+            commandID: commandID,
+            sourceID: sourceID,
+            observationID: observationID,
+            sourceRevision: 9,
+            observationFingerprintSHA256: String(repeating: "a", count: 64),
+            contentSHA256: String(repeating: "b", count: 64),
+            verifiedByteCount: 4_294_967_296,
+            verifiedAt: timestamp,
+            disposition: .attached,
+            canonicalImageID: imageID,
+            imageLocationID: locationID,
+            catalogRevision: 12
+        )
+    }
+
+    private func exportedService() -> DaemonXPCExportedService {
+        DaemonXPCExportedService(
+            identity: .init(processIdentifier: 42, effectiveUserIdentifier: 501),
+            connectionID: UUID(),
+            admissionController: XPCWorkAdmissionController(),
+            handler: { request, _ in
+                .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "unexpectedDispatch", message: "Unexpected dispatch")
+                )
+            },
+            importHandler: { request, _, _ in
+                .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "unexpectedDispatch", message: "Unexpected dispatch")
+                )
+            }
+        )
+    }
+}

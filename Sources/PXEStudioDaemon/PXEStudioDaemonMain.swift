@@ -42,6 +42,12 @@ struct PXEStudioDaemonMain {
                                 readOnlyFileHandle: handle,
                                 client: client
                             )
+                        case .reconcileLibrarySourceObservation:
+                            await runtime.reconcileLibrarySourceObservation(
+                                request,
+                                readOnlyFileHandle: handle,
+                                client: client
+                            )
                         default:
                             await runtime.importImage(
                                 request,

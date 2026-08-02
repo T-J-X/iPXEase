@@ -23,6 +23,22 @@ private struct ImportCapacityReservationError: Error {
     var message: String
 }
 
+struct VerifiedLibrarySourceObservation: Equatable, Sendable {
+    let request: PXECore.LibrarySourceObservationReconciliationRequest
+    let source: PXECore.LibrarySource
+    let observation: PXECore.DiscoveredLibraryImage
+    let authoritySeal: ReadOnlyISODescriptorVerifier.Seal
+    let observationFingerprintSHA256: String
+    let contentSHA256: String
+    let verifiedByteCount: Int64
+    let verifiedAt: Date
+}
+
+enum LibrarySourceObservationReconciliationPreparation: Equatable, Sendable {
+    case replay(LibrarySourceObservationReconciliationReplay)
+    case verified(VerifiedLibrarySourceObservation)
+}
+
 public actor ManagedLibrary {
     public typealias ProgressHandler = @Sendable (ImportProgress) async -> Void
     public typealias PublicationHandler = @Sendable (
@@ -63,15 +79,7 @@ public actor ManagedLibrary {
             isPrimary = location.isPrimary
         }
     }
-    private struct DescriptorSeal: Equatable, Sendable {
-        var device: UInt64
-        var inode: UInt64
-        var byteCount: Int64
-        var modifiedSeconds: Int64
-        var modifiedNanoseconds: Int64
-        var changedSeconds: Int64
-        var changedNanoseconds: Int64
-    }
+    private typealias DescriptorSeal = ReadOnlyISODescriptorVerifier.Seal
     private struct RetainedManagedPrimarySnapshot: Equatable, Sendable {
         var id: UUID
         var storedFilename: String
@@ -753,60 +761,15 @@ public actor ManagedLibrary {
         bookmarkData: Data,
         matches image: CanonicalImageContentIdentity
     ) async throws {
-        var bookmarkIsStale = false
-        let bookmarkedURL: URL
-        do {
-            bookmarkedURL = try URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [.withSecurityScope, .withoutUI],
-                relativeTo: nil,
-                bookmarkDataIsStale: &bookmarkIsStale
-            )
-        } catch {
-            throw ServiceError.importFailed(
-                "The referenced ISO bookmark could not be resolved safely."
-            )
-        }
-        guard !bookmarkIsStale else {
-            throw ServiceError.importFailed(
-                "The referenced ISO bookmark is stale. Choose the ISO again."
-            )
-        }
-        guard bookmarkedURL.startAccessingSecurityScopedResource() else {
-            throw ServiceError.importFailed(
-                "The referenced ISO bookmark no longer grants read access."
-            )
-        }
-        defer { bookmarkedURL.stopAccessingSecurityScopedResource() }
-
-        let bookmarkedDescriptor = open(
-            bookmarkedURL.path,
-            O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        _ = try await ReadOnlyISODescriptorVerifier.verifySecurityScopedFileBookmark(
+            descriptor: input.fileDescriptor,
+            bookmarkData: bookmarkData,
+            expectedByteCount: image.byteCount,
+            expectedSHA256: image.sha256,
+            label: "referenced ISO",
+            bookmarkLabel: "referenced ISO",
+            staleRecoveryInstruction: "Choose the ISO again."
         )
-        guard bookmarkedDescriptor >= 0 else {
-            throw ServiceError.importFailed(
-                "The referenced ISO bookmark does not resolve to a safe regular file."
-            )
-        }
-        defer { close(bookmarkedDescriptor) }
-        let bookmarkedSeal = try descriptorSeal(
-            bookmarkedDescriptor,
-            failureMessage: "The referenced ISO bookmark does not resolve to a regular file."
-        )
-        let verifiedSeal = try await verifyCanonicalDescriptor(
-            input,
-            matches: image,
-            label: "referenced ISO"
-        )
-        guard bookmarkedSeal == verifiedSeal,
-              try descriptorSeal(
-                  bookmarkedDescriptor,
-                  failureMessage: "The referenced ISO bookmark target disappeared during verification."
-              ) == bookmarkedSeal else {
-            throw ServiceError.importFailed(
-                "The referenced ISO bookmark does not identify the verified file descriptor."
-            )
-        }
     }
 
     private func verifyManagedPrimaryCandidate(
@@ -872,90 +835,101 @@ public actor ManagedLibrary {
         matches image: CanonicalImageContentIdentity,
         label: String
     ) async throws -> DescriptorSeal {
-        let descriptor = input.fileDescriptor
-        guard descriptor >= 0, fcntl(descriptor, F_GETFL) & O_ACCMODE == O_RDONLY else {
-            throw ServiceError.importFailed(
-                "The \(label) must be supplied through a read-only file handle."
-            )
-        }
-        var initial = stat()
-        guard fstat(descriptor, &initial) == 0,
-              initial.st_mode & S_IFMT == S_IFREG else {
-            throw ServiceError.importFailed("The \(label) is not a regular file.")
-        }
-        guard Int64(initial.st_size) == image.byteCount else {
-            throw ServiceError.importFailed(
-                "The \(label) size does not match the canonical image."
-            )
-        }
-
-        let originalOffset = try input.offset()
-        defer { try? input.seek(toOffset: originalOffset) }
-        try input.seek(toOffset: 0)
-        var hasher = SHA256()
-        var consumed: Int64 = 0
-        let chunkSize = 4 * 1_024 * 1_024
-        while consumed < image.byteCount {
-            try Task.checkCancellation()
-            let requested = Int(min(Int64(chunkSize), image.byteCount - consumed))
-            guard let data = try input.read(upToCount: requested), !data.isEmpty else {
-                throw ServiceError.importFailed(
-                    "The \(label) became shorter while it was being verified."
-                )
-            }
-            hasher.update(data: data)
-            consumed += Int64(data.count)
-        }
-        if let trailing = try input.read(upToCount: 1), !trailing.isEmpty {
-            throw ServiceError.importFailed(
-                "The \(label) grew while it was being verified."
-            )
-        }
-
-        var final = stat()
-        guard fstat(descriptor, &final) == 0,
-              initial.st_dev == final.st_dev,
-              initial.st_ino == final.st_ino,
-              initial.st_size == final.st_size,
-              initial.st_mtimespec.tv_sec == final.st_mtimespec.tv_sec,
-              initial.st_mtimespec.tv_nsec == final.st_mtimespec.tv_nsec,
-              initial.st_ctimespec.tv_sec == final.st_ctimespec.tv_sec,
-              initial.st_ctimespec.tv_nsec == final.st_ctimespec.tv_nsec else {
-            throw ServiceError.importFailed(
-                "The \(label) changed while it was being verified."
-            )
-        }
-        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        guard consumed == image.byteCount, digest == image.sha256 else {
-            throw ServiceError.importFailed(
-                "The \(label) SHA-256 does not match the canonical image."
-            )
-        }
-        return descriptorSeal(initial)
+        try await ReadOnlyISODescriptorVerifier.verify(
+            descriptor: input.fileDescriptor,
+            expectedByteCount: image.byteCount,
+            expectedSHA256: image.sha256,
+            label: label
+        ).seal
     }
 
     private nonisolated static func descriptorSeal(
         _ descriptor: Int32,
         failureMessage: String
     ) throws -> DescriptorSeal {
-        var metadata = stat()
-        guard fstat(descriptor, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFREG else {
-            throw ServiceError.importFailed(failureMessage)
-        }
-        return descriptorSeal(metadata)
+        try ReadOnlyISODescriptorVerifier.seal(
+            descriptor: descriptor,
+            failureMessage: failureMessage
+        )
     }
 
     private nonisolated static func descriptorSeal(_ metadata: stat) -> DescriptorSeal {
-        DescriptorSeal(
-            device: UInt64(metadata.st_dev),
-            inode: UInt64(metadata.st_ino),
-            byteCount: Int64(metadata.st_size),
-            modifiedSeconds: Int64(metadata.st_mtimespec.tv_sec),
-            modifiedNanoseconds: Int64(metadata.st_mtimespec.tv_nsec),
-            changedSeconds: Int64(metadata.st_ctimespec.tv_sec),
-            changedNanoseconds: Int64(metadata.st_ctimespec.tv_nsec)
+        ReadOnlyISODescriptorVerifier.seal(metadata: metadata)
+    }
+
+    func prepareLibrarySourceObservationReconciliation(
+        fromReadOnlyFileHandle input: FileHandle,
+        request: PXECore.LibrarySourceObservationReconciliationRequest,
+        commandID: UUID
+    ) async throws -> LibrarySourceObservationReconciliationPreparation {
+        try request.validate()
+        let preflight = try await catalogStore
+            .librarySourceObservationReconciliationPreflight(request, commandID: commandID)
+        guard case .verify(
+            let source,
+            let observation,
+            let observationFingerprintSHA256
+        ) = preflight else {
+            guard case .replay(let replay) = preflight else {
+                throw ServiceError.catalogCorrupt(
+                    "The source-observation reconciliation preflight is invalid."
+                )
+            }
+            return .replay(replay)
+        }
+        let verification = try await ReadOnlyISODescriptorVerifier.verifySourceObservation(
+            descriptor: input.fileDescriptor,
+            source: source,
+            observation: observation,
+            fileBookmarkData: request.bookmarkData,
+            expectedSHA256: nil,
+            label: "source-observed ISO"
         )
+        return .verified(VerifiedLibrarySourceObservation(
+            request: request,
+            source: source,
+            observation: observation,
+            authoritySeal: verification.seal,
+            observationFingerprintSHA256: observationFingerprintSHA256,
+            contentSHA256: verification.sha256,
+            verifiedByteCount: verification.byteCount,
+            verifiedAt: Self.durableMillisecondDate(Date())
+        ))
+    }
+
+    func commitLibrarySourceObservationReconciliation(
+        _ verification: VerifiedLibrarySourceObservation,
+        revalidatingReadOnlyFileHandle input: FileHandle,
+        commandID: UUID,
+        deadline: Date
+    ) async throws -> LibrarySourceObservationReconciliationReplay {
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+
+        let descriptor = input.fileDescriptor
+        let result = try await catalogStore.commitLibrarySourceObservationReconciliation(
+            verification.request,
+            commandID: commandID,
+            observationFingerprintSHA256: verification.observationFingerprintSHA256,
+            contentSHA256: verification.contentSHA256,
+            verifiedByteCount: verification.verifiedByteCount,
+            verifiedAt: verification.verifiedAt,
+            deadline: deadline,
+            precommitValidation: {
+                try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(
+                    descriptor: descriptor,
+                    source: verification.source,
+                    observation: verification.observation,
+                    fileBookmarkData: verification.request.bookmarkData,
+                    expectedSeal: verification.authoritySeal
+                )
+            }
+        )
+        cachedCatalog?.revision = result.result.catalogRevision
+        return result
     }
 
     public func librarySources() async throws -> [PXECore.LibrarySource] {
@@ -1039,13 +1013,6 @@ public actor ManagedLibrary {
         _ record: LibraryOperationRecord,
         retainedImageIDs: Set<UUID>
     ) -> PXECore.CatalogOperation {
-        // The journal's durable wire format is millisecond-based. Normalize the
-        // live actor's sub-millisecond Dates before mirroring them into SQLite so
-        // a daemon restart cannot manufacture a different summary and revision.
-        func durableJournalDate(_ date: Date) -> Date {
-            let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
-            return Date(timeIntervalSince1970: milliseconds / 1_000)
-        }
         let kind: PXECore.CatalogOperationKind = switch record.kind {
         case .importImage: .importImage
         case .removeImage: .removeImage
@@ -1081,15 +1048,22 @@ public actor ManagedLibrary {
             kind: kind,
             phase: phase,
             imageID: retainedImageIDs.contains(record.imageID) ? record.imageID : nil,
-            requestedAt: durableJournalDate(record.requestedAt),
-            updatedAt: durableJournalDate(record.updatedAt),
-            completedAt: phase.isTerminal ? durableJournalDate(record.updatedAt) : nil,
+            requestedAt: Self.durableMillisecondDate(record.requestedAt),
+            updatedAt: Self.durableMillisecondDate(record.updatedAt),
+            completedAt: phase.isTerminal ? Self.durableMillisecondDate(record.updatedAt) : nil,
             progressCompleted: stageProgress[record.stage] ?? 0,
             progressTotal: 7,
             message: record.lastFailure?.message ?? record.history.last?.message,
             failureCode: failureCode,
             isRetryable: phase == .awaitingAction || record.lastFailure?.isRetriable == true
         )
+    }
+
+    /// Normalizes a live Date before it enters both SQLite and a returned
+    /// result. The operation journal uses the same millisecond wire precision.
+    private nonisolated static func durableMillisecondDate(_ date: Date) -> Date {
+        let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
+        return Date(timeIntervalSince1970: milliseconds / 1_000)
     }
 
     public func operationRecord(_ operationID: UUID) async -> LibraryOperationRecord? {

@@ -191,6 +191,7 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
     public var availability: DiscoveredLibraryImageAvailability
     public var lastSeenAt: Date
     public var missingSince: Date?
+    public var identity: LibrarySourceObservationIdentity?
 
     public init(
         id: UUID,
@@ -204,7 +205,8 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
         discoveredAt: Date = Date(),
         availability: DiscoveredLibraryImageAvailability = .available,
         lastSeenAt: Date? = nil,
-        missingSince: Date? = nil
+        missingSince: Date? = nil,
+        identity: LibrarySourceObservationIdentity? = nil
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -218,6 +220,7 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
         self.availability = availability
         self.lastSeenAt = lastSeenAt ?? discoveredAt
         self.missingSince = missingSince
+        self.identity = identity
     }
 
     public func validateForPersistence() throws {
@@ -232,11 +235,16 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
               (volumeIdentifier?.count ?? 0) <= 4_096 else {
             throw LibrarySourceContractError.invalid("A discovered filesystem identifier exceeds 4 KiB.")
         }
-        guard lastSeenAt >= discoveredAt,
+        guard modificationDate.timeIntervalSinceReferenceDate.isFinite,
+              discoveredAt.timeIntervalSinceReferenceDate.isFinite,
+              lastSeenAt.timeIntervalSinceReferenceDate.isFinite,
+              missingSince?.timeIntervalSinceReferenceDate.isFinite ?? true,
+              lastSeenAt >= discoveredAt,
               missingSince.map({ $0 >= lastSeenAt }) ?? true,
               (availability == .missing) == (missingSince != nil) else {
             throw LibrarySourceContractError.invalid("Discovered image availability metadata is inconsistent.")
         }
+        try identity?.validate(for: self)
     }
 }
 

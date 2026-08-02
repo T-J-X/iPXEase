@@ -254,7 +254,7 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 
 “Started” means precursor code exists. It does not mean a phase gate passed.
 
-### Image Library V2 location status — 2026-08-01
+### Image Library V2 location and source-identity status — 2026-08-02
 
 The historical S2 and S6 local gates remain valid for their bounded schema,
 migration, source-observation, taxonomy, and bulk-metadata criteria. They did
@@ -280,13 +280,29 @@ remaining-location consequence, preserves canonical readiness and referenced
 user files, and proves crash recovery/replay from the exact location's durable
 Missing state.
 
+The current bounded slice adds protocol-v14, descriptor-verified source-observation
+reconciliation and catalog schema 11. The helper independently binds the saved
+source-folder bookmark, validated relative path, per-file bookmark, and read-only
+XPC descriptor to one file, then hashes it outside the runtime and catalog
+mutation lanes. The short commit rechecks the source revision and complete
+observation fingerprint. An exact digest-and-size match creates or reuses an
+available referenced, non-primary location on an existing canonical image; an
+unmatched observation records verification evidence but remains non-canonical
+and non-bootable. Later scans propagate missing, offline, permission-blocked,
+changed, and restored availability to linked locations, and the ISO Folders
+sheet exposes an explicit Verify Identity action. The implementation boundary is
+recorded in
+[`validation/SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md`](validation/SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md);
+its final complete local gate is still pending.
+
 This is now a real user-facing managed/hybrid location-management workflow, but
-not complete Image Library V2. Scanner-to-canonical hash reconciliation,
-referenced-only import and boot, a complete cache-class deletion model, and
-authorized user-owned file deletion remain
-absent or deliberately fail closed. Accordingly IL-11–IL-15 and IL-29–IL-32
-are not collectively closed, although IL-12 and IL-30 now have complete local
-evidence. These slices must not be cited as closing Image Library V2.
+not complete Image Library V2. Explicit source hashing can now reconcile with an
+existing canonical identity, but it cannot create or boot a referenced-only
+canonical image. A complete cache-class deletion model and separately authorized
+user-owned file deletion also remain absent or deliberately fail closed.
+Accordingly IL-11–IL-15 and IL-29–IL-32 are not collectively closed, although
+IL-12 and IL-30 have complete local evidence. These slices must not be cited as
+closing Image Library V2.
 
 ---
 

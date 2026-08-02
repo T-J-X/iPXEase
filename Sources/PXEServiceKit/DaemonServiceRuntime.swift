@@ -481,6 +481,10 @@ public actor DaemonServiceRuntime {
                 throw ServiceError.invalidConfiguration(
                     "Referenced image-location attachment requires the dedicated read-only file-handle XPC method."
                 )
+            case .reconcileLibrarySourceObservation:
+                throw ServiceError.invalidConfiguration(
+                    "Source-observation reconciliation requires the dedicated read-only file-handle XPC method."
+                )
             }
         } catch {
             response = .failure(for: request, error: Self.transportError(error))
@@ -614,6 +618,7 @@ public actor DaemonServiceRuntime {
         }
         await refreshExpiredSession()
         let response: DaemonXPCResponse
+        var shouldRecordRevisionChange = false
         do {
             try request.validate()
             guard case .attachImageLocation(let payload) = request.payload else {
@@ -657,6 +662,103 @@ public actor DaemonServiceRuntime {
             response = .failure(for: request, error: Self.transportError(error))
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
+        return response
+    }
+
+    public func reconcileLibrarySourceObservation(
+        _ request: DaemonXPCRequest,
+        readOnlyFileHandle: FileHandle,
+        client: DaemonXPCClientIdentity
+    ) async -> DaemonXPCResponse {
+        do {
+            try request.validate()
+        } catch {
+            return .failure(for: request, error: Self.transportError(error))
+        }
+        let admission = await admit(request, client: client)
+        let commandKey: CommandKey
+        let fingerprint: CommandFingerprint
+        switch admission {
+        case .respond(let response): return response
+        case .execute(let key, let admittedFingerprint):
+            commandKey = key
+            fingerprint = admittedFingerprint
+        }
+        await refreshExpiredSession()
+        let response: DaemonXPCResponse
+        do {
+            try request.validate()
+            guard case .reconcileLibrarySourceObservation(let payload) = request.payload else {
+                throw ServiceError.invalidConfiguration(
+                    "The file-handle method requires a source-observation reconciliation payload."
+                )
+            }
+            let authorization = try await ensureManagementPolicy().authorize(
+                operationID: request.commandID,
+                operation: .changeLibraryConfiguration,
+                target: "library-source-observation:\(payload.sourceID.uuidString):\(payload.observationID.uuidString)",
+                client: client
+            )
+            // Preflight and multi-gigabyte hashing deliberately happen before
+            // the runtime mutation lane. The helper and app remain responsive;
+            // only the revision/fingerprint-checked commit is serialized.
+            try authorizeLibraryMutation(client)
+            guard let library = try existingManagedLibrary() else {
+                throw ServiceError.invalidConfiguration("The managed library does not exist.")
+            }
+            let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: readOnlyFileHandle,
+                request: payload,
+                commandID: request.commandID
+            )
+            if case .replay(let replay) = preparation {
+                response = .success(
+                    for: request,
+                    payload: .librarySourceObservationReconciled(replay.result),
+                    completedAt: replay.commitDecidedAt
+                )
+                finishCommand(response, key: commandKey, fingerprint: fingerprint)
+                return response
+            }
+            guard case .verified(let verification) = preparation else {
+                throw ServiceError.catalogCorrupt(
+                    "The source-observation reconciliation preparation is invalid."
+                )
+            }
+            try Task.checkCancellation()
+
+            try await acquireMutation(
+                .configuringLibrary,
+                authorization: authorization,
+                client: client
+            )
+            defer { releaseMutation() }
+            // Hashing and mutation admission can both outlive the original
+            // request window. Fail closed before the durable transaction so a
+            // client never receives an expired response for a hidden commit.
+            try request.validate()
+            try Task.checkCancellation()
+            try authorizeLibraryMutation(client)
+            let committed = try await library.commitLibrarySourceObservationReconciliation(
+                verification,
+                revalidatingReadOnlyFileHandle: readOnlyFileHandle,
+                commandID: request.commandID,
+                deadline: request.deadline
+            )
+            revision &+= 1
+            shouldRecordRevisionChange = true
+            response = .success(
+                for: request,
+                payload: .librarySourceObservationReconciled(committed.result),
+                completedAt: committed.commitDecidedAt
+            )
+        } catch {
+            response = .failure(for: request, error: Self.transportError(error))
+        }
+        finishCommand(response, key: commandKey, fingerprint: fingerprint)
+        if shouldRecordRevisionChange {
+            Task { await self.recordRevisionChange() }
+        }
         return response
     }
 
@@ -3144,6 +3246,12 @@ public actor DaemonServiceRuntime {
             case .embeddedCommandMismatch: "embeddedCommandMismatch"
             }
             return PXECore.ServiceErrorDTO(code: code, message: contract.localizedDescription)
+        }
+        if error is LibrarySourceObservationReconciliationError {
+            return PXECore.ServiceErrorDTO(
+                code: "duplicateCommand",
+                message: error.localizedDescription
+            )
         }
         if let service = error as? ServiceError {
             switch service {

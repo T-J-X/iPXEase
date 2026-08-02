@@ -16,9 +16,11 @@ final class StudioServiceStub: StudioServiceFacade {
     var librarySourceUpsertResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceRemovalResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceScanCommitResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var librarySourceReconciliationResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
     var upsertedLibrarySources: [StudioLibrarySource] = []
     var removedLibrarySources: [StudioLibrarySource] = []
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
+    var reconciledLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
@@ -245,6 +247,15 @@ final class StudioServiceStub: StudioServiceFacade {
         committedLibrarySourceScans.append(result)
         guard !librarySourceScanCommitResults.isEmpty else { throw StubError.unimplemented }
         return try librarySourceScanCommitResults.removeFirst().get()
+    }
+
+    func reconcileLibrarySourceObservation(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> LibrarySourceObservationReconciliationResult {
+        reconciledLibrarySourceObservations.append((source, observation))
+        guard !librarySourceReconciliationResults.isEmpty else { throw StubError.unimplemented }
+        return try librarySourceReconciliationResults.removeFirst().get()
     }
 
     func upsertImageCategory(_: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {

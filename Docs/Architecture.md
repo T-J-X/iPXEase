@@ -6,7 +6,7 @@ PXE Studio separates the signed user interface from privileged and network-facin
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
-3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope.
+3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current source-observation contract is protocol v14.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
 6. The exact qualified Windows workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
@@ -42,7 +42,23 @@ ARM64 clients, firmware Wi-Fi PXE, routed/VLAN PXE, and full-DHCP mode are inten
 
 ## Import and storage model
 
-An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Schema 8 also preserves exact Windows qualification metadata across restart. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
+An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Catalog schema 11 preserves exact Windows qualification metadata, image locations, and source-observation identity across restart. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
+
+Folder scanning creates observations, not trusted images. For an explicit
+identity check, the app sends a read-only descriptor plus a per-file bookmark;
+the helper independently resolves the persisted folder bookmark, traverses the
+stored relative path component by component without following links, and proves
+that both bookmarks and the descriptor identify the same regular file. It
+hashes the exact bytes outside the mutation lane, then commits only if the source
+revision and full observation fingerprint still match. Exact content already in
+the canonical catalog gains or reuses a referenced, non-primary location.
+Unmatched content records verification evidence only and remains non-canonical,
+non-Ready, unpublished, and non-bootable.
+
+The source reconciliation path also projects missing, offline,
+permission-blocked, changed, and restored state onto any linked referenced
+location. Changed metadata invalidates the observation identity until the user
+explicitly verifies it again.
 
 Each image is designed to hold an immutable identifier, retained source ISO, metadata, extracted boot assets, and generated iPXE script. Unsupported media must remain visible but never be advertised as bootable. The current classifier and recipes are an implementation foundation; release support for each named distribution version is gated on actually reaching its installer/live environment.
 

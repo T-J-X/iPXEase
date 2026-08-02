@@ -130,6 +130,133 @@ struct SourceRefreshTests {
         #expect(service.committedLibrarySourceScans.first?.sourceID == service.upsertedLibrarySources.first?.id)
     }
 
+    @Test("verifying a discovered ISO refreshes its canonical identity without importing it")
+    func reconciliationRefreshesIdentity() async {
+        var source = makeSource()
+        source.revision = 4
+        let observedAt = Date(timeIntervalSince1970: 1_786_000_000)
+        let coreObservation = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: source.id,
+            relativePath: "linux/install.iso",
+            filename: "install.iso",
+            byteCount: 4_096,
+            modificationDate: observedAt,
+            discoveredAt: observedAt,
+            lastSeenAt: observedAt
+        )
+        let observation = StudioDiscoveredLibraryImage(
+            core: coreObservation,
+            sourceName: source.name
+        )
+        let canonicalImageID = UUID()
+        let locationID = UUID()
+        let verifiedAt = observedAt.addingTimeInterval(10)
+        let identity = LibrarySourceObservationIdentity(
+            state: .attached,
+            observationFingerprintSHA256: coreObservation.observationFingerprintSHA256,
+            contentSHA256: String(repeating: "a", count: 64),
+            verifiedByteCount: coreObservation.byteCount,
+            verifiedAt: verifiedAt,
+            canonicalImageID: canonicalImageID,
+            imageLocationID: locationID
+        )
+        var refreshedCore = coreObservation
+        refreshedCore.identity = identity
+        var refreshedSource = source
+        refreshedSource.revision = 5
+
+        let service = StudioServiceStub()
+        service.librarySourceReconciliationResults = [.success(.init(
+            commandID: UUID(),
+            sourceID: source.id,
+            observationID: observation.id,
+            sourceRevision: refreshedSource.revision,
+            observationFingerprintSHA256: identity.observationFingerprintSHA256,
+            contentSHA256: identity.contentSHA256,
+            verifiedByteCount: identity.verifiedByteCount,
+            verifiedAt: verifiedAt,
+            disposition: .attached,
+            canonicalImageID: canonicalImageID,
+            imageLocationID: locationID,
+            catalogRevision: 2
+        ))]
+        service.librarySourceListingResults = [.success(.init(
+            sources: [refreshedSource],
+            discoveredImages: [StudioDiscoveredLibraryImage(
+                core: refreshedCore,
+                sourceName: refreshedSource.name
+            )]
+        ))]
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [observation]
+
+        model.reconcileLibrarySourceObservation(observation.id)
+        await waitUntil {
+            service.reconciledLibrarySourceObservations.count == 1
+                && !model.isScanningLibrarySource
+        }
+
+        #expect(service.reconciledLibrarySourceObservations.first?.source.id == source.id)
+        #expect(service.reconciledLibrarySourceObservations.first?.observation.id == observation.id)
+        #expect(model.discoveredLibraryImages.first?.identity?.state == .attached)
+        #expect(model.librarySources.first?.revision == refreshedSource.revision)
+    }
+
+    @Test("a committed reconciliation remains successful when its follow-up refresh fails")
+    func reconciliationRefreshFailureRetainsAuthoritativeResult() async {
+        var source = makeSource()
+        source.revision = 8
+        let observedAt = Date(timeIntervalSince1970: 1_786_100_000)
+        let coreObservation = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: source.id,
+            relativePath: "recovery.iso",
+            filename: "recovery.iso",
+            byteCount: 8_192,
+            modificationDate: observedAt,
+            discoveredAt: observedAt,
+            lastSeenAt: observedAt
+        )
+        let observation = StudioDiscoveredLibraryImage(
+            core: coreObservation,
+            sourceName: source.name
+        )
+        let verifiedAt = observedAt.addingTimeInterval(12)
+        let result = LibrarySourceObservationReconciliationResult(
+            commandID: UUID(),
+            sourceID: source.id,
+            observationID: observation.id,
+            sourceRevision: source.revision + 1,
+            observationFingerprintSHA256: coreObservation.observationFingerprintSHA256,
+            contentSHA256: String(repeating: "b", count: 64),
+            verifiedByteCount: coreObservation.byteCount,
+            verifiedAt: verifiedAt,
+            disposition: .verifiedUnmatched,
+            catalogRevision: 3
+        )
+        let service = StudioServiceStub()
+        service.librarySourceReconciliationResults = [.success(result)]
+        service.librarySourceListingResults = [.failure(StudioServiceError.helperUnavailable)]
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [observation]
+
+        model.reconcileLibrarySourceObservation(observation.id)
+        await waitUntil {
+            service.reconciledLibrarySourceObservations.count == 1
+                && !model.isScanningLibrarySource
+        }
+
+        #expect(model.discoveredLibraryImages.first?.identity == result.identity)
+        #expect(model.librarySources.first?.revision == result.sourceRevision)
+        #expect(model.librarySourcesAreStale)
+        #expect(model.librarySourceFailure?.phase == .listing)
+        #expect(model.librarySourceFailure?.message.contains("identity was verified") == true)
+        #expect(model.presentedError == nil)
+    }
+
     private func makeSource() -> StudioLibrarySource {
         let bookmark = Data("bookmark".utf8)
         return StudioLibrarySource(

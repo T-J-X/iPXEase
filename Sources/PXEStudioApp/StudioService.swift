@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PXECore
 import PXEServiceKit
@@ -58,6 +59,10 @@ protocol StudioServiceFacade: AnyObject {
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
     func removeLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
     func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing
+    func reconcileLibrarySourceObservation(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult
     func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy
     func removeImageCategory(_ id: UUID) async throws -> StudioLibraryTaxonomy
     func upsertImageTag(_ tag: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy
@@ -128,6 +133,11 @@ final class ProductionStudioService: StudioServiceFacade {
         let fileHandle: FileHandle
         let bookmarkData: Data?
         let volumeName: String?
+    }
+
+    private struct ReadOnlySourceObservationAccess {
+        let fileHandle: FileHandle
+        let bookmarkData: Data
     }
 
     private struct SessionRateObservation {
@@ -649,6 +659,131 @@ final class ProductionStudioService: StudioServiceFacade {
         return adapt(try decodeLibrarySourceListing(response))
     }
 
+    func reconcileLibrarySourceObservation(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        try await connect()
+        guard source.id == observation.sourceID,
+              source.isEnabled,
+              observation.availability == .available || observation.availability == .changed else {
+            throw StudioServiceError.invalidImage
+        }
+        return try await withReadOnlySourceObservation(source: source, observation: observation) { access in
+            let request = PXECore.LibrarySourceObservationReconciliationRequest(
+                sourceID: source.id,
+                observationID: observation.id,
+                expectedSourceRevision: source.revision,
+                bookmarkData: access.bookmarkData
+            )
+            try request.validate()
+            let commandID = UUID()
+            let response = try await performWithReconnectRetry(
+                shouldRetry: Self.isIndeterminateDescriptorOutcome
+            ) {
+                // A retry deliberately keeps the command identity while the
+                // XPC client creates a fresh correlation/deadline envelope.
+                try await self.client.reconcileLibrarySourceObservation(
+                    readOnlyFileHandle: access.fileHandle,
+                    request: request,
+                    commandID: commandID
+                )
+            }
+            guard case .librarySourceObservationReconciled(let result) = response else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return result
+        }
+    }
+
+    /// Resolves the app-owned folder grant and opens the persisted relative path
+    /// component-by-component. The XPC request carries only IDs, revision,
+    /// bookmark authority, and the already-open read-only descriptor.
+    private func withReadOnlySourceObservation<Result>(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        operation: @MainActor (ReadOnlySourceObservationAccess) async throws -> Result
+    ) async throws -> Result {
+        let coreSource = source.asCore()
+        let scopedAccess = try FoundationLibrarySourceAccessResolver().resolve(coreSource)
+        defer { scopedAccess.close() }
+        let relativePath = try ManagedRelativePath(observation.relativePath)
+        guard relativePath.lastComponent == observation.filename,
+              observation.filename.lowercased().hasSuffix(".iso") else {
+            throw StudioServiceError.invalidImage
+        }
+
+        var candidateURL = scopedAccess.rootURL
+        for component in relativePath.components {
+            candidateURL.appendPathComponent(component, isDirectory: false)
+        }
+        let bookmark = try candidateURL.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: [
+                .fileResourceIdentifierKey,
+                .volumeIdentifierKey,
+                .contentModificationDateKey,
+                .fileSizeKey,
+            ],
+            relativeTo: nil
+        )
+        let handle = try Self.openReadOnlyObservation(
+            relativePath,
+            beneath: scopedAccess.rootURL,
+            expectedByteCount: observation.byteCount
+        )
+        defer { try? handle.close() }
+        return try await operation(ReadOnlySourceObservationAccess(
+            fileHandle: handle,
+            bookmarkData: bookmark
+        ))
+    }
+
+    private nonisolated static func openReadOnlyObservation(
+        _ relativePath: ManagedRelativePath,
+        beneath rootURL: URL,
+        expectedByteCount: Int64
+    ) throws -> FileHandle {
+        var currentDescriptor = Darwin.open(
+            rootURL.path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard currentDescriptor >= 0 else { throw StudioServiceError.invalidImage }
+        defer {
+            if currentDescriptor >= 0 { _ = Darwin.close(currentDescriptor) }
+        }
+
+        for component in relativePath.components.dropLast() {
+            let nextDescriptor = component.withCString {
+                Darwin.openat(
+                    currentDescriptor,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+                )
+            }
+            guard nextDescriptor >= 0 else { throw StudioServiceError.invalidImage }
+            _ = Darwin.close(currentDescriptor)
+            currentDescriptor = nextDescriptor
+        }
+
+        guard let filename = relativePath.components.last else {
+            throw StudioServiceError.invalidImage
+        }
+        let fileDescriptor = filename.withCString {
+            Darwin.openat(currentDescriptor, $0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        }
+        guard fileDescriptor >= 0 else { throw StudioServiceError.invalidImage }
+        var metadata = stat()
+        guard fstat(fileDescriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              fcntl(fileDescriptor, F_GETFL) & O_ACCMODE == O_RDONLY,
+              Int64(metadata.st_size) == expectedByteCount else {
+            _ = Darwin.close(fileDescriptor)
+            throw StudioServiceError.invalidImage
+        }
+        return FileHandle(fileDescriptor: fileDescriptor, closeOnDealloc: true)
+    }
+
     func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {
         _ = try await mutateCatalogMetadata(.upsertCategory(category))
         return try await listLibraryTaxonomy()
@@ -1115,15 +1250,43 @@ final class ProductionStudioService: StudioServiceFacade {
     }
 
     private func sendWithReconnectRetry(_ request: DaemonXPCRequest) async throws -> DaemonXPCResponse {
+        try await performWithReconnectRetry(
+            shouldRetry: Self.isRetryableXPCTransportError
+        ) {
+            try await self.client.send(request)
+        }
+    }
+
+    private func performWithReconnectRetry<Result: Sendable>(
+        shouldRetry: (Error) -> Bool,
+        operation: @MainActor () async throws -> Result
+    ) async throws -> Result {
         do {
-            return try await client.send(request)
-        } catch let error as ServiceError {
-            throw error
+            return try await operation()
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
+            guard shouldRetry(error) else { throw error }
             resetConnection()
             try await connect()
-            return try await client.send(request)
+            return try await operation()
         }
+    }
+
+    nonisolated static func isRetryableXPCTransportError(_ error: Error) -> Bool {
+        let error = error as NSError
+        guard error.domain == NSCocoaErrorDomain else { return false }
+        return error.code == CocoaError.Code.xpcConnectionInterrupted.rawValue
+            || error.code == CocoaError.Code.xpcConnectionInvalid.rawValue
+            || error.code == CocoaError.Code.xpcConnectionReplyInvalid.rawValue
+    }
+
+    nonisolated static func isIndeterminateDescriptorOutcome(_ error: Error) -> Bool {
+        if let contractError = error as? DaemonXPCContractError,
+           contractError == .deadlineExceeded {
+            return true
+        }
+        return isRetryableXPCTransportError(error)
     }
 
     private func decodeSnapshot(_ response: DaemonXPCResponsePayload) async throws -> StudioSnapshot {

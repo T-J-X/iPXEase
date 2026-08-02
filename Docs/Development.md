@@ -36,6 +36,32 @@ make check
 
 This validates property lists, parses the runtime JSON manifest, verifies all pinned runtime and license hashes, confirms the dnsmasq slices, runs the SwiftPM build/tests, generates the Xcode project, and builds a universal unsigned application. The Xcode product is also checked for its app icon, Sparkle framework, helpers, launch-daemon metadata, and runtime assets.
 
+## Source-observation reconciliation development
+
+The protocol-v14 source-observation path must use the dedicated read-only
+file-handle XPC method. Tests or adapters must not route that payload through the
+ordinary request method, and the helper must never elevate an app-supplied path
+string into filesystem authority. Preserve the four-way binding between the
+saved source-folder bookmark, validated relative path, per-file bookmark, and
+read-only descriptor.
+
+Keep multi-gigabyte hashing outside actor/runtime mutation lanes. Only the
+revision- and fingerprint-checked schema-11 transaction belongs in the serialized
+library mutation section. A missing canonical digest-and-size match must remain
+`verifiedUnmatched`; tests must not manufacture a canonical image, Ready state,
+or boot publication for that case.
+
+Useful focused filters while editing this path are:
+
+```sh
+swift test --filter SourceObservation
+swift test --filter ReadOnlyISODescriptorVerifier
+swift test --filter SourceRefreshTests
+```
+
+These focused commands do not replace `make check` or the explicit generated-app
+build gate before handoff.
+
 ## Xcode project and archives
 
 Generate or open the project with:

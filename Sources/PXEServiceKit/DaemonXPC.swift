@@ -18,6 +18,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case heartbeat
     case importImage
     case attachImageLocation
+    case reconcileLibrarySourceObservation
     case detachImageLocation
     case setPrimaryImageLocation
     case preflightImageRemoval
@@ -162,6 +163,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case heartbeat(DaemonHeartbeatPayload)
     case importImage(DaemonImportPayload)
     case attachImageLocation(PXECore.ImageLocationAttachmentRequest)
+    case reconcileLibrarySourceObservation(PXECore.LibrarySourceObservationReconciliationRequest)
     case detachImageLocation(PXECore.ImageLocationDetachmentRequest)
     case setPrimaryImageLocation(PXECore.ImageLocationPrimarySelectionRequest)
     case preflightImageRemoval(PXECore.ImageRemovalPreflightRequest)
@@ -196,6 +198,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .heartbeat: .heartbeat
         case .importImage: .importImage
         case .attachImageLocation: .attachImageLocation
+        case .reconcileLibrarySourceObservation: .reconcileLibrarySourceObservation
         case .detachImageLocation: .detachImageLocation
         case .setPrimaryImageLocation: .setPrimaryImageLocation
         case .preflightImageRemoval: .preflightImageRemoval
@@ -217,7 +220,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
 
     fileprivate var defaultTimeout: TimeInterval {
         switch self {
-        case .importImage, .attachImageLocation: 7_200
+        case .importImage, .attachImageLocation, .reconcileLibrarySourceObservation: 7_200
         case .installRecipePack: 120
         case .diagnostics: 120
         default: 30
@@ -241,6 +244,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case heartbeatAccepted(PXECore.ServiceSnapshot)
     case imageImported(PXECore.ServiceSnapshot)
     case imageLocationAttached(PXECore.ImageLocationMutationResult)
+    case librarySourceObservationReconciled(PXECore.LibrarySourceObservationReconciliationResult)
     case imageLocationDetached(PXECore.ImageLocationMutationResult)
     case primaryImageLocationSet(PXECore.ImageLocationMutationResult)
     case imageRemovalPrepared(PXECore.ImageRemovalPreflightResponse)
@@ -275,6 +279,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .heartbeatAccepted: .heartbeat
         case .imageImported: .importImage
         case .imageLocationAttached: .attachImageLocation
+        case .librarySourceObservationReconciled: .reconcileLibrarySourceObservation
         case .imageLocationDetached: .detachImageLocation
         case .primaryImageLocationSet: .setPrimaryImageLocation
         case .imageRemovalPrepared: .preflightImageRemoval
@@ -302,6 +307,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .imageLocationAttached(let response),
              .imageLocationDetached(let response),
              .primaryImageLocationSet(let response): response.commandID
+        case .librarySourceObservationReconciled(let response): response.commandID
         case .recipePackInstalled(let response),
              .recipePackActivated(let response),
              .recipePackRolledBack(let response),
@@ -391,6 +397,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .heartbeat(let payload): try payload.validate()
         case .importImage(let payload): try payload.validate()
         case .attachImageLocation(let request): try request.validate()
+        case .reconcileLibrarySourceObservation(let request): try request.validate()
         case .detachImageLocation(let request): try request.validate()
         case .setPrimaryImageLocation(let request): try request.validate()
         case .preflightImageRemoval(let request): try request.validate()
@@ -711,6 +718,11 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try validateImageLocationMutationResult {
                     try result.validate(commandID: request.commandID, for: mutationRequest)
                 }
+            case (
+                .reconcileLibrarySourceObservation(let reconciliationRequest),
+                .librarySourceObservationReconciled(let result)
+            ):
+                try result.validate(commandID: request.commandID, for: reconciliationRequest)
             case (.detachImageLocation(let mutationRequest), .imageLocationDetached(let result)):
                 try result.validate(commandID: request.commandID, imageID: mutationRequest.imageID)
                 try validateImageLocationMutationResult {
@@ -751,6 +763,11 @@ public protocol PXEDaemonXPCProtocol {
         withReply reply: @escaping (Data?, NSError?) -> Void
     )
     func attachImageLocation(
+        _ requestData: Data,
+        readOnlyFileHandle: FileHandle,
+        withReply reply: @escaping (Data?, NSError?) -> Void
+    )
+    func reconcileLibrarySourceObservation(
         _ requestData: Data,
         readOnlyFileHandle: FileHandle,
         withReply reply: @escaping (Data?, NSError?) -> Void
@@ -945,7 +962,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
     }
 }
 
-private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked Sendable {
+final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked Sendable {
     private static let maximumEnvelopeBytes = 2 * 1_024 * 1_024
     private let handler: DaemonXPCRequestHandler
     private let importHandler: DaemonXPCImportHandler
@@ -1031,6 +1048,20 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
             readOnlyFileHandle: readOnlyFileHandle,
             expectedKind: .attachImageLocation,
             operationName: "referenced image-location attachment",
+            reply: reply
+        )
+    }
+
+    func reconcileLibrarySourceObservation(
+        _ requestData: Data,
+        readOnlyFileHandle: FileHandle,
+        withReply reply: @escaping (Data?, NSError?) -> Void
+    ) {
+        handleReadOnlyFileRequest(
+            requestData,
+            readOnlyFileHandle: readOnlyFileHandle,
+            expectedKind: .reconcileLibrarySourceObservation,
+            operationName: "library source-observation reconciliation",
             reply: reply
         )
     }
@@ -1126,10 +1157,9 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
                 return
             }
             let response = await operation()
-            guard !Task.isCancelled else {
-                Self.encode(.failure(for: request, error: Self.cancellationError()), replyTo: replyBox)
-                return
-            }
+            // Once the handler has produced a terminal response, completion
+            // wins. Replacing it with a late cancellation can report failure
+            // after a durable mutation has already committed.
             Self.encode(response, replyTo: replyBox)
         }
         taskRegistry.register(task, id: taskID)
@@ -1197,7 +1227,7 @@ extension DaemonXPCRequestKind {
         case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks, .listDownloads,
              .listImageLocations, .listCatalogMetadata, .heartbeat: .control
         case .diagnostics: .diagnostics
-        case .importImage, .attachImageLocation: .importDescriptor
+        case .importImage, .attachImageLocation, .reconcileLibrarySourceObservation: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
              .mutateCatalogMetadata, .bulkMutateImageMetadata,
              .detachImageLocation, .setPrimaryImageLocation,
@@ -1431,6 +1461,30 @@ public final class ServiceXPCClient: @unchecked Sendable {
         )
         return try await sendReadOnlyFileRequest(request) { proxy, encoded, reply in
             proxy.attachImageLocation(
+                encoded,
+                readOnlyFileHandle: readOnlyFileHandle,
+                withReply: reply
+            )
+        }
+    }
+
+    public func reconcileLibrarySourceObservation(
+        readOnlyFileHandle: FileHandle,
+        request reconciliation: PXECore.LibrarySourceObservationReconciliationRequest,
+        commandID: UUID = UUID(),
+        correlationID: UUID = UUID(),
+        issuedAt: Date = Date(),
+        deadline: Date? = nil
+    ) async throws -> DaemonXPCResponsePayload {
+        let request = DaemonXPCRequest(
+            commandID: commandID,
+            correlationID: correlationID,
+            issuedAt: issuedAt,
+            deadline: deadline,
+            payload: .reconcileLibrarySourceObservation(reconciliation)
+        )
+        return try await sendReadOnlyFileRequest(request) { proxy, encoded, reply in
+            proxy.reconcileLibrarySourceObservation(
                 encoded,
                 readOnlyFileHandle: readOnlyFileHandle,
                 withReply: reply
