@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import PXECore
 import Testing
 @testable import PXEServiceKit
 
@@ -114,6 +116,122 @@ struct OperationJournalTests {
         #expect(throws: LibraryOperationJournalError.self) {
             try target.verifyCurrentTarget(at: staged)
         }
+    }
+
+    @Test("a pre-hashed ISO target preserves its digest while an atomic rename preserves its inode")
+    func prehashedRegularFileTarget() throws {
+        let root = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = root.appendingPathComponent(".import-image.tmp")
+        let staged = root.appendingPathComponent("Images/image.iso")
+        try FileManager.default.createDirectory(
+            at: staged.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let bytes = Data("pre-hashed managed ISO".utf8)
+        try bytes.write(to: original)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+
+        let target = try LibraryOperationTarget.capturePrehashedRegularFile(
+            role: .managedISO,
+            originalURL: original,
+            stagedURL: staged,
+            byteCount: Int64(bytes.count),
+            sha256: digest,
+            imageLocationID: UUID()
+        )
+        #expect(target.identity.sha256 == digest)
+        try FileManager.default.moveItem(at: original, to: staged)
+        try target.verifyCurrentTargetMetadata(at: staged)
+
+        try FileManager.default.removeItem(at: staged)
+        try bytes.write(to: staged)
+        #expect(throws: LibraryOperationJournalError.self) {
+            try target.verifyCurrentTargetMetadata(at: staged)
+        }
+    }
+
+    @Test("a preparation receipt must match its exact journalled managed target")
+    func preparationReceiptTargetBinding() async throws {
+        let root = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let operationID = UUID()
+        let imageID = UUID()
+        let referencedLocationID = UUID()
+        let managedLocationID = UUID()
+        let sourceID = UUID()
+        let observationID = UUID()
+        let digest = String(repeating: "a", count: 64)
+        let request = ReferencedImagePreparationRequest(
+            imageID: imageID,
+            referencedLocationID: referencedLocationID,
+            expectedCatalogRevision: 8,
+            sourceID: sourceID,
+            observationID: observationID,
+            expectedSourceRevision: 4,
+            observationFingerprintSHA256: String(repeating: "b", count: 64),
+            expectedSHA256: digest,
+            expectedByteCount: 4_096
+        )
+        let temporary = root.appendingPathComponent(".import-\(imageID.uuidString).tmp")
+        let staged = root.appendingPathComponent("Images/\(imageID.uuidString).iso")
+        try FileManager.default.createDirectory(
+            at: staged.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(repeating: 0x5a, count: 4_096).write(to: temporary)
+        let target = try LibraryOperationTarget.capturePrehashedRegularFile(
+            role: .managedISO,
+            originalURL: temporary,
+            stagedURL: staged,
+            byteCount: 4_096,
+            sha256: digest,
+            imageLocationID: managedLocationID
+        )
+        let journal = try LibraryOperationJournal(
+            journalURL: root.appendingPathComponent("State/library-operations.json")
+        )
+        try await journal.begin(LibraryOperationRecord(
+            id: operationID,
+            kind: .prepareReferencedImage,
+            imageID: imageID,
+            sourceFilename: "source.iso",
+            referencedLocationID: referencedLocationID,
+            requestFingerprintSHA256: try LibraryOperationRecord.preparationRequestFingerprint(request),
+            referencedImagePreparationRequest: request
+        ))
+        _ = try await journal.setPreparedTargets(
+            operationID,
+            targets: [target],
+            expectedCatalogRevision: 9
+        )
+        _ = try await journal.transition(operationID, to: .staged)
+        _ = try await journal.transition(operationID, to: .validated)
+        let mismatched = ReferencedImagePreparationResult(
+            commandID: operationID,
+            imageID: imageID,
+            referencedLocationID: referencedLocationID,
+            managedLocationID: UUID(),
+            sourceID: sourceID,
+            observationID: observationID,
+            sourceRevision: 4,
+            observationFingerprintSHA256: request.observationFingerprintSHA256,
+            contentSHA256: digest,
+            verifiedByteCount: 4_096,
+            storedFilename: staged.lastPathComponent,
+            catalogRevision: 9,
+            status: .actionRequired
+        )
+
+        await #expect(throws: LibraryOperationJournalError.self) {
+            try await journal.transition(
+                operationID,
+                to: .catalogCommitted,
+                catalogRevision: 9,
+                referencedImagePreparationResult: mismatched
+            )
+        }
+        #expect(await journal.record(operationID)?.stage == .validated)
     }
 
     @Test("invalid stage jumps and corrupt journals are rejected")

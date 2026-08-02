@@ -403,15 +403,20 @@ public actor ManagedLibrary {
         ).classify(sourceFilename: sourceFilename, mountedAt: root)
     }
 
-    private func activeReadinessValidator() async throws -> BootReadinessValidator {
-        if configuredClassifier != nil { return BootReadinessValidator() }
+    private func activeReadinessValidator(
+        interruptionCheck: @escaping @Sendable () throws -> Void = {}
+    ) async throws -> BootReadinessValidator {
+        if configuredClassifier != nil {
+            return BootReadinessValidator(interruptionCheck: interruptionCheck)
+        }
         let active = try await requireActiveRecipePack()
         return BootReadinessValidator(
             manifest: BootRecipeManifest(recipes: active.manifest.recipes),
             packID: active.manifest.packID,
             packVersion: active.manifest.version.description,
             manifestSHA256: active.manifestSHA256,
-            requirePackBinding: true
+            requirePackBinding: true,
+            interruptionCheck: interruptionCheck
         )
     }
 
@@ -756,6 +761,560 @@ public actor ManagedLibrary {
         return disclosure
     }
 
+    /// Copies an explicitly admitted referenced ISO into managed storage, then
+    /// classifies, extracts, validates, and atomically promotes that copy while
+    /// retaining the user-owned source as a secondary referenced location.
+    @discardableResult
+    public func prepareReferencedISO(
+        fromReadOnlyFileHandle input: FileHandle,
+        request: PXECore.ReferencedImagePreparationRequest,
+        operationID: UUID,
+        options: ImportOptions = ImportOptions(),
+        publicationRequired: Bool = false,
+        deadline: Date = .distantFuture,
+        progress: ProgressHandler? = nil
+    ) async throws -> PXECore.ReferencedImagePreparationResult {
+        try request.validate()
+        try await reconcileLocalOperationsIfNeeded()
+        if let replayed = try await replayedReferencedImagePreparationResult(
+            operationID: operationID,
+            request: request
+        ) {
+            await progress?(ImportProgress(
+                phase: .complete,
+                bytesCopied: request.expectedByteCount,
+                totalBytes: request.expectedByteCount
+            ))
+            return replayed
+        }
+        guard !catalogMutationInProgress else {
+            throw ServiceError.importFailed("Another library change is already in progress.")
+        }
+        try await requireNoPendingOperation()
+
+        let preflight = try await catalogStore.referencedImagePreparationPreflight(request)
+        guard preflight.catalogRevision == request.expectedCatalogRevision,
+              let bookmarkData = preflight.referencedLocation.bookmarkData,
+              let bookmarkSHA256 = preflight.referencedLocation.bookmarkSHA256 else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced ISO authority changed before preparation began. Refresh and try again."
+            )
+        }
+        let safeFilename = URL(fileURLWithPath: preflight.observation.filename).lastPathComponent
+        guard safeFilename == preflight.observation.filename,
+              safeFilename.utf8.count <= 255,
+              safeFilename.lowercased().hasSuffix(".iso") else {
+            throw ServiceError.importFailed("The referenced ISO does not have a safe .iso filename.")
+        }
+        let descriptor = input.fileDescriptor
+        guard descriptor >= 0,
+              fcntl(descriptor, F_GETFL) & O_ACCMODE == O_RDONLY else {
+            throw ServiceError.importFailed("The referenced ISO must use a read-only file handle.")
+        }
+        let authoritySeal = try ReadOnlyISODescriptorVerifier.verifySourceObservationAuthority(
+            descriptor: descriptor,
+            source: preflight.source,
+            observation: preflight.observation,
+            fileBookmarkData: bookmarkData
+        )
+        guard authoritySeal.byteCount == request.expectedByteCount else {
+            throw ServiceError.importFailed(
+                "The referenced ISO size no longer matches its canonical identity."
+            )
+        }
+
+        try ensureCapacity(
+            for: request.expectedByteCount,
+            reserve: options.minimumFreeSpaceReserve
+        )
+        let managedLocationID = UUID()
+        let temporaryURL = imagesDirectory.appendingPathComponent(
+            ".import-\(request.imageID.uuidString).tmp"
+        )
+        let destinationURL = imagesDirectory.appendingPathComponent(
+            "\(request.imageID.uuidString).iso"
+        )
+        let importStagingRoot = root.appendingPathComponent(
+            ".ImportStaging/\(operationID.uuidString)",
+            isDirectory: true
+        )
+        let assetStagingRoot = importStagingRoot.appendingPathComponent("assets", isDirectory: true)
+        let assetDestination = assetsDirectory.appendingPathComponent(
+            request.imageID.uuidString,
+            isDirectory: true
+        )
+        let initialReservation = try capacityReservation(
+            isoBytes: request.expectedByteCount,
+            extractedBytes: 0,
+            reserve: options.minimumFreeSpaceReserve
+        )
+        let requestFingerprint = try LibraryOperationRecord.preparationRequestFingerprint(request)
+
+        // Preflight and bookmark authority resolution deliberately happen
+        // outside the long mutation lane. Reacquire it after those actor hops:
+        // another operation may have started while this actor was reentrant.
+        try await requireNoPendingOperation()
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        guard !FileManager.default.fileExists(atPath: temporaryURL.path),
+              !FileManager.default.fileExists(atPath: destinationURL.path),
+              !FileManager.default.fileExists(atPath: importStagingRoot.path),
+              !FileManager.default.fileExists(atPath: assetDestination.path) else {
+            throw ServiceError.importFailed(
+                "Managed preparation stopped because an unjournaled destination already exists."
+            )
+        }
+        await progress?(ImportProgress(phase: .validating))
+        try Task.checkCancellation()
+        try await operationJournal.begin(LibraryOperationRecord(
+            id: operationID,
+            kind: .prepareReferencedImage,
+            imageID: request.imageID,
+            sourceFilename: safeFilename,
+            referencedLocationID: request.referencedLocationID,
+            requestFingerprintSHA256: requestFingerprint,
+            referencedImagePreparationRequest: request,
+            workingPaths: [temporaryURL.path, importStagingRoot.path],
+            publicationRequired: publicationRequired,
+            reservedCapacityBytes: initialReservation
+        ))
+        try faultInjector(.requestedPersisted)
+        var catalogCommitAttempted = false
+        do {
+            let digest = try await copyAndHash(
+                input: input,
+                destination: temporaryURL,
+                totalBytes: request.expectedByteCount,
+                deadline: deadline,
+                progress: progress
+            )
+            guard digest == request.expectedSHA256 else {
+                throw ServiceError.importFailed(
+                    "The copied ISO SHA-256 no longer matches its canonical identity."
+                )
+            }
+            try synchronizeDirectory(at: imagesDirectory)
+            try faultInjector(.importCopySynchronized)
+            try Task.checkCancellation()
+            var exactTargets = [try LibraryOperationTarget.capturePrehashedRegularFile(
+                role: .managedISO,
+                originalURL: temporaryURL,
+                stagedURL: destinationURL,
+                byteCount: request.expectedByteCount,
+                sha256: digest,
+                imageLocationID: managedLocationID
+            )]
+            _ = try await operationJournal.setPreparedTargets(
+                operationID,
+                targets: exactTargets,
+                reservedCapacityBytes: initialReservation,
+                expectedCatalogRevision: request.expectedCatalogRevision + 1
+            )
+            try FileManager.default.moveItem(at: temporaryURL, to: destinationURL)
+            try synchronizeMove(from: imagesDirectory, to: imagesDirectory)
+            try exactTargets[0].verifyCurrentTargetMetadata(at: destinationURL)
+            try faultInjector(.importISOMoved)
+            _ = try await operationJournal.transition(operationID, to: .staged)
+            try Self.checkCancellationAndDeadline(deadline)
+
+            await progress?(ImportProgress(
+                phase: .inspecting,
+                bytesCopied: request.expectedByteCount,
+                totalBytes: request.expectedByteCount
+            ))
+            var classification: ISOClassification
+            var inspectionMessage: String?
+            var mountedImage: MountedDiskImage?
+            var extractedByteCount: Int64 = 0
+            if options.inspectMountedContents, let mounter {
+                do {
+                    try mountLedger.recordProvisional(imageURL: destinationURL)
+                    let mounted = try await mounter.mountReadOnly(imageURL: destinationURL)
+                    try Self.checkCancellationAndDeadline(deadline)
+                    mountedImage = mounted
+                    do {
+                        try mountLedger.recordAttached(imageURL: destinationURL, mounted: mounted)
+                    } catch {
+                        do {
+                            try await mounter.unmount(mounted)
+                            try mountLedger.clear()
+                        } catch let cleanupError {
+                            throw ServiceError.commandFailed(
+                                executable: "hdiutil",
+                                status: -1,
+                                message: "Mount ledger failed: \(error.localizedDescription). Detach failed: \(cleanupError.localizedDescription)"
+                            )
+                        }
+                        throw error
+                    }
+                    classification = try await classifyISO(
+                        sourceFilename: safeFilename,
+                        mountedAt: mounted.mountPoint
+                    )
+                    try Self.checkCancellationAndDeadline(deadline)
+                    if let qualification = WindowsMediaQualificationCatalog.match(
+                        sha256: digest,
+                        byteCount: request.expectedByteCount
+                    ) {
+                        try qualification.validateMountedLayout(at: mounted.mountPoint)
+                        if configuredClassifier == nil {
+                            let active = try await requireActiveRecipePack()
+                            classification = qualification.classification(
+                                recipePackID: active.manifest.packID,
+                                recipePackVersion: active.manifest.version.description,
+                                recipePackManifestSHA256: active.manifestSHA256
+                            )
+                        } else {
+                            classification = qualification.classification()
+                        }
+                    }
+                    if classification.family != .unknown {
+                        extractedByteCount = try await extractRequiredAssets(
+                            classification.requiredRelativePaths,
+                            mountedAt: mounted.mountPoint,
+                            destinationRoot: assetStagingRoot,
+                            reserve: options.minimumFreeSpaceReserve,
+                            deadline: deadline
+                        )
+                        try Self.checkCancellationAndDeadline(deadline)
+                    }
+                } catch is CancellationError {
+                    if let mountedImage {
+                        if (try? await mounter.unmount(mountedImage)) != nil {
+                            try? mountLedger.clear()
+                        }
+                    } else {
+                        try? await mountLedger.cleanOrphan()
+                    }
+                    throw CancellationError()
+                } catch let capacityError as ImportCapacityReservationError {
+                    if let mountedImage {
+                        if (try? await mounter.unmount(mountedImage)) != nil {
+                            try? mountLedger.clear()
+                        }
+                    }
+                    throw ServiceError.importFailed(capacityError.message)
+                } catch {
+                    if mountedImage == nil { try? await mountLedger.cleanOrphan() }
+                    classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: nil)
+                    inspectionMessage = "Read-only ISO inspection failed: \(error.localizedDescription)"
+                }
+            } else {
+                classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: nil)
+                inspectionMessage = "Read-only mount inspection was skipped."
+            }
+
+            if let mountedImage, let mounter {
+                do {
+                    try await mounter.unmount(mountedImage)
+                    try mountLedger.clear()
+                } catch {
+                    inspectionMessage = [
+                        inspectionMessage,
+                        "The ISO could not be detached: \(error.localizedDescription)",
+                    ].compactMap { $0 }.joined(separator: " ")
+                }
+            }
+
+            if FileManager.default.fileExists(atPath: assetStagingRoot.path) {
+                let assetTarget = try LibraryOperationTarget.capture(
+                    role: .extractedAssets,
+                    originalURL: assetStagingRoot,
+                    stagedURL: assetDestination
+                )
+                exactTargets.append(assetTarget)
+                let fullReservation = try capacityReservation(
+                    isoBytes: request.expectedByteCount,
+                    extractedBytes: extractedByteCount,
+                    reserve: options.minimumFreeSpaceReserve
+                )
+                _ = try await operationJournal.setPreparedTargets(
+                    operationID,
+                    targets: exactTargets,
+                    reservedCapacityBytes: fullReservation,
+                    expectedCatalogRevision: request.expectedCatalogRevision + 1
+                )
+                guard !FileManager.default.fileExists(atPath: assetDestination.path) else {
+                    throw ServiceError.importFailed("The managed extraction destination already exists.")
+                }
+                try FileManager.default.moveItem(at: assetStagingRoot, to: assetDestination)
+                try synchronizeMove(
+                    from: assetStagingRoot.deletingLastPathComponent(),
+                    to: assetDestination.deletingLastPathComponent()
+                )
+                try assetTarget.verifyCurrentTarget(at: assetDestination)
+                try faultInjector(.importAssetsMoved)
+            }
+            _ = try await operationJournal.transition(operationID, to: .validated, targets: exactTargets)
+            try faultInjector(.validatedPersisted)
+            try Task.checkCancellation()
+
+            if let preferredName = request.preferredDisplayName {
+                classification.displayName = preferredName
+            }
+            if classification.family != .unknown,
+               classification.recipeID == nil,
+               classification.recommendation == nil {
+                classification.recommendation =
+                    "No validated bundled recipe and release match was recorded for this image."
+            }
+            var image = ManagedBootImage(
+                id: request.imageID,
+                originalFilename: preflight.canonicalImage.originalFilename,
+                storedFilename: destinationURL.lastPathComponent,
+                byteCount: request.expectedByteCount,
+                sha256: digest,
+                importedAt: preflight.canonicalImage.importedAt,
+                classification: classification,
+                state: classification.family == .unknown ? .unsupported : .actionRequired,
+                statusMessage: inspectionMessage ?? classification.recommendation,
+                sourceIntegrityState: .verified,
+                sourceIntegrity: SourceIntegrityRecord(
+                    byteCount: request.expectedByteCount,
+                    sha256: digest
+                ),
+                extractedAssetIntegrityState: classification.requiredRelativePaths.isEmpty
+                    ? .unverified
+                    : .failed
+            )
+            if inspectionMessage == nil, classification.family != .unknown {
+                let endpoint = try PXECore.HTTPServerEndpoint(
+                    address: PXECore.IPv4Address("192.0.2.1"),
+                    port: 8080
+                )
+                let validator = try await activeReadinessValidator {
+                    try Self.checkCancellationAndDeadline(deadline)
+                }
+                let readiness = await Self.assessReadiness(
+                    validator: validator,
+                    image: image,
+                    libraryRoot: root,
+                    endpoint: endpoint,
+                    requireRecordedIntegrity: false
+                )
+                try Self.checkCancellationAndDeadline(deadline)
+                if readiness.isReady {
+                    image.state = .ready
+                    image.statusMessage = nil
+                    image.sourceIntegrity = readiness.sourceIntegrity
+                    image.sourceIntegrityState = .verified
+                    image.extractedAssetIntegrity = readiness.assetIntegrity
+                    image.extractedAssetIntegrityState = .verified
+                } else {
+                    image.state = .actionRequired
+                    image.statusMessage = classification.recommendation ?? readiness.message
+                    image.extractedAssetIntegrityState = .failed
+                }
+            }
+            if var sourceIntegrity = image.sourceIntegrity {
+                sourceIntegrity.verifiedAt = Self.durableMillisecondDate(
+                    sourceIntegrity.verifiedAt
+                )
+                image.sourceIntegrity = sourceIntegrity
+            }
+
+            await progress?(ImportProgress(
+                phase: .cataloging,
+                bytesCopied: request.expectedByteCount,
+                totalBytes: request.expectedByteCount
+            ))
+            try Self.checkCancellationAndDeadline(deadline)
+            if publicationRequired {
+                var candidateCatalog = try await catalogStore.load()
+                guard candidateCatalog.revision == request.expectedCatalogRevision,
+                      let index = candidateCatalog.images.firstIndex(where: { $0.id == request.imageID }) else {
+                    throw ServiceError.invalidConfiguration(
+                        "The image catalog changed before publication capacity was reserved."
+                    )
+                }
+                candidateCatalog.revision += 1
+                candidateCatalog.images[index] = image
+                let publicationBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(
+                    for: candidateCatalog
+                )
+                try ensureAdditionalCapacity(
+                    for: publicationBytes,
+                    reserve: options.minimumFreeSpaceReserve,
+                    purpose: "publish the immutable boot generation"
+                )
+                let libraryReservation = try capacityReservation(
+                    isoBytes: request.expectedByteCount,
+                    extractedBytes: extractedByteCount,
+                    reserve: options.minimumFreeSpaceReserve
+                )
+                let (fullReservation, overflow) = libraryReservation.addingReportingOverflow(
+                    publicationBytes
+                )
+                guard !overflow else {
+                    throw ServiceError.importFailed(
+                        "The preparation and publication capacity exceeds the supported range."
+                    )
+                }
+                _ = try await operationJournal.updateCapacityReservation(
+                    operationID,
+                    reservedCapacityBytes: fullReservation
+                )
+            }
+
+            catalogCommitAttempted = true
+            let commit = try await catalogStore.commitReferencedImagePreparation(
+                ReferencedImagePreparationCatalogMutation(
+                    request: request,
+                    expectedBookmarkSHA256: bookmarkSHA256,
+                    preparedImage: image,
+                    managedLocationID: managedLocationID,
+                    managedCopyCreatedAt: Date()
+                ),
+                deadline: deadline,
+                precommitValidation: {
+                    try Task.checkCancellation()
+                    try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(
+                        descriptor: descriptor,
+                        source: preflight.source,
+                        observation: preflight.observation,
+                        fileBookmarkData: bookmarkData,
+                        expectedSeal: authoritySeal
+                    )
+                }
+            )
+            try faultInjector(.catalogSaved)
+            cachedCatalog = commit.catalog
+            let result = try Self.referencedImagePreparationResult(
+                operationID: operationID,
+                request: request,
+                managedLocationID: managedLocationID,
+                image: image,
+                catalogRevision: commit.catalog.revision,
+                profileID: commit.profileID
+            )
+            _ = try await operationJournal.transition(
+                operationID,
+                to: .catalogCommitted,
+                catalogRevision: commit.catalog.revision,
+                referencedImagePreparationResult: result
+            )
+            try faultInjector(.catalogCommittedPersisted)
+            _ = try await operationJournal.transition(operationID, to: .publicationPending)
+            try faultInjector(.publicationPendingPersisted)
+            if !publicationRequired {
+                _ = try await operationJournal.transition(
+                    operationID,
+                    to: .published,
+                    message: "No retained boot generation required publication."
+                )
+                let cleanup = try await operationJournal.transition(
+                    operationID,
+                    to: .cleanupPending,
+                    message: "Preparation working-path cleanup was durably staged."
+                )
+                try faultInjector(.cleanupPendingPersisted)
+                try removeImportWorkingPaths(cleanup)
+                try faultInjector(.cleanupCompleted)
+                _ = try await operationJournal.transition(operationID, to: .complete)
+            }
+            await progress?(ImportProgress(
+                phase: .complete,
+                bytesCopied: request.expectedByteCount,
+                totalBytes: request.expectedByteCount
+            ))
+            return result
+        } catch {
+            if catalogCommitAttempted {
+                let authoritativeCatalog: ImageCatalog
+                do {
+                    authoritativeCatalog = try await catalogStore.load()
+                } catch let reloadError {
+                    _ = try? await operationJournal.noteRetry(
+                        operationID,
+                        message: "Preparation commit outcome is unknown; cleanup is fail-stopped: \(reloadError.localizedDescription)"
+                    )
+                    throw ServiceError.importFailed(
+                        "The catalog commit outcome could not be established. Preparation cleanup is paused for startup reconciliation."
+                    )
+                }
+                let record = try requireOperationRecord(
+                    operationID,
+                    await operationJournal.record(operationID)
+                )
+                if try await queryOperationCommitVisibility(record, in: authoritativeCatalog),
+                   let authoritativeImage = authoritativeCatalog.images.first(where: {
+                       $0.id == request.imageID
+                   }) {
+                    let metadata = try await catalogStore.catalogMetadataSnapshot()
+                    let profileID = metadata.profiles
+                        .first(where: { $0.imageID == request.imageID })?.id
+                    let result: PXECore.ReferencedImagePreparationResult
+                    if let recorded = record.referencedImagePreparationResult {
+                        result = recorded
+                    } else {
+                        result = try Self.referencedImagePreparationResult(
+                            operationID: operationID,
+                            request: request,
+                            managedLocationID: managedLocationID,
+                            image: authoritativeImage,
+                            catalogRevision: request.expectedCatalogRevision + 1,
+                            profileID: profileID
+                        )
+                    }
+                    cachedCatalog = authoritativeCatalog
+                    do {
+                        _ = try await ensurePostCommitJournalState(
+                            operationID: operationID,
+                            catalogRevision: request.expectedCatalogRevision + 1,
+                            error: error,
+                            referencedImagePreparationResult: result
+                        )
+                    } catch let journalError {
+                        _ = try? await operationJournal.noteRetry(
+                            operationID,
+                            message: "Preparation is committed; journal reconciliation remains pending: \(journalError.localizedDescription)"
+                        )
+                    }
+                    await progress?(ImportProgress(
+                        phase: .complete,
+                        bytesCopied: request.expectedByteCount,
+                        totalBytes: request.expectedByteCount
+                    ))
+                    return result
+                }
+            }
+            do {
+                var record = try requireOperationRecord(
+                    operationID,
+                    await operationJournal.record(operationID)
+                )
+                if record.stage != .cleanupPending {
+                    record = try await operationJournal.transition(
+                        operationID,
+                        to: .cleanupPending,
+                        message: "Preparation cleanup was durably staged before rollback."
+                    )
+                    try faultInjector(.cleanupPendingPersisted)
+                }
+                try removeImportedTargets(record.targets)
+                try removeImportWorkingPaths(record)
+                try faultInjector(.cleanupCompleted)
+                if error is CancellationError {
+                    _ = try await operationJournal.recordCancellation(operationID)
+                } else {
+                    _ = try await operationJournal.recordFailure(
+                        operationID,
+                        message: error.localizedDescription
+                    )
+                }
+            } catch let cleanupError {
+                _ = try? await operationJournal.noteRetry(
+                    operationID,
+                    message: "Preparation failed and cleanup remains pending: \(cleanupError.localizedDescription)"
+                )
+            }
+            throw error
+        }
+    }
+
     private nonisolated static func verifyReferencedDescriptor(
         _ input: FileHandle,
         bookmarkData: Data,
@@ -1021,6 +1580,7 @@ public actor ManagedLibrary {
     ) -> PXECore.CatalogOperation {
         let kind: PXECore.CatalogOperationKind = switch record.kind {
         case .importImage: .importImage
+        case .prepareReferencedImage: .prepareReferencedImage
         case .removeImage: .removeImage
         }
         let hasRetryFailure = record.lastFailure?.isRetriable == true
@@ -1292,7 +1852,7 @@ public actor ManagedLibrary {
                     }
                 }
                 if classification.family != .unknown {
-                    extractedByteCount = try extractRequiredAssets(
+                    extractedByteCount = try await extractRequiredAssets(
                         classification.requiredRelativePaths,
                         mountedAt: mounted.mountPoint,
                         destinationRoot: assetStagingRoot,
@@ -1389,12 +1949,17 @@ public actor ManagedLibrary {
         )
         if inspectionMessage == nil, classification.family != .unknown {
             let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
-            let readiness = try await activeReadinessValidator().assess(
+            let validator = try await activeReadinessValidator {
+                try Task.checkCancellation()
+            }
+            let readiness = await Self.assessReadiness(
+                validator: validator,
                 image: image,
                 libraryRoot: root,
                 endpoint: endpoint,
                 requireRecordedIntegrity: false
             )
+            try Task.checkCancellation()
             if readiness.isReady {
                 image.state = .ready
                 image.statusMessage = nil
@@ -2078,10 +2643,34 @@ public actor ManagedLibrary {
                     )
                 }
                 if record.stage == .validated {
+                    let preparationResult: PXECore.ReferencedImagePreparationResult?
+                    if record.kind == .prepareReferencedImage {
+                        guard let request = record.referencedImagePreparationRequest,
+                              let managedTarget = record.targets.first(where: { $0.role == .managedISO }),
+                              let managedLocationID = managedTarget.imageLocationID,
+                              let image = catalog.images.first(where: { $0.id == record.imageID }),
+                              let commitRevision = record.expectedCatalogRevision else {
+                            throw ServiceError.catalogCorrupt(
+                                "A committed preparation is missing its durable request, target, image, or revision."
+                            )
+                        }
+                        let metadata = try await catalogStore.catalogMetadataSnapshot()
+                        preparationResult = try Self.referencedImagePreparationResult(
+                            operationID: record.id,
+                            request: request,
+                            managedLocationID: managedLocationID,
+                            image: image,
+                            catalogRevision: commitRevision,
+                            profileID: metadata.profiles.first(where: { $0.imageID == image.id })?.id
+                        )
+                    } else {
+                        preparationResult = nil
+                    }
                     record = try await operationJournal.transition(
                         record.id,
                         to: .catalogCommitted,
                         catalogRevision: record.expectedCatalogRevision ?? catalog.revision,
+                        referencedImagePreparationResult: preparationResult,
                         message: "Startup reconciled the durable catalog commit."
                     )
                 }
@@ -2096,7 +2685,7 @@ public actor ManagedLibrary {
                 switch record.kind {
                 case .removeImage:
                     try restoreRemovalTargets(record.targets)
-                case .importImage:
+                case .importImage, .prepareReferencedImage:
                     try removeImportedTargets(record.targets)
                     try removeImportWorkingPaths(record)
                 }
@@ -2144,7 +2733,7 @@ public actor ManagedLibrary {
         if record.stage == .published {
             let message = record.kind == .removeImage
                 ? "Destructive cleanup is staged before deletion."
-                : "Import working-path cleanup is durably staged."
+                : "Managed-media working-path cleanup is durably staged."
             record = try await operationJournal.transition(
                 record.id,
                 to: .cleanupPending,
@@ -2157,7 +2746,7 @@ public actor ManagedLibrary {
                 switch record.kind {
                 case .removeImage:
                     try restoreRemovalTargets(record.targets)
-                case .importImage:
+                case .importImage, .prepareReferencedImage:
                     try removeImportedTargets(record.targets)
                     try removeImportWorkingPaths(record)
                 }
@@ -2168,7 +2757,7 @@ public actor ManagedLibrary {
                 return
             }
             switch record.kind {
-            case .importImage:
+            case .importImage, .prepareReferencedImage:
                 try removeImportWorkingPaths(record)
             case .removeImage:
                 if record.publicationRequired, !record.targets.isEmpty,
@@ -2196,6 +2785,20 @@ public actor ManagedLibrary {
             guard let image = catalog.images.first(where: { $0.id == operation.imageID }) else { return false }
             guard let iso = operation.targets.first(where: { $0.role == .managedISO }) else { return true }
             return image.sha256 == iso.identity.sha256 && image.byteCount == iso.identity.byteCount
+        case .prepareReferencedImage:
+            guard let iso = operation.targets.first(where: { $0.role == .managedISO }),
+                  let referencedLocationID = operation.referencedLocationID,
+                  let managedLocationID = iso.imageLocationID,
+                  let minimumCatalogRevision = operation.expectedCatalogRevision else { return false }
+            return try await catalogStore.referencedImagePreparationCommitIsVisible(
+                imageID: operation.imageID,
+                referencedLocationID: referencedLocationID,
+                managedLocationID: managedLocationID,
+                storedFilename: URL(fileURLWithPath: iso.stagedPath).lastPathComponent,
+                sha256: iso.identity.sha256,
+                byteCount: iso.identity.byteCount,
+                minimumCatalogRevision: minimumCatalogRevision
+            )
         case .removeImage:
             if operation.catalogRecordRemovalRequested {
                 return !catalog.images.contains(where: { $0.id == operation.imageID })
@@ -2259,6 +2862,93 @@ public actor ManagedLibrary {
             )
         }
         throw ServiceError.busy(retryAfterMilliseconds: 500)
+    }
+
+    private func replayedReferencedImagePreparationResult(
+        operationID: UUID,
+        request: PXECore.ReferencedImagePreparationRequest
+    ) async throws -> PXECore.ReferencedImagePreparationResult? {
+        guard let record = await operationJournal.record(operationID) else { return nil }
+        let fingerprint = try LibraryOperationRecord.preparationRequestFingerprint(request)
+        guard record.kind == .prepareReferencedImage,
+              record.imageID == request.imageID,
+              record.referencedLocationID == request.referencedLocationID,
+              record.requestFingerprintSHA256 == fingerprint,
+              record.referencedImagePreparationRequest == request else {
+            throw ServiceError.invalidConfiguration(
+                "The command ID is already journaled for a different library operation."
+            )
+        }
+        let catalog = try await catalogStore.load()
+        let commitVisible = try await queryOperationCommitVisibility(record, in: catalog)
+        if record.stage == .failed {
+            guard !commitVisible else {
+                throw ServiceError.catalogCorrupt(
+                    "A terminal pre-commit preparation journal record conflicts with a committed managed copy."
+                )
+            }
+            throw ServiceError.importFailed(
+                record.terminalDisposition == .cancelled
+                    ? "The previous preparation with this command ID was cancelled before commit; submit a new command ID to retry."
+                    : "The previous preparation attempt with this command ID failed before commit; submit a new command ID to retry."
+            )
+        }
+        if commitVisible {
+            guard let result = record.referencedImagePreparationResult else {
+                throw ServiceError.catalogCorrupt(
+                    "The committed preparation journal is missing its durable result receipt."
+                )
+            }
+            try result.validate(commandID: operationID, for: request)
+            cachedCatalog = catalog
+            return result
+        }
+        if record.stage.isTerminal {
+            throw ServiceError.catalogCorrupt(
+                "A completed preparation journal record has no matching managed catalog location."
+            )
+        }
+        throw ServiceError.busy(retryAfterMilliseconds: 500)
+    }
+
+    private nonisolated static func referencedImagePreparationResult(
+        operationID: UUID,
+        request: PXECore.ReferencedImagePreparationRequest,
+        managedLocationID: UUID,
+        image: ManagedBootImage,
+        catalogRevision: UInt64,
+        profileID: UUID?
+    ) throws -> PXECore.ReferencedImagePreparationResult {
+        let status: PXECore.BootImageStatus = switch image.state {
+        case .importing: .importing
+        case .ready: .ready
+        case .actionRequired: .actionRequired
+        case .unsupported: .unsupported
+        case .failed: .failed
+        }
+        guard let storedFilename = image.storedFilename else {
+            throw ServiceError.catalogCorrupt(
+                "A prepared canonical image is missing its managed ISO filename."
+            )
+        }
+        let result = PXECore.ReferencedImagePreparationResult(
+            commandID: operationID,
+            imageID: request.imageID,
+            referencedLocationID: request.referencedLocationID,
+            managedLocationID: managedLocationID,
+            sourceID: request.sourceID,
+            observationID: request.observationID,
+            sourceRevision: request.expectedSourceRevision,
+            observationFingerprintSHA256: request.observationFingerprintSHA256,
+            contentSHA256: image.sha256,
+            verifiedByteCount: image.byteCount,
+            storedFilename: storedFilename,
+            catalogRevision: catalogRevision,
+            status: status,
+            profileID: profileID
+        )
+        try result.validate(commandID: operationID, for: request)
+        return result
     }
 
     private func replayedRemovalResult(
@@ -2541,21 +3231,21 @@ public actor ManagedLibrary {
                 }
             } else {
                 throw LibraryOperationJournalError.unsafeTarget(
-                    "An import working path does not match its journal identity."
+                    "A managed-media working path does not match its journal identity."
                 )
             }
             var info = stat()
             if lstat(url.path, &info) != 0 {
                 if errno == ENOENT { continue }
                 throw LibraryOperationJournalError.persistenceFailed(
-                    "Could not inspect an import working path: \(String(cString: strerror(errno)))."
+                    "Could not inspect a managed-media working path: \(String(cString: strerror(errno)))."
                 )
             }
             guard info.st_mode & S_IFMT == expectedType,
                   info.st_uid == geteuid(),
                   info.st_mode & mode_t(0o022) == 0 else {
                 throw LibraryOperationJournalError.targetChanged(
-                    "An import working path changed owner or filesystem type; cleanup stopped."
+                    "A managed-media working path changed owner or filesystem type; cleanup stopped."
                 )
             }
             try FileManager.default.removeItem(at: url)
@@ -2598,7 +3288,8 @@ public actor ManagedLibrary {
     private func ensurePostCommitJournalState(
         operationID: UUID,
         catalogRevision: UInt64,
-        error: Error
+        error: Error,
+        referencedImagePreparationResult: PXECore.ReferencedImagePreparationResult? = nil
     ) async throws -> LibraryOperationRecord {
         var record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
         if record.stage == .requested {
@@ -2611,7 +3302,8 @@ public actor ManagedLibrary {
             record = try await operationJournal.transition(
                 operationID,
                 to: .catalogCommitted,
-                catalogRevision: catalogRevision
+                catalogRevision: catalogRevision,
+                referencedImagePreparationResult: referencedImagePreparationResult
             )
         }
         if record.stage == .catalogCommitted {
@@ -2684,19 +3376,22 @@ public actor ManagedLibrary {
         for value in [max(0, isoBytes), max(0, extractedBytes), max(0, reserve)] {
             let (sum, overflow) = total.addingReportingOverflow(value)
             guard !overflow else {
-                throw ServiceError.importFailed("The requested import capacity exceeds the supported range.")
+                throw ServiceError.importFailed("The requested managed-media capacity exceeds the supported range.")
             }
             total = sum
         }
         return total
     }
 
-    private func copyAndHash(
+    @concurrent
+    private nonisolated func copyAndHash(
         input: FileHandle,
         destination: URL,
         totalBytes: Int64,
+        deadline: Date = .distantFuture,
         progress: ProgressHandler?
     ) async throws -> String {
+        try Self.checkCancellationAndDeadline(deadline)
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
             throw ServiceError.importFailed("Could not create the managed ISO copy.")
         }
@@ -2711,7 +3406,7 @@ public actor ManagedLibrary {
         var copied: Int64 = 0
         let chunkSize: Int64 = 4 * 1_024 * 1_024
         while copied < totalBytes {
-            try Task.checkCancellation()
+            try Self.checkCancellationAndDeadline(deadline)
             let requested = Int(min(chunkSize, totalBytes - copied))
             guard let data = try input.read(upToCount: requested), !data.isEmpty else {
                 throw ServiceError.importFailed("The ISO became shorter while it was being imported.")
@@ -2721,6 +3416,7 @@ public actor ManagedLibrary {
             copied += Int64(data.count)
             await progress?(ImportProgress(phase: .copying, bytesCopied: copied, totalBytes: totalBytes))
         }
+        try Self.checkCancellationAndDeadline(deadline)
         if let trailing = try input.read(upToCount: 1), !trailing.isEmpty {
             throw ServiceError.importFailed("The ISO grew while it was being imported.")
         }
@@ -2730,19 +3426,47 @@ public actor ManagedLibrary {
             throw ServiceError.importFailed("The ISO size changed while it was being imported.")
         }
         try output.synchronize()
+        try Self.checkCancellationAndDeadline(deadline)
         guard copied == totalBytes else {
             throw ServiceError.importFailed("The ISO changed while it was being imported.")
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    private nonisolated static func checkCancellationAndDeadline(
+        _ deadline: Date
+    ) throws {
+        try Task.checkCancellation()
+        guard Date() <= deadline else {
+            throw DaemonXPCContractError.deadlineExceeded
+        }
+    }
+
+    @concurrent
+    private nonisolated static func assessReadiness(
+        validator: BootReadinessValidator,
+        image: ManagedBootImage,
+        libraryRoot: URL,
+        endpoint: PXECore.HTTPServerEndpoint,
+        requireRecordedIntegrity: Bool
+    ) async -> BootReadinessAssessment {
+        validator.assess(
+            image: image,
+            libraryRoot: libraryRoot,
+            endpoint: endpoint,
+            requireRecordedIntegrity: requireRecordedIntegrity
+        )
+    }
+
     private func extractRequiredAssets(
         _ paths: [String],
         mountedAt mountRoot: URL,
         destinationRoot: URL,
-        reserve: Int64
-    ) throws -> Int64 {
+        reserve: Int64,
+        deadline: Date = .distantFuture
+    ) async throws -> Int64 {
         guard !paths.isEmpty else { return 0 }
+        try Self.checkCancellationAndDeadline(deadline)
         let sourceResolver = try SafeAssetResolver(root: mountRoot)
         let operationStagingRoot = destinationRoot.deletingLastPathComponent().standardizedFileURL
         let importStagingRoot = operationStagingRoot.deletingLastPathComponent().standardizedFileURL
@@ -2756,6 +3480,7 @@ public actor ManagedLibrary {
             var totalAssetBytes: Int64 = 0
             var sources: [(path: String, url: URL)] = []
             for path in paths {
+                try Self.checkCancellationAndDeadline(deadline)
                 let source = try sourceResolver.resolve(relativePath: path)
                 let sourceBytes = try regularNonEmptyFileSize(source, relativePath: path, root: mountRoot)
                 let (newTotal, overflow) = totalAssetBytes.addingReportingOverflow(sourceBytes)
@@ -2771,16 +3496,28 @@ public actor ManagedLibrary {
                 throw ImportCapacityReservationError(message: error.localizedDescription)
             }
             for (path, source) in sources {
+                try Self.checkCancellationAndDeadline(deadline)
                 let destination = destinationRoot.appendingPathComponent(path)
                 try FileManager.default.createDirectory(
                     at: destination.deletingLastPathComponent(),
                     withIntermediateDirectories: true
                 )
-                try FileManager.default.copyItem(at: source, to: destination)
+                let expectedByteCount = try regularNonEmptyFileSize(
+                    source,
+                    relativePath: path,
+                    root: mountRoot
+                )
+                try await Self.copyRegularFile(
+                    from: source,
+                    to: destination,
+                    expectedByteCount: expectedByteCount,
+                    deadline: deadline
+                )
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
                 try synchronizeRegularFile(at: destination)
                 try synchronizeDirectory(at: destination.deletingLastPathComponent())
             }
+            try Self.checkCancellationAndDeadline(deadline)
             try Self.makeTreePrivate(destinationRoot)
             try synchronizeDirectory(at: destinationRoot)
             return totalAssetBytes
@@ -2788,6 +3525,101 @@ public actor ManagedLibrary {
             try? FileManager.default.removeItem(at: destinationRoot)
             throw error
         }
+    }
+
+    @concurrent
+    private nonisolated static func copyRegularFile(
+        from source: URL,
+        to destination: URL,
+        expectedByteCount: Int64,
+        deadline: Date
+    ) async throws {
+        try checkCancellationAndDeadline(deadline)
+        guard expectedByteCount > 0 else {
+            throw ServiceError.importFailed("A required ISO asset has an invalid size.")
+        }
+        let sourceDescriptor = open(source.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard sourceDescriptor >= 0 else {
+            throw ServiceError.importFailed(
+                "A required ISO asset could not be opened safely: \(String(cString: strerror(errno)))."
+            )
+        }
+        defer { close(sourceDescriptor) }
+        var initialSource = stat()
+        guard fstat(sourceDescriptor, &initialSource) == 0,
+              initialSource.st_mode & S_IFMT == S_IFREG,
+              Int64(initialSource.st_size) == expectedByteCount else {
+            throw ServiceError.importFailed("A required ISO asset changed before it could be copied.")
+        }
+
+        let destinationDescriptor = open(
+            destination.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard destinationDescriptor >= 0 else {
+            throw ServiceError.importFailed(
+                "A required ISO asset destination could not be created safely: \(String(cString: strerror(errno)))."
+            )
+        }
+        var completed = false
+        defer {
+            close(destinationDescriptor)
+            if !completed { _ = unlink(destination.path) }
+        }
+
+        var buffer = [UInt8](repeating: 0, count: 4 * 1_024 * 1_024)
+        var copied: Int64 = 0
+        while copied < expectedByteCount {
+            try checkCancellationAndDeadline(deadline)
+            let requested = min(buffer.count, Int(expectedByteCount - copied))
+            let readCount = buffer.withUnsafeMutableBytes { bytes in
+                Darwin.read(sourceDescriptor, bytes.baseAddress, requested)
+            }
+            if readCount < 0, errno == EINTR { continue }
+            guard readCount > 0 else {
+                throw ServiceError.importFailed("A required ISO asset became shorter while it was copied.")
+            }
+            var written = 0
+            while written < readCount {
+                try checkCancellationAndDeadline(deadline)
+                let writeCount = buffer.withUnsafeBytes { bytes in
+                    Darwin.write(
+                        destinationDescriptor,
+                        bytes.baseAddress!.advanced(by: written),
+                        readCount - written
+                    )
+                }
+                if writeCount < 0, errno == EINTR { continue }
+                guard writeCount > 0 else {
+                    throw ServiceError.importFailed("A required ISO asset could not be copied completely.")
+                }
+                written += writeCount
+            }
+            copied += Int64(readCount)
+        }
+        var trailingByte: UInt8 = 0
+        let trailingCount = Darwin.read(sourceDescriptor, &trailingByte, 1)
+        guard trailingCount == 0 else {
+            throw ServiceError.importFailed("A required ISO asset grew while it was copied.")
+        }
+        var finalSource = stat()
+        var finalDestination = stat()
+        guard fstat(sourceDescriptor, &finalSource) == 0,
+              fstat(destinationDescriptor, &finalDestination) == 0,
+              initialSource.st_dev == finalSource.st_dev,
+              initialSource.st_ino == finalSource.st_ino,
+              initialSource.st_mode == finalSource.st_mode,
+              initialSource.st_size == finalSource.st_size,
+              initialSource.st_mtimespec.tv_sec == finalSource.st_mtimespec.tv_sec,
+              initialSource.st_mtimespec.tv_nsec == finalSource.st_mtimespec.tv_nsec,
+              finalDestination.st_mode & S_IFMT == S_IFREG,
+              Int64(finalDestination.st_size) == expectedByteCount,
+              copied == expectedByteCount else {
+            throw ServiceError.importFailed("A required ISO asset changed while it was copied.")
+        }
+        try checkCancellationAndDeadline(deadline)
+        completed = true
     }
 
     private func synchronizeRegularFile(at url: URL) throws {

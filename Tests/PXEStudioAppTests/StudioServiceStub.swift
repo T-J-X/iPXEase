@@ -18,11 +18,26 @@ final class StudioServiceStub: StudioServiceFacade {
     var librarySourceScanCommitResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceReconciliationResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
     var librarySourceReferenceAdmissionResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
+    var referencedImagePreparationResults: [Result<ReferencedImagePreparationResult, any Error>] = []
+    var referencedImagePreparationHandler: ((
+        StudioLibrarySource,
+        StudioDiscoveredLibraryImage,
+        UUID,
+        UUID,
+        UInt64
+    ) async throws -> ReferencedImagePreparationResult)?
     var upsertedLibrarySources: [StudioLibrarySource] = []
     var removedLibrarySources: [StudioLibrarySource] = []
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
     var reconciledLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
     var admittedLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
+    var referencedImagePreparationCalls: [(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        imageID: UUID,
+        referencedLocationID: UUID,
+        expectedCatalogRevision: UInt64
+    )] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
@@ -267,6 +282,33 @@ final class StudioServiceStub: StudioServiceFacade {
         admittedLibrarySourceObservations.append((source, observation))
         guard !librarySourceReferenceAdmissionResults.isEmpty else { throw StubError.unimplemented }
         return try librarySourceReferenceAdmissionResults.removeFirst().get()
+    }
+
+    func prepareReferencedImage(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        imageID: UUID,
+        referencedLocationID: UUID,
+        expectedCatalogRevision: UInt64
+    ) async throws -> ReferencedImagePreparationResult {
+        referencedImagePreparationCalls.append((
+            source,
+            observation,
+            imageID,
+            referencedLocationID,
+            expectedCatalogRevision
+        ))
+        if let referencedImagePreparationHandler {
+            return try await referencedImagePreparationHandler(
+                source,
+                observation,
+                imageID,
+                referencedLocationID,
+                expectedCatalogRevision
+            )
+        }
+        guard !referencedImagePreparationResults.isEmpty else { throw StubError.unimplemented }
+        return try referencedImagePreparationResults.removeFirst().get()
     }
 
     func upsertImageCategory(_: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {

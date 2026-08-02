@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import PXECore
 
 public enum LibraryOperationStage: String, Codable, CaseIterable, Hashable, Sendable {
     case requested
@@ -22,6 +23,7 @@ public enum LibraryOperationTerminalDisposition: String, Codable, Hashable, Send
 
 public enum LibraryOperationKind: String, Codable, Hashable, Sendable {
     case importImage
+    case prepareReferencedImage
     case removeImage
 }
 
@@ -125,6 +127,52 @@ public struct LibraryOperationTargetIdentity: Codable, Hashable, Sendable {
             type: targetType,
             byteCount: byteCount,
             sha256: digest
+        )
+    }
+
+    /// Captures the stable filesystem identity of a regular file whose bytes
+    /// were hashed by the caller while they were written. This avoids reading a
+    /// multi-gigabyte ISO again only to bind the journal target to the digest
+    /// that the copy pipeline has already established.
+    fileprivate static func captureRegularFileMetadata(
+        at url: URL,
+        byteCount: Int64,
+        sha256: String
+    ) throws -> Self {
+        let candidate = try validatedLocalURL(url)
+        guard byteCount > 0,
+              sha256.utf8.count == 64,
+              sha256.utf8.allSatisfy({ byte in
+                  (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
+              }) else {
+            throw LibraryOperationJournalError.invalidRecord(
+                "A pre-hashed regular-file target requires a positive size and lowercase SHA-256."
+            )
+        }
+        var before = stat()
+        guard lstat(candidate.path, &before) == 0,
+              before.st_mode & S_IFMT == S_IFREG,
+              Int64(before.st_size) == byteCount else {
+            throw LibraryOperationJournalError.unsafeTarget(
+                "The pre-hashed journal target is not the expected regular file: \(candidate.path)."
+            )
+        }
+        var after = stat()
+        guard lstat(candidate.path, &after) == 0,
+              before.st_dev == after.st_dev,
+              before.st_ino == after.st_ino,
+              before.st_mode == after.st_mode,
+              before.st_size == after.st_size else {
+            throw LibraryOperationJournalError.targetChanged(
+                "The pre-hashed journal target changed while its filesystem identity was captured: \(candidate.path)."
+            )
+        }
+        return Self(
+            deviceIdentifier: UInt64(before.st_dev),
+            inode: UInt64(before.st_ino),
+            type: .regularFile,
+            byteCount: byteCount,
+            sha256: sha256
         )
     }
 
@@ -291,6 +339,35 @@ public struct LibraryOperationTarget: Codable, Hashable, Sendable {
         )
     }
 
+    static func capturePrehashedRegularFile(
+        role: LibraryOperationTargetRole,
+        originalURL: URL,
+        stagedURL: URL,
+        byteCount: Int64,
+        sha256: String,
+        imageLocationID: UUID? = nil
+    ) throws -> Self {
+        let original = originalURL.standardizedFileURL
+        let staged = stagedURL.standardizedFileURL
+        guard original.isFileURL, staged.isFileURL,
+              original.path.hasPrefix("/"), staged.path.hasPrefix("/") else {
+            throw LibraryOperationJournalError.unsafeTarget(
+                "Operation targets must use absolute local paths."
+            )
+        }
+        return Self(
+            role: role,
+            originalPath: original.path,
+            stagedPath: staged.path,
+            identity: try LibraryOperationTargetIdentity.captureRegularFileMetadata(
+                at: original,
+                byteCount: byteCount,
+                sha256: sha256
+            ),
+            imageLocationID: imageLocationID
+        )
+    }
+
     public func verifyCurrentTarget(at url: URL) throws {
         let candidate = url.standardizedFileURL
         guard candidate.path == originalPath || candidate.path == stagedPath else {
@@ -302,6 +379,33 @@ public struct LibraryOperationTarget: Codable, Hashable, Sendable {
         guard current == identity else {
             throw LibraryOperationJournalError.targetChanged(
                 "The operation target no longer matches its recorded inode and digest: \(candidate.path)."
+            )
+        }
+    }
+
+    /// Verifies the inode/type/size portion of a pre-hashed target after an
+    /// atomic rename. A later readiness assessment independently re-hashes any
+    /// ISO that can become bootable.
+    func verifyCurrentTargetMetadata(at url: URL) throws {
+        let candidate = url.standardizedFileURL
+        guard candidate.path == originalPath || candidate.path == stagedPath else {
+            throw LibraryOperationJournalError.unsafeTarget(
+                "A retry attempted to use a path that is not recorded in the operation journal."
+            )
+        }
+        guard identity.type == .regularFile else {
+            throw LibraryOperationJournalError.invalidRecord(
+                "Metadata-only target verification is valid only for a pre-hashed regular file."
+            )
+        }
+        let current = try LibraryOperationTargetIdentity.captureRegularFileMetadata(
+            at: candidate,
+            byteCount: identity.byteCount,
+            sha256: identity.sha256
+        )
+        guard current == identity else {
+            throw LibraryOperationJournalError.targetChanged(
+                "The operation target no longer matches its recorded inode and size: \(candidate.path)."
             )
         }
     }
@@ -358,6 +462,18 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
     public var kind: LibraryOperationKind
     public var imageID: UUID
     public var sourceFilename: String?
+    /// Binds an adoption-style preparation to the exact user-owned location
+    /// that authorized it. This location is metadata only and is never a
+    /// destructive filesystem target.
+    public var referencedLocationID: UUID?
+    /// Stable digest of the validated preparation request. It prevents a
+    /// daemon restart from replaying one command identifier for different
+    /// source/observation authority.
+    public var requestFingerprintSHA256: String?
+    /// Bookmark-free public request and exact committed response form a
+    /// restart-safe replay receipt for preparation commands.
+    public var referencedImagePreparationRequest: PXECore.ReferencedImagePreparationRequest?
+    public var referencedImagePreparationResult: PXECore.ReferencedImagePreparationResult?
     public var stage: LibraryOperationStage
     public var requestedAt: Date
     public var updatedAt: Date
@@ -382,6 +498,10 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
         kind: LibraryOperationKind,
         imageID: UUID,
         sourceFilename: String? = nil,
+        referencedLocationID: UUID? = nil,
+        requestFingerprintSHA256: String? = nil,
+        referencedImagePreparationRequest: PXECore.ReferencedImagePreparationRequest? = nil,
+        referencedImagePreparationResult: PXECore.ReferencedImagePreparationResult? = nil,
         targets: [LibraryOperationTarget] = [],
         workingPaths: [String] = [],
         publicationRequired: Bool = false,
@@ -397,6 +517,10 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
         self.kind = kind
         self.imageID = imageID
         self.sourceFilename = sourceFilename
+        self.referencedLocationID = referencedLocationID
+        self.requestFingerprintSHA256 = requestFingerprintSHA256
+        self.referencedImagePreparationRequest = referencedImagePreparationRequest
+        self.referencedImagePreparationResult = referencedImagePreparationResult
         self.stage = .requested
         self.requestedAt = requestedAt
         self.updatedAt = requestedAt
@@ -415,6 +539,15 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
 
     public var isPostCommit: Bool {
         catalogRevision != nil
+    }
+
+    static func preparationRequestFingerprint(
+        _ request: PXECore.ReferencedImagePreparationRequest
+    ) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let encoded = try encoder.encode(request)
+        return SHA256.hash(data: encoded).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -500,11 +633,11 @@ public actor LibraryOperationJournal {
         guard var record = recordsByID[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
-        guard record.kind == .importImage,
+        guard record.kind == .importImage || record.kind == .prepareReferencedImage,
               record.stage == .requested || record.stage == .staged || record.stage == .validated,
               reservedCapacityBytes >= 0 else {
             throw LibraryOperationJournalError.invalidRecord(
-                "Import capacity can only be updated before the catalog commit."
+                "Managed-media capacity can only be updated before the catalog commit."
             )
         }
         record.reservedCapacityBytes = reservedCapacityBytes
@@ -521,6 +654,7 @@ public actor LibraryOperationJournal {
         at date: Date = Date(),
         targets: [LibraryOperationTarget]? = nil,
         catalogRevision: UInt64? = nil,
+        referencedImagePreparationResult: PXECore.ReferencedImagePreparationResult? = nil,
         publicationReceipt: LibraryOperationPublicationReceipt? = nil,
         message: String? = nil
     ) throws -> LibraryOperationRecord {
@@ -538,6 +672,9 @@ public actor LibraryOperationJournal {
         }
         if let targets { record.targets = targets }
         if let catalogRevision { record.catalogRevision = catalogRevision }
+        if let referencedImagePreparationResult {
+            record.referencedImagePreparationResult = referencedImagePreparationResult
+        }
         if let publicationReceipt { record.publicationReceipt = publicationReceipt }
         record.stage = nextStage
         record.updatedAt = max(date, record.updatedAt)
@@ -793,6 +930,64 @@ public actor LibraryOperationJournal {
             throw LibraryOperationJournalError.invalidRecord(
                 "A published destructive operation is missing self-contained retained-payload proof."
             )
+        }
+        switch record.kind {
+        case .prepareReferencedImage:
+            guard record.referencedLocationID != nil,
+                  let request = record.referencedImagePreparationRequest,
+                  (try? request.validate()) != nil,
+                  request.imageID == record.imageID,
+                  request.referencedLocationID == record.referencedLocationID,
+                  let fingerprint = record.requestFingerprintSHA256,
+                  fingerprint.utf8.count == 64,
+                  fingerprint.utf8.allSatisfy({ byte in
+                      (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
+                  }),
+                  (try? LibraryOperationRecord.preparationRequestFingerprint(request)) == fingerprint,
+                  !record.catalogRecordRemovalRequested else {
+                throw LibraryOperationJournalError.invalidRecord(
+                    "A referenced-image preparation is missing its exact request binding."
+                )
+            }
+            if !record.targets.isEmpty
+                || record.history.contains(where: { $0.stage == .staged }) {
+                let managedTargets = record.targets.filter { $0.role == .managedISO }
+                guard managedTargets.count == 1,
+                      managedTargets[0].imageLocationID != nil else {
+                    throw LibraryOperationJournalError.invalidRecord(
+                        "A staged referenced-image preparation requires one exact managed location target."
+                    )
+                }
+            }
+            if let result = record.referencedImagePreparationResult {
+                guard let managedTarget = record.targets.first(where: { $0.role == .managedISO }),
+                      (try? result.validate(commandID: record.id, for: request)) != nil,
+                      record.catalogRevision == result.catalogRevision,
+                      result.managedLocationID == managedTarget.imageLocationID,
+                      result.storedFilename
+                          == URL(fileURLWithPath: managedTarget.stagedPath).lastPathComponent,
+                      result.contentSHA256 == managedTarget.identity.sha256,
+                      result.verifiedByteCount == managedTarget.identity.byteCount else {
+                    throw LibraryOperationJournalError.invalidRecord(
+                        "A referenced-image preparation has an invalid or target-mismatched durable result receipt."
+                    )
+                }
+            }
+            if crossedCatalogCommit,
+               record.referencedImagePreparationResult == nil {
+                throw LibraryOperationJournalError.invalidRecord(
+                    "A committed referenced-image preparation is missing its durable result receipt."
+                )
+            }
+        case .importImage, .removeImage:
+            guard record.referencedLocationID == nil,
+                  record.requestFingerprintSHA256 == nil,
+                  record.referencedImagePreparationRequest == nil,
+                  record.referencedImagePreparationResult == nil else {
+                throw LibraryOperationJournalError.invalidRecord(
+                    "Only referenced-image preparation may carry source-location request bindings."
+                )
+            }
         }
         guard record.targets.allSatisfy({
             $0.originalPath.hasPrefix("/") && $0.stagedPath.hasPrefix("/")

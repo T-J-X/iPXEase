@@ -18,6 +18,11 @@ runtime accessibility/performance pass. This document also does not claim a VM
 boot, physical ASUS boot, installer/live entrypoint, signed release, or soak
 result.
 
+The later protocol-v16 managed-copy workflow is recorded separately in
+[`REFERENCED_IMAGE_PREPARATION_2026-08-02.md`](REFERENCED_IMAGE_PREPARATION_2026-08-02.md).
+It does not change the admission evidence or retroactively promote this record's
+visual gate.
+
 ## User flow and authority
 
 ISO Folders remains an ordinary library-management surface rather than an

@@ -304,8 +304,8 @@ and replays the exact committed response without rehashing. Late XPC cancellatio
 cannot replace a terminal committed result, and client retry is limited to
 transport interruption or an indeterminate local deadline.
 
-The current extension advances the control plane to protocol v15 and catalog
-schema 12. After Verify Identity produces `verifiedUnmatched`, the ISO Folders
+The referenced-admission extension advanced the control plane to protocol v15
+and catalog schema 12. After Verify Identity produces `verifiedUnmatched`, the ISO Folders
 sheet offers a separate **Add to Library as Reference** action. Admission carries
 the exact prior observation fingerprint, SHA-256, and byte count, then repeats
 the descriptor/bookmark/path seal and byte verification. The atomic transaction
@@ -326,12 +326,35 @@ without visible overlap; populated ISO/reference rows and runtime accessibility
 evidence remain, so the slice is `GATE_SOFTWARE_PASSED_VISUAL_PENDING`; see
 [`validation/REFERENCED_IMAGE_ADMISSION_2026-08-02.md`](validation/REFERENCED_IMAGE_ADMISSION_2026-08-02.md).
 
-This is now a real user-facing managed/referenced/hybrid catalog workflow, but
-not complete Image Library V2 or referenced-media boot support. A separately
-verified preparation path for referenced media, a complete cache-class deletion
-model, and separately authorized user-owned file deletion remain absent or fail
-closed. Accordingly IL-11–IL-15 and IL-29–IL-32 are not collectively closed,
-although IL-12 and IL-30 have complete local evidence. These slices must not be
+Protocol v16 adds the separate **Prepare for PXE** path without changing catalog
+schema 12. It is offered only when an available attached source observation
+still identifies the exact Action Required referenced primary. The daemon
+rechecks that complete authority, copies and hashes the ISO into journaled
+managed staging, classifies the managed copy, extracts bounded recipe assets,
+evaluates readiness, and commits a new managed primary while retaining the
+original user-owned reference as secondary. A requested initial manual profile
+is created only for a genuinely Ready result. The original ISO is never mutated
+or included in cleanup targets.
+
+The preparation journal stores a pathless request/result receipt and requires
+the exact managed-location identity for commit visibility; the pre-existing
+canonical row alone can never satisfy replay. Pre-commit cancellation/deadline
+failure rolls back metadata and attempts exact managed-file cleanup; any cleanup
+failure stays durably pending for startup retry. A committed preparation remains
+authoritative while publication or working-path cleanup retries. The native
+Image Locations flow exposes confirmation, real cancellation, inline retry
+while exact authority remains eligible, authoritative Ready, and
+completed-but-blocked states without inventing progress or bootability. The
+implementation and focused tests are recorded in
+[`validation/REFERENCED_IMAGE_PREPARATION_2026-08-02.md`](validation/REFERENCED_IMAGE_PREPARATION_2026-08-02.md).
+
+This is now a real user-facing managed/referenced/hybrid catalog and preparation
+workflow, but not complete Image Library V2 or iVentoy-class qualification. A
+complete cache-class deletion model, separately authorized user-owned file
+deletion, populated visual/accessibility evidence, retained publication proof,
+and the Q0/Q1/Q2 hardware entrypoint matrix remain open or fail closed.
+Accordingly IL-11–IL-15 and IL-29–IL-32 are not collectively closed, although
+IL-12 and IL-30 have complete local admission evidence. These slices must not be
 cited as closing Image Library V2, Q0/Q1/Q2, or iVentoy parity.
 
 ---

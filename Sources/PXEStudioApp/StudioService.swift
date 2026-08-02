@@ -67,6 +67,13 @@ protocol StudioServiceFacade: AnyObject {
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult
+    func prepareReferencedImage(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        imageID: UUID,
+        referencedLocationID: UUID,
+        expectedCatalogRevision: UInt64
+    ) async throws -> PXECore.ReferencedImagePreparationResult
     func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy
     func removeImageCategory(_ id: UUID) async throws -> StudioLibraryTaxonomy
     func upsertImageTag(_ tag: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy
@@ -691,6 +698,62 @@ final class ProductionStudioService: StudioServiceFacade {
         )
     }
 
+    func prepareReferencedImage(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        imageID: UUID,
+        referencedLocationID: UUID,
+        expectedCatalogRevision: UInt64
+    ) async throws -> PXECore.ReferencedImagePreparationResult {
+        try await connect()
+        guard source.id == observation.sourceID,
+              source.isEnabled,
+              source.isHealthy,
+              !source.bookmarkIsStale,
+              observation.availability == .available,
+              let identity = observation.identity,
+              identity.state == .attached,
+              identity.canonicalImageID == imageID,
+              identity.imageLocationID == referencedLocationID,
+              identity.verifiedByteCount == observation.byteCount else {
+            throw StudioServiceError.invalidImage
+        }
+
+        return try await withReadOnlySourceObservation(source: source, observation: observation) { access in
+            let request = PXECore.ReferencedImagePreparationRequest(
+                imageID: imageID,
+                referencedLocationID: referencedLocationID,
+                expectedCatalogRevision: expectedCatalogRevision,
+                sourceID: source.id,
+                observationID: observation.id,
+                expectedSourceRevision: source.revision,
+                observationFingerprintSHA256: identity.observationFingerprintSHA256,
+                expectedSHA256: identity.contentSHA256,
+                expectedByteCount: identity.verifiedByteCount,
+                createInitialProfile: true,
+                preferredDisplayName: nil
+            )
+            try request.validate()
+            let commandID = UUID()
+            let response = try await performWithReconnectRetry(
+                shouldRetry: Self.isIndeterminateDescriptorOutcome
+            ) {
+                // A retry deliberately keeps the command identity while the
+                // XPC client creates a fresh correlation/deadline envelope.
+                try await self.client.prepareReferencedImage(
+                    readOnlyFileHandle: access.fileHandle,
+                    request: request,
+                    commandID: commandID
+                )
+            }
+            guard case .referencedImagePrepared(let result) = response else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            try result.validate(commandID: commandID, for: request)
+            return result
+        }
+    }
+
     private func performLibrarySourceObservationReconciliation(
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage,
@@ -1194,6 +1257,7 @@ final class ProductionStudioService: StudioServiceFacade {
         case .operationChanged(let operation):
             let operationName: String = switch operation.kind {
             case .importImage: "Image import"
+            case .prepareReferencedImage: "Referenced image preparation"
             case .removeImage: "Image removal"
             case .scanSource: "Library scan"
             case .downloadMedia: "Media download"

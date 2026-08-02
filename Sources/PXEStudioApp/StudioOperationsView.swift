@@ -342,6 +342,7 @@ private extension StudioOperationKey {
         switch self {
         case .server: "Server lifecycle"
         case .imageImport: "Managed image import"
+        case .imagePreparation(let id): "Prepare image \(id.uuidString)"
         case .imageRemoval(let id): "Image \(id.uuidString)"
         case .imageLocation(let id): "Image locations \(id.uuidString)"
         case .download(let id): "Download \(id)"
@@ -392,6 +393,7 @@ private extension CatalogOperationKind {
     var title: String {
         switch self {
         case .importImage: "Image import"
+        case .prepareReferencedImage: "Referenced image preparation"
         case .removeImage: "Image removal"
         case .scanSource: "Library scan"
         case .downloadMedia: "Media download"

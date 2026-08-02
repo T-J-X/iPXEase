@@ -12,6 +12,7 @@ public enum CatalogMetadataContractError: Error, LocalizedError, Sendable, Equat
 
 public enum CatalogOperationKind: String, Codable, CaseIterable, Hashable, Sendable {
     case importImage
+    case prepareReferencedImage
     case removeImage
     case scanSource
     case downloadMedia

@@ -127,6 +127,24 @@ struct ReadinessTests {
         #expect(!result.isReady)
     }
 
+    @Test("readiness validation honors an interruption before hashing")
+    func honorsInterruptionCheck() throws {
+        let fixture = try makeReadyFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let result = BootReadinessValidator(interruptionCheck: {
+            throw ReadinessInterruption.requested
+        }).assess(
+            image: fixture.image,
+            libraryRoot: fixture.root,
+            endpoint: try HTTPServerEndpoint(address: IPv4Address("192.0.2.1"), port: 8080),
+            requireRecordedIntegrity: false
+        )
+
+        #expect(!result.isReady)
+        #expect(result.message == "Boot readiness validation was interrupted.")
+    }
+
     @Test("stale extracted assets are suppressed from generated menus")
     func suppressesStaleAssets() async throws {
         let fixture = try makeReadyFixture()
@@ -193,6 +211,10 @@ struct ReadinessTests {
         let managedImages = root.appendingPathComponent("Library/Images")
         #expect((try FileManager.default.contentsOfDirectory(atPath: managedImages.path)).isEmpty)
     }
+}
+
+private enum ReadinessInterruption: Error {
+    case requested
 }
 
 private func makeReadyFixture() throws -> (root: URL, image: ManagedBootImage) {

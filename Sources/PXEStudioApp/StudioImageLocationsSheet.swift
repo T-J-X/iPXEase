@@ -9,6 +9,7 @@ struct StudioImageLocationsSheet: View {
     @State private var isShowingReferencePicker = false
     @State private var pickerError: String?
     @State private var pendingDetachment: PXECore.ImageLocationDisclosure?
+    @State private var pendingPreparation: StudioImagePreparationCandidate?
 
     private var state: StudioLoadableState<PXECore.ImageLocationDisclosureListing?> {
         model.imageLocationState(for: image.id)
@@ -18,8 +19,16 @@ struct StudioImageLocationsSheet: View {
         state.value
     }
 
-    private var isWorking: Bool {
+    private var isLocationWorking: Bool {
         state.phase.isLoading || model.isImageLocationOperationRunning(image.id)
+    }
+
+    private var isPreparing: Bool {
+        model.imagePreparationState(for: image.id) == .running
+    }
+
+    private var isWorking: Bool {
+        isLocationWorking || isPreparing
     }
 
     private var managedCopyRemovalPresentation: StudioManagedCopyRemovalPresentation? {
@@ -90,6 +99,25 @@ struct StudioImageLocationsSheet: View {
         } message: {
             Text(detachmentMessage)
         }
+        .confirmationDialog(
+            "Prepare this image for PXE?",
+            isPresented: Binding(
+                get: { pendingPreparation != nil },
+                set: { if !$0 { pendingPreparation = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingPreparation
+        ) { candidate in
+            Button("Prepare for PXE") {
+                pendingPreparation = nil
+                model.prepareReferencedImage(for: candidate.imageID)
+            }
+            Button("Cancel", role: .cancel) { pendingPreparation = nil }
+        } message: { candidate in
+            Text(
+                "PXE Studio will make a verified managed copy of \(candidate.filename) and leave the original in \(candidate.sourceName) untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
+            )
+        }
         .alert(
             "Couldn’t choose that ISO",
             isPresented: Binding(
@@ -137,6 +165,7 @@ struct StudioImageLocationsSheet: View {
     ) -> some View {
         let managedLocations = listing.locations.filter(\.hasManagedCopy)
         let referencedLocations = listing.locations.filter(\.hasReferencedFile)
+        let preparationCandidate = model.imagePreparationCandidate(for: image.id)
         return List {
             Section("Summary") {
                 LabeledContent("Image", value: listing.canonicalDisplayName)
@@ -159,7 +188,7 @@ struct StudioImageLocationsSheet: View {
                 )
             }
 
-            if isWorking {
+            if isLocationWorking {
                 Section {
                     HStack(spacing: StudioSpacing.small) {
                         ProgressView()
@@ -193,6 +222,13 @@ struct StudioImageLocationsSheet: View {
                 }
             }
 
+            if preparationCandidate != nil
+                || model.imagePreparationState(for: image.id) != .idle {
+                Section("Prepare for PXE") {
+                    imagePreparationContent(candidate: preparationCandidate)
+                }
+            }
+
             Section("Recorded Locations") {
                 ForEach(listing.locations) { location in
                     locationRow(location, totalCount: listing.locations.count)
@@ -210,7 +246,8 @@ struct StudioImageLocationsSheet: View {
                 Text(
                     "PXE Studio first verifies the selected file’s exact size and SHA-256. "
                     + "It stores a read-only reference without copying or deleting the file. "
-                    + "A referenced-only primary remains Action Required and is not served until an explicit preparation workflow completes."
+                    + "A referenced-only primary remains Action Required and is not served until preparation completes. "
+                    + "Preparation is available only while the exact linked ISO Folder observation remains verified and available."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -230,6 +267,152 @@ struct StudioImageLocationsSheet: View {
         }
         .listStyle(.inset)
         .accessibilityIdentifier("images.locations.list")
+    }
+
+    @ViewBuilder
+    private func imagePreparationContent(
+        candidate: StudioImagePreparationCandidate?
+    ) -> some View {
+        switch model.imagePreparationState(for: image.id) {
+        case .idle:
+            if let candidate {
+                preparationPrompt(candidate)
+            }
+        case .running:
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudioSpacing.medium) {
+                    preparationProgress
+                    Spacer(minLength: StudioSpacing.medium)
+                    cancelPreparationButton
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    preparationProgress
+                    cancelPreparationButton
+                }
+            }
+            .accessibilityIdentifier("images.locations.prepare.progress")
+        case .ready:
+            StudioNotice(
+                title: "Managed media is Ready",
+                detail: "The refreshed authoritative service snapshot reports this image as Ready and the original referenced ISO remains untouched. If the server is running, confirm Operations has no publication retry pending before booting a client.",
+                symbol: "checkmark.seal.fill",
+                tint: StudioPalette.mint
+            )
+            .accessibilityIdentifier("images.locations.prepare.ready")
+        case .blocked(let detail):
+            preparationResultNotice(
+                title: "Managed copy needs attention",
+                detail: detail,
+                symbol: "exclamationmark.triangle.fill",
+                tint: StudioPalette.amber,
+                candidate: candidate
+            )
+            .accessibilityIdentifier("images.locations.prepare.blocked")
+        case .cancelled:
+            preparationResultNotice(
+                title: "Preparation cancelled",
+                detail: "PXE Studio stopped waiting for this preparation. Refresh the image locations before retrying if the helper may already have committed the managed copy.",
+                symbol: "stop.circle",
+                tint: StudioPalette.amber,
+                candidate: candidate
+            )
+            .accessibilityIdentifier("images.locations.prepare.cancelled")
+        case .failed(let detail):
+            preparationResultNotice(
+                title: "Preparation failed",
+                detail: detail,
+                symbol: "xmark.octagon.fill",
+                tint: StudioPalette.rose,
+                candidate: candidate
+            )
+            .accessibilityIdentifier("images.locations.prepare.failed")
+        }
+    }
+
+    private func preparationPrompt(
+        _ candidate: StudioImagePreparationCandidate
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                preparationPromptText(candidate)
+                Spacer(minLength: StudioSpacing.medium)
+                prepareButton(candidate)
+            }
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                preparationPromptText(candidate)
+                prepareButton(candidate)
+            }
+        }
+        .accessibilityIdentifier("images.locations.prepare.prompt")
+    }
+
+    private func preparationPromptText(
+        _ candidate: StudioImagePreparationCandidate
+    ) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            Text("Create a managed boot copy")
+                .font(.body.weight(.semibold))
+            Text(
+                "PXE Studio can copy the verified \(candidate.filename) into its managed library, validate its boot assets, and leave the original file untouched."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func prepareButton(
+        _ candidate: StudioImagePreparationCandidate
+    ) -> some View {
+        Button("Prepare for PXE", systemImage: "shippingbox.and.arrow.backward") {
+            pendingPreparation = candidate
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!model.canStartReferencedImagePreparation)
+        .help(model.imagePreparationHelp(candidateIsAvailable: true))
+        .accessibilityIdentifier("images.locations.prepare.start")
+    }
+
+    private var preparationProgress: some View {
+        HStack(alignment: .top, spacing: StudioSpacing.small) {
+            ProgressView()
+                .controlSize(.small)
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Text(model.imagePreparationOperationLabel(for: image.id) ?? "Preparing a verified managed copy…")
+                    .font(.callout.weight(.medium))
+                Text("Copying, classifying, and validating can take several minutes. The original ISO is not modified.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var cancelPreparationButton: some View {
+        Button("Cancel", role: .cancel) {
+            model.cancelImagePreparation(for: image.id)
+        }
+        .accessibilityIdentifier("images.locations.prepare.cancel")
+    }
+
+    private func preparationResultNotice(
+        title: String,
+        detail: String,
+        symbol: String,
+        tint: Color,
+        candidate: StudioImagePreparationCandidate?
+    ) -> some View {
+        StudioNotice(
+            title: title,
+            detail: detail,
+            symbol: symbol,
+            tint: tint,
+            actionTitle: candidate == nil ? nil : "Retry…",
+            action: candidate.map { candidate in
+                { pendingPreparation = candidate }
+            },
+            actionAccessibilityIdentifier: "images.locations.prepare.retry"
+        )
     }
 
     private func locationRow(

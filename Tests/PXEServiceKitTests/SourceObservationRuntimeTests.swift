@@ -158,6 +158,165 @@ struct SourceObservationRuntimeTests {
         #expect(try Data(contentsOf: fixture.observedISO) == fixture.observedBytes)
     }
 
+    @Test("preparation copies exact referenced bytes, preserves the source, and replays durably")
+    func preparationCreatesManagedPrimaryAndPreservesReference() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+
+        let verificationRequest = fixture.daemonRequest()
+        let verificationDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let verificationResponse = await runtime.reconcileLibrarySourceObservation(
+            verificationRequest,
+            readOnlyFileHandle: verificationDescriptor,
+            client: fixture.owner
+        )
+        try verificationDescriptor.close()
+        let verified = try sourceObservationRuntimeResult(
+            verificationResponse,
+            for: verificationRequest
+        )
+
+        var admissionPayload = fixture.reconciliation
+        admissionPayload.expectedSourceRevision = verified.sourceRevision
+        admissionPayload.intent = .addReference
+        admissionPayload.admissionEvidence = .init(identity: verified.identity)
+        let admissionRequest = DaemonXPCRequest(
+            payload: .reconcileLibrarySourceObservation(admissionPayload)
+        )
+        let admissionDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let admissionResponse = await runtime.reconcileLibrarySourceObservation(
+            admissionRequest,
+            readOnlyFileHandle: admissionDescriptor,
+            client: fixture.owner
+        )
+        try admissionDescriptor.close()
+        let admitted = try sourceObservationRuntimeResult(admissionResponse, for: admissionRequest)
+        let imageID = try #require(admitted.canonicalImageID)
+        let referencedLocationID = try #require(admitted.imageLocationID)
+        let originalResourceValues = try fixture.observedISO.resourceValues(forKeys: [
+            .fileSizeKey,
+            .contentModificationDateKey,
+            .fileResourceIdentifierKey,
+        ])
+
+        let preparation = ReferencedImagePreparationRequest(
+            imageID: imageID,
+            referencedLocationID: referencedLocationID,
+            expectedCatalogRevision: admitted.catalogRevision,
+            sourceID: admitted.sourceID,
+            observationID: admitted.observationID,
+            expectedSourceRevision: admitted.sourceRevision,
+            observationFingerprintSHA256: admitted.observationFingerprintSHA256,
+            expectedSHA256: admitted.contentSHA256,
+            expectedByteCount: admitted.verifiedByteCount
+        )
+        let genericRequest = DaemonXPCRequest(
+            payload: .prepareReferencedImage(preparation)
+        )
+        let genericResponse = await runtime.handle(genericRequest, client: fixture.owner)
+        #expect(genericResponse.failure?.code == "invalidRequest")
+        #expect(genericResponse.failure?.message.contains("dedicated read-only file-handle") == true)
+
+        let unauthorizedRequest = DaemonXPCRequest(
+            payload: .prepareReferencedImage(preparation)
+        )
+        let unauthorizedDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let unauthorizedResponse = await runtime.prepareReferencedImage(
+            unauthorizedRequest,
+            readOnlyFileHandle: unauthorizedDescriptor,
+            client: DaemonXPCClientIdentity(
+                processIdentifier: 9_302,
+                effectiveUserIdentifier: 502
+            )
+        )
+        try unauthorizedDescriptor.close()
+        #expect(unauthorizedResponse.failure?.code == "managementOwnerMismatch")
+
+        let commandID = UUID(uuidString: "B172E5F7-98B0-448A-AE01-E6725CBE918B")!
+        let library = try ManagedLibrary(
+            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
+            mounter: nil
+        )
+        let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let result = try await library.prepareReferencedISO(
+            fromReadOnlyFileHandle: descriptor,
+            request: preparation,
+            operationID: commandID,
+            options: ImportOptions(
+                inspectMountedContents: false,
+                minimumFreeSpaceReserve: 0
+            )
+        )
+        try descriptor.close()
+
+        #expect(result.imageID == imageID)
+        #expect(result.referencedLocationID == referencedLocationID)
+        #expect(result.catalogRevision == admitted.catalogRevision + 1)
+        #expect(result.contentSHA256 == admitted.contentSHA256)
+        #expect(result.verifiedByteCount == admitted.verifiedByteCount)
+        #expect(result.status != .importing)
+        #expect(result.status != .failed)
+        #expect(result.profileID == nil)
+
+        let managedISO = fixture.baseRoot
+            .appendingPathComponent("Library/Images", isDirectory: true)
+            .appendingPathComponent(result.storedFilename)
+        #expect(try Data(contentsOf: managedISO) == fixture.observedBytes)
+        #expect(try Data(contentsOf: fixture.observedISO) == fixture.observedBytes)
+        let finalResourceValues = try fixture.observedISO.resourceValues(forKeys: [
+            .fileSizeKey,
+            .contentModificationDateKey,
+            .fileResourceIdentifierKey,
+        ])
+        #expect(finalResourceValues.fileSize == originalResourceValues.fileSize)
+        #expect(finalResourceValues.contentModificationDate == originalResourceValues.contentModificationDate)
+        #expect(
+            sourceObservationRuntimeArchive(finalResourceValues.fileResourceIdentifier)
+                == sourceObservationRuntimeArchive(originalResourceValues.fileResourceIdentifier)
+        )
+
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        let listing = try await store.listImageLocations(for: imageID)
+        #expect(listing.storageMode == .hybrid)
+        #expect(listing.locations.count == 2)
+        let retainedReference = try #require(listing.locations.first {
+            $0.id == referencedLocationID
+        })
+        #expect(retainedReference.ownership == .referenced)
+        #expect(!retainedReference.isPrimary)
+        #expect(retainedReference.bookmarkData == admissionPayload.bookmarkData)
+        let managedLocation = try #require(listing.locations.first {
+            $0.id == result.managedLocationID
+        })
+        #expect(managedLocation.ownership == .managed)
+        #expect(managedLocation.isPrimary)
+        #expect(managedLocation.storedFilename == result.storedFilename)
+        let metadata = try await library.catalogMetadataSnapshot()
+        let operation = try #require(metadata.operations.first { $0.id == commandID })
+        #expect(operation.kind == .prepareReferencedImage)
+        #expect(operation.phase == .complete)
+
+        let restarted = try ManagedLibrary(
+            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
+            mounter: nil
+        )
+        let replayDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let replayed = try await restarted.prepareReferencedISO(
+            fromReadOnlyFileHandle: replayDescriptor,
+            request: preparation,
+            operationID: commandID,
+            options: ImportOptions(
+                inspectMountedContents: false,
+                minimumFreeSpaceReserve: 0
+            )
+        )
+        try replayDescriptor.close()
+        #expect(replayed == result)
+        #expect(try await store.load().images.count == 1)
+        #expect(try await store.listImageLocations(for: imageID).locations.count == 2)
+    }
+
     @Test("an expired queued reconciliation cannot commit hidden identity state")
     func deadlineExpiryBeforeCommitLeavesCatalogUnchanged() async throws {
         let fixture = try await SourceObservationRuntimeFixture.make()

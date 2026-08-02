@@ -477,6 +477,10 @@ public actor DaemonServiceRuntime {
                 response = .success(for: request, payload: .diagnosticsCompleted(try await snapshot()))
             case .importImage:
                 throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle XPC method.")
+            case .prepareReferencedImage:
+                throw ServiceError.invalidConfiguration(
+                    "Referenced-image preparation requires the dedicated read-only file-handle XPC method."
+                )
             case .attachImageLocation:
                 throw ServiceError.invalidConfiguration(
                     "Referenced image-location attachment requires the dedicated read-only file-handle XPC method."
@@ -588,6 +592,128 @@ public actor DaemonServiceRuntime {
                 importJobs[trackedJobID] = job
                 revision &+= 1
                 _ = await recordServiceEvent(.importJobChanged(job), timestamp: job.completedAt ?? Date())
+                if let library { await recordCatalogOperation(library: library, id: trackedJobID) }
+                await recordRevisionChange()
+            }
+            response = .failure(for: request, error: Self.transportError(error))
+        }
+        finishCommand(response, key: commandKey, fingerprint: fingerprint)
+        return response
+    }
+
+    public func prepareReferencedImage(
+        _ request: DaemonXPCRequest,
+        readOnlyFileHandle: FileHandle,
+        client: DaemonXPCClientIdentity
+    ) async -> DaemonXPCResponse {
+        do {
+            try request.validate()
+        } catch {
+            return .failure(for: request, error: Self.transportError(error))
+        }
+        let admission = await admit(request, client: client)
+        let commandKey: CommandKey
+        let fingerprint: CommandFingerprint
+        switch admission {
+        case .respond(let response): return response
+        case .execute(let key, let admittedFingerprint):
+            commandKey = key
+            fingerprint = admittedFingerprint
+        }
+        await refreshExpiredSession()
+        let response: DaemonXPCResponse
+        var trackedJobID: UUID?
+        do {
+            try request.validate()
+            guard case .prepareReferencedImage(let payload) = request.payload else {
+                throw ServiceError.invalidConfiguration(
+                    "The file-handle method requires a referenced-image preparation payload."
+                )
+            }
+            let authorization = try await ensureManagementPolicy().authorize(
+                operationID: request.commandID,
+                operation: .importImage,
+                target: "prepare-referenced:\(payload.imageID.uuidString):\(payload.referencedLocationID.uuidString)",
+                client: client
+            )
+            try await acquireMutation(.importing, authorization: authorization, client: client)
+            defer { releaseMutation() }
+            try authorizeLibraryMutation(client)
+            guard let library = try existingManagedLibrary() else {
+                throw ServiceError.invalidConfiguration("The managed library does not exist.")
+            }
+
+            let jobID = request.commandID
+            trackedJobID = jobID
+            let initialJob = PXECore.ImportJob(
+                id: jobID,
+                sourceFilename: "Referenced ISO \(payload.imageID.uuidString.prefix(8))",
+                startedAt: Date(),
+                state: .running,
+                phase: .validating
+            )
+            importJobs[jobID] = initialJob
+            importJobOrder.append(jobID)
+            trimImportJobs()
+            revision &+= 1
+            _ = await recordServiceEvent(
+                .importJobChanged(initialJob),
+                timestamp: initialJob.startedAt ?? Date()
+            )
+            await recordRevisionChange()
+
+            let publicationRequired = try await publicationContext(for: library) != nil
+            if publicationRequired {
+                _ = try await reconcileLibraryOperationsIfRequired(library)
+            }
+            let result = try await library.prepareReferencedISO(
+                fromReadOnlyFileHandle: readOnlyFileHandle,
+                request: payload,
+                operationID: jobID,
+                options: ImportOptions(preferredDisplayName: payload.preferredDisplayName),
+                publicationRequired: publicationRequired,
+                deadline: request.deadline,
+                progress: { [weak self] progress in
+                    await self?.updateImportJob(jobID, progress: progress)
+                }
+            )
+            let catalog = try await library.catalogSnapshot()
+            if publicationRequired,
+               let image = catalog.images.first(where: { $0.id == result.imageID }) {
+                try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
+                _ = try? await reconcileLibraryOperationsIfRequired(library)
+            }
+            let operation = await library.operationRecord(jobID)
+            if var job = importJobs[jobID] {
+                job.state = .succeeded
+                job.phase = .complete
+                job.progress = 1
+                job.completedAt = Date()
+                job.imageID = result.imageID
+                job.message = operation?.stage == .complete
+                    ? "Preparation complete"
+                    : "Preparation committed; boot publication or cleanup remains pending and will be retried."
+                importJobs[jobID] = job
+                _ = await recordServiceEvent(
+                    .importJobChanged(job),
+                    timestamp: job.completedAt ?? Date()
+                )
+            }
+            await recordCatalogOperation(library: library, id: jobID)
+            revision &+= 1
+            await recordRevisionChange()
+            response = .success(for: request, payload: .referencedImagePrepared(result))
+        } catch {
+            if let trackedJobID, var job = importJobs[trackedJobID] {
+                job.state = error is CancellationError ? .cancelled : .failed
+                job.completedAt = Date()
+                job.errorDescription = error.localizedDescription
+                importJobs[trackedJobID] = job
+                revision &+= 1
+                _ = await recordServiceEvent(
+                    .importJobChanged(job),
+                    timestamp: job.completedAt ?? Date()
+                )
                 if let library { await recordCatalogOperation(library: library, id: trackedJobID) }
                 await recordRevisionChange()
             }

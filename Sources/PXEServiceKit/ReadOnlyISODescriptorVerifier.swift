@@ -269,6 +269,51 @@ nonisolated struct ReadOnlyISODescriptorVerifier: Sendable {
         expectedSeal: Seal,
         label: String = "source-observed ISO"
     ) throws {
+        let snapshot = try stableSourceObservationAuthoritySnapshot(
+            descriptor: descriptor,
+            source: source,
+            observation: observation,
+            fileBookmarkData: fileBookmarkData,
+            label: label,
+            changedMessage: "The source-observed ISO changed after its bytes were verified. Scan and try again."
+        )
+        guard snapshot.seal == expectedSeal else {
+            throw ServiceError.importFailed(
+                "The source-observed ISO changed after its bytes were verified. Scan and try again."
+            )
+        }
+    }
+
+    /// Proves that the source-folder traversal, selected-file bookmark, and
+    /// caller-supplied read-only descriptor all identify one stable observed
+    /// file before a separate copy-and-hash pipeline begins. The returned seal
+    /// must be passed back to `revalidateSourceObservation` immediately before
+    /// the catalog commit.
+    static func verifySourceObservationAuthority(
+        descriptor: Int32,
+        source: PXECore.LibrarySource,
+        observation: PXECore.DiscoveredLibraryImage,
+        fileBookmarkData: Data,
+        label: String = "source-observed ISO"
+    ) throws -> Seal {
+        try stableSourceObservationAuthoritySnapshot(
+            descriptor: descriptor,
+            source: source,
+            observation: observation,
+            fileBookmarkData: fileBookmarkData,
+            label: label,
+            changedMessage: "The source-observed ISO changed while its access authority was being verified."
+        ).seal
+    }
+
+    private static func stableSourceObservationAuthoritySnapshot(
+        descriptor: Int32,
+        source: PXECore.LibrarySource,
+        observation: PXECore.DiscoveredLibraryImage,
+        fileBookmarkData: Data,
+        label: String,
+        changedMessage: String
+    ) throws -> SourceResourceSnapshot {
         let initialSnapshot = try sourceObservationAuthoritySnapshot(
             descriptor: descriptor,
             source: source,
@@ -283,12 +328,10 @@ nonisolated struct ReadOnlyISODescriptorVerifier: Sendable {
             fileBookmarkData: fileBookmarkData,
             label: label
         )
-        guard initialSnapshot.seal == expectedSeal,
-              finalSnapshot == initialSnapshot else {
-            throw ServiceError.importFailed(
-                "The source-observed ISO changed after its bytes were verified. Scan and try again."
-            )
+        guard finalSnapshot == initialSnapshot else {
+            throw ServiceError.importFailed(changedMessage)
         }
+        return initialSnapshot
     }
 
     private static func sourceObservationAuthoritySnapshot(

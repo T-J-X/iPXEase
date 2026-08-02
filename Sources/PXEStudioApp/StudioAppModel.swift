@@ -108,6 +108,7 @@ final class StudioAppModel {
     private let preferencesStore: any StudioPreferencesStoring
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
+    @ObservationIgnored private var imagePreparationTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private let interfaceDiscovery: @Sendable () -> [StudioNetworkInterface]
     @ObservationIgnored private let heartbeatInterval: Duration
     @ObservationIgnored private let currentDate: @Sendable () -> Date
@@ -134,6 +135,7 @@ final class StudioAppModel {
 
     var snapshot: StudioSnapshot
     var operations = StudioOperationTracker()
+    private var imagePreparationResults: [UUID: StudioImagePreparationState] = [:]
     var destination: StudioDestination = .overview
     var selectedImageIDs: Set<UUID> = []
     var selectedSessionID: UUID?
@@ -158,6 +160,9 @@ final class StudioAppModel {
         }
     }
     var isImporting: Bool { operations.isActive(.imageImport) }
+    var isPreparingReferencedImage: Bool {
+        operations.hasActiveOperation(in: .imagePreparation)
+    }
     var isShowingImporter = false
     var isShowingOnboarding = false
     var isShowingOperations = false
@@ -336,6 +341,7 @@ final class StudioAppModel {
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
     var serverToggleHelp: String {
         if isImporting { return "Wait for the current image import to finish" }
+        if isPreparingReferencedImage { return "Wait for the current image preparation to finish" }
         if isServerCommandRunning { return lastCommandLabel ?? "PXE Studio is completing a server command" }
         if isDiagnosticsRunning { return "Wait for the current preflight diagnostics to finish" }
         if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
@@ -351,7 +357,10 @@ final class StudioAppModel {
         return "Run preflight checks and start PXE services"
     }
     var canToggleServer: Bool {
-        guard !isServerCommandRunning, !isImporting, !isDiagnosticsRunning else { return false }
+        guard !isServerCommandRunning,
+              !isImporting,
+              !isPreparingReferencedImage,
+              !isDiagnosticsRunning else { return false }
         if shouldOfferServerStop { return true }
         guard canBeginPrivilegedOperation else { return false }
         return hasPrivilegedServiceAuthority
@@ -396,6 +405,112 @@ final class StudioAppModel {
     }
     var isInspectorVisibleInWorkspace: Bool { isInspectorPresented && canPresentInspector }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
+
+    func imagePreparationState(for imageID: UUID) -> StudioImagePreparationState {
+        if operations.isActive(.imagePreparation(imageID)) { return .running }
+        return imagePreparationResults[imageID] ?? .idle
+    }
+
+    func imagePreparationOperationLabel(for imageID: UUID) -> String? {
+        operations.active[.imagePreparation(imageID)]?.label
+    }
+
+    func imagePreparationCandidate(for imageID: UUID) -> StudioImagePreparationCandidate? {
+        guard let image = snapshot.images.first(where: { $0.id == imageID }),
+              image.readiness == .actionRequired,
+              !librarySourcesAreStale else { return nil }
+
+        let locationState = imageLocationState(for: imageID)
+        guard locationState.freshness == .current,
+              locationState.failure == nil,
+              let listing = locationState.value,
+              listing.canonicalImageID == imageID,
+              (1..<UInt64(Int64.max)).contains(listing.revision),
+              let primary = listing.locations.first(where: \.isPrimary),
+              primary.ownership == .referenced,
+              primary.availability == .available,
+              !listing.locations.contains(where: \.hasManagedCopy) else { return nil }
+
+        var eligibleSourcesByID: [UUID: StudioLibrarySource] = [:]
+        for source in librarySources where source.isEnabled
+            && source.isHealthy
+            && !source.bookmarkIsStale
+            && (1..<UInt64(Int64.max)).contains(source.revision) {
+            eligibleSourcesByID[source.id] = source
+        }
+        let normalizedImageDigest = image.checksum.lowercased()
+        var matchingObservation: StudioDiscoveredLibraryImage?
+        for observation in discoveredLibraryImages {
+            guard eligibleSourcesByID[observation.sourceID] != nil,
+                  observation.availability == .available,
+                  observation.filename.lowercased().hasSuffix(".iso"),
+                  observation.byteCount == image.sizeBytes,
+                  let identity = observation.identity,
+                  identity.state == .attached,
+                  identity.canonicalImageID == imageID,
+                  identity.imageLocationID == primary.id,
+                  identity.verifiedByteCount == observation.byteCount,
+                  identity.contentSHA256.lowercased() == normalizedImageDigest,
+                  identity.observationFingerprintSHA256.count == 64,
+                  identity.contentSHA256.count == 64,
+                  (try? identity.validateForPersistence()) != nil else { continue }
+            if let current = matchingObservation {
+                let currentVerifiedAt = current.identity?.verifiedAt ?? .distantPast
+                let candidateVerifiedAt = identity.verifiedAt
+                guard candidateVerifiedAt > currentVerifiedAt
+                    || (candidateVerifiedAt == currentVerifiedAt
+                        && observation.id.uuidString > current.id.uuidString) else { continue }
+            }
+            matchingObservation = observation
+        }
+        guard let matchingObservation,
+              let source = eligibleSourcesByID[matchingObservation.sourceID] else { return nil }
+
+        return StudioImagePreparationCandidate(
+            imageID: imageID,
+            referencedLocationID: primary.id,
+            sourceID: source.id,
+            observationID: matchingObservation.id,
+            filename: matchingObservation.filename,
+            sourceName: source.name,
+            expectedCatalogRevision: listing.revision
+        )
+    }
+
+    func canPrepareReferencedImage(_ imageID: UUID) -> Bool {
+        imagePreparationCandidate(for: imageID) != nil
+            && canStartReferencedImagePreparation
+    }
+
+    var canStartReferencedImagePreparation: Bool {
+        canBeginPrivilegedOperation
+            && hasPrivilegedServiceAuthority
+            && !isImporting
+            && !isLibrarySourceDomainBusy
+    }
+
+    func imagePreparationHelp(candidateIsAvailable: Bool) -> String {
+        guard candidateIsAvailable else {
+            return "Refresh Image Locations and ISO Folders to confirm an available exact referenced ISO."
+        }
+        if isPreparingReferencedImage {
+            return "Wait for the current image preparation to finish."
+        }
+        if isImporting {
+            return "Wait for the current image import to finish."
+        }
+        if isLibrarySourceDomainBusy {
+            return "Wait for the current ISO Folder operation to finish."
+        }
+        if !canBeginPrivilegedOperation || !hasPrivilegedServiceAuthority {
+            return imageLocationManagementHelp
+        }
+        return "Make a verified PXE Studio-managed copy and keep the original ISO untouched."
+    }
+
+    func imagePreparationHelp(for imageID: UUID) -> String {
+        imagePreparationHelp(candidateIsAvailable: imagePreparationCandidate(for: imageID) != nil)
+    }
 
     func isImageRemovalRunning(_ imageID: UUID) -> Bool {
         operations.isActive(.imageRemoval(imageID))
@@ -456,8 +571,11 @@ final class StudioAppModel {
         let hadSessionSelection = selectedSessionID != nil
         let hadProfileSelection = selectedProfileID != nil
         snapshot = candidate
+        var imagesByID: [UUID: StudioBootImage] = [:]
+        for image in candidate.images { imagesByID[image.id] = image }
+        reconcileImagePreparationResults(imagesByID: imagesByID)
 
-        let visibleImageIDs = Set(candidate.images.map(\.id))
+        let visibleImageIDs = Set(imagesByID.keys)
         selectedImageIDs.formIntersection(visibleImageIDs)
         imageLocationStates = imageLocationStates.filter { visibleImageIDs.contains($0.key) }
         if let imageLocationManagerImageID,
@@ -484,6 +602,26 @@ final class StudioAppModel {
             managedCopyRemovalConfirmation = nil
         }
         return true
+    }
+
+    private func reconcileImagePreparationResults(
+        imagesByID: [UUID: StudioBootImage]
+    ) {
+        for imageID in Array(imagePreparationResults.keys)
+            where !operations.isActive(.imagePreparation(imageID)) {
+            guard let priorState = imagePreparationResults[imageID] else { continue }
+            guard let image = imagesByID[imageID] else {
+                imagePreparationResults[imageID] = nil
+                continue
+            }
+            let managedCopyIsVisible = imageLocationState(for: imageID).value?
+                .locations.contains(where: \.hasManagedCopy) == true
+            if image.readiness == .ready {
+                imagePreparationResults[imageID] = .ready
+            } else if priorState == .ready || managedCopyIsVisible {
+                imagePreparationResults[imageID] = preparationResultState(for: image)
+            }
+        }
     }
 
     private func snapshotIsNewer(_ candidate: StudioSnapshot) -> Bool {
@@ -524,7 +662,9 @@ final class StudioAppModel {
         canManageLibrarySources
     }
     var canManageLibrarySources: Bool {
-        canBeginPrivilegedOperation && !isLibrarySourceDomainBusy && hasPrivilegedServiceAuthority
+        canBeginPrivilegedOperation
+            && !isLibrarySourceDomainBusy
+            && hasPrivilegedServiceAuthority
     }
     var librarySourceManagementHelp: String {
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
@@ -537,7 +677,8 @@ final class StudioAppModel {
         return "Add a folder to discover ISO files; verify an exact file before linking it to matching canonical media."
     }
     var canManageImageLocations: Bool {
-        canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+        canBeginPrivilegedOperation
+            && hasPrivilegedServiceAuthority
     }
     var imageLocationManagementHelp: String {
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
@@ -581,21 +722,27 @@ final class StudioAppModel {
         )
     }
     var canImportImage: Bool {
-        canBeginPrivilegedOperation && !isImporting && hasPrivilegedServiceAuthority
+        canBeginPrivilegedOperation
+            && !isImporting
+            && hasPrivilegedServiceAuthority
     }
     var canRunDiagnostics: Bool {
-        canBeginPrivilegedOperation && !isDiagnosticsRunning && hasPrivilegedServiceAuthority
+        canBeginPrivilegedOperation
+            && !isDiagnosticsRunning
+            && hasPrivilegedServiceAuthority
     }
     var activeWorkCount: Int? {
         guard let authoritative = snapshot.authoritativeActiveWorkCount else { return nil }
-        return max(authoritative, snapshot.activeSessionCount ?? 0) + (isImporting ? 1 : 0)
+        return max(authoritative, snapshot.activeSessionCount ?? 0)
+            + (isImporting ? 1 : 0)
+            + (isPreparingReferencedImage ? 1 : 0)
     }
     var activeWorkCountText: String {
         activeWorkCount.map(String.init) ?? "Unavailable"
     }
     var activeWorkMayExist: Bool {
         if let activeWorkCount { return activeWorkCount > 0 }
-        return snapshot.phase != .offline || isImporting
+        return snapshot.phase != .offline || isImporting || isPreparingReferencedImage
     }
     var canCompleteNetworkOnboarding: Bool {
         guard !interfaceName.isEmpty, !serverAddress.isEmpty else { return false }
@@ -693,7 +840,9 @@ final class StudioAppModel {
             && !updateState.holdsLifecycleMaintenance
     }
     var canBeginPrivilegedOperation: Bool {
-        !isMaintainingHelper && !updateState.holdsLifecycleMaintenance
+        !isMaintainingHelper
+            && !updateState.holdsLifecycleMaintenance
+            && !isPreparingReferencedImage
     }
     var canPrepareForUpdate: Bool { canPerformIdleMaintenance }
     var canCheckForUpdates: Bool {
@@ -831,6 +980,99 @@ final class StudioAppModel {
 
     func cancelImport() {
         importTask?.cancel()
+    }
+
+    func prepareReferencedImage(for imageID: UUID) {
+        guard let candidate = imagePreparationCandidate(for: imageID),
+              let source = librarySources.first(where: { $0.id == candidate.sourceID }),
+              let observation = discoveredLibraryImages.first(where: {
+                  $0.id == candidate.observationID && $0.sourceID == candidate.sourceID
+              }) else {
+            presentedError = "Refresh Image Locations and ISO Folders before preparing this referenced image."
+            return
+        }
+        guard admitPrivilegedOperation("prepare this image for PXE"),
+              admitPrivilegedServiceAuthority("prepare this image for PXE"),
+              canStartReferencedImagePreparation,
+              let operationID = beginOperation(
+                  .imagePreparation(imageID),
+                  label: "Preparing a verified managed copy…"
+              ) else { return }
+
+        imagePreparationResults[imageID] = nil
+        imagePreparationTasks[imageID] = Task {
+            var operationOutcome: StudioOperationOutcome = .succeeded
+            var helperCommittedPreparation = false
+            defer {
+                imagePreparationTasks[imageID] = nil
+                finishOperation(
+                    .imagePreparation(imageID),
+                    id: operationID,
+                    outcome: operationOutcome
+                )
+                var imagesByID: [UUID: StudioBootImage] = [:]
+                for image in snapshot.images { imagesByID[image.id] = image }
+                reconcileImagePreparationResults(imagesByID: imagesByID)
+            }
+
+            do {
+                _ = try await service.prepareReferencedImage(
+                    source: source,
+                    observation: observation,
+                    imageID: imageID,
+                    referencedLocationID: candidate.referencedLocationID,
+                    expectedCatalogRevision: candidate.expectedCatalogRevision
+                )
+                helperCommittedPreparation = true
+                let authoritative = try await service.refreshSnapshot()
+                guard authoritative.connectionState == .available else {
+                    throw StudioServiceError.helperUnavailable
+                }
+                _ = applySnapshot(authoritative)
+                guard snapshot.connectionState == .available,
+                      let preparedImage = snapshot.images.first(where: { $0.id == imageID }) else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                imagePreparationResults[imageID] = preparationResultState(for: preparedImage)
+            } catch is CancellationError {
+                operationOutcome = .cancelled
+                imagePreparationResults[imageID] = .cancelled
+            } catch {
+                let message = mapServiceError(error, action: "prepare image for PXE")
+                operationOutcome = .failed(message)
+                imagePreparationResults[imageID] = .failed(message)
+            }
+            if helperCommittedPreparation {
+                await refreshImageLocations(for: imageID)
+            }
+        }
+    }
+
+    func cancelImagePreparation(for imageID: UUID) {
+        imagePreparationTasks[imageID]?.cancel()
+    }
+
+    private func preparationResultState(
+        for image: StudioBootImage
+    ) -> StudioImagePreparationState {
+        switch image.readiness {
+        case .ready:
+            return .ready
+        case .actionRequired:
+            return .blocked(
+                image.note
+                    ?? "The managed copy was created, but the authoritative service still reports Action Required."
+            )
+        case .unsupported:
+            return .blocked(
+                image.note
+                    ?? "The managed copy was created, but the authoritative service reports that this image is unsupported."
+            )
+        case .importing:
+            return .blocked(
+                "The authoritative service still reports that preparation is in progress. Refresh before offering this image to PXE clients."
+            )
+        }
     }
 
     func prepareImageRemoval() {
@@ -1203,6 +1445,11 @@ final class StudioAppModel {
         var state = imageLocationState(for: listing.canonicalImageID)
         let didApply = state.succeed(with: listing, revision: listing.revision)
         imageLocationStates[listing.canonicalImageID] = state
+        if didApply {
+            var imagesByID: [UUID: StudioBootImage] = [:]
+            for image in snapshot.images { imagesByID[image.id] = image }
+            reconcileImagePreparationResults(imagesByID: imagesByID)
+        }
         if didApply,
            managedCopyRemovalConfirmation?.imageID == listing.canonicalImageID,
            managedCopyRemovalConfirmation?.catalogRevision != listing.revision {
@@ -2666,6 +2913,10 @@ final class StudioAppModel {
 
     @discardableResult
     private func admitPrivilegedOperation(_ action: String) -> Bool {
+        if isPreparingReferencedImage {
+            presentedError = "Wait for the current image preparation to finish before you \(action)."
+            return false
+        }
         if isMaintainingHelper {
             presentedError = "Wait for privileged-helper maintenance to finish before you \(action)."
             return false

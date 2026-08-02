@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import PXECore
 import PXEServiceKit
 
 private struct DaemonLaunchConfiguration: Codable {
@@ -36,6 +37,12 @@ struct PXEStudioDaemonMain {
                                 readOnlyFileHandle: handle,
                                 client: client
                             )
+                        case .prepareReferencedImage:
+                            await runtime.prepareReferencedImage(
+                                request,
+                                readOnlyFileHandle: handle,
+                                client: client
+                            )
                         case .attachImageLocation:
                             await runtime.attachImageLocation(
                                 request,
@@ -48,11 +55,24 @@ struct PXEStudioDaemonMain {
                                 readOnlyFileHandle: handle,
                                 client: client
                             )
-                        default:
-                            await runtime.importImage(
-                                request,
-                                readOnlyFileHandle: handle,
-                                client: client
+                        case .claimManagementOwner, .snapshot, .start, .stop, .heartbeat,
+                             .preflightImageRemoval, .removeImage, .diagnostics,
+                             .mutateCatalogMetadata, .bulkMutateImageMetadata,
+                             .detachImageLocation, .setPrimaryImageLocation,
+                             .listImageLocations, .listCatalogMetadata,
+                             .listLibrarySources, .upsertLibrarySource, .removeLibrarySource,
+                             .commitLibrarySourceScan,
+                             .listRecipePacks, .installRecipePack, .activateRecipePack,
+                             .rollbackRecipePack, .removeRecipePack,
+                             .listDownloads, .installUserTrustedDownloadSource,
+                             .removeUserTrustedDownloadSource, .createDownloadJob,
+                             .controlDownloadJob, .listServiceEvents:
+                            .failure(
+                                for: request,
+                                error: PXECore.ServiceErrorDTO(
+                                    code: "invalidRequestKind",
+                                    message: "This request kind is not valid on a read-only file-handle route."
+                                )
                             )
                         }
                     }

@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Image-location XPC v15 contract")
+@Suite("Image-location XPC v16 contract")
 struct ImageLocationXPCTests {
     private let timestamp = Date(timeIntervalSince1970: 2_000_100_000)
     private let imageID = UUID(uuidString: "A1000000-0000-0000-0000-000000000001")!

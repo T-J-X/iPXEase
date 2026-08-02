@@ -29,6 +29,7 @@ public struct BootReadinessValidator: Sendable {
     private let manifestSHA256: String?
     private let requirePackBinding: Bool
     private let windowsMediaQualifications: [WindowsMediaQualification]
+    private let interruptionCheck: @Sendable () throws -> Void
 
     public init(
         manifest: PXECore.BootRecipeManifest = .builtIn,
@@ -36,7 +37,8 @@ public struct BootReadinessValidator: Sendable {
         packVersion: String? = nil,
         manifestSHA256: String? = nil,
         requirePackBinding: Bool = false,
-        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
+        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
+        interruptionCheck: @escaping @Sendable () throws -> Void = {}
     ) {
         self.manifest = manifest
         self.packID = packID
@@ -44,6 +46,7 @@ public struct BootReadinessValidator: Sendable {
         self.manifestSHA256 = manifestSHA256
         self.requirePackBinding = requirePackBinding
         self.windowsMediaQualifications = windowsMediaQualifications
+        self.interruptionCheck = interruptionCheck
     }
 
     /// Computes fresh integrity evidence. When `requireRecordedIntegrity` is true,
@@ -55,6 +58,11 @@ public struct BootReadinessValidator: Sendable {
         endpoint: PXECore.HTTPServerEndpoint,
         requireRecordedIntegrity: Bool
     ) -> BootReadinessAssessment {
+        do {
+            try interruptionCheck()
+        } catch {
+            return failed("Boot readiness validation was interrupted.")
+        }
         guard !image.classification.supportedFirmware.contains(.secureBootX64) else {
             return failed(
                 "Secure Boot remains Action Required: the bundled iPXE 2.0.0 first stage is rooted in Microsoft UEFI CA 2011, and compatible firmware db/dbx plus the complete loaded payload chain still require retained Q2 evidence."
@@ -114,6 +122,7 @@ public struct BootReadinessValidator: Sendable {
         }
 
         do {
+            try interruptionCheck()
             guard let storedFilename = image.storedFilename else {
                 return failed(
                     "Referenced-only media remains Action Required until an explicit preparation workflow establishes boot authority."
@@ -144,6 +153,7 @@ public struct BootReadinessValidator: Sendable {
             let assetRoot = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)", isDirectory: true)
             var assets: [ExtractedAssetIntegrityRecord] = []
             for relativePath in image.classification.requiredRelativePaths {
+                try interruptionCheck()
                 _ = try PXECore.ManagedRelativePath(relativePath)
                 let url = assetRoot.appendingPathComponent(relativePath)
                 let file = try inspectRegularFile(url, containedBy: assetRoot)
@@ -153,6 +163,7 @@ public struct BootReadinessValidator: Sendable {
                     sha256: try sha256(of: url)
                 ))
             }
+            try interruptionCheck()
             assets.sort { $0.relativePath < $1.relativePath }
             if requireRecordedIntegrity {
                 guard image.extractedAssetIntegrityState == .verified,
@@ -258,8 +269,10 @@ public struct BootReadinessValidator: Sendable {
         defer { try? handle.close() }
         var hasher = SHA256()
         while let data = try handle.read(upToCount: 4 * 1_024 * 1_024), !data.isEmpty {
+            try interruptionCheck()
             hasher.update(data: data)
         }
+        try interruptionCheck()
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -39,6 +39,38 @@ struct ImageLocationPrimaryCandidate: Equatable, Sendable {
     let location: PXECore.ImageLocationDisclosure
 }
 
+/// Internal authority retained by the helper while a referenced ISO is copied.
+/// Bookmark bytes never cross the XPC boundary; the managed-library workflow
+/// receives this value only after the catalog has rebound the public request to
+/// the exact current source observation and referenced location.
+struct ReferencedImagePreparationPreflight: Equatable, Sendable {
+    let catalogRevision: UInt64
+    let canonicalImage: ManagedBootImage
+    let referencedLocation: PXECore.ImageLocation
+    let source: PXECore.LibrarySource
+    let observation: PXECore.DiscoveredLibraryImage
+}
+
+struct ReferencedImagePreparationCatalogMutation: Equatable, Sendable {
+    let request: PXECore.ReferencedImagePreparationRequest
+    let expectedBookmarkSHA256: String
+    let preparedImage: ManagedBootImage
+    let managedLocationID: UUID
+    let managedCopyCreatedAt: Date
+}
+
+struct ReferencedImagePreparationCatalogCommit: Equatable, Sendable {
+    let catalog: ImageCatalog
+    let managedLocation: PXECore.ImageLocation
+    let profileID: UUID?
+}
+
+private struct ReferencedImagePreparationEvidence: Equatable, Sendable {
+    let source: PXECore.LibrarySource
+    let observation: PXECore.DiscoveredLibraryImage
+    let location: PXECore.ImageLocation
+}
+
 enum LibrarySourceObservationReconciliationPreflight: Equatable, Sendable {
     case verify(
         source: PXECore.LibrarySource,
@@ -127,6 +159,9 @@ public actor CatalogStore {
     private static let maximumChildRecordsPerImage = 4_096
     private static let maximumNormalizedRecords = 250_000
     private static let maximumSourceObservationReceipts = 10_000
+    private static let nilUUID = UUID(
+        uuidString: "00000000-0000-0000-0000-000000000000"
+    )!
     private static let schemaMigrationLocks = CatalogSchemaLockRegistry()
     private static let legacyFilename = "catalog.json"
     private static let legacyBackupFilename = "catalog.json.migrated-backup"
@@ -438,6 +473,759 @@ public actor CatalogStore {
             try execute("COMMIT", on: database, operation: .write)
             committed = true
         }
+    }
+
+    // MARK: - Referenced-image preparation
+
+    /// Resolves the exact helper-held bookmark authority for an admitted,
+    /// referenced-only ISO. This is intentionally internal: bookmark bytes
+    /// must never enter an XPC response or UI model.
+    func referencedImagePreparationPreflight(
+        _ request: PXECore.ReferencedImagePreparationRequest
+    ) throws -> ReferencedImagePreparationPreflight {
+        try request.validate()
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.invalidConfiguration("The referenced canonical image does not exist.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var committed = false
+            try execute("BEGIN", on: database, operation: .read)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+            let preflight = try requireReferencedImagePreparationPreflight(
+                request,
+                in: database
+            )
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+            return preflight
+        }
+    }
+
+    /// Atomically promotes a referenced-only canonical image after its exact
+    /// bytes have been copied, inspected, and validated in managed storage.
+    /// The referenced location remains intact as a secondary location; generic
+    /// catalog saves continue to reject this ownership transition.
+    func commitReferencedImagePreparation(
+        _ mutation: ReferencedImagePreparationCatalogMutation,
+        deadline: Date = .distantFuture,
+        precommitValidation: @Sendable () throws -> Void = {},
+        commitDecisionClock: @Sendable () -> Date = Date.init
+    ) throws -> ReferencedImagePreparationCatalogCommit {
+        try validateReferencedImagePreparationMutation(mutation)
+        guard deadline.timeIntervalSinceReferenceDate.isFinite else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced-image preparation deadline is invalid."
+            )
+        }
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.invalidConfiguration("The referenced canonical image does not exist.")
+        }
+
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            guard Date() <= deadline else { throw DaemonXPCContractError.deadlineExceeded }
+
+            let authority = try requireReferencedImagePreparationPreflight(
+                mutation.request,
+                in: database
+            )
+            guard authority.referencedLocation.bookmarkSHA256 == mutation.expectedBookmarkSHA256,
+                  authority.canonicalImage.id == mutation.preparedImage.id,
+                  authority.canonicalImage.originalFilename == mutation.preparedImage.originalFilename,
+                  authority.canonicalImage.importedAt == mutation.preparedImage.importedAt else {
+                throw ServiceError.invalidConfiguration(
+                    "The referenced ISO authority or canonical identity changed while its managed copy was prepared."
+                )
+            }
+
+            let sortOrder = try canonicalImageSortOrder(
+                mutation.request.imageID,
+                in: database
+            )
+            let demoteSQL = """
+                UPDATE image_location SET is_primary = 0
+                WHERE canonical_image_id = ? AND is_primary = 1
+                  AND ownership = 'referenced'
+                """
+            var demote: OpaquePointer?
+            guard sqlite3_prepare_v2(database, demoteSQL, -1, &demote, nil) == SQLITE_OK,
+                  let demote else {
+                throw currentSQLiteError(
+                    database,
+                    context: "prepare referenced primary demotion",
+                    operation: .write
+                )
+            }
+            guard bind(mutation.request.imageID.uuidString, at: 1, to: demote) == SQLITE_OK,
+                  sqlite3_step(demote) == SQLITE_DONE else {
+                sqlite3_finalize(demote)
+                throw currentSQLiteError(
+                    database,
+                    context: "demote the referenced primary",
+                    operation: .write
+                )
+            }
+            sqlite3_finalize(demote)
+            guard sqlite3_changes(database) == 1 else {
+                throw ServiceError.invalidConfiguration(
+                    "The referenced-only image no longer has one exact referenced primary."
+                )
+            }
+
+            guard let storedFilename = mutation.preparedImage.storedFilename else {
+                throw ServiceError.invalidConfiguration(
+                    "The prepared image is missing its managed ISO filename."
+                )
+            }
+            try insertManagedLocation(
+                id: mutation.managedLocationID,
+                canonicalImageID: mutation.request.imageID,
+                storedFilename: storedFilename,
+                isPrimary: true,
+                createdAt: mutation.managedCopyCreatedAt,
+                into: database
+            )
+            try upsertCanonicalImage(
+                mutation.preparedImage,
+                sortOrder: sortOrder,
+                into: database
+            )
+            try replaceImageChildren(for: mutation.preparedImage, in: database)
+            if mutation.request.createInitialProfile {
+                try ensureInitialProfile(for: mutation.preparedImage, in: database)
+            }
+
+            let profileID = try soleBootProfileID(
+                for: mutation.request.imageID,
+                in: database
+            )
+            if mutation.preparedImage.state == .ready,
+               mutation.request.createInitialProfile,
+               profileID == nil {
+                throw ServiceError.catalogCorrupt(
+                    "The prepared Ready image did not receive its requested initial boot profile."
+                )
+            }
+            if !mutation.request.createInitialProfile, profileID != nil {
+                throw ServiceError.catalogCorrupt(
+                    "Referenced-image preparation created an unrequested boot profile."
+                )
+            }
+            try requireNormalizedCatalogRecordBound(in: database)
+
+            let catalogRevision = try bumpCatalogRevision(in: database)
+            guard catalogRevision == mutation.request.expectedCatalogRevision + 1 else {
+                throw ServiceError.catalogCorrupt(
+                    "Referenced-image preparation advanced the catalog to an unexpected revision."
+                )
+            }
+            let catalog = try readNormalizedCatalog(from: database)
+            let persistedImage = catalog.images.first(where: {
+                $0.id == mutation.request.imageID
+            })
+            guard catalog.revision == catalogRevision,
+                  persistedImage == mutation.preparedImage else {
+                var mismatches: [String] = []
+                if catalog.revision != catalogRevision { mismatches.append("revision") }
+                if let persistedImage {
+                    if persistedImage.originalFilename != mutation.preparedImage.originalFilename {
+                        mismatches.append("original filename")
+                    }
+                    if persistedImage.storedFilename != mutation.preparedImage.storedFilename {
+                        mismatches.append("stored filename")
+                    }
+                    if persistedImage.importedAt != mutation.preparedImage.importedAt {
+                        mismatches.append("import time")
+                    }
+                    if persistedImage.classification != mutation.preparedImage.classification {
+                        mismatches.append("classification")
+                    }
+                    if persistedImage.state != mutation.preparedImage.state {
+                        mismatches.append("state")
+                    }
+                    if persistedImage.statusMessage != mutation.preparedImage.statusMessage {
+                        mismatches.append("status message")
+                    }
+                    if persistedImage.sourceIntegrityState != mutation.preparedImage.sourceIntegrityState
+                        || persistedImage.sourceIntegrity != mutation.preparedImage.sourceIntegrity {
+                        mismatches.append("source integrity")
+                    }
+                    if persistedImage.extractedAssetIntegrityState
+                        != mutation.preparedImage.extractedAssetIntegrityState
+                        || persistedImage.extractedAssetIntegrity
+                            != mutation.preparedImage.extractedAssetIntegrity {
+                        mismatches.append("asset integrity")
+                    }
+                } else {
+                    mismatches.append("canonical image")
+                }
+                throw ServiceError.catalogCorrupt(
+                    "The prepared canonical image could not be read back exactly before commit"
+                        + (mismatches.isEmpty ? "." : ": \(mismatches.joined(separator: ", ")).")
+                )
+            }
+            let managedLocation = try readImageLocation(
+                id: mutation.managedLocationID,
+                imageID: mutation.request.imageID,
+                from: database
+            )
+            guard managedLocation.ownership == .managed,
+                  managedLocation.storedFilename == storedFilename,
+                  managedLocation.availability == .available,
+                  managedLocation.isPrimary else {
+                throw ServiceError.catalogCorrupt(
+                    "The prepared managed image location could not be read back exactly before commit."
+                )
+            }
+
+            try Task.checkCancellation()
+            try precommitValidation()
+            try Task.checkCancellation()
+            let retainedEvidence = try requireReferencedImagePreparationEvidence(
+                mutation.request,
+                in: database
+            )
+            var expectedRetainedLocation = authority.referencedLocation
+            expectedRetainedLocation.isPrimary = false
+            guard retainedEvidence.source == authority.source,
+                  retainedEvidence.observation == authority.observation,
+                  retainedEvidence.location == expectedRetainedLocation,
+                  retainedEvidence.location.bookmarkSHA256 == mutation.expectedBookmarkSHA256 else {
+                throw ServiceError.invalidConfiguration(
+                    "The referenced ISO evidence changed before managed preparation could commit."
+                )
+            }
+            try Task.checkCancellation()
+            let commitDecidedAt = commitDecisionClock()
+            guard commitDecidedAt.timeIntervalSinceReferenceDate.isFinite else {
+                throw ServiceError.invalidConfiguration(
+                    "The referenced-image preparation commit decision time is invalid."
+                )
+            }
+            guard commitDecidedAt <= deadline else {
+                throw DaemonXPCContractError.deadlineExceeded
+            }
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return ReferencedImagePreparationCatalogCommit(
+                catalog: catalog,
+                managedLocation: managedLocation,
+                profileID: profileID
+            )
+        }
+    }
+
+    /// Exact durable evidence used by operation-journal recovery. A later
+    /// catalog revision is acceptable, but the managed primary identity, path,
+    /// digest, byte count, and retained referenced location must still match.
+    func referencedImagePreparationCommitIsVisible(
+        imageID: UUID,
+        referencedLocationID: UUID,
+        managedLocationID: UUID,
+        storedFilename: String,
+        sha256: String,
+        byteCount: Int64,
+        minimumCatalogRevision: UInt64
+    ) throws -> Bool {
+        guard imageID != Self.nilUUID,
+              referencedLocationID != Self.nilUUID,
+              managedLocationID != Self.nilUUID,
+              referencedLocationID != managedLocationID,
+              isSafeISOFilename(storedFilename),
+              Self.isLowercaseSHA256(sha256),
+              byteCount > 0,
+              (1...UInt64(Int64.max)).contains(minimumCatalogRevision) else {
+            throw ServiceError.invalidConfiguration(
+                "Referenced-image preparation commit evidence is invalid."
+            )
+        }
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw ServiceError.catalogCorrupt(
+                "The image catalog disappeared while preparation commit evidence was being read."
+            )
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var committed = false
+            try execute("BEGIN", on: database, operation: .read)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+            let revision = try catalogRevision(in: database)
+            guard revision >= minimumCatalogRevision else {
+                try execute("COMMIT", on: database, operation: .read)
+                committed = true
+                return false
+            }
+
+            let managedCount = try referencedPreparationManagedEvidenceCount(
+                imageID: imageID,
+                managedLocationID: managedLocationID,
+                storedFilename: storedFilename,
+                sha256: sha256,
+                byteCount: byteCount,
+                in: database
+            )
+            let referencedCount = try referencedPreparationRetainedLocationCount(
+                imageID: imageID,
+                referencedLocationID: referencedLocationID,
+                in: database
+            )
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+            return managedCount == 1 && referencedCount == 1
+        }
+    }
+
+    private func requireReferencedImagePreparationPreflight(
+        _ request: PXECore.ReferencedImagePreparationRequest,
+        in database: OpaquePointer
+    ) throws -> ReferencedImagePreparationPreflight {
+        let revision = try catalogRevision(in: database)
+        guard revision == request.expectedCatalogRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The image catalog changed before referenced-image preparation began. Refresh and try again."
+            )
+        }
+        let evidence = try requireReferencedImagePreparationEvidence(request, in: database)
+        let catalog = try readNormalizedCatalog(from: database)
+        guard catalog.revision == revision,
+              let canonicalImage = catalog.images.first(where: { $0.id == request.imageID }),
+              canonicalImage.sha256 == request.expectedSHA256,
+              canonicalImage.byteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced canonical image no longer matches the selected content identity."
+            )
+        }
+        let listing = try readImageLocationListing(for: request.imageID, from: database)
+        guard listing.revision == revision,
+              listing.locations.count < PXECore.ImageLocationDisclosureListing.maximumLocations,
+              listing.locations.allSatisfy({ $0.ownership == .referenced }),
+              listing.locations.first(where: { $0.id == request.referencedLocationID })
+                == evidence.location else {
+            throw ServiceError.invalidConfiguration(
+                "The canonical image is no longer referenced-only or has no room for a managed copy."
+            )
+        }
+        try requireUnpreparedReferencedImageShape(canonicalImage, in: database)
+        guard try soleBootProfileID(for: request.imageID, in: database) == nil else {
+            throw ServiceError.invalidConfiguration(
+                "A referenced-only image with an existing boot profile cannot be prepared implicitly."
+            )
+        }
+        return ReferencedImagePreparationPreflight(
+            catalogRevision: revision,
+            canonicalImage: canonicalImage,
+            referencedLocation: evidence.location,
+            source: evidence.source,
+            observation: evidence.observation
+        )
+    }
+
+    private func requireReferencedImagePreparationEvidence(
+        _ request: PXECore.ReferencedImagePreparationRequest,
+        in database: OpaquePointer
+    ) throws -> ReferencedImagePreparationEvidence {
+        let source = try librarySourceForReconciliation(request.sourceID, in: database)
+        guard source.revision == request.expectedSourceRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The ISO folder changed before referenced-image preparation could commit. Refresh and try again."
+            )
+        }
+        let observation = try discoveredImageForReconciliation(
+            request.observationID,
+            sourceID: request.sourceID,
+            in: database
+        )
+        try requireReconcileable(source: source, observation: observation)
+        guard observation.observationFingerprintSHA256 == request.observationFingerprintSHA256,
+              observation.byteCount == request.expectedByteCount,
+              let identity = observation.identity,
+              identity.state == .attached,
+              identity.observationFingerprintSHA256 == request.observationFingerprintSHA256,
+              identity.contentSHA256 == request.expectedSHA256,
+              identity.verifiedByteCount == request.expectedByteCount,
+              identity.canonicalImageID == request.imageID,
+              identity.imageLocationID == request.referencedLocationID else {
+            throw ServiceError.invalidConfiguration(
+                "The source observation no longer has the exact attached identity selected for preparation. Verify it again."
+            )
+        }
+        let location = try readImageLocation(
+            id: request.referencedLocationID,
+            imageID: request.imageID,
+            from: database
+        )
+        do { try location.validateForPersistence() }
+        catch {
+            throw ServiceError.catalogCorrupt(
+                "The selected referenced image location has invalid bookmark authority."
+            )
+        }
+        guard location.ownership == .referenced,
+              location.storedFilename == nil,
+              location.bookmarkData != nil,
+              location.bookmarkSHA256 != nil,
+              location.availability == .available else {
+            throw ServiceError.invalidConfiguration(
+                "The selected referenced ISO is not currently available with valid bookmark authority."
+            )
+        }
+        return ReferencedImagePreparationEvidence(
+            source: source,
+            observation: observation,
+            location: location
+        )
+    }
+
+    private func requireUnpreparedReferencedImageShape(
+        _ image: ManagedBootImage,
+        in database: OpaquePointer
+    ) throws {
+        let classification = image.classification
+        guard image.storedFilename == nil,
+              image.state == .actionRequired,
+              classification.family == .unknown,
+              classification.version == nil,
+              classification.architecture == .unknown,
+              classification.supportedFirmware.isEmpty,
+              classification.requiredRelativePaths.isEmpty,
+              classification.recipeID == nil,
+              classification.kernelArguments == nil,
+              classification.recipePackID == nil,
+              classification.recipePackVersion == nil,
+              classification.recipePackManifestSHA256 == nil,
+              classification.windowsMedia == nil,
+              image.sourceIntegrityState == nil,
+              image.sourceIntegrity == nil,
+              image.extractedAssetIntegrityState == nil,
+              image.extractedAssetIntegrity == nil else {
+            throw ServiceError.invalidConfiguration(
+                "Only the exact unprepared, referenced-only Action Required image shape can enter managed preparation."
+            )
+        }
+        let sql = """
+            SELECT
+                (SELECT count(*) FROM image_firmware WHERE canonical_image_id = ?) +
+                (SELECT count(*) FROM image_required_path WHERE canonical_image_id = ?) +
+                (SELECT count(*) FROM image_kernel_argument WHERE canonical_image_id = ?) +
+                (SELECT count(*) FROM image_asset_integrity WHERE canonical_image_id = ?)
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare unprepared referenced-image child count",
+                operation: .read
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        for index in 1...4 {
+            guard bind(image.id.uuidString, at: Int32(index), to: statement) == SQLITE_OK else {
+                throw currentSQLiteError(
+                    database,
+                    context: "bind unprepared referenced-image child count",
+                    operation: .read
+                )
+            }
+        }
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            throw currentSQLiteError(
+                database,
+                context: "read unprepared referenced-image child count",
+                operation: .read
+            )
+        }
+        let childCount = sqlite3_column_int64(statement, 0)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(
+                database,
+                context: "finish unprepared referenced-image child count",
+                operation: .read
+            )
+        }
+        guard childCount == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "An unprepared referenced image contains boot or integrity child records."
+            )
+        }
+    }
+
+    private func validateReferencedImagePreparationMutation(
+        _ mutation: ReferencedImagePreparationCatalogMutation
+    ) throws {
+        try mutation.request.validate()
+        guard Self.isLowercaseSHA256(mutation.expectedBookmarkSHA256),
+              mutation.managedLocationID != Self.nilUUID,
+              mutation.managedLocationID != mutation.request.referencedLocationID,
+              mutation.managedCopyCreatedAt.timeIntervalSinceReferenceDate.isFinite,
+              mutation.preparedImage.id == mutation.request.imageID,
+              mutation.preparedImage.sha256 == mutation.request.expectedSHA256,
+              mutation.preparedImage.byteCount == mutation.request.expectedByteCount,
+              mutation.preparedImage.state != .importing,
+              mutation.preparedImage.state != .failed,
+              let storedFilename = mutation.preparedImage.storedFilename,
+              isSafeISOFilename(storedFilename),
+              mutation.preparedImage.sourceIntegrityState == .verified,
+              let sourceIntegrity = mutation.preparedImage.sourceIntegrity,
+              sourceIntegrity.byteCount == mutation.request.expectedByteCount,
+              sourceIntegrity.sha256 == mutation.request.expectedSHA256,
+              sourceIntegrity.verifiedAt.timeIntervalSinceReferenceDate.isFinite else {
+            throw ServiceError.invalidConfiguration(
+                "The prepared managed image is not exactly bound to the requested verified content."
+            )
+        }
+        if let preferredDisplayName = mutation.request.preferredDisplayName {
+            guard mutation.preparedImage.classification.displayName == preferredDisplayName else {
+                throw ServiceError.invalidConfiguration(
+                    "The prepared image did not retain the requested display name."
+                )
+            }
+        }
+        if mutation.preparedImage.state == .ready {
+            guard mutation.preparedImage.extractedAssetIntegrityState == .verified,
+                  mutation.preparedImage.extractedAssetIntegrity != nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A prepared Ready image requires verified extracted-asset integrity."
+                )
+            }
+        }
+        try validateCatalogForPersistence(ImageCatalog(
+            revision: mutation.request.expectedCatalogRevision + 1,
+            images: [mutation.preparedImage]
+        ))
+    }
+
+    private func canonicalImageSortOrder(
+        _ imageID: UUID,
+        in database: OpaquePointer
+    ) throws -> Int {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT sort_order FROM canonical_image WHERE id = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare canonical image order",
+                operation: .read
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(imageID.uuidString, at: 1, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(
+                database,
+                context: "bind canonical image order",
+                operation: .read
+            )
+        }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            let value = sqlite3_column_int64(statement, 0)
+            guard value >= 0,
+                  value < Int64(Self.maximumCatalogImages),
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("A canonical image has an invalid sort order.")
+            }
+            return Int(value)
+        case SQLITE_DONE:
+            throw ServiceError.invalidConfiguration("The referenced canonical image does not exist.")
+        default:
+            throw currentSQLiteError(
+                database,
+                context: "read canonical image order",
+                operation: .read
+            )
+        }
+    }
+
+    private func soleBootProfileID(
+        for imageID: UUID,
+        in database: OpaquePointer
+    ) throws -> UUID? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT id FROM boot_profile WHERE canonical_image_id = ? ORDER BY id LIMIT 2",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare canonical image profile identity",
+                operation: .read
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(imageID.uuidString, at: 1, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(
+                database,
+                context: "bind canonical image profile identity",
+                operation: .read
+            )
+        }
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE:
+            return nil
+        case SQLITE_ROW:
+            guard let idText = text(at: 0, from: statement),
+                  let id = UUID(uuidString: idText),
+                  id != Self.nilUUID,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt(
+                    "A canonical image has an invalid or ambiguous boot-profile identity."
+                )
+            }
+            return id
+        default:
+            throw currentSQLiteError(
+                database,
+                context: "read canonical image profile identity",
+                operation: .read
+            )
+        }
+    }
+
+    private func referencedPreparationManagedEvidenceCount(
+        imageID: UUID,
+        managedLocationID: UUID,
+        storedFilename: String,
+        sha256: String,
+        byteCount: Int64,
+        in database: OpaquePointer
+    ) throws -> Int32 {
+        let sql = """
+            SELECT count(*)
+            FROM canonical_image AS image
+            JOIN image_location AS location
+              ON location.canonical_image_id = image.id
+            WHERE image.id = ?
+              AND image.content_sha256 = ?
+              AND image.byte_count = ?
+              AND location.id = ?
+              AND location.ownership = 'managed'
+              AND location.stored_filename = ?
+              AND location.availability = 'available'
+              AND location.is_primary = 1
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare referenced-image managed commit evidence",
+                operation: .read
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(imageID.uuidString, at: 1, to: statement) == SQLITE_OK,
+              bind(sha256, at: 2, to: statement) == SQLITE_OK,
+              sqlite3_bind_int64(statement, 3, byteCount) == SQLITE_OK,
+              bind(managedLocationID.uuidString, at: 4, to: statement) == SQLITE_OK,
+              bind(storedFilename, at: 5, to: statement) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW else {
+            throw currentSQLiteError(
+                database,
+                context: "read referenced-image managed commit evidence",
+                operation: .read
+            )
+        }
+        let count = sqlite3_column_int(statement, 0)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(
+                database,
+                context: "finish referenced-image managed commit evidence",
+                operation: .read
+            )
+        }
+        return count
+    }
+
+    private func requireNormalizedCatalogRecordBound(in database: OpaquePointer) throws {
+        let count = try scalarInt64(
+            """
+            SELECT
+                (SELECT count(*) FROM canonical_image) +
+                (SELECT count(*) FROM image_location) +
+                (SELECT count(*) FROM image_firmware) +
+                (SELECT count(*) FROM image_required_path) +
+                (SELECT count(*) FROM image_kernel_argument) +
+                (SELECT count(*) FROM image_asset_integrity) +
+                (SELECT count(*) FROM image_observation) +
+                (SELECT count(*) FROM source_observation_identity) +
+                (SELECT count(*) FROM source_observation_reconciliation_receipt)
+            """,
+            on: database,
+            operation: .read
+        )
+        guard count >= 0, count <= Int64(Self.maximumNormalizedRecords) else {
+            throw ServiceError.invalidConfiguration(
+                "Referenced-image preparation would exceed the normalized catalog record limit."
+            )
+        }
+    }
+
+    private func referencedPreparationRetainedLocationCount(
+        imageID: UUID,
+        referencedLocationID: UUID,
+        in database: OpaquePointer
+    ) throws -> Int32 {
+        let sql = """
+            SELECT count(*) FROM image_location
+            WHERE id = ? AND canonical_image_id = ?
+              AND ownership = 'referenced'
+              AND stored_filename IS NULL
+              AND bookmark IS NOT NULL
+              AND bookmark_sha256 IS NOT NULL
+              AND is_primary = 0
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare retained referenced-image commit evidence",
+                operation: .read
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(referencedLocationID.uuidString, at: 1, to: statement) == SQLITE_OK,
+              bind(imageID.uuidString, at: 2, to: statement) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW else {
+            throw currentSQLiteError(
+                database,
+                context: "read retained referenced-image commit evidence",
+                operation: .read
+            )
+        }
+        let count = sqlite3_column_int(statement, 0)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(
+                database,
+                context: "finish retained referenced-image commit evidence",
+                operation: .read
+            )
+        }
+        return count
+    }
+
+    private func isSafeISOFilename(_ filename: String) -> Bool {
+        !filename.isEmpty
+            && filename.utf8.count <= 255
+            && !filename.contains("\0")
+            && !filename.contains("\r")
+            && !filename.contains("\n")
+            && URL(fileURLWithPath: filename).lastPathComponent == filename
+            && filename != "."
+            && filename != ".."
+            && filename.lowercased().hasSuffix(".iso")
     }
 
     // MARK: - Image locations

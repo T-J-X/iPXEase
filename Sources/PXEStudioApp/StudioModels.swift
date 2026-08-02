@@ -98,6 +98,27 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     }
 }
 
+struct StudioImagePreparationCandidate: Identifiable, Equatable, Sendable {
+    var id: UUID { imageID }
+
+    let imageID: UUID
+    let referencedLocationID: UUID
+    let sourceID: UUID
+    let observationID: UUID
+    let filename: String
+    let sourceName: String
+    let expectedCatalogRevision: UInt64
+}
+
+enum StudioImagePreparationState: Equatable, Sendable {
+    case idle
+    case running
+    case ready
+    case blocked(String)
+    case cancelled
+    case failed(String)
+}
+
 struct StudioBootProfile: Identifiable, Hashable, Sendable {
     let id: UUID
     var name: String

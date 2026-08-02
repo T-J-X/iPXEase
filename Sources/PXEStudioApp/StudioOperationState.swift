@@ -3,6 +3,7 @@ import Foundation
 enum StudioOperationDomain: String, CaseIterable, Sendable {
     case server
     case imageImport
+    case imagePreparation
     case imageRemoval
     case imageLocation
     case download
@@ -29,6 +30,7 @@ enum StudioOperationDomain: String, CaseIterable, Sendable {
 enum StudioOperationKey: Hashable, Sendable {
     case server
     case imageImport
+    case imagePreparation(UUID)
     case imageRemoval(UUID)
     case imageLocation(UUID)
     case download(String)
@@ -47,6 +49,7 @@ enum StudioOperationKey: Hashable, Sendable {
         switch self {
         case .server: .server
         case .imageImport: .imageImport
+        case .imagePreparation: .imagePreparation
         case .imageRemoval: .imageRemoval
         case .imageLocation: .imageLocation
         case .download: .download

@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v15 contract")
+@Suite("Daemon XPC v16 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -676,6 +676,95 @@ struct DaemonXPCV2Tests {
         )
         #expect(throws: LibrarySourceContractError.self) {
             try unboundImage.validate(for: upsertRequest)
+        }
+    }
+
+    @Test("referenced-image preparation is descriptor-routed, deadline-bounded, and response-bound")
+    func referencedImagePreparationTransportContract() throws {
+        let issuedAt = Date(timeIntervalSince1970: 2_000_000_250)
+        let imageID = UUID(uuidString: "C2000000-0000-0000-0000-000000000001")!
+        let referencedLocationID = UUID(uuidString: "C2000000-0000-0000-0000-000000000002")!
+        let managedLocationID = UUID(uuidString: "C2000000-0000-0000-0000-000000000003")!
+        let sourceID = UUID(uuidString: "C2000000-0000-0000-0000-000000000004")!
+        let observationID = UUID(uuidString: "C2000000-0000-0000-0000-000000000005")!
+        let profileID = UUID(uuidString: "C2000000-0000-0000-0000-000000000006")!
+        let fingerprint = String(repeating: "a", count: 64)
+        let sha256 = String(repeating: "b", count: 64)
+        let preparation = ReferencedImagePreparationRequest(
+            imageID: imageID,
+            referencedLocationID: referencedLocationID,
+            expectedCatalogRevision: 17,
+            sourceID: sourceID,
+            observationID: observationID,
+            expectedSourceRevision: 9,
+            observationFingerprintSHA256: fingerprint,
+            expectedSHA256: sha256,
+            expectedByteCount: 6_655_619_072,
+            preferredDisplayName: "Ubuntu Server"
+        )
+        let request = DaemonXPCRequest(
+            issuedAt: issuedAt,
+            payload: .prepareReferencedImage(preparation)
+        )
+        try request.validate(at: issuedAt)
+        #expect(request.kind == .prepareReferencedImage)
+        #expect(request.kind.workClass == .importDescriptor)
+        #expect(request.deadline == issuedAt.addingTimeInterval(7_200))
+
+        let encodedRequest = try JSONEncoder().encode(request)
+        let decodedRequest = try JSONDecoder().decode(DaemonXPCRequest.self, from: encodedRequest)
+        #expect(decodedRequest == request)
+        let requestJSON = String(decoding: encodedRequest, as: UTF8.self)
+        #expect(!requestJSON.contains("bookmark"))
+        #expect(!requestJSON.contains("absolutePath"))
+
+        let result = ReferencedImagePreparationResult(
+            commandID: request.commandID,
+            imageID: imageID,
+            referencedLocationID: referencedLocationID,
+            managedLocationID: managedLocationID,
+            sourceID: sourceID,
+            observationID: observationID,
+            sourceRevision: preparation.expectedSourceRevision,
+            observationFingerprintSHA256: fingerprint,
+            contentSHA256: sha256,
+            verifiedByteCount: preparation.expectedByteCount,
+            storedFilename: "ubuntu-24.04-live-server-amd64.iso",
+            catalogRevision: preparation.expectedCatalogRevision + 1,
+            status: .ready,
+            profileID: profileID
+        )
+        let response = DaemonXPCResponse.success(
+            for: request,
+            payload: .referencedImagePrepared(result),
+            completedAt: issuedAt.addingTimeInterval(30)
+        )
+        try response.validate(for: request)
+        #expect(
+            try JSONDecoder().decode(
+                DaemonXPCResponse.self,
+                from: JSONEncoder().encode(response)
+            ) == response
+        )
+
+        var mismatchedResult = result
+        mismatchedResult.sourceRevision += 1
+        #expect(throws: ReferencedImagePreparationContractError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .referencedImagePrepared(mismatchedResult),
+                completedAt: issuedAt.addingTimeInterval(30)
+            ).validate(for: request)
+        }
+
+        mismatchedResult = result
+        mismatchedResult.commandID = UUID()
+        #expect(throws: ReferencedImagePreparationContractError.self) {
+            try DaemonXPCResponse.success(
+                for: request,
+                payload: .referencedImagePrepared(mismatchedResult),
+                completedAt: issuedAt.addingTimeInterval(30)
+            ).validate(for: request)
         }
     }
 
@@ -1573,7 +1662,7 @@ struct DaemonXPCV2Tests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let payload = DaemonXPCRequestPayload.snapshot(.init())
 
-        #expect(BackendCapabilities.protocolVersion == 15)
+        #expect(BackendCapabilities.protocolVersion == 16)
 
         let wrongVersion = DaemonXPCRequest(
             protocolVersion: 1,

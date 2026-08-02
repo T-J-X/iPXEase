@@ -910,6 +910,203 @@ func referencedAdmissionIsAtomicPathlessAndReplayable() async throws {
     }
 }
 
+@Test("referenced-image preparation promotes exactly once and retains user-owned authority")
+func referencedImagePreparationPromotesExactlyAndRetainsReference() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try await makeReferencedImagePreparationFixture(
+        databaseURL: root.appendingPathComponent("catalog.sqlite3")
+    )
+    let preflight = try await fixture.store.referencedImagePreparationPreflight(fixture.request)
+    #expect(preflight.catalogRevision == fixture.request.expectedCatalogRevision)
+    #expect(preflight.canonicalImage.id == fixture.request.imageID)
+    #expect(preflight.referencedLocation.id == fixture.request.referencedLocationID)
+    #expect(preflight.referencedLocation.bookmarkData == fixture.bookmark)
+    #expect(preflight.source.id == fixture.request.sourceID)
+    #expect(preflight.observation.id == fixture.request.observationID)
+
+    let managedLocationID = UUID(uuidString: "C3000000-0000-0000-0000-000000000006")!
+    let prepared = preparedCatalogImage(from: preflight.canonicalImage)
+    let commit = try await fixture.store.commitReferencedImagePreparation(.init(
+        request: fixture.request,
+        expectedBookmarkSHA256: try #require(preflight.referencedLocation.bookmarkSHA256),
+        preparedImage: prepared,
+        managedLocationID: managedLocationID,
+        managedCopyCreatedAt: Date(timeIntervalSince1970: 1_880_000_006)
+    ))
+
+    #expect(commit.catalog.revision == fixture.request.expectedCatalogRevision + 1)
+    #expect(commit.catalog.images.first(where: { $0.id == fixture.request.imageID }) == prepared)
+    #expect(commit.managedLocation.id == managedLocationID)
+    #expect(commit.managedLocation.ownership == .managed)
+    #expect(commit.managedLocation.storedFilename == prepared.storedFilename)
+    #expect(commit.managedLocation.isPrimary)
+    #expect(commit.profileID != nil)
+    #expect(try await fixture.store.listLibrarySources().first?.revision == fixture.request.expectedSourceRevision)
+
+    let locations = try await fixture.store.listImageLocations(for: fixture.request.imageID)
+    #expect(locations.revision == fixture.request.expectedCatalogRevision + 1)
+    #expect(locations.storageMode == .hybrid)
+    #expect(locations.locations.map(\.id) == [managedLocationID, fixture.request.referencedLocationID])
+    let retainedReference = try #require(
+        locations.locations.first(where: { $0.id == fixture.request.referencedLocationID })
+    )
+    #expect(retainedReference.ownership == .referenced)
+    #expect(retainedReference.bookmarkData == fixture.bookmark)
+    #expect(retainedReference.bookmarkSHA256 == preflight.referencedLocation.bookmarkSHA256)
+    #expect(!retainedReference.isPrimary)
+    #expect(retainedReference.createdAt == preflight.referencedLocation.createdAt)
+    #expect(retainedReference.verifiedAt == preflight.referencedLocation.verifiedAt)
+
+    let snapshot = try await fixture.store.catalogMetadataSnapshot()
+    #expect(snapshot.profiles.map(\.id) == [commit.profileID].compactMap { $0 })
+    #expect(snapshot.profiles.first?.imageID == fixture.request.imageID)
+    #expect(snapshot.profiles.first?.installMode == .manual)
+    #expect(try SQLiteCatalogProbe.int(
+        at: fixture.databaseURL,
+        sql: "SELECT count(*) FROM image_firmware WHERE canonical_image_id = '\(fixture.request.imageID.uuidString)'"
+    ) == 3)
+    #expect(try SQLiteCatalogProbe.int(
+        at: fixture.databaseURL,
+        sql: "SELECT count(*) FROM image_required_path WHERE canonical_image_id = '\(fixture.request.imageID.uuidString)'"
+    ) == 2)
+    #expect(try SQLiteCatalogProbe.int(
+        at: fixture.databaseURL,
+        sql: "SELECT count(*) FROM image_asset_integrity WHERE canonical_image_id = '\(fixture.request.imageID.uuidString)'"
+    ) == 2)
+
+    #expect(try await fixture.store.referencedImagePreparationCommitIsVisible(
+        imageID: fixture.request.imageID,
+        referencedLocationID: fixture.request.referencedLocationID,
+        managedLocationID: managedLocationID,
+        storedFilename: try #require(prepared.storedFilename),
+        sha256: prepared.sha256,
+        byteCount: prepared.byteCount,
+        minimumCatalogRevision: commit.catalog.revision
+    ))
+    #expect(!(try await fixture.store.referencedImagePreparationCommitIsVisible(
+        imageID: fixture.request.imageID,
+        referencedLocationID: fixture.request.referencedLocationID,
+        managedLocationID: managedLocationID,
+        storedFilename: "different.iso",
+        sha256: prepared.sha256,
+        byteCount: prepared.byteCount,
+        minimumCatalogRevision: commit.catalog.revision
+    )))
+    #expect(!(try await fixture.store.referencedImagePreparationCommitIsVisible(
+        imageID: fixture.request.imageID,
+        referencedLocationID: fixture.request.referencedLocationID,
+        managedLocationID: managedLocationID,
+        storedFilename: try #require(prepared.storedFilename),
+        sha256: String(repeating: "d", count: 64),
+        byteCount: prepared.byteCount,
+        minimumCatalogRevision: commit.catalog.revision
+    )))
+}
+
+@Test("referenced-image preparation can leave a Ready image without an unrequested profile")
+func referencedImagePreparationCanSkipInitialProfile() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try await makeReferencedImagePreparationFixture(
+        databaseURL: root.appendingPathComponent("catalog.sqlite3")
+    )
+    var request = fixture.request
+    request.createInitialProfile = false
+    let preflight = try await fixture.store.referencedImagePreparationPreflight(request)
+    let commit = try await fixture.store.commitReferencedImagePreparation(.init(
+        request: request,
+        expectedBookmarkSHA256: try #require(preflight.referencedLocation.bookmarkSHA256),
+        preparedImage: preparedCatalogImage(from: preflight.canonicalImage),
+        managedLocationID: UUID(uuidString: "C3000000-0000-0000-0000-000000000009")!,
+        managedCopyCreatedAt: Date(timeIntervalSince1970: 1_880_000_009)
+    ))
+    #expect(commit.profileID == nil)
+    #expect((try await fixture.store.catalogMetadataSnapshot()).profiles.isEmpty)
+    #expect(commit.catalog.images.first?.state == .ready)
+}
+
+@Test("referenced-image preparation rolls back cancellation and final deadline failure")
+func referencedImagePreparationRollsBackCancellationAndDeadline() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try await makeReferencedImagePreparationFixture(
+        databaseURL: root.appendingPathComponent("catalog.sqlite3")
+    )
+    let preflight = try await fixture.store.referencedImagePreparationPreflight(fixture.request)
+    let prepared = preparedCatalogImage(from: preflight.canonicalImage)
+    let managedLocationID = UUID(uuidString: "C3000000-0000-0000-0000-000000000007")!
+    let mutation = ReferencedImagePreparationCatalogMutation(
+        request: fixture.request,
+        expectedBookmarkSHA256: try #require(preflight.referencedLocation.bookmarkSHA256),
+        preparedImage: prepared,
+        managedLocationID: managedLocationID,
+        managedCopyCreatedAt: Date(timeIntervalSince1970: 1_880_000_007)
+    )
+    let unchangedCatalog = try await fixture.store.load()
+    let unchangedLocations = try await fixture.store.listImageLocations(for: fixture.request.imageID)
+
+    await #expect(throws: CatalogPreparationProbeError.abort) {
+        _ = try await fixture.store.commitReferencedImagePreparation(
+            mutation,
+            precommitValidation: { throw CatalogPreparationProbeError.abort }
+        )
+    }
+    #expect(try await fixture.store.load() == unchangedCatalog)
+    #expect(try await fixture.store.listImageLocations(for: fixture.request.imageID) == unchangedLocations)
+    #expect((try await fixture.store.catalogMetadataSnapshot()).profiles.isEmpty)
+
+    let deadline = Date(timeIntervalSince1970: 2_000_000_000)
+    await #expect(throws: DaemonXPCContractError.deadlineExceeded) {
+        _ = try await fixture.store.commitReferencedImagePreparation(
+            mutation,
+            deadline: deadline,
+            commitDecisionClock: { deadline.addingTimeInterval(1) }
+        )
+    }
+    #expect(try await fixture.store.load() == unchangedCatalog)
+    #expect(try await fixture.store.listImageLocations(for: fixture.request.imageID) == unchangedLocations)
+    #expect((try await fixture.store.catalogMetadataSnapshot()).profiles.isEmpty)
+
+    let committed = try await fixture.store.commitReferencedImagePreparation(mutation)
+    #expect(committed.catalog.revision == unchangedCatalog.revision + 1)
+    #expect(committed.profileID != nil)
+}
+
+@Test("referenced-image preparation rejects stale source observation evidence atomically")
+func referencedImagePreparationRejectsStaleEvidence() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try await makeReferencedImagePreparationFixture(
+        databaseURL: root.appendingPathComponent("catalog.sqlite3")
+    )
+    let validPreflight = try await fixture.store.referencedImagePreparationPreflight(fixture.request)
+    var staleRequest = fixture.request
+    staleRequest.observationFingerprintSHA256 = String(repeating: "e", count: 64)
+    await #expect(throws: ServiceError.self) {
+        _ = try await fixture.store.referencedImagePreparationPreflight(staleRequest)
+    }
+
+    var changedSource = validPreflight.source
+    changedSource.updatedAt = changedSource.updatedAt.addingTimeInterval(1)
+    try await fixture.store.upsertLibrarySource(changedSource)
+    let prepared = preparedCatalogImage(from: validPreflight.canonicalImage)
+    await #expect(throws: ServiceError.self) {
+        _ = try await fixture.store.commitReferencedImagePreparation(.init(
+            request: fixture.request,
+            expectedBookmarkSHA256: try #require(validPreflight.referencedLocation.bookmarkSHA256),
+            preparedImage: prepared,
+            managedLocationID: UUID(uuidString: "C3000000-0000-0000-0000-000000000008")!,
+            managedCopyCreatedAt: Date(timeIntervalSince1970: 1_880_000_008)
+        ))
+    }
+    #expect((try await fixture.store.load()).revision == fixture.request.expectedCatalogRevision)
+    let locations = try await fixture.store.listImageLocations(for: fixture.request.imageID)
+    #expect(locations.storageMode == .referenced)
+    #expect(locations.locations.map(\.id) == [fixture.request.referencedLocationID])
+    #expect((try await fixture.store.catalogMetadataSnapshot()).profiles.isEmpty)
+}
+
 @Test("a symbolic-link migration backup is rejected before schema mutation")
 func symbolicLinkMigrationBackupIsRejected() async throws {
     let root = try makeCatalogTestDirectory()
@@ -2068,8 +2265,149 @@ private func expectSQLiteRejection(_ operation: () throws -> Void) {
     }
 }
 
+private struct ReferencedImagePreparationFixture {
+    let databaseURL: URL
+    let store: CatalogStore
+    let request: ReferencedImagePreparationRequest
+    let bookmark: Data
+}
+
+private func makeReferencedImagePreparationFixture(
+    databaseURL: URL
+) async throws -> ReferencedImagePreparationFixture {
+    let store = CatalogStore(catalogURL: databaseURL)
+    let source = LibrarySource(
+        id: UUID(uuidString: "C3000000-0000-0000-0000-000000000001")!,
+        name: "Preparation source",
+        bookmarkData: Data("preparation-source-bookmark".utf8),
+        folderDisplayHint: "/Volumes/Preparation",
+        createdAt: Date(timeIntervalSince1970: 1_880_000_000),
+        updatedAt: Date(timeIntervalSince1970: 1_880_000_000)
+    )
+    let observation = DiscoveredLibraryImage(
+        id: UUID(uuidString: "C3000000-0000-0000-0000-000000000002")!,
+        sourceID: source.id,
+        relativePath: "Linux/ubuntu-24.04.2-live-server-amd64.iso",
+        filename: "ubuntu-24.04.2-live-server-amd64.iso",
+        byteCount: 16_384,
+        modificationDate: Date(timeIntervalSince1970: 1_880_000_001),
+        discoveredAt: Date(timeIntervalSince1970: 1_880_000_002)
+    )
+    let scanTime = Date(timeIntervalSince1970: 1_880_000_003)
+    try await store.upsertLibrarySource(source)
+    try await store.commitLibrarySourceScan(.init(
+        sourceID: source.id,
+        startedAt: scanTime,
+        completedAt: scanTime,
+        outcome: .completed,
+        availability: .available,
+        images: [observation]
+    ))
+
+    let bookmark = Data("preparation-iso-bookmark".utf8)
+    let digest = String(repeating: "c", count: 64)
+    let verificationRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: source.id,
+        observationID: observation.id,
+        expectedSourceRevision: 2,
+        bookmarkData: bookmark
+    )
+    let verificationCommandID = UUID(uuidString: "C3000000-0000-0000-0000-000000000003")!
+    guard case .verify(_, _, let fingerprint) = try await store
+        .librarySourceObservationReconciliationPreflight(
+            verificationRequest,
+            commandID: verificationCommandID
+        ) else {
+        throw CatalogPreparationProbeError.unexpectedReplay
+    }
+    let verified = try await store.commitLibrarySourceObservationReconciliation(
+        verificationRequest,
+        commandID: verificationCommandID,
+        observationFingerprintSHA256: fingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: observation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(1)
+    )
+    let admissionRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: source.id,
+        observationID: observation.id,
+        expectedSourceRevision: verified.result.sourceRevision,
+        bookmarkData: bookmark,
+        intent: .addReference,
+        admissionEvidence: .init(identity: verified.result.identity)
+    )
+    let admitted = try await store.commitLibrarySourceObservationReconciliation(
+        admissionRequest,
+        commandID: UUID(uuidString: "C3000000-0000-0000-0000-000000000004")!,
+        observationFingerprintSHA256: fingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: observation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(2)
+    )
+    let imageID = try #require(admitted.result.canonicalImageID)
+    let locationID = try #require(admitted.result.imageLocationID)
+    return ReferencedImagePreparationFixture(
+        databaseURL: databaseURL,
+        store: store,
+        request: ReferencedImagePreparationRequest(
+            imageID: imageID,
+            referencedLocationID: locationID,
+            expectedCatalogRevision: admitted.result.catalogRevision,
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: admitted.result.sourceRevision,
+            observationFingerprintSHA256: fingerprint,
+            expectedSHA256: digest,
+            expectedByteCount: observation.byteCount
+        ),
+        bookmark: bookmark
+    )
+}
+
+private func preparedCatalogImage(from admitted: ManagedBootImage) -> ManagedBootImage {
+    var image = admitted
+    image.storedFilename = "prepared-ubuntu.iso"
+    image.classification = ISOClassification(
+        family: .ubuntu,
+        displayName: "Ubuntu 24.04.2 LTS",
+        version: "24.04.2",
+        architecture: .x86_64,
+        supportedFirmware: [.bios, .uefiX64, .secureBootX64],
+        requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+        recipeID: "org.pxestudio.ubuntu.lts",
+        kernelArguments: ["ip=dhcp", "boot=casper"]
+    )
+    image.state = .ready
+    image.statusMessage = nil
+    image.sourceIntegrityState = .verified
+    image.sourceIntegrity = SourceIntegrityRecord(
+        byteCount: admitted.byteCount,
+        sha256: admitted.sha256,
+        verifiedAt: Date(timeIntervalSince1970: 1_880_000_004)
+    )
+    image.extractedAssetIntegrityState = .verified
+    image.extractedAssetIntegrity = [
+        ExtractedAssetIntegrityRecord(
+            relativePath: "casper/initrd",
+            byteCount: 4_096,
+            sha256: String(repeating: "a", count: 64)
+        ),
+        ExtractedAssetIntegrityRecord(
+            relativePath: "casper/vmlinuz",
+            byteCount: 8_192,
+            sha256: String(repeating: "b", count: 64)
+        ),
+    ]
+    return image
+}
+
 private enum CatalogAdmissionProbeError: Error {
     case abort
+}
+
+private enum CatalogPreparationProbeError: Error {
+    case abort
+    case unexpectedReplay
 }
 
 private enum SQLiteCatalogProbe {

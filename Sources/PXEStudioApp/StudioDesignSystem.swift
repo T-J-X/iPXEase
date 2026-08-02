@@ -462,6 +462,7 @@ struct StudioNotice: View {
     let tint: Color
     var actionTitle: String?
     var action: (() -> Void)?
+    var actionAccessibilityIdentifier: String? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -503,7 +504,12 @@ struct StudioNotice: View {
     @ViewBuilder
     private var actionButton: some View {
         if let actionTitle, let action {
-            Button(actionTitle, action: action)
+            if let actionAccessibilityIdentifier {
+                Button(actionTitle, action: action)
+                    .accessibilityIdentifier(actionAccessibilityIdentifier)
+            } else {
+                Button(actionTitle, action: action)
+            }
         }
     }
 }

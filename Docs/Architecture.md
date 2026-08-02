@@ -6,7 +6,7 @@ PXE Studio separates the signed user interface from privileged and network-facin
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
-3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current source-observation contract is protocol v15.
+3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v16.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
 6. The exact qualified Windows workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
@@ -66,6 +66,28 @@ unknown, remains `Action Required`, and is not included in boot publication.
 Schema-12 receipts bind both the command intent and the admission evidence, while
 migrated schema-11 receipts remain verify-only.
 
+An attached referenced-primary image can then be explicitly **Prepared for
+PXE**. The app reopens the exact current source observation and sends only its
+read-only descriptor plus pathless identity evidence over the dedicated
+protocol-v16 method. The helper rebinds the descriptor to the persisted source
+folder, relative path, selected-file bookmark, observation fingerprint,
+canonical digest, byte count, source revision, catalog revision, and referenced
+location. It copies and hashes the bytes into journaled managed staging, mounts
+only the managed copy read-only, classifies the image, extracts bounded recipe
+assets, and evaluates readiness. A single relational transaction then preserves
+the referenced location as secondary, installs an exact managed primary,
+persists the prepared metadata and optional initial manual profile, and advances
+the catalog revision once. The user-owned source is never a cleanup target.
+
+Preparation has its own durable operation kind and command-bound request/result
+receipt. Startup recovery treats the pre-existing canonical row as no evidence
+of success: commit visibility requires the exact managed location identifier,
+filename, digest, byte count, retained referenced location, and minimum catalog
+revision. Pre-commit cancellation or failure rolls back metadata and attempts
+to remove only exact managed staging; cleanup failure remains durably pending
+for startup retry. Post-commit publication remains retryable while the previous
+immutable Active generation stays authoritative.
+
 The source reconciliation path also projects missing, offline,
 permission-blocked, changed, and restored state onto any linked referenced
 location. Changed metadata invalidates the observation identity until the user
@@ -74,11 +96,14 @@ explicitly verifies it again.
 Each image is designed to hold an immutable identifier, a managed or referenced
 primary source, metadata, extracted boot assets, and a generated iPXE script.
 Referenced-only admission is catalog visibility, not boot preparation: every
-publisher/readiness/runtime path requires a managed ISO until a separately
-verified reference-preparation workflow exists. Unsupported media must remain
-visible but never be advertised as bootable. The current classifier and recipes
-are an implementation foundation; release support for each named distribution
-version is gated on actually reaching its installer/live environment.
+publisher/readiness/runtime path still requires a managed ISO. The explicit
+preparation workflow can create that authority, but only an image whose managed
+copy, recipe assets, integrity evidence, readiness result, enabled profile, and
+publication all validate may appear in the PXE menu. Unsupported or
+partially-prepared media remains visible and excluded. The current classifier
+and recipes are an implementation foundation; release support for each named
+distribution version is gated on actually reaching its installer/live
+environment.
 
 ## Lifecycle
 

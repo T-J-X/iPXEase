@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Library source-observation XPC v15 contract")
+@Suite("Library source-observation XPC v16 contract")
 struct SourceObservationXPCTests {
     private let sourceID = UUID(uuidString: "B2000000-0000-0000-0000-000000000001")!
     private let observationID = UUID(uuidString: "B2000000-0000-0000-0000-000000000002")!
@@ -65,13 +65,13 @@ struct SourceObservationXPCTests {
         }
     }
 
-    @Test("reconciliation uses the long descriptor lane and protocol v15")
+    @Test("reconciliation uses the long descriptor lane and protocol v16")
     func timeoutAdmissionAndVersion() throws {
         let request = DaemonXPCRequest(
             issuedAt: timestamp,
             payload: .reconcileLibrarySourceObservation(reconciliationRequest())
         )
-        #expect(BackendCapabilities.protocolVersion == 15)
+        #expect(BackendCapabilities.protocolVersion == 16)
         #expect(request.kind.workClass == .importDescriptor)
         #expect(request.deadline.timeIntervalSince(request.issuedAt) == 7_200)
         try request.validate(at: timestamp)
@@ -113,6 +113,20 @@ struct SourceObservationXPCTests {
                 expectedRevision: 1,
                 originalFilename: "selected.iso",
                 bookmarkData: Data([0x11, 0x12])
+            ))
+        )
+        let preparation = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .prepareReferencedImage(.init(
+                imageID: imageID,
+                referencedLocationID: locationID,
+                expectedCatalogRevision: 12,
+                sourceID: sourceID,
+                observationID: observationID,
+                expectedSourceRevision: 8,
+                observationFingerprintSHA256: String(repeating: "a", count: 64),
+                expectedSHA256: String(repeating: "b", count: 64),
+                expectedByteCount: 4_294_967_296
             ))
         )
         let encoder = JSONEncoder()
@@ -157,6 +171,47 @@ struct SourceObservationXPCTests {
             return
         }
         #expect(reconciliationMethodFailure.code == "invalidRequestKind")
+
+        var preparationMethodData: Data?
+        var preparationMethodError: NSError?
+        service.prepareReferencedImage(
+            try encoder.encode(reconciliation),
+            readOnlyFileHandle: .standardInput
+        ) { data, error in
+            preparationMethodData = data
+            preparationMethodError = error
+        }
+        #expect(preparationMethodError == nil)
+        let preparationMethodResponse = try decoder.decode(
+            DaemonXPCResponse.self,
+            from: try #require(preparationMethodData)
+        )
+        guard case .failure(let preparationMethodFailure) = preparationMethodResponse.result else {
+            Issue.record("Expected the preparation method to reject a reconciliation payload")
+            return
+        }
+        #expect(preparationMethodFailure.code == "invalidRequestKind")
+
+        var preparationOnReconciliationMethodData: Data?
+        var preparationOnReconciliationMethodError: NSError?
+        service.reconcileLibrarySourceObservation(
+            try encoder.encode(preparation),
+            readOnlyFileHandle: .standardInput
+        ) { data, error in
+            preparationOnReconciliationMethodData = data
+            preparationOnReconciliationMethodError = error
+        }
+        #expect(preparationOnReconciliationMethodError == nil)
+        let preparationOnReconciliationMethodResponse = try decoder.decode(
+            DaemonXPCResponse.self,
+            from: try #require(preparationOnReconciliationMethodData)
+        )
+        guard case .failure(let preparationOnReconciliationMethodFailure) =
+            preparationOnReconciliationMethodResponse.result else {
+            Issue.record("Expected the reconciliation method to reject a preparation payload")
+            return
+        }
+        #expect(preparationOnReconciliationMethodFailure.code == "invalidRequestKind")
     }
 
     private func reconciliationRequest() -> LibrarySourceObservationReconciliationRequest {
