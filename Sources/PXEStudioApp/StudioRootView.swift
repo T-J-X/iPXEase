@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum StudioWorkspaceLayoutPolicy {
-    static let minimumInspectorWidthWithSidebar: CGFloat = 1_120
-    static let minimumInspectorWidthWithoutSidebar: CGFloat = 860
+    static let minimumInspectorWidthWithSidebar: CGFloat = 1_270
+    static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
 
     static func inspectorFits(width: CGFloat, sidebarVisible: Bool) -> Bool {
         width >= (sidebarVisible
@@ -41,8 +41,10 @@ struct StudioRootView: View {
             }
             .navigationSplitViewStyle(.balanced)
             .inspector(isPresented: inspectorPresentation) {
-                StudioInspectorView()
-                    .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
+                if let inspectorContent = model.inspectorContent {
+                    StudioInspectorView(content: inspectorContent)
+                        .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
+                }
             }
         }
         .toolbar {
@@ -262,47 +264,27 @@ private struct StudioSidebar: View {
 }
 
 struct StudioInspectorView: View {
-    @Environment(StudioAppModel.self) private var model
+    let content: StudioInspectorContent
 
     var body: some View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
             Group {
-                switch model.destination {
-                case .images:
-                    if model.selectedImages.count > 1 {
-                        StudioImageSelectionInspector(images: model.selectedImages)
-                    } else if let image = model.selectedImage {
-                        StudioImageInspector(image: image)
-                    } else {
-                        inspectorEmpty("Select an image", detail: "Choose one image for details or several for a bulk summary.", symbol: "square.stack.3d.up")
-                    }
-                case .profiles:
-                    if let profile = model.selectedProfile {
-                        StudioProfileInspector(profile: profile)
-                    } else {
-                        inspectorEmpty("Select a profile", detail: "Inspect firmware, timeout, readiness, and menu position.", symbol: "list.bullet.rectangle")
-                    }
-                case .devices:
-                    if let session = model.selectedSession {
-                        StudioSessionInspector(session: session)
-                    } else {
-                        StudioServerInspector()
-                    }
-                case .overview, .downloads, .network, .activity, .diagnostics:
+                switch content {
+                case .server:
                     StudioServerInspector()
+                case let .image(image):
+                    StudioImageInspector(image: image)
+                case let .imageSelection(images):
+                    StudioImageSelectionInspector(images: images)
+                case let .profile(profile):
+                    StudioProfileInspector(profile: profile)
+                case let .session(session):
+                    StudioSessionInspector(session: session)
                 }
             }
         }
-    }
-
-    private func inspectorEmpty(_ title: String, detail: String, symbol: String) -> some View {
-        ContentUnavailableView(
-            title,
-            systemImage: symbol,
-            description: Text(detail)
-        )
-        .padding(StudioSpacing.large)
+        .accessibilityIdentifier("workspace.inspector")
     }
 }
 

@@ -64,7 +64,7 @@ The new automated-install coverage verifies:
 - preservation of the previous active boot generation on rejection.
 
 With the verified-download-source and UI integration in the same working tree,
-the complete Swift package gate passed 422 tests: 18 integration, 94 app, 258
+the complete Swift package gate passed 427 tests: 18 integration, 99 app, 258
 service, and 52 core tests. `git diff --check` also passed.
 
 ## Remaining gate

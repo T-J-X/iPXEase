@@ -7,10 +7,12 @@ import Testing
 struct InspectorPresentationTests {
     @Test("layout policy has explicit sidebar-aware boundaries")
     func layoutPolicyBoundaries() {
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_119, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_120, sidebarVisible: true))
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 859, sidebarVisible: false))
-        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 860, sidebarVisible: false))
+        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_269, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_270, sidebarVisible: true))
+        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_019, sidebarVisible: false))
+        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_020, sidebarVisible: false))
+        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: true))
+        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: false))
     }
 
     @Test("temporary workspace constraints preserve the user's inspector preference")
@@ -44,6 +46,58 @@ struct InspectorPresentationTests {
         #expect(!model.isInspectorVisibleInWorkspace)
         #expect(store.preferences.inspectorVisible == false)
     }
+
+    @Test("selection-oriented inspectors only reserve space for meaningful content")
+    func contentAvailabilityFollowsSelection() {
+        let store = InspectorPreferencesStore(
+            preferences: StudioPreferences(inspectorVisible: true)
+        )
+        let model = StudioAppModel(
+            service: StudioServiceStub(),
+            preferencesStore: store
+        )
+        model.inspectorFitsCurrentWindow = true
+
+        for destination in [
+            StudioDestination.overview,
+            .downloads,
+            .network,
+            .activity,
+            .diagnostics,
+        ] {
+            model.destination = destination
+            #expect(model.canPresentInspector)
+        }
+
+        model.destination = .images
+        #expect(!model.canPresentInspector)
+        let firstImage = inspectorTestImage(id: UUID(), name: "Ubuntu")
+        let secondImage = inspectorTestImage(id: UUID(), name: "Debian")
+        model.snapshot.images = [firstImage, secondImage]
+        model.selectedImageIDs = [firstImage.id]
+        #expect(model.canPresentInspector)
+        model.selectedImageIDs = [firstImage.id, secondImage.id]
+        #expect(model.canPresentInspector)
+        model.selectedImageIDs = []
+        #expect(!model.canPresentInspector)
+
+        model.destination = .profiles
+        #expect(!model.canPresentInspector)
+        let profile = inspectorTestProfile(id: UUID())
+        model.snapshot.profiles = [profile]
+        model.selectedProfileID = profile.id
+        #expect(model.canPresentInspector)
+        model.selectedProfileID = nil
+        #expect(!model.canPresentInspector)
+
+        model.destination = .devices
+        #expect(!model.canPresentInspector)
+        let session = inspectorTestSession(id: UUID())
+        model.snapshot.sessions = [session]
+        #expect(!model.canPresentInspector)
+        model.selectedSessionID = session.id
+        #expect(model.canPresentInspector)
+    }
 }
 
 @MainActor
@@ -56,4 +110,50 @@ private final class InspectorPreferencesStore: StudioPreferencesStoring {
 
     func load() -> StudioPreferences { preferences }
     func save(_ preferences: StudioPreferences) { self.preferences = preferences }
+}
+
+private func inspectorTestImage(id: UUID, name: String) -> StudioBootImage {
+    StudioBootImage(
+        id: id,
+        name: name,
+        release: "26.04",
+        family: .ubuntu,
+        architecture: "x86_64",
+        sizeBytes: 1_024,
+        readiness: .ready,
+        secureBoot: false,
+        checksum: String(repeating: "a", count: 64),
+        importedAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+}
+
+private func inspectorTestProfile(id: UUID) -> StudioBootProfile {
+    StudioBootProfile(
+        id: id,
+        name: "Ubuntu",
+        subtitle: "Manual installer",
+        imageID: nil,
+        isEnabled: true,
+        isDefault: true,
+        timeoutSeconds: 8,
+        firmware: "UEFI"
+    )
+}
+
+private func inspectorTestSession(id: UUID) -> StudioClientSession {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    return StudioClientSession(
+        id: id,
+        deviceName: "Test laptop",
+        manufacturer: "Test",
+        macAddress: "00:11:22:33:44:55",
+        ipAddress: "192.0.2.10",
+        firmware: "UEFI",
+        architecture: "x86_64",
+        imageName: "Ubuntu",
+        stage: .menu,
+        progress: 0,
+        startedAt: now,
+        lastSeen: now
+    )
 }

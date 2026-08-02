@@ -49,6 +49,45 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testEveryOnboardingStepKeepsOneScrollableViewportAndFixedFooter() throws {
+        let app = productionApplication(hasCompletedOnboarding: false, onboardingStep: 8)
+        app.launch()
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+
+        for step in stride(from: 8, through: 0, by: -1) {
+            let stepContainer = element("onboarding.step.\(step)", in: app)
+            XCTAssertTrue(stepContainer.waitForExistence(timeout: 5))
+            let progress = element("onboarding.progress", in: app)
+            let content = element("onboarding.content", in: app)
+            let footer = element("onboarding.footer", in: app)
+
+            XCTAssertTrue(progress.exists)
+            XCTAssertTrue(content.exists)
+            XCTAssertTrue(footer.exists)
+            XCTAssertEqual(stepContainer.descendants(matching: .scrollView).count, 1)
+            XCTAssertLessThanOrEqual(progress.frame.maxY, content.frame.minY + 2)
+            XCTAssertLessThanOrEqual(content.frame.maxY, footer.frame.minY + 2)
+
+            if step == 4 {
+                XCTAssertTrue(element("onboarding.addSourceFolder", in: app).exists)
+                XCTAssertTrue(element("onboarding.librarySources.optionality", in: app).exists)
+                let footerFrame = footer.frame
+                stepContainer.descendants(matching: .scrollView).firstMatch.swipeUp()
+                XCTAssertLessThanOrEqual(abs(footer.frame.minY - footerFrame.minY), 2)
+            }
+
+            try app.performAccessibilityAudit(for: .all)
+
+            if step > 0 {
+                let back = element("onboarding.back", in: app)
+                XCTAssertTrue(back.isHittable)
+                back.click()
+            }
+        }
+    }
+
+    @MainActor
     func testCoreControlRoomAccessibility() throws {
         let app = productionApplication()
         app.launch()
@@ -95,6 +134,10 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(window.frame.width - 900), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
         XCTAssertEqual(app.tabGroups.count, 0, "The main window must not expose a native tab strip")
+        let inspectorButton = element("toolbar.inspector", in: app)
+        XCTAssertTrue(inspectorButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(inspectorButton.isEnabled)
+        XCTAssertFalse(element("workspace.inspector", in: app).exists)
 
         let destinations = [
             ("overview", "screen.overview"),
@@ -112,6 +155,7 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             row.click()
             XCTAssertTrue(element(screen, in: app).waitForExistence(timeout: 5))
+            XCTAssertFalse(element("workspace.inspector", in: app).exists)
             XCTAssertEqual(
                 app.buttons.matching(
                     NSPredicate(format: "label MATCHES[c] %@", "(Start|Stop)( PXE)? (server|Server)")
@@ -126,6 +170,33 @@ final class ProductionLaunchUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+    }
+
+    @MainActor
+    func testImageLibraryISOFoldersSheetAtMinimumWindow() throws {
+        let app = productionApplication()
+        app.launch()
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        resize(window: window, to: CGSize(width: 900, height: 620))
+
+        element("sidebar.images", in: app).click()
+        XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
+        let manageSources = element("images.manageSources", in: app)
+        XCTAssertTrue(manageSources.waitForExistence(timeout: 5))
+        XCTAssertTrue(manageSources.isHittable)
+        manageSources.click()
+
+        let scroller = element("images.isoFolders.scroller", in: app)
+        XCTAssertTrue(scroller.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.scrollViews.matching(identifier: "images.isoFolders.scroller").count, 1)
+        XCTAssertTrue(element("images.isoFolders.addFolder", in: app).exists)
+        let close = element("images.isoFolders.close", in: app)
+        XCTAssertTrue(close.isHittable)
+        try app.performAccessibilityAudit(for: .all)
+        close.click()
+        XCTAssertFalse(scroller.waitForExistence(timeout: 2))
     }
 
     @MainActor

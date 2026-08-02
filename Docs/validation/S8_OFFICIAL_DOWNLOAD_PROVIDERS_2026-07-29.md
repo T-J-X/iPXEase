@@ -265,12 +265,14 @@ Download Only, Download & Import, progress, pause/resume/cancel/retry, and
 history removal. Catalog schema 10 records this explicit local trust as
 unsigned canonical metadata plus a durable SHA-256, and atomically converts the
 former one-shot-signature label while preserving linked job history. The
-complete Swift package gate passed 422 tests (18 integration, 94 app, 258
+complete Swift package gate passed 427 tests (18 integration, 99 app, 258
 service, and 52 core), including malicious URL/trust
 shapes, stale revisions, wrong bytes, forged publisher-looking metadata,
 restart durability, owner mismatch, and history-blocked removal.
 
-The visual gate remains pending because macOS Automation Mode requires local
-administrator authentication before the XCUI resize/accessibility run can
-execute. That operating-system setting is not treated as product-code failure
-or as evidence that the visual gate passed.
+The live disconnected Downloads workspace has now been captured and manually
+reviewed at half width in `.build/ui-audit-20260802/07-downloads-half-width-current.png`.
+The automated visual gate remains pending because macOS Automation Mode requires
+local administrator authentication before the XCUI resize/accessibility run can
+execute. That operating-system setting is not treated as product-code failure or
+as evidence that the complete visual gate passed.

@@ -15,7 +15,6 @@ struct StudioLibrarySourcesManager: View {
     let presentation: StudioLibrarySourcesPresentation
 
     @State private var sourcePendingRemoval: StudioLibrarySource?
-    @State private var libraryRowsExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -30,18 +29,15 @@ struct StudioLibrarySourcesManager: View {
             sourceListing
 
             if showsAddControl {
-                HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.medium) {
-                    StudioLibrarySourcePickerButton(
-                        title: "Add ISO Folder…",
-                        systemImage: "folder.badge.plus",
-                        accessibilityIdentifier: addButtonIdentifier
-                    )
-                    .buttonStyle(.bordered)
-
-                    Text(discoverySafetyHint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.medium) {
+                        addFolderButton
+                        discoverySafetyText
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        addFolderButton
+                        discoverySafetyText
+                    }
                 }
             }
 
@@ -75,12 +71,28 @@ struct StudioLibrarySourcesManager: View {
     }
 
     private var showsAddControl: Bool {
-        presentation != .library || !model.snapshot.images.isEmpty
+        true
+    }
+
+    private var addFolderButton: some View {
+        StudioLibrarySourcePickerButton(
+            title: "Add ISO Folder…",
+            systemImage: "folder.badge.plus",
+            accessibilityIdentifier: addButtonIdentifier
+        )
+        .buttonStyle(.bordered)
+    }
+
+    private var discoverySafetyText: some View {
+        Text(discoverySafetyHint)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var addButtonIdentifier: String {
         switch presentation {
-        case .library: "images.addSourceFolder"
+        case .library: "images.isoFolders.addFolder"
         case .settings: "settings.librarySources.addFolder"
         case .onboarding: "onboarding.addSourceFolder"
         }
@@ -95,42 +107,27 @@ struct StudioLibrarySourcesManager: View {
     }
 
     private var sourceHeading: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-            HStack {
-                Label("ISO source folders", systemImage: "folder.badge.gearshape")
-                    .font(StudioTypography.sectionTitle)
-                Spacer()
-                Text(model.librarySources.count, format: .number)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("\(model.librarySources.count) configured folders")
-            }
-            Text("Choose any number of folders to discover ISO files without moving or serving them.")
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        StudioCountedSectionHeader(
+            title: "ISO source folders",
+            subtitle: "Choose any number of folders to discover ISO files without moving or serving them.",
+            symbol: "folder.badge.gearshape",
+            count: model.librarySources.count,
+            countAccessibilityLabel: "\(model.librarySources.count) configured folders"
+        )
+        .accessibilityIdentifier("\(managerIdentifier).optionality")
     }
 
     @ViewBuilder
     private var sourceListing: some View {
         if model.librarySources.isEmpty {
             Text(model.librarySourcesAreStale
-                 ? "No cached ISO folders are available. The current helper state is unknown."
+                 ? "No cached ISO folders are available. The current helper state is unknown; you can continue without a source folder."
                  : "No ISO source folders are configured. Add one now or continue without one.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else if presentation == .onboarding {
             compactSourceListing
-        } else if presentation == .library {
-            DisclosureGroup(isExpanded: $libraryRowsExpanded) {
-                fullSourceListing
-                    .padding(.top, StudioSpacing.small)
-            } label: {
-                Text("Manage \(model.librarySources.count) configured \(model.librarySources.count == 1 ? "folder" : "folders")")
-                    .font(.callout.weight(.semibold))
-            }
         } else {
             fullSourceListing
         }
@@ -170,9 +167,8 @@ struct StudioLibrarySourcesManager: View {
         }
     }
 
-    @ViewBuilder
     private var fullSourceListing: some View {
-        let rows = VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
             ForEach(model.librarySources) { source in
                 StudioLibrarySourceRow(
                     source: source,
@@ -188,15 +184,6 @@ struct StudioLibrarySourcesManager: View {
                     Divider()
                 }
             }
-        }
-
-        if presentation == .library, model.librarySources.count > 2 {
-            ScrollView {
-                rows
-            }
-            .frame(maxHeight: 310)
-        } else {
-            rows
         }
     }
 
@@ -314,6 +301,7 @@ private struct StudioLibrarySourceRow: View {
                 set: { isEnabled in setEnabled(isEnabled) }
             )
         )
+        .accessibilityIdentifier("librarySource.\(source.id.uuidString).enabled")
         Toggle(
             "Include subfolders",
             isOn: Binding(
@@ -321,12 +309,14 @@ private struct StudioLibrarySourceRow: View {
                 set: { isRecursive in setRecursive(isRecursive) }
             )
         )
+        .accessibilityIdentifier("librarySource.\(source.id.uuidString).recursive")
     }
 
     @ViewBuilder
     private var sourceActionButtons: some View {
         Button("Scan now", action: scan)
             .disabled(isRunning || !canScan || !source.isEnabled)
+            .accessibilityIdentifier("librarySource.\(source.id.uuidString).scan")
         StudioLibrarySourcePickerButton(
             title: source.bookmarkIsStale ? "Repair bookmark…" : "Replace folder…",
             systemImage: "folder.badge.gearshape",
@@ -335,6 +325,7 @@ private struct StudioLibrarySourceRow: View {
         .disabled(isRunning || !canManage)
         Button("Remove", role: .destructive, action: remove)
             .disabled(isRunning || !canManage)
+            .accessibilityIdentifier("librarySource.\(source.id.uuidString).remove")
     }
 
     private var availabilityTitle: String {

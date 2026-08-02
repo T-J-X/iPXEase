@@ -5,6 +5,19 @@ import Testing
 @Suite("Versioned Studio preferences", .serialized)
 @MainActor
 struct StudioPreferencesTests {
+    @Test("a fresh store keeps the inspector closed by default")
+    func freshStoreDefaults() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
+
+        let loaded = store.load()
+
+        #expect(!loaded.inspectorVisible)
+        #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) != nil)
+    }
+
     @Test("preferences round trip through one typed payload")
     func roundTrip() {
         let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
@@ -33,22 +46,24 @@ struct StudioPreferencesTests {
 
         #expect(store.load() == StudioPreferences())
 
-        let unsupported = StudioPreferences(schemaVersion: 99, httpPort: 1)
-        store.save(unsupported)
+        defaults.set(
+            Data(#"{"schemaVersion":99}"#.utf8),
+            forKey: UserDefaultsStudioPreferencesStore.payloadKey
+        )
         #expect(store.load() == StudioPreferences())
     }
 
-    @Test("legacy inspector preference migrates once")
-    func legacyMigration() {
+    @Test("legacy inspector preference migrates once", arguments: [true, false])
+    func legacyMigration(inspectorVisible: Bool) {
         let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(false, forKey: UserDefaultsStudioPreferencesStore.legacyInspectorKey)
+        defaults.set(inspectorVisible, forKey: UserDefaultsStudioPreferencesStore.legacyInspectorKey)
         let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
 
         let migrated = store.load()
 
-        #expect(!migrated.inspectorVisible)
+        #expect(migrated.inspectorVisible == inspectorVisible)
         #expect(defaults.object(forKey: UserDefaultsStudioPreferencesStore.legacyInspectorKey) == nil)
         #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) != nil)
     }
@@ -72,7 +87,7 @@ struct StudioPreferencesTests {
         defaults.set(
             Data(
                 """
-                {"schemaVersion":1,"showMenuBarItem":false,"preferredInterfaceName":"en9","httpPort":9090,"inspectorVisible":false}
+                {"schemaVersion":1,"showMenuBarItem":false,"preferredInterfaceName":"en9","httpPort":9090,"inspectorVisible":true}
                 """.utf8
             ),
             forKey: UserDefaultsStudioPreferencesStore.payloadKey
@@ -83,6 +98,6 @@ struct StudioPreferencesTests {
         #expect(migrated.showMenuBarItem == false)
         #expect(migrated.preferredInterfaceName == "en9")
         #expect(migrated.httpPort == 9_090)
-        #expect(migrated.inspectorVisible == false)
+        #expect(migrated.inspectorVisible)
     }
 }

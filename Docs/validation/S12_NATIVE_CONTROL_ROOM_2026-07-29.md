@@ -2,18 +2,19 @@
 
 ## Result
 
-S12 is `OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED`.
+S12 is `RESPONSIVE_OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED`.
 
 The production SwiftUI application now presents daemon, preflight, feature-load,
 and mutation state without collapsing unrelated work into one global busy flag.
 The local package, generated Xcode project, UI-test compilation, unsigned app
 build, contrast checks, and production-fixture guard pass.
 
-This is not the final visual-selection claim. The Mac desktop is locked, so live
-production-composition capture, interactive accessibility checks, and same-state
-visual comparison could not be performed. Product Design requires live source
-capture, exactly three grounded whole-screen concepts, and Terry's selection
-before changing the visual language. Those gates remain deliberately unclaimed.
+This is not the final visual-selection claim. A live production-composition audit
+has now exercised the disconnected/empty workspace, onboarding, Image Library,
+and ISO-folder management at wide and half-width window sizes. The responsive
+continuation stays within the established design system rather than selecting a
+new visual language. Exactly three grounded whole-screen concepts and Terry's
+selection remain required before a future visual-language replacement.
 
 In this continuation slice, the dark-mode workspace background now uses explicit
 `#090C14`/`#11161F` canvas values in the shared design system, bringing the
@@ -60,10 +61,11 @@ documented S12 palette baseline closer to current production composition.
 - Automated color checks cover light, dark, and Increase Contrast variants.
   Body text meets 4.5:1, symbols/control boundaries meet 3:1, and the prominent
   primary-action fill supports a white label at 4.5:1.
-- UI automation covers production-only launch, onboarding accessibility,
-  onboarding resume, all primary routes, and the Operations surface. The tests
-  compile in the Xcode test bundle but were not executed against the locked
-  desktop.
+- UI automation covers production-only launch, onboarding accessibility and
+  resume, all primary routes, the Operations surface, one-scroller onboarding,
+  minimum-window inspector suppression, and ISO-folder management. The complete
+  UI-test target compiles, but runtime execution remains blocked by macOS
+  Automation Mode's local-administrator authentication requirement.
 - The unsigned production app passes
   `Scripts/verify-production-app-content.sh`; no visual-harness or fixture
   records are present in the built application.
@@ -75,10 +77,10 @@ The complete Swift package run passed:
 | Test target | Passed |
 |---|---:|
 | `PXEStudioIntegrationTests` | 18 |
-| `PXEStudioAppTests` | 69 |
-| `PXEServiceKitTests` | 211 |
-| `PXECoreTests` | 45 |
-| **Total** | **343** |
+| `PXEStudioAppTests` | 99 |
+| `PXEServiceKitTests` | 258 |
+| `PXECoreTests` | 52 |
+| **Total** | **427** |
 
 Focused regressions cover:
 
@@ -97,14 +99,14 @@ The generated project hash is:
 
 ```text
 PXEStudio.xcodeproj/project.pbxproj
-SHA-256: eb7d021d1f117aa19b2ab6eb8d2cf726359b520907a07c9b44628e3b34e21c57
+SHA-256: 73256d43977c0620916bce602ee663032fa175be30659767328196c278c186fb
 ```
 
 The Xcode 27 beta 3 `PXE Studio` scheme passed `build-for-testing` for
 `platform=macOS,arch=arm64` with code signing disabled. The retained product is:
 
 ```text
-.build/xcode-s12-ui/Build/Products/Debug/PXE Studio.app
+.build/xcode-check/Build/Products/Debug/PXE Studio.app
 ```
 
 `build-for-testing` evidence (including `PXEStudioUITests`) is retained at:
@@ -116,12 +118,26 @@ The Xcode 27 beta 3 `PXE Studio` scheme passed `build-for-testing` for
 
 ## Remaining S12 acceptance
 
+The 2026-08-02 responsive continuation also records these local live captures:
+
+- `.build/ui-audit-20260802/14-onboarding-storage-final.png`;
+- `.build/ui-audit-20260802/15-image-library-final.png`;
+- `.build/ui-audit-20260802/16-iso-folders-sheet-final.png`;
+- `.build/ui-audit-20260802/18-image-library-half-width-final.png`;
+- `.build/ui-audit-20260802/19-overview-half-width-final.png`.
+
+They verify fixed onboarding chrome around one scroll viewport, dedicated ISO
+folder management, selection-aware inspector removal, and a non-overlapping
+half-width Overview. They are local audit evidence under the ignored `.build`
+tree, not a claim that the remaining accessibility/performance matrix passed.
+
 The following gates are still open:
 
-1. unlock the Mac and capture every production-composition route in real
-   disconnected/empty and available states at the required viewports;
-2. audit those captures against the existing design system;
-3. produce exactly three grounded whole-screen concepts and obtain Terry's
+1. capture populated/connected production states at 900×620, 1440×900, and full
+   screen, supplementing the current disconnected/empty wide and half-width set;
+2. finish same-viewport comparison across every primary route;
+3. before changing the visual language, produce exactly three grounded
+   whole-screen concepts and obtain Terry's
    selection;
 4. implement only the selected visual language, then perform same-viewport
    side-by-side mismatch review;

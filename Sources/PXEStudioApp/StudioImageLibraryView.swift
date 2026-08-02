@@ -5,62 +5,20 @@ import SwiftUI
 struct StudioImageLibraryView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var searchQuery = ""
-    @State private var layout: LibraryLayout = .grid
-    @State private var filter: ImageFilter = .all
-    @State private var sort: ImageSort = .name
+    @State private var layout: StudioImageLibraryLayout = .grid
+    @State private var filter: StudioImageLibraryFilter = .all
+    @State private var sort: StudioImageLibrarySort = .name
     @State private var isDropTargeted = false
     @State private var selectionAnchor: UUID?
-
-    private enum LibraryLayout: String, CaseIterable, Identifiable {
-        case grid
-        case table
-
-        var id: String { rawValue }
-        var symbol: String { self == .grid ? "square.grid.2x2" : "tablecells" }
-        var title: String { self == .grid ? "Grid" : "Table" }
-    }
-
-    private enum ImageFilter: String, CaseIterable, Identifiable {
-        case all = "All images"
-        case ready = "Ready"
-        case attention = "Needs attention"
-
-        var id: String { rawValue }
-    }
-
-    private enum ImageSort: String, CaseIterable, Identifiable {
-        case name = "Name"
-        case newest = "Newest import"
-        case size = "Size"
-        case readiness = "Readiness"
-
-        var id: String { rawValue }
-    }
+    @State private var isShowingISOFolders = false
 
     private var filteredImages: [StudioBootImage] {
-        model.snapshot.images
-            .filter { image in
-                let matchesSearch = searchQuery.isEmpty
-                    || image.name.localizedCaseInsensitiveContains(searchQuery)
-                    || image.release.localizedCaseInsensitiveContains(searchQuery)
-                    || image.family.rawValue.localizedCaseInsensitiveContains(searchQuery)
-                    || image.architecture.localizedCaseInsensitiveContains(searchQuery)
-                let matchesFilter: Bool
-                switch filter {
-                case .all: matchesFilter = true
-                case .ready: matchesFilter = image.readiness == .ready
-                case .attention: matchesFilter = image.readiness != .ready
-                }
-                return matchesSearch && matchesFilter
-            }
-            .sorted { first, second in
-                switch sort {
-                case .name: first.name.localizedStandardCompare(second.name) == .orderedAscending
-                case .newest: first.importedAt > second.importedAt
-                case .size: first.sizeBytes > second.sizeBytes
-                case .readiness: first.readiness.rawValue < second.readiness.rawValue
-                }
-            }
+        StudioImageLibraryQuery.results(
+            in: model.snapshot.images,
+            searchText: searchQuery,
+            filter: filter,
+            sort: sort
+        )
     }
 
     var body: some View {
@@ -84,6 +42,7 @@ struct StudioImageLibraryView: View {
             model.importImage(at: iso)
             return true
         } isTargeted: { isDropTargeted = $0 }
+        .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search images")
         .sheet(isPresented: Binding(
             get: { model.imageRemovalPreflight != nil },
             set: { isPresented in
@@ -216,55 +175,51 @@ struct StudioImageLibraryView: View {
         .sheet(isPresented: $model.isShowingBulkOrganizer) {
             StudioBulkOrganizationSheet()
         }
+        .sheet(isPresented: $isShowingISOFolders) {
+            StudioISOFoldersSheet()
+                .environment(model)
+        }
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.snapshot.images.isEmpty || filteredImages.isEmpty {
-            ScrollView {
-                contentStack
-            }
-        } else {
-            contentStack
-        }
-    }
+        let displayedImages = filteredImages
 
-    private var contentStack: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.large) {
-            if model.snapshot.images.isEmpty {
+        if model.snapshot.images.isEmpty {
+            ScrollView {
                 StudioCard {
-                    StudioImageLibraryEmptyState()
+                    StudioImageLibraryEmptyState(manageSources: showISOFolders)
                 }
                 .accessibilityIdentifier("images.emptyState")
                 .padding(StudioSpacing.xLarge)
-            } else if filteredImages.isEmpty {
+            }
+            .accessibilityIdentifier("images.collection")
+        } else if displayedImages.isEmpty {
+            ScrollView {
                 StudioEmptyState(
                     symbol: "magnifyingglass",
                     title: "No matching images",
                     detail: "Clear the filter or try another name, release, architecture, or operating-system family."
                 )
-            } else {
-                switch layout {
-                case .grid:
-                    ScrollView {
-                        imageGrid
-                            .padding(.horizontal, StudioSpacing.xLarge)
-                            .padding(.bottom, StudioSpacing.xLarge)
-                    }
-                case .table:
-                    imageTable
+                .padding(StudioSpacing.xLarge)
+            }
+            .accessibilityIdentifier("images.collection")
+        } else {
+            switch layout {
+            case .grid:
+                ScrollView {
+                    imageGrid(displayedImages)
                         .padding(.horizontal, StudioSpacing.xLarge)
                         .padding(.bottom, StudioSpacing.xLarge)
                 }
-            }
-
-            sourceSection
-
-            if !model.sortedDiscoveredLibraryImages.isEmpty {
-                discoveredImageSection
+                .accessibilityIdentifier("images.collection")
+            case .table:
+                imageTable(displayedImages)
+                    .padding(.horizontal, StudioSpacing.xLarge)
+                    .padding(.bottom, StudioSpacing.xLarge)
+                    .accessibilityIdentifier("images.collection")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var header: some View {
@@ -285,68 +240,78 @@ struct StudioImageLibraryView: View {
     private var libraryControls: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: StudioSpacing.small) {
-                searchField
-                filterPicker
+                wideFilterPicker
                 sortPicker
                 Spacer(minLength: StudioSpacing.small)
                 layoutPicker
                 organizeButton
+                manageSourcesButton
                 importButton
             }
+            .accessibilityIdentifier("images.controls.wide")
+
             HStack(alignment: .center, spacing: StudioSpacing.small) {
-                searchField
-                filterPicker
-                sortPicker
-                layoutPicker
+                compactViewMenu
+                Spacer(minLength: 0)
                 organizeButton
+                manageSourcesButton
                 importButton
             }
-            VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                searchField
-                HStack(spacing: StudioSpacing.small) {
-                    filterPicker
-                    sortPicker
-                    layoutPicker
-                }
-                HStack(spacing: StudioSpacing.small) {
-                    organizeButton
-                    importButton
-                    Spacer(minLength: 0)
-                }
-            }
+            .accessibilityIdentifier("images.controls.compact")
         }
     }
 
-    private var searchField: some View {
-        TextField("Search images", text: $searchQuery)
-            .textFieldStyle(.roundedBorder)
-            .accessibilityLabel("Search images")
-            .frame(minWidth: 170)
-    }
-
-    private var filterPicker: some View {
+    private var wideFilterPicker: some View {
         Picker("Filter", selection: $filter) {
-            ForEach(ImageFilter.allCases) { option in Text(option.rawValue).tag(option) }
+            ForEach(StudioImageLibraryFilter.allCases) { option in Text(option.rawValue).tag(option) }
         }
-        .frame(width: 160)
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("images.filter")
     }
 
     private var sortPicker: some View {
         Picker("Sort", selection: $sort) {
-            ForEach(ImageSort.allCases) { option in Text(option.rawValue).tag(option) }
+            ForEach(StudioImageLibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
         }
-        .frame(width: 160)
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("images.sort")
     }
 
     private var layoutPicker: some View {
         Picker("Layout", selection: $layout) {
-            ForEach(LibraryLayout.allCases) { option in
+            ForEach(StudioImageLibraryLayout.allCases) { option in
                 Label(option.title, systemImage: option.symbol).tag(option)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(width: 118)
+        .accessibilityIdentifier("images.layout")
+    }
+
+    private var compactViewMenu: some View {
+        Menu("View", systemImage: "line.3.horizontal.decrease.circle") {
+            Picker("Filter", selection: $filter) {
+                ForEach(StudioImageLibraryFilter.allCases) { option in Text(option.rawValue).tag(option) }
+            }
+            .accessibilityIdentifier("images.filter")
+
+            Picker("Sort", selection: $sort) {
+                ForEach(StudioImageLibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
+            }
+            .accessibilityIdentifier("images.sort")
+
+            Picker("Layout", selection: $layout) {
+                ForEach(StudioImageLibraryLayout.allCases) { option in
+                    Label(option.title, systemImage: option.symbol).tag(option)
+                }
+            }
+            .accessibilityIdentifier("images.layout")
+        }
+        .help("Choose the library filter, sort order, and layout")
+    }
+
+    private var manageSourcesButton: some View {
+        StudioManageISOFoldersButton(action: showISOFolders)
     }
 
     private var importButton: some View {
@@ -385,6 +350,10 @@ struct StudioImageLibraryView: View {
             .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
             .help("Apply categories or tags to the selected images")
         }
+    }
+
+    private func showISOFolders() {
+        isShowingISOFolders = true
     }
 
     private var referencedOriginalText: String {
@@ -432,11 +401,11 @@ struct StudioImageLibraryView: View {
         exists ? "Present" : "Missing"
     }
 
-    private var imageGrid: some View {
+    private func imageGrid(_ displayedImages: [StudioBootImage]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: StudioSpacing.medium)], spacing: StudioSpacing.medium) {
-            ForEach(filteredImages) { image in
+            ForEach(displayedImages) { image in
                 Button {
-                    updateSelection(for: image)
+                    updateSelection(for: image, in: displayedImages)
                 } label: {
                     StudioImageCard(image: image, isSelected: model.selectedImageIDs.contains(image.id))
                 }
@@ -446,9 +415,9 @@ struct StudioImageLibraryView: View {
         }
     }
 
-    private var imageTable: some View {
+    private func imageTable(_ displayedImages: [StudioBootImage]) -> some View {
         @Bindable var model = model
-        return Table(filteredImages, selection: $model.selectedImageIDs) {
+        return Table(displayedImages, selection: $model.selectedImageIDs) {
             TableColumn("Image") { image in
                 Label {
                     VStack(alignment: .leading, spacing: 1) {
@@ -519,109 +488,13 @@ struct StudioImageLibraryView: View {
         .disabled(model.isImageRemovalRunning(image.id) || !model.canBeginPrivilegedOperation || image.readiness == .importing)
     }
 
-    private var discoveredImageSection: some View {
-        StudioCard {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                HStack {
-                    Text("Discovered source images")
-                        .font(StudioTypography.sectionTitle)
-                    StudioStatusPill(
-                        text: "Unverified",
-                        symbol: "exclamationmark.triangle.fill",
-                        color: StudioPalette.amber
-                    )
-                }
-
-                Text("Discovered files are not managed catalog entries and cannot be served until imported.")
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-
-                Divider()
-
-                ForEach(model.sortedDiscoveredLibraryImages) { image in
-                    HStack(spacing: StudioSpacing.medium) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(image.filename).font(StudioTypography.log)
-                            Text("\(image.sourceName) · \(image.relativePath)")
-                                .font(StudioTypography.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Text("Discovered \(image.discoveredAt.formatted(date: .numeric, time: .shortened))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 1) {
-                            StudioStatusPill(
-                                text: discoveredAvailabilityTitle(image.availability),
-                                symbol: discoveredAvailabilitySymbol(image.availability),
-                                color: discoveredAvailabilityColor(image.availability)
-                            )
-                            Text(image.formattedSize).font(.caption2.monospacedDigit())
-                            Text(image.modificationDate.formatted(date: .numeric, time: .shortened))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            if let missingSince = image.missingSince {
-                                Text("Missing since \(missingSince.formatted(date: .numeric, time: .shortened))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.vertical, StudioSpacing.xSmall)
-                    Divider()
-                }
-            }
-            .padding(StudioSpacing.medium)
-        }
-        .padding(.horizontal, StudioSpacing.xLarge)
-        .padding(.bottom, StudioSpacing.xLarge)
-    }
-
-    private var sourceSection: some View {
-        StudioCard {
-            StudioLibrarySourcesManager(presentation: .library)
-                .padding(StudioSpacing.medium)
-        }
-        .padding(.horizontal, StudioSpacing.xLarge)
-        .padding(.bottom, StudioSpacing.xLarge)
-    }
-
-    private func discoveredAvailabilityTitle(_ value: PXECore.DiscoveredLibraryImageAvailability) -> String {
-        switch value {
-        case .available: "Available"
-        case .offline: "Offline"
-        case .missing: "Missing"
-        case .changed: "Changed"
-        case .permissionBlocked: "Permission required"
-        }
-    }
-
-    private func discoveredAvailabilitySymbol(_ value: PXECore.DiscoveredLibraryImageAvailability) -> String {
-        switch value {
-        case .available: "checkmark.circle.fill"
-        case .offline: "externaldrive.badge.xmark"
-        case .missing: "questionmark.folder.fill"
-        case .changed: "arrow.triangle.2.circlepath"
-        case .permissionBlocked: "lock.trianglebadge.exclamationmark.fill"
-        }
-    }
-
-    private func discoveredAvailabilityColor(_ value: PXECore.DiscoveredLibraryImageAvailability) -> Color {
-        switch value {
-        case .available: StudioPalette.mint
-        case .changed: StudioPalette.amber
-        case .offline, .missing, .permissionBlocked: StudioPalette.rose
-        }
-    }
-
-    private func updateSelection(for image: StudioBootImage) {
+    private func updateSelection(for image: StudioBootImage, in displayedImages: [StudioBootImage]) {
         let flags = NSApp.currentEvent?.modifierFlags ?? []
         if flags.contains(.shift),
            let anchor = selectionAnchor,
-           let anchorIndex = filteredImages.firstIndex(where: { $0.id == anchor }),
-           let targetIndex = filteredImages.firstIndex(where: { $0.id == image.id }) {
-            model.selectedImageIDs.formUnion(filteredImages[min(anchorIndex, targetIndex)...max(anchorIndex, targetIndex)].map(\.id))
+           let anchorIndex = displayedImages.firstIndex(where: { $0.id == anchor }),
+           let targetIndex = displayedImages.firstIndex(where: { $0.id == image.id }) {
+            model.selectedImageIDs.formUnion(displayedImages[min(anchorIndex, targetIndex)...max(anchorIndex, targetIndex)].map(\.id))
         } else if flags.contains(.command) {
             if model.selectedImageIDs.contains(image.id) { model.selectedImageIDs.remove(image.id) }
             else { model.selectedImageIDs.insert(image.id) }
@@ -660,6 +533,7 @@ struct StudioImageLibraryView: View {
 
 private struct StudioImageLibraryEmptyState: View {
     @Environment(StudioAppModel.self) private var model
+    let manageSources: () -> Void
 
     var body: some View {
         VStack(spacing: StudioSpacing.medium) {
@@ -681,11 +555,11 @@ private struct StudioImageLibraryEmptyState: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.small) {
                     primaryAction
-                    addFolderAction
+                    manageSourcesAction
                 }
                 VStack(spacing: StudioSpacing.small) {
                     primaryAction
-                    addFolderAction
+                    manageSourcesAction
                 }
             }
 
@@ -716,13 +590,19 @@ private struct StudioImageLibraryEmptyState: View {
         }
     }
 
-    private var addFolderAction: some View {
-        StudioLibrarySourcePickerButton(
-            title: "Add ISO Folder…",
-            systemImage: "folder.badge.plus",
-            accessibilityIdentifier: "images.addSourceFolder"
-        )
-        .buttonStyle(.bordered)
+    private var manageSourcesAction: some View {
+        StudioManageISOFoldersButton(action: manageSources)
+            .buttonStyle(.bordered)
+    }
+}
+
+private struct StudioManageISOFoldersButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("ISO Folders…", systemImage: "folder.badge.gearshape", action: action)
+            .help("Add, scan, replace, or remove ISO discovery folders")
+            .accessibilityIdentifier("images.manageSources")
     }
 }
 

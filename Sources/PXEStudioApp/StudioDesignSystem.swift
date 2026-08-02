@@ -412,6 +412,32 @@ struct StudioSectionHeader: View {
     }
 }
 
+struct StudioCountedSectionHeader: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let count: Int
+    let countAccessibilityLabel: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            HStack {
+                Label(title, systemImage: symbol)
+                    .font(StudioTypography.sectionTitle)
+                Spacer()
+                Text(count, format: .number)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(countAccessibilityLabel)
+            }
+            Text(subtitle)
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct StudioStatusPill: View {
     let text: String
     let symbol: String

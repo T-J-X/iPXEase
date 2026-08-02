@@ -55,6 +55,14 @@ enum StudioHelperOperationState: Equatable {
     case failed(String)
 }
 
+enum StudioInspectorContent {
+    case server
+    case image(StudioBootImage)
+    case imageSelection([StudioBootImage])
+    case profile(StudioBootProfile)
+    case session(StudioClientSession)
+}
+
 enum StudioPreflightState: Equatable {
     case notRun
     case running
@@ -360,8 +368,24 @@ final class StudioAppModel {
     }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
     var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
+    var inspectorContent: StudioInspectorContent? {
+        switch destination {
+        case .images:
+            let images = selectedImages
+            if images.count > 1 { return .imageSelection(images) }
+            if let image = images.first { return .image(image) }
+            return nil
+        case .profiles:
+            return selectedProfile.map(StudioInspectorContent.profile)
+        case .devices:
+            return selectedSession.map(StudioInspectorContent.session)
+        case .overview, .downloads, .network, .activity, .diagnostics:
+            return .server
+        }
+    }
+    var inspectorContentAvailable: Bool { inspectorContent != nil }
     var canPresentInspector: Bool {
-        inspectorFitsCurrentWindow && (destination != .devices || !snapshot.sessions.isEmpty)
+        inspectorFitsCurrentWindow && inspectorContentAvailable
     }
     var isInspectorVisibleInWorkspace: Bool { isInspectorPresented && canPresentInspector }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }

@@ -15,7 +15,7 @@ struct StudioPreferences: Codable, Equatable, Sendable {
         showMenuBarItem: Bool = true,
         preferredInterfaceName: String? = nil,
         httpPort: Int = defaultHTTPPort,
-        inspectorVisible: Bool = true
+        inspectorVisible: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.showMenuBarItem = showMenuBarItem
@@ -72,7 +72,7 @@ final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
         }
 
         let legacyInspector = defaults.object(forKey: Self.legacyInspectorKey) as? Bool
-        let migrated = StudioPreferences(inspectorVisible: legacyInspector ?? true)
+        let migrated = StudioPreferences(inspectorVisible: legacyInspector ?? false)
         save(migrated)
         defaults.removeObject(forKey: Self.legacyInspectorKey)
         return migrated

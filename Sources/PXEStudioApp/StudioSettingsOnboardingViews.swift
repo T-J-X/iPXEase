@@ -3,6 +3,11 @@ import PXECore
 import SwiftUI
 
 struct StudioOnboardingView: View {
+    private enum NavigationDirection {
+        case forward
+        case backward
+    }
+
     @Environment(StudioAppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let completion: () -> Void
@@ -10,6 +15,8 @@ struct StudioOnboardingView: View {
 
     @AppStorage("PXEStudio.onboardingStep") private var step = 0
     @State private var isShowingImageImporter = false
+    @State private var navigationDirection: NavigationDirection = .forward
+    private let scrollTopID = "onboarding.scrollTop"
     private let steps = [
         "Welcome",
         "Helper",
@@ -38,49 +45,43 @@ struct StudioOnboardingView: View {
                 stepIndicator
                     .padding(.horizontal, StudioSpacing.page)
                     .padding(.top, StudioSpacing.xLarge)
+                    .accessibilityIdentifier("onboarding.progress")
 
-                Group {
-                    switch step {
-                    case 0: welcomeStep
-                    case 1: helperStep
-                    case 2: networkStep
-                    case 3: routerStep
-                    case 4: storageStep
-                    case 5: imageStep
-                    case 6: profileStep
-                    case 7: diagnosticsStep
-                    default: readyStep
+                GeometryReader { viewport in
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                Color.clear
+                                    .frame(height: 0)
+                                    .id(scrollTopID)
+
+                                ZStack {
+                                    currentStep
+                                        .frame(
+                                            maxWidth: .infinity,
+                                            minHeight: viewport.size.height,
+                                            alignment: .center
+                                        )
+                                        .transition(stepTransition)
+                                        .id(step)
+                                }
+                            }
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .accessibilityIdentifier("onboarding.content")
+                        .onChange(of: step) { _, _ in
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) {
+                                proxy.scrollTo(scrollTopID, anchor: .top)
+                            }
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
-                .id(step)
 
                 Divider()
 
-                HStack {
-                    Button("Set Up Later") { postpone() }
-                        .help("Close setup without marking it complete; this step is remembered")
-                        .accessibilityIdentifier("onboarding.postpone")
-                    if step > 0 {
-                        Button("Back") { changeStep(to: step - 1) }
-                    }
-                    Spacer()
-                    Text("Step \(step + 1) of \(steps.count)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(step == steps.count - 1 ? "Enter PXE Studio" : "Continue") {
-                        if step == steps.count - 1 { completion() }
-                        else { changeStep(to: step + 1) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(StudioPalette.primaryAction)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canAdvance)
-                    .accessibilityIdentifier("onboarding.continue")
-                }
-                .padding(StudioSpacing.large)
+                onboardingFooter
             }
         }
         .frame(minWidth: 680, idealWidth: 760, maxWidth: 820, minHeight: 560, idealHeight: 640, maxHeight: 720)
@@ -99,6 +100,60 @@ struct StudioOnboardingView: View {
             model.reconcileServiceState()
             model.refreshNetworkInterfaces()
         }
+    }
+
+    @ViewBuilder
+    private var currentStep: some View {
+        switch step {
+        case 0: welcomeStep
+        case 1: helperStep
+        case 2: networkStep
+        case 3: routerStep
+        case 4: storageStep
+        case 5: imageStep
+        case 6: profileStep
+        case 7: diagnosticsStep
+        default: readyStep
+        }
+    }
+
+    private var stepTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let insertionEdge: Edge = navigationDirection == .forward ? .trailing : .leading
+        let removalEdge: Edge = navigationDirection == .forward ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
+    }
+
+    private var onboardingFooter: some View {
+        HStack {
+            Button("Set Up Later") { postpone() }
+                .help("Close setup without marking it complete; this step is remembered")
+                .accessibilityIdentifier("onboarding.postpone")
+            if step > 0 {
+                Button("Back") { changeStep(to: step - 1) }
+                    .accessibilityIdentifier("onboarding.back")
+            }
+            Spacer()
+            Text("Step \(step + 1) of \(steps.count)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button(step == steps.count - 1 ? "Enter PXE Studio" : "Continue") {
+                if step == steps.count - 1 { completion() }
+                else { changeStep(to: step + 1) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(StudioPalette.primaryAction)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canAdvance)
+            .accessibilityIdentifier("onboarding.continue")
+        }
+        .padding(StudioSpacing.large)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("onboarding.footer")
     }
 
     private var stepIndicator: some View {
@@ -212,56 +267,54 @@ struct StudioOnboardingView: View {
     }
 
     private var storageStep: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
-                VStack(spacing: 8) {
-                    Text("Protected managed storage").font(.title.bold())
-                    Text("The privileged helper keeps original ISOs, extracted bootstrap assets, checksums, and its catalog inside one controlled system library.")
-                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
-                }
-
-                StudioCard {
-                    VStack(spacing: StudioSpacing.medium) {
-                        HStack(spacing: 13) {
-                            Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Managed library").font(.caption).foregroundStyle(.secondary)
-                                Text(model.libraryLocation).font(.callout).lineLimit(1).truncationMode(.middle)
-                            }
-                            Spacer()
-                            Text("System managed")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        evidenceRow(
-                            title: "Managed library preflight",
-                            detail: libraryCheck?.detail ?? "Storage has not been checked",
-                            passed: libraryEvidencePassed
-                        )
-                        Divider()
-                        StudioLibrarySourcesManager(presentation: .onboarding)
-                        Divider()
-                        evidenceRow(
-                            title: "Crash and usage sharing",
-                            detail: "Off — this build exposes no external telemetry transport",
-                            passed: true
-                        )
-                    }
-                }
-                .frame(maxWidth: 560)
-
-                Label("Source folders are read-only discovery locations. Only validated files inside the managed library can be served.", systemImage: "lock.shield.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 540)
+        VStack(spacing: 24) {
+            onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
+            VStack(spacing: 8) {
+                Text("Protected managed storage").font(.title.bold())
+                Text("The privileged helper keeps original ISOs, extracted bootstrap assets, checksums, and its catalog inside one controlled system library.")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 44)
-            .padding(.vertical, StudioSpacing.large)
+
+            StudioCard {
+                VStack(spacing: StudioSpacing.medium) {
+                    HStack(spacing: 13) {
+                        Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Managed library").font(.caption).foregroundStyle(.secondary)
+                            Text(model.libraryLocation).font(.callout).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                        Text("System managed")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    evidenceRow(
+                        title: "Managed library preflight",
+                        detail: libraryCheck?.detail ?? "Storage has not been checked",
+                        passed: libraryEvidencePassed
+                    )
+                    Divider()
+                    StudioLibrarySourcesManager(presentation: .onboarding)
+                    Divider()
+                    evidenceRow(
+                        title: "Crash and usage sharing",
+                        detail: "Off — this build exposes no external telemetry transport",
+                        passed: true
+                    )
+                }
+            }
+            .frame(maxWidth: 560)
+
+            Label("Source folders are read-only discovery locations. Only validated files inside the managed library can be served.", systemImage: "lock.shield.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 540)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 44)
+        .padding(.vertical, StudioSpacing.large)
     }
 
     private var networkStep: some View {
@@ -453,10 +506,13 @@ struct StudioOnboardingView: View {
 
             StudioCard {
                 VStack(spacing: StudioSpacing.medium) {
-                    HStack(spacing: 12) {
-                        readyItem("Interface", model.interfaceName, "cable.connector")
-                        readyItem("Server address", model.serverAddress, "number")
-                        readyItem("Preflight", model.preflightState.title, "stethoscope")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            readyItems
+                        }
+                        VStack(spacing: 12) {
+                            readyItems
+                        }
                     }
                     StudioServerToggle()
                     evidenceRow(
@@ -510,6 +566,13 @@ struct StudioOnboardingView: View {
             .frame(maxWidth: .infinity)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var readyItems: some View {
+        readyItem("Interface", model.interfaceName, "cable.connector")
+        readyItem("Server address", model.serverAddress, "number")
+        readyItem("Preflight", model.preflightState.title, "stethoscope")
     }
 
     private func evidenceRow(title: String, detail: String, passed: Bool) -> some View {
@@ -657,6 +720,7 @@ struct StudioOnboardingView: View {
     }
 
     private func changeStep(to newStep: Int) {
+        navigationDirection = newStep >= step ? .forward : .backward
         if reduceMotion { step = newStep }
         else {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { step = newStep }
