@@ -40,6 +40,7 @@ struct ProfileMutationTests {
         let profileID = UUID(uuidString: "C3CF52CD-DAA0-4EDC-A40A-9B0B916670EF")!
         let imageID = UUID(uuidString: "6B132F3B-420C-443C-8B2B-32E6B858E75B")!
         var initial = StudioSnapshot.empty
+        configureFreshProfileAuthority(&initial)
         initial.profiles = [StudioBootProfile(
             id: profileID,
             name: "Ubuntu",
@@ -62,7 +63,7 @@ struct ProfileMutationTests {
         service.supportsProfileEditing = true
         service.profileEnabledResults = [.success(disabled)]
         service.defaultProfileResults = [.success(madeDefault)]
-        let model = StudioAppModel(service: service)
+        let model = authorizedProfileModel(service: service)
 
         model.setProfileEnabled(profileID, enabled: false)
         await waitForProfileCommand(model)
@@ -83,6 +84,7 @@ struct ProfileMutationTests {
     func profileFailureDoesNotBecomeLocalState() async {
         let profileID = UUID()
         var initial = StudioSnapshot.empty
+        configureFreshProfileAuthority(&initial)
         initial.profiles = [StudioBootProfile(
             id: profileID,
             name: "Debian",
@@ -97,7 +99,7 @@ struct ProfileMutationTests {
         service.initialSnapshot = initial
         service.supportsProfileEditing = true
         service.profileEnabledResults = [.failure(StudioProfileTestError.rejected)]
-        let model = StudioAppModel(service: service)
+        let model = authorizedProfileModel(service: service)
 
         model.setProfileEnabled(profileID, enabled: false)
         await waitForProfileCommand(model)
@@ -112,6 +114,7 @@ struct ProfileMutationTests {
         let firstID = UUID()
         let secondID = UUID()
         var initial = StudioSnapshot.empty
+        configureFreshProfileAuthority(&initial)
         initial.profiles = [
             StudioBootProfile(
                 id: firstID,
@@ -150,7 +153,7 @@ struct ProfileMutationTests {
         service.reorderProfileResults = [.success(reordered)]
         service.upsertProfileResults = [.success(saved)]
         service.removeProfileResults = [.success(deleted)]
-        let model = StudioAppModel(service: service)
+        let model = authorizedProfileModel(service: service)
 
         model.moveProfile(firstID, direction: 1)
         await waitForProfileCommand(model)
@@ -182,6 +185,25 @@ private func waitForProfileCommand(_ model: StudioAppModel) async {
     for _ in 0..<1_000 where model.isPerformingCommand {
         await Task.yield()
     }
+}
+
+private let profileAuthorityObservedAt = Date(timeIntervalSince1970: 10_000)
+
+private func configureFreshProfileAuthority(_ snapshot: inout StudioSnapshot) {
+    snapshot.connectionState = .available
+    snapshot.generatedAt = profileAuthorityObservedAt
+    snapshot.staleAfter = 30
+}
+
+@MainActor
+private func authorizedProfileModel(service: StudioServiceStub) -> StudioAppModel {
+    let model = StudioAppModel(
+        service: service,
+        currentDate: { profileAuthorityObservedAt.addingTimeInterval(1) }
+    )
+    model.helperStatus = .enabled
+    model.hasManagementOwner = true
+    return model
 }
 
 private enum StudioProfileTestError: LocalizedError {
