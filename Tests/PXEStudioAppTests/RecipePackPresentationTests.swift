@@ -24,7 +24,7 @@ struct RecipePackPresentationTests {
         let installed = makeRecord(state: .installed, version: "2.0.0")
         let active = makeRecord(state: .active, version: "1.0.0")
         service.recipePackListingResults = [.success(.init(revision: 8, records: [active, installed]))]
-        let model = StudioAppModel(service: service)
+        let model = authorizedModel(service: service)
 
         await model.refreshRecipePacks()
         #expect(model.recipePackListing.revision == 8)
@@ -61,7 +61,7 @@ struct RecipePackPresentationTests {
     @Test("file import decodes a bounded archive and requests verified activation")
     func fileImport() async throws {
         let service = StudioServiceStub()
-        let model = StudioAppModel(service: service)
+        let model = authorizedModel(service: service)
         model.recipePackListing = .init(revision: 12, records: [])
         let archive = RecipePackArchive(
             canonicalManifest: Data("{}".utf8),
@@ -106,6 +106,22 @@ struct RecipePackPresentationTests {
             releaseNotes: "Verified boot recipes.",
             installedAt: Date(timeIntervalSince1970: 1_800_000_000)
         )
+    }
+
+    private func authorizedModel(service: StudioServiceStub) -> StudioAppModel {
+        let observedAt = Date(timeIntervalSince1970: 10_000)
+        var snapshot = StudioSnapshot.empty
+        snapshot.connectionState = .available
+        snapshot.generatedAt = observedAt
+        snapshot.staleAfter = 30
+        service.initialSnapshot = snapshot
+        let model = StudioAppModel(
+            service: service,
+            currentDate: { observedAt.addingTimeInterval(1) }
+        )
+        model.helperStatus = .enabled
+        model.hasManagementOwner = true
+        return model
     }
 
     private func waitUntil(
