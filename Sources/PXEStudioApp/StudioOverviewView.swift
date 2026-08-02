@@ -83,7 +83,6 @@ struct StudioOverviewView: View {
             .studioContentWidth()
             .padding(StudioSpacing.xLarge)
         }
-        .navigationTitle("Overview")
     }
 
     private var currentThroughput: String {
@@ -162,12 +161,9 @@ struct StudioOverviewView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 560, alignment: .leading)
             }
-            HStack(spacing: StudioSpacing.medium) {
-                StudioServerToggle()
-                Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -186,7 +182,7 @@ struct StudioOverviewView: View {
                 model.destination = .diagnostics
                 model.runDiagnostics()
             }
-            .disabled(model.isDiagnosticsRunning)
+            .disabled(!model.canRunDiagnostics)
         }
     }
 

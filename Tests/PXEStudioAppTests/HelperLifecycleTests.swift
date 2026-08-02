@@ -88,6 +88,39 @@ struct HelperLifecycleTests {
         #expect(model.hasManagementOwner)
     }
 
+    @Test("a reconciliation requested during an active refresh is coalesced and run afterward")
+    func reconciliationCoalescesFollowUpRequest() async throws {
+        let service = StudioServiceStub()
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        var releaseFirstRefresh: CheckedContinuation<Void, Never>?
+        service.refreshSnapshotHandler = {
+            if service.refreshSnapshotCalls == 1 {
+                await withCheckedContinuation { continuation in
+                    releaseFirstRefresh = continuation
+                }
+            }
+            var refreshed = service.initialSnapshot
+            refreshed.revision = service.refreshSnapshotCalls
+            refreshed.generatedAt = Date()
+            return refreshed
+        }
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: HelperServiceStub(status: .enabled)
+        )
+
+        model.reconcileServiceState()
+        try await waitUntil { service.refreshSnapshotCalls == 1 && releaseFirstRefresh != nil }
+        model.reconcileServiceState()
+        releaseFirstRefresh?.resume()
+        releaseFirstRefresh = nil
+        try await waitUntil { service.refreshSnapshotCalls == 2 }
+
+        #expect(service.refreshSnapshotCalls == 2)
+        #expect(model.hasManagementOwner)
+        #expect(model.snapshot.connectionState == .available)
+    }
+
     @Test("registration failure is actionable and does not open a second operation")
     func registrationFailure() {
         let helper = HelperServiceStub(status: .notRegistered)

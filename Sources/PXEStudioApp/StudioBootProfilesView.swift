@@ -27,25 +27,50 @@ struct StudioBootProfilesView: View {
                     )
                 }
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: StudioSpacing.large) {
-                        profileList(selection: $model.selectedProfileID)
-                            .frame(minWidth: 420, maxWidth: .infinity, minHeight: 360)
-                        bootMenuPreview
-                            .frame(width: 310)
+                if model.snapshot.profiles.isEmpty {
+                    StudioCard {
+                        StudioEmptyState(
+                            symbol: "list.bullet.rectangle",
+                            title: "No boot profiles",
+                            detail: readyImages.isEmpty
+                                ? "Import and validate an ISO before a network boot entry can be published."
+                                : "Ready media is available. Create the first entry in the client boot menu.",
+                            actionTitle: readyImages.isEmpty ? "Import ISO" : "New Profile"
+                        ) {
+                            if let profile = newProfile() {
+                                editorContext = StudioProfileEditorContext(profile: profile)
+                            } else {
+                                model.destination = .images
+                                model.isShowingImporter = true
+                            }
+                        }
+                        .disabled(
+                            readyImages.isEmpty
+                                ? !model.canImportImage
+                                : (!model.canEditProfiles || model.isAnyProfileOperationRunning)
+                        )
                     }
+                    .accessibilityIdentifier("profiles.emptyState")
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: StudioSpacing.large) {
+                            profileList(selection: $model.selectedProfileID)
+                                .frame(minWidth: 420, maxWidth: .infinity, minHeight: 360)
+                            bootMenuPreview
+                                .frame(width: 310)
+                        }
 
-                    VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                        profileList(selection: $model.selectedProfileID)
-                            .frame(minHeight: 330)
-                        bootMenuPreview
+                        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                            profileList(selection: $model.selectedProfileID)
+                                .frame(minHeight: 330)
+                            bootMenuPreview
+                        }
                     }
                 }
             }
             .studioContentWidth()
             .padding(StudioSpacing.xLarge)
         }
-        .navigationTitle("Boot Profiles")
         .sheet(item: $editorContext) { context in
             StudioProfileEditor(
                 profile: context.profile,
@@ -86,36 +111,21 @@ struct StudioBootProfilesView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if model.snapshot.profiles.isEmpty {
-                StudioCard {
-                    StudioEmptyState(
-                        symbol: "list.bullet.rectangle",
-                        title: "No boot profiles",
-                        detail: "Import and validate an ISO before a network boot entry can be published.",
-                        actionTitle: "Import ISO"
-                    ) {
-                        model.destination = .images
-                        model.isShowingImporter = true
-                    }
-                    .disabled(!model.canBeginPrivilegedOperation)
+            List(selection: selection) {
+                ForEach(model.snapshot.profiles) { profile in
+                    profileRow(profile)
+                        .tag(profile.id)
+                        .contextMenu { profileCommands(profile) }
+                        .moveDisabled(!model.canReorderProfiles || model.isAnyProfileOperationRunning)
                 }
-            } else {
-                List(selection: selection) {
-                    ForEach(model.snapshot.profiles) { profile in
-                        profileRow(profile)
-                            .tag(profile.id)
-                            .contextMenu { profileCommands(profile) }
-                            .moveDisabled(!model.canReorderProfiles || model.isAnyProfileOperationRunning)
-                    }
-                    .onMove { offsets, destination in
-                        model.moveProfiles(fromOffsets: offsets, toOffset: destination)
-                    }
+                .onMove { offsets, destination in
+                    model.moveProfiles(fromOffsets: offsets, toOffset: destination)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
-                .background(StudioSurfaceBackground(surface: .grouped))
-                .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
             }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .background(StudioSurfaceBackground(surface: .grouped))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
 
             HStack {
                 Button {
@@ -130,49 +140,79 @@ struct StudioBootProfilesView: View {
                     ? "Import and validate media before creating a profile"
                     : "Create a persistent profile from a Ready image")
 
-                Button {
-                    model.destination = .images
-                    model.isShowingImporter = true
-                } label: {
-                    Label("Import ISO", systemImage: "square.and.arrow.down")
-                }
-                .disabled(!model.canBeginPrivilegedOperation)
             }
         }
     }
 
     private func profileRow(_ profile: StudioBootProfile) -> some View {
-        HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: profile.imageID == nil ? "internaldrive.fill" : "rectangle.stack.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(profile.isEnabled ? StudioPalette.cyan : Color.secondary)
-                .frame(width: 32, height: 32)
-                .background((profile.isEnabled ? StudioPalette.cyan : Color.secondary).opacity(0.1), in: RoundedRectangle(cornerRadius: StudioRadius.control))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: StudioSpacing.small) {
-                    Text(profile.name).font(StudioTypography.groupTitle)
-                    if profile.isDefault {
-                        Label("Default", systemImage: "checkmark.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(StudioPalette.mint)
-                    }
-                }
-                Text(profile.subtitle).font(StudioTypography.caption).foregroundStyle(.secondary).lineLimit(1)
-                Text("\(profile.firmware) · \(profile.timeoutSeconds)s")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: StudioSpacing.medium) {
+                profileIcon(profile)
+                profileDetails(profile)
+                Spacer(minLength: StudioSpacing.small)
+                profileStatus(profile)
+                profileControls(profile)
             }
 
-            Spacer(minLength: StudioSpacing.small)
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                profileIcon(profile)
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    profileDetails(profile)
+                    HStack(spacing: StudioSpacing.small) {
+                        profileStatus(profile)
+                        Spacer(minLength: StudioSpacing.small)
+                        profileControls(profile)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
+        .accessibilityElement(children: .contain)
+    }
 
-            StudioStatusPill(
-                text: profileValidation(profile).title,
-                symbol: profileValidation(profile).symbol,
-                color: profileValidation(profile).color
+    private func profileIcon(_ profile: StudioBootProfile) -> some View {
+        Image(systemName: profile.imageID == nil ? "internaldrive.fill" : "rectangle.stack.fill")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(profile.isEnabled ? StudioPalette.cyan : Color.secondary)
+            .frame(width: 32, height: 32)
+            .background(
+                (profile.isEnabled ? StudioPalette.cyan : Color.secondary).opacity(0.1),
+                in: RoundedRectangle(cornerRadius: StudioRadius.control)
             )
+            .accessibilityHidden(true)
+    }
 
+    private func profileDetails(_ profile: StudioBootProfile) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: StudioSpacing.small) {
+                Text(profile.name).font(StudioTypography.groupTitle)
+                if profile.isDefault {
+                    Label("Default", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(StudioPalette.mint)
+                }
+            }
+            Text(profile.subtitle)
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text("\(profile.firmware) · \(profile.timeoutSeconds)s")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func profileStatus(_ profile: StudioBootProfile) -> some View {
+        let validation = profileValidation(profile)
+        return StudioStatusPill(
+            text: validation.title,
+            symbol: validation.symbol,
+            color: validation.color
+        )
+    }
+
+    private func profileControls(_ profile: StudioBootProfile) -> some View {
+        HStack(spacing: StudioSpacing.small) {
             Toggle(
                 "Enabled",
                 isOn: Binding(
@@ -185,15 +225,15 @@ struct StudioBootProfilesView: View {
             .controlSize(.small)
             .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
             .help(model.canEditProfiles ? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry") : "This service connection is read-only")
+            .accessibilityLabel("Enable \(profile.name)")
 
             Menu { profileCommands(profile) } label: {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.borderlessButton)
             .frame(width: 24)
+            .accessibilityLabel("More actions for \(profile.name)")
         }
-        .padding(.vertical, StudioSpacing.xSmall)
-        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder

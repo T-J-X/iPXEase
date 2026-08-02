@@ -45,131 +45,149 @@ struct StudioDevicesView: View {
                     accessibilityIdentifier: "screen.devices"
                 )
 
-                HStack(spacing: StudioSpacing.small) {
-                    Picker("Session filter", selection: $filter) {
-                        ForEach(SessionFilter.allCases) { option in Text(option.rawValue).tag(option) }
+                if model.snapshot.sessions.isEmpty {
+                    sessionStatusPill
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: StudioSpacing.small) {
+                            segmentedFilter
+                            Spacer(minLength: StudioSpacing.medium)
+                            sessionStatusPill
+                        }
+                        HStack(spacing: StudioSpacing.small) {
+                            compactFilter
+                            Spacer(minLength: StudioSpacing.small)
+                            sessionStatusPill
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 300)
-                    Spacer()
-                    StudioStatusPill(
-                        text: sessionStatusText,
-                        symbol: model.snapshot.sessionTelemetryAvailability == .available ? "dot.radiowaves.left.and.right" : "questionmark.circle",
-                        color: model.snapshot.sessionTelemetryAvailability == .available ? StudioPalette.mint : .secondary
-                    )
                 }
 
                 if !model.isConfirmedOnline {
-                    HStack(spacing: StudioSpacing.medium) {
-                        Label(model.snapshot.shellStatusTitle, systemImage: model.snapshot.shellStatusSymbol)
-                            .font(StudioTypography.groupTitle)
-                            .foregroundStyle(StudioPalette.indigo)
-                        Text(model.snapshot.sessionTelemetryAvailability == .unavailable
+                    StudioNotice(
+                        title: model.snapshot.shellStatusTitle,
+                        detail: model.snapshot.sessionTelemetryAvailability == .unavailable
                             ? (model.snapshot.sessionTelemetryMessage ?? "No authoritative client-session history is available.")
-                            : "The last authoritative session observation remains available as stale history.")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: StudioSpacing.medium)
-                        Button(model.serverToggleTitle) { model.toggleServer() }
-                            .disabled(!model.canToggleServer)
-                    }
-                    .padding(.vertical, StudioSpacing.small)
-                    .accessibilityElement(children: .contain)
+                            : "The last authoritative session observation remains available as stale history.",
+                        symbol: model.snapshot.shellStatusSymbol,
+                        tint: model.snapshot.connectionState == .unavailable
+                            ? StudioPalette.rose
+                            : StudioPalette.indigo
+                    )
                 }
             }
             .padding(StudioSpacing.xLarge)
 
-            Table(sessions, selection: $model.selectedSessionID) {
+            if model.snapshot.sessions.isEmpty {
+                StudioEmptyState(
+                    symbol: "laptopcomputer.slash",
+                    title: emptyStateTitle,
+                    detail: emptyStateDetail
+                )
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, StudioSpacing.xLarge)
+                .padding(.bottom, StudioSpacing.xLarge)
+            } else {
+                Table(sessions, selection: $model.selectedSessionID) {
                     TableColumn("Device") { session in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(session.deviceName).font(StudioTypography.groupTitle)
-                            Text(session.macAddress).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            Text("\(session.macAddress) · \(session.ipAddress)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                            Text("\(session.firmware) · \(session.architecture)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
                     }
-                    .width(125)
-
-                    TableColumn("Address") { session in
-                        Text(session.ipAddress).font(StudioTypography.log)
-                    }
-                    .width(85)
-
-                    TableColumn("Firmware") { session in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(session.firmware).font(StudioTypography.caption)
-                            Text(session.architecture).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                        }
-                    }
-                    .width(88)
+                    .width(min: 170, ideal: 220)
 
                     TableColumn("Profile / Image") { session in
-                        Text(session.imageName).font(StudioTypography.caption).lineLimit(1)
+                        Text(session.imageName).font(StudioTypography.caption).lineLimit(2)
                     }
-                    .width(105)
+                    .width(min: 125, ideal: 170)
 
                     TableColumn("Stage") { session in
-                        Text(session.stage.rawValue)
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.stage.rawValue)
+                                .font(StudioTypography.caption)
+                                .foregroundStyle(StudioPalette.sessionColor(session.stage))
+                            Text(resultText(session)).font(.caption2).foregroundStyle(.secondary)
+                        }
                     }
-                    .width(95)
+                    .width(min: 90, ideal: 110)
 
-                    TableColumn("Rate") { session in
-                        Text(session.bytesPerSecond.map { $0 > 0 ? session.formattedRate : "No transfer" } ?? "Unavailable")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle((session.bytesPerSecond ?? 0) > 0 ? StudioPalette.cyan : Color.secondary)
+                    TableColumn("Transfer") { session in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.bytesPerSecond.map { $0 > 0 ? session.formattedRate : "No transfer" } ?? "Unavailable")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle((session.bytesPerSecond ?? 0) > 0 ? StudioPalette.cyan : Color.secondary)
+                            Text(formatElapsed(from: session.startedAt, to: session.lastSeen))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .width(58)
-
-                    TableColumn("Elapsed") { session in
-                        Text(formatElapsed(from: session.startedAt, to: session.lastSeen))
-                            .font(.caption.monospacedDigit())
-                    }
-                    .width(52)
-
-                    TableColumn("Result") { session in
-                        Text(resultText(session))
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                    }
-                    .width(62)
+                    .width(min: 90, ideal: 105)
 
                     TableColumn("Last seen") { session in
                         Text(session.lastSeen.formatted(date: .omitted, time: .shortened))
                             .font(.caption.monospacedDigit())
                     }
-                    .width(65)
-            }
-            .overlay {
-                if sessions.isEmpty {
-                    VStack(spacing: StudioSpacing.medium) {
-                        Image(systemName: filter == .all ? "laptopcomputer.slash" : "line.3.horizontal.decrease.circle")
-                            .font(.system(size: 28, weight: .medium))
-                            .foregroundStyle(StudioPalette.cyan)
-                            .accessibilityHidden(true)
-                        Text(emptyStateTitle)
-                            .font(StudioTypography.sectionTitle)
-                        Text(emptyStateDetail)
-                            .font(StudioTypography.body)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                    .width(min: 72, ideal: 85)
+                }
+                .overlay(alignment: .top) {
+                    if sessions.isEmpty {
+                        StudioEmptyState(
+                            symbol: "line.3.horizontal.decrease.circle",
+                            title: emptyStateTitle,
+                            detail: emptyStateDetail
+                        )
+                        .padding(.top, StudioSpacing.section)
                     }
-                    .padding(StudioSpacing.page)
-                    .accessibilityElement(children: .combine)
                 }
-            }
-            .contextMenu {
-                if let session = model.selectedSession {
-                    Button("Copy Session Summary", systemImage: "doc.on.doc") { copySummary(session) }
-                    Button("Show in Inspector", systemImage: "sidebar.trailing") { model.isInspectorPresented = true }
+                .contextMenu {
+                    if let session = model.selectedSession {
+                        Button("Copy Session Summary", systemImage: "doc.on.doc") { copySummary(session) }
+                        Button("Show in Inspector", systemImage: "sidebar.trailing") {
+                            model.isInspectorPresented = true
+                        }
+                        .disabled(!model.canPresentInspector)
+                    }
                 }
+                .padding(.horizontal, StudioSpacing.xLarge)
+                .padding(.bottom, StudioSpacing.xLarge)
             }
-            .padding(.horizontal, StudioSpacing.xLarge)
-            .padding(.bottom, StudioSpacing.xLarge)
         }
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search device, MAC, IP, or image")
-        .navigationTitle("Devices & Sessions")
+    }
+
+    private var segmentedFilter: some View {
+        Picker("Session filter", selection: $filter) {
+            ForEach(SessionFilter.allCases) { option in Text(option.rawValue).tag(option) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: 300)
+        .accessibilityLabel("Session filter")
+    }
+
+    private var compactFilter: some View {
+        Picker("Session filter", selection: $filter) {
+            ForEach(SessionFilter.allCases) { option in Text(option.rawValue).tag(option) }
+        }
+        .pickerStyle(.menu)
+        .accessibilityLabel("Session filter")
+    }
+
+    private var sessionStatusPill: some View {
+        StudioStatusPill(
+            text: sessionStatusText,
+            symbol: model.snapshot.sessionTelemetryAvailability == .available
+                ? "dot.radiowaves.left.and.right"
+                : "questionmark.circle",
+            color: model.snapshot.sessionTelemetryAvailability == .available
+                ? StudioPalette.mint
+                : .secondary
+        )
     }
 
     private var emptyStateDetail: String {

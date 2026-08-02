@@ -1,13 +1,32 @@
 import SwiftUI
 
+enum StudioWorkspaceLayoutPolicy {
+    static let minimumInspectorWidthWithSidebar: CGFloat = 1_120
+    static let minimumInspectorWidthWithoutSidebar: CGFloat = 860
+
+    static func inspectorFits(width: CGFloat, sidebarVisible: Bool) -> Bool {
+        width >= (sidebarVisible
+            ? minimumInspectorWidthWithSidebar
+            : minimumInspectorWidthWithoutSidebar)
+    }
+}
+
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
     @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("PXEStudio.sidebarVisible") private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var workspaceWidth: CGFloat = 0
 
     var body: some View {
         @Bindable var model = model
+        let inspectorPresentation = Binding(
+            get: { model.isInspectorVisibleInWorkspace },
+            set: { isPresented in
+                guard model.canPresentInspector else { return }
+                model.isInspectorPresented = isPresented
+            }
+        )
 
         ZStack {
             StudioWorkspaceBackground()
@@ -18,42 +37,16 @@ struct StudioRootView: View {
             } detail: {
                 destinationView
                     .background(Color.clear)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .navigationSplitViewStyle(.balanced)
-            .inspector(isPresented: $model.isInspectorPresented) {
+            .inspector(isPresented: inspectorPresentation) {
                 StudioInspectorView()
                     .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
             }
         }
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                StudioStatusPill(
-                    text: model.snapshot.shellStatusTitle,
-                    symbol: model.snapshot.shellStatusSymbol,
-                    color: StudioPalette.shellStatusColor(model.snapshot)
-                )
-                .help("Server status: \(model.snapshot.shellStatusTitle)")
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    if model.isImporting {
-                        model.cancelImport()
-                    } else {
-                        model.isShowingImporter = true
-                    }
-                } label: {
-                    Label(
-                        model.isImporting ? "Cancel Import" : "Import ISO",
-                        systemImage: model.isImporting ? "xmark.circle" : "square.and.arrow.down"
-                    )
-                }
-                .help(model.isImporting
-                    ? "Cancel the current import and remove its uncommitted managed files"
-                    : "Add an ISO to the managed library")
-                .disabled(!model.isImporting && !model.canBeginPrivilegedOperation)
-                .accessibilityIdentifier("toolbar.import")
-
+            ToolbarItemGroup(placement: .secondaryAction) {
                 Button {
                     model.isShowingOperations = true
                 } label: {
@@ -69,20 +62,22 @@ struct StudioRootView: View {
                 .help("Show active work, items requiring attention, and recent outcomes")
                 .accessibilityIdentifier("toolbar.operations")
 
-                StudioServerToggle()
-                    .accessibilityIdentifier("toolbar.server")
-
                 Button {
                     model.isInspectorPresented.toggle()
                 } label: {
                     Label(
-                        model.isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                        model.isInspectorVisibleInWorkspace ? "Hide Inspector" : "Show Inspector",
                         systemImage: "sidebar.trailing"
                     )
                 }
                 .disabled(!model.canPresentInspector)
-                .help(model.isInspectorPresented ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
+                .help(inspectorHelp)
                 .accessibilityIdentifier("toolbar.inspector")
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                StudioServerToggle()
+                    .accessibilityIdentifier("toolbar.server")
             }
         }
         .fileImporter(
@@ -131,7 +126,33 @@ struct StudioRootView: View {
         }
         .onChange(of: columnVisibility) { _, visibility in
             sidebarVisible = visibility != .detailOnly
+            updateInspectorFit()
         }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width
+        } action: { width in
+            workspaceWidth = width
+            updateInspectorFit()
+        }
+    }
+
+    private var inspectorHelp: String {
+        if !StudioWorkspaceLayoutPolicy.inspectorFits(
+            width: workspaceWidth,
+            sidebarVisible: sidebarVisible
+        ) {
+            return "Widen the window to show the inspector"
+        }
+        return model.isInspectorVisibleInWorkspace
+            ? "Hide Inspector (⌥⌘I)"
+            : "Show Inspector (⌥⌘I)"
+    }
+
+    private func updateInspectorFit() {
+        model.inspectorFitsCurrentWindow = StudioWorkspaceLayoutPolicy.inspectorFits(
+            width: workspaceWidth,
+            sidebarVisible: sidebarVisible
+        )
     }
 
     @ViewBuilder
@@ -139,6 +160,7 @@ struct StudioRootView: View {
         switch model.destination {
         case .overview: StudioOverviewView()
         case .images: StudioImageLibraryView()
+        case .downloads: StudioDownloadsView()
         case .profiles: StudioBootProfilesView()
         case .devices: StudioDevicesView()
         case .network: StudioNetworkServicesView()
@@ -157,6 +179,7 @@ private struct StudioSidebar: View {
             Section("Prepare") {
                 sidebarRow(.overview)
                 sidebarRow(.images, badge: model.snapshot.images.count)
+                sidebarRow(.downloads, badge: activeDownloadCount)
                 sidebarRow(.profiles, badge: model.snapshot.profiles.filter(\.isEnabled).count)
             }
 
@@ -225,6 +248,17 @@ private struct StudioSidebar: View {
         .accessibilityLabel(destination.title + (badge.map { ", \($0) items" } ?? ""))
         .accessibilityIdentifier("sidebar.\(destination.id)")
     }
+
+    private var activeDownloadCount: Int {
+        model.downloadListing.jobs.filter { job in
+            switch job.state {
+            case .queued, .preflighting, .downloading, .verifying, .importing:
+                true
+            case .paused, .completed, .failed, .cancelled, .interrupted:
+                false
+            }
+        }.count
+    }
 }
 
 struct StudioInspectorView: View {
@@ -255,7 +289,7 @@ struct StudioInspectorView: View {
                     } else {
                         StudioServerInspector()
                     }
-                default:
+                case .overview, .downloads, .network, .activity, .diagnostics:
                     StudioServerInspector()
                 }
             }
@@ -292,7 +326,6 @@ private struct StudioServerInspector: View {
                 Divider()
                 phaseContent
                 Divider()
-                StudioServerToggle()
                 Text("PXE Studio uses ProxyDHCP only. Your router remains the sole DHCP address authority.")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
@@ -300,7 +333,6 @@ private struct StudioServerInspector: View {
             }
             .padding(StudioSpacing.xLarge)
         }
-        .navigationTitle("Server Inspector")
     }
 
     private var inspectorHeader: some View {
@@ -346,7 +378,7 @@ private struct StudioServerInspector: View {
                         model.destination = .diagnostics
                         model.runDiagnostics()
                     }
-                    .disabled(model.isDiagnosticsRunning)
+                    .disabled(!model.canRunDiagnostics)
                 }
             }
         case .starting:
@@ -387,7 +419,7 @@ private struct StudioServerInspector: View {
                 ) { model.destination = .diagnostics }
                 commonProperties
                 Button("Retry Diagnostics") { model.runDiagnostics() }
-                    .disabled(model.isDiagnosticsRunning)
+                    .disabled(!model.canRunDiagnostics)
             }
         case .stopping:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -479,7 +511,11 @@ struct StudioMenuBarView: View {
     }
 
     private func openMainWindow() {
-        openWindow(id: "main")
+        if let window = NSApp.windows.first(where: { $0.identifier == StudioWindowIdentity.main }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 

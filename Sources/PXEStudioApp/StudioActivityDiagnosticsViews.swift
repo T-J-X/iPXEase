@@ -53,36 +53,33 @@ struct StudioActivityView: View {
                     accessibilityIdentifier: "screen.activity"
                 )
 
-                HStack(spacing: StudioSpacing.small) {
-                    Picker("Activity filter", selection: $filter) {
-                        ForEach(ActivityFilter.allCases) { option in Text(option.rawValue).tag(option) }
-                    }
-                    .frame(width: 190)
-
-                    Toggle("Pause updates", isOn: $isPaused)
-                        .toggleStyle(.button)
-                        .onChange(of: isPaused) { _, paused in
-                            if paused { pausedEvents = model.snapshot.activity }
+                if !sourceEvents.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: StudioSpacing.small) {
+                            activityFilter
+                            pauseToggle
+                            followToggle
+                            Spacer(minLength: StudioSpacing.small)
+                            replayStatus
+                            copyReportButton
                         }
+                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            HStack(spacing: StudioSpacing.small) {
+                                activityFilter
+                                pauseToggle
+                                followToggle
+                            }
+                            HStack(spacing: StudioSpacing.small) {
+                                replayStatus
+                                copyReportButton
+                            }
+                        }
+                    }
 
-                    Toggle("Follow newest", isOn: $followsNewest)
-                        .toggleStyle(.button)
-
-                    Spacer()
-
-                    StudioStatusPill(
-                        text: isPaused ? "Paused" : "Durable replay",
-                        symbol: isPaused ? "pause.circle.fill" : "list.bullet.rectangle",
-                        color: isPaused ? StudioPalette.amber : StudioPalette.cyan
-                    )
-
-                    Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
-                        .disabled(sourceEvents.isEmpty)
+                    Text(followsNewest ? "Newest events remain visible when the snapshot changes." : "Scroll position is preserved when new events arrive.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
-
-                Text(followsNewest ? "Newest events remain visible when the snapshot changes." : "Scroll position is preserved when new events arrive.")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
             }
             .padding(StudioSpacing.xLarge)
 
@@ -117,7 +114,38 @@ struct StudioActivityView: View {
             }
         }
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search activity")
-        .navigationTitle("Activity")
+    }
+
+    private var activityFilter: some View {
+        Picker("Activity filter", selection: $filter) {
+            ForEach(ActivityFilter.allCases) { option in Text(option.rawValue).tag(option) }
+        }
+        .frame(maxWidth: 190)
+    }
+
+    private var pauseToggle: some View {
+        Toggle("Pause updates", isOn: $isPaused)
+            .toggleStyle(.button)
+            .onChange(of: isPaused) { _, paused in
+                if paused { pausedEvents = model.snapshot.activity }
+            }
+    }
+
+    private var followToggle: some View {
+        Toggle("Follow newest", isOn: $followsNewest)
+            .toggleStyle(.button)
+    }
+
+    private var replayStatus: some View {
+        StudioStatusPill(
+            text: isPaused ? "Paused" : "Durable replay",
+            symbol: isPaused ? "pause.circle.fill" : "list.bullet.rectangle",
+            color: isPaused ? StudioPalette.amber : StudioPalette.cyan
+        )
+    }
+
+    private var copyReportButton: some View {
+        Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
     }
 
     private func activityRow(_ event: StudioActivityEvent) -> some View {
@@ -203,29 +231,7 @@ struct StudioDiagnosticsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
-                HStack(alignment: .top, spacing: StudioSpacing.large) {
-                    StudioPageHeader(
-                        title: "Diagnostics",
-                        subtitle: "Resolve blockers before a client reaches them.",
-                        symbol: StudioDestination.diagnostics.symbol,
-                        accessibilityIdentifier: "screen.diagnostics"
-                    )
-                    Spacer()
-                    Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
-                        .disabled(model.snapshot.diagnostics.isEmpty)
-                    Button {
-                        model.runDiagnostics()
-                    } label: {
-                        if model.isDiagnosticsRunning {
-                            Label("Running Checks…", systemImage: "clock.fill")
-                        } else {
-                            Label("Run All Checks", systemImage: "play.fill")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(StudioPalette.primaryAction)
-                    .disabled(model.isDiagnosticsRunning)
-                }
+                diagnosticsHeader
 
                 summary
 
@@ -237,6 +243,7 @@ struct StudioDiagnosticsView: View {
                             detail: "Run all checks to inspect the selected interface, router DHCP, service ports, helper, firewall, and managed storage.",
                             actionTitle: "Run All Checks"
                         ) { model.runDiagnostics() }
+                        .disabled(!model.canRunDiagnostics)
                     }
                 } else {
                     ForEach(DiagnosticGroup.allCases) { group in
@@ -257,33 +264,106 @@ struct StudioDiagnosticsView: View {
             .studioContentWidth()
             .padding(StudioSpacing.xLarge)
         }
-        .navigationTitle("Diagnostics")
+    }
+
+    @ViewBuilder
+    private var diagnosticsHeader: some View {
+        if model.snapshot.diagnostics.isEmpty {
+            diagnosticsPageHeader
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: StudioSpacing.large) {
+                    diagnosticsPageHeader
+                    Spacer(minLength: StudioSpacing.medium)
+                    diagnosticsHeaderActions
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    diagnosticsPageHeader
+                    diagnosticsHeaderActions
+                }
+            }
+        }
+    }
+
+    private var diagnosticsPageHeader: some View {
+        StudioPageHeader(
+            title: "Diagnostics",
+            subtitle: "Resolve blockers before a client reaches them.",
+            symbol: StudioDestination.diagnostics.symbol,
+            accessibilityIdentifier: "screen.diagnostics"
+        )
+    }
+
+    private var diagnosticsHeaderActions: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
+            Button {
+                model.runDiagnostics()
+            } label: {
+                if model.isDiagnosticsRunning {
+                    Label("Running Checks…", systemImage: "clock.fill")
+                } else {
+                    Label("Run All Checks", systemImage: "play.fill")
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(StudioPalette.primaryAction)
+            .disabled(!model.canRunDiagnostics)
+        }
     }
 
     private var summary: some View {
         StudioCard {
-            HStack(spacing: StudioSpacing.large) {
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
-                    Circle()
-                        .trim(from: 0, to: model.snapshot.diagnostics.isEmpty ? 0 : Double(passedCount) / Double(model.snapshot.diagnostics.count))
-                        .stroke(summaryColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Text(model.snapshot.diagnostics.isEmpty ? "—" : "\(passedCount)/\(model.snapshot.diagnostics.count)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudioSpacing.large) {
+                    summaryGauge
+                    summaryText
+                    Spacer(minLength: StudioSpacing.medium)
+                    summaryStatus
                 }
-                .frame(width: 62, height: 62)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(passedCount) of \(model.snapshot.diagnostics.count) checks passed")
-
-                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                    Text(summaryTitle).font(StudioTypography.sectionTitle)
-                    Text(summaryDetail).font(StudioTypography.body).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                        summaryGauge
+                        summaryText
+                    }
+                    summaryStatus
                 }
-                Spacer()
-                StudioStatusPill(text: summaryPill, symbol: summarySymbol, color: summaryColor)
             }
         }
+    }
+
+    private var summaryGauge: some View {
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
+            Circle()
+                .trim(
+                    from: 0,
+                    to: model.snapshot.diagnostics.isEmpty
+                        ? 0
+                        : Double(passedCount) / Double(model.snapshot.diagnostics.count)
+                )
+                .stroke(summaryColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text(model.snapshot.diagnostics.isEmpty ? "—" : "\(passedCount)/\(model.snapshot.diagnostics.count)")
+                .font(.caption.weight(.semibold).monospacedDigit())
+        }
+        .frame(width: 62, height: 62)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(passedCount) of \(model.snapshot.diagnostics.count) checks passed")
+    }
+
+    private var summaryText: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            Text(summaryTitle).font(StudioTypography.sectionTitle)
+            Text(summaryDetail)
+                .font(StudioTypography.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var summaryStatus: some View {
+        StudioStatusPill(text: summaryPill, symbol: summarySymbol, color: summaryColor)
     }
 
     private func diagnosticSection(_ group: DiagnosticGroup, checks: [StudioDiagnosticCheck]) -> some View {

@@ -118,14 +118,28 @@ public enum HTTPTransferResourceKind: String, Codable, Sendable, Equatable {
 public struct HTTPTransferResource: Codable, Sendable, Equatable {
     public var kind: HTTPTransferResourceKind
     public var imageID: UUID?
+    public var profileID: UUID?
 
-    public init(kind: HTTPTransferResourceKind, imageID: UUID? = nil) {
+    public init(
+        kind: HTTPTransferResourceKind,
+        imageID: UUID? = nil,
+        profileID: UUID? = nil
+    ) {
         self.kind = kind
         self.imageID = imageID
+        self.profileID = profileID
     }
 
     public func validate() throws {
-        guard (kind == .menu) == (imageID == nil) else {
+        let isValid = switch kind {
+        case .menu:
+            imageID == nil && profileID == nil
+        case .imageScript:
+            (imageID == nil) != (profileID == nil)
+        case .asset:
+            imageID != nil && profileID == nil
+        }
+        guard isValid else {
             throw HTTPTransferTelemetryContractError.invalid
         }
     }

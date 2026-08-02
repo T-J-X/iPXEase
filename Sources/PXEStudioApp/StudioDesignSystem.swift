@@ -326,8 +326,12 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(macOS 27.0, *), !systemReduceTransparency {
-            content.glassEffect(.regular.tint(tint).interactive(), in: shape)
+        if systemReduceTransparency {
+            content
+                .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.22), lineWidth: 1) }
+        } else if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.tint(tint), in: shape)
         } else {
             content
                 .background(tint ?? .clear, in: shape)
@@ -355,30 +359,55 @@ struct StudioSectionHeader: View {
     let title: String
     let subtitle: String?
     var actionTitle: String?
+    var actionDisabled = false
     var action: (() -> Void)?
 
-    init(_ title: String, subtitle: String? = nil, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    init(
+        _ title: String,
+        subtitle: String? = nil,
+        actionTitle: String? = nil,
+        actionDisabled: Bool = false,
+        action: (() -> Void)? = nil
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.actionTitle = actionTitle
+        self.actionDisabled = actionDisabled
         self.action = action
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.medium) {
-            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                Text(title).font(StudioTypography.sectionTitle)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(StudioTypography.caption)
-                        .foregroundStyle(.secondary)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.medium) {
+                titleBlock
+                Spacer(minLength: StudioSpacing.medium)
+                actionButton
             }
-            Spacer(minLength: StudioSpacing.medium)
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.borderless)
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                titleBlock
+                actionButton
             }
+        }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            Text(title).font(StudioTypography.sectionTitle)
+            if let subtitle {
+                Text(subtitle)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let actionTitle, let action {
+            Button(actionTitle, action: action)
+                .buttonStyle(.borderless)
+                .disabled(actionDisabled)
         }
     }
 }
@@ -409,6 +438,27 @@ struct StudioNotice: View {
     var action: (() -> Void)?
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                noticeContent
+                Spacer(minLength: StudioSpacing.medium)
+                actionButton
+            }
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                noticeContent
+                actionButton
+            }
+        }
+        .padding(StudioSpacing.medium)
+        .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var noticeContent: some View {
         HStack(alignment: .top, spacing: StudioSpacing.medium) {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
@@ -421,18 +471,14 @@ struct StudioNotice: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: StudioSpacing.medium)
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-            }
         }
-        .padding(StudioSpacing.medium)
-        .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
-                .strokeBorder(tint.opacity(0.18), lineWidth: 1)
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        if let actionTitle, let action {
+            Button(actionTitle, action: action)
         }
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -443,7 +489,25 @@ struct StudioPropertyRow: View {
     var monospaced = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.small) {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.small) {
+                propertyLabel
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: StudioSpacing.medium)
+                propertyValue
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                propertyLabel
+                propertyValue
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var propertyLabel: some View {
+        HStack(spacing: StudioSpacing.small) {
             if let symbol {
                 Image(systemName: symbol)
                     .foregroundStyle(StudioPalette.cyan)
@@ -453,13 +517,14 @@ struct StudioPropertyRow: View {
             Text(title)
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
-            Spacer(minLength: StudioSpacing.medium)
-            Text(value)
-                .font(monospaced ? StudioTypography.log : StudioTypography.body)
-                .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private var propertyValue: some View {
+        Text(value)
+            .font(monospaced ? StudioTypography.log : StudioTypography.body)
+            .multilineTextAlignment(.trailing)
+            .textSelection(.enabled)
     }
 }
 

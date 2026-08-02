@@ -96,6 +96,7 @@ struct StudioOnboardingView: View {
         .onAppear {
             step = min(max(step, 0), steps.count - 1)
             model.refreshHelperStatus()
+            model.reconcileServiceState()
             model.refreshNetworkInterfaces()
         }
     }
@@ -188,8 +189,21 @@ struct StudioOnboardingView: View {
                     evidenceRow(
                         title: "Registration evidence",
                         detail: model.usesPrivilegedService ? model.helperStatusTitle : "Not required by this composition",
-                        passed: helperEvidencePassed
+                        passed: helperRegistrationPassed
                     )
+                    Divider()
+                    evidenceRow(
+                        title: "Management owner",
+                        detail: managementOwnerEvidence,
+                        passed: !model.usesPrivilegedService || model.hasManagementOwner
+                    )
+                    if model.usesPrivilegedService && !model.hasManagementOwner {
+                        Button("Claim Management Owner", systemImage: "person.badge.key.fill") {
+                            model.claimManagementOwner()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.helperStatus != .enabled || model.isClaimingManagementOwner)
+                    }
                 }
             }
             .frame(maxWidth: 580)
@@ -198,47 +212,56 @@ struct StudioOnboardingView: View {
     }
 
     private var storageStep: some View {
-        VStack(spacing: 24) {
-            onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
-            VStack(spacing: 8) {
-                Text("Protected managed storage").font(.title.bold())
-                Text("The privileged helper keeps original ISOs, extracted bootstrap assets, checksums, and its catalog inside one controlled system library.")
-                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
-            }
-
-            StudioCard {
-                VStack(spacing: StudioSpacing.medium) {
-                    HStack(spacing: 13) {
-                        Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Library folder").font(.caption).foregroundStyle(.secondary)
-                            Text(model.libraryLocation).font(.callout).lineLimit(1).truncationMode(.middle)
-                        }
-                        Spacer()
-                        Text("System managed")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    Divider()
-                    evidenceRow(
-                        title: "Managed library preflight",
-                        detail: libraryCheck?.detail ?? "Storage has not been checked",
-                        passed: libraryEvidencePassed
-                    )
-                    Divider()
-                    evidenceRow(
-                        title: "Crash and usage sharing",
-                        detail: "Off — this build exposes no external telemetry transport",
-                        passed: true
-                    )
+        ScrollView {
+            VStack(spacing: 24) {
+                onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
+                VStack(spacing: 8) {
+                    Text("Protected managed storage").font(.title.bold())
+                    Text("The privileged helper keeps original ISOs, extracted bootstrap assets, checksums, and its catalog inside one controlled system library.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
                 }
-            }
-            .frame(maxWidth: 560)
 
-            Label("Only files inside this library can be served to PXE clients.", systemImage: "lock.shield.fill")
-                .font(.caption).foregroundStyle(.secondary)
+                StudioCard {
+                    VStack(spacing: StudioSpacing.medium) {
+                        HStack(spacing: 13) {
+                            Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Managed library").font(.caption).foregroundStyle(.secondary)
+                                Text(model.libraryLocation).font(.callout).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            Text("System managed")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Divider()
+                        evidenceRow(
+                            title: "Managed library preflight",
+                            detail: libraryCheck?.detail ?? "Storage has not been checked",
+                            passed: libraryEvidencePassed
+                        )
+                        Divider()
+                        StudioLibrarySourcesManager(presentation: .onboarding)
+                        Divider()
+                        evidenceRow(
+                            title: "Crash and usage sharing",
+                            detail: "Off — this build exposes no external telemetry transport",
+                            passed: true
+                        )
+                    }
+                }
+                .frame(maxWidth: 560)
+
+                Label("Source folders are read-only discovery locations. Only validated files inside the managed library can be served.", systemImage: "lock.shield.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 540)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 44)
+            .padding(.vertical, StudioSpacing.large)
         }
-        .padding(44)
     }
 
     private var networkStep: some View {
@@ -300,7 +323,7 @@ struct StudioOnboardingView: View {
                         Button(routerCheck == nil ? "Run Discovery" : "Run Again") {
                             model.runDiagnostics()
                         }
-                        .disabled(model.isDiagnosticsRunning || !helperEvidencePassed || !networkEvidencePassed)
+                        .disabled(!model.canRunDiagnostics || !networkEvidencePassed)
                     }
                     if model.isDiagnosticsRunning {
                         ProgressView()
@@ -344,7 +367,7 @@ struct StudioOnboardingView: View {
                             isShowingImageImporter = true
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.canBeginPrivilegedOperation)
+                        .disabled(!model.canImportImage)
                     }
                 }
             }
@@ -408,7 +431,7 @@ struct StudioOnboardingView: View {
                         model.runDiagnostics()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.isDiagnosticsRunning || !helperEvidencePassed || !networkEvidencePassed)
+                    .disabled(!model.canRunDiagnostics || !networkEvidencePassed)
                 }
             }
             .frame(maxWidth: 580)
@@ -506,8 +529,19 @@ struct StudioOnboardingView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var helperEvidencePassed: Bool {
+    private var helperRegistrationPassed: Bool {
         !model.usesPrivilegedService || model.helperStatus == .enabled
+    }
+
+    private var helperEvidencePassed: Bool {
+        helperRegistrationPassed && (!model.usesPrivilegedService || model.hasManagementOwner)
+    }
+
+    private var managementOwnerEvidence: String {
+        if !model.usesPrivilegedService { return "Not required by this composition" }
+        if model.hasManagementOwner { return "The current local account is the approved machine-wide owner" }
+        if model.helperStatus != .enabled { return "Enable the helper before establishing ownership" }
+        return "Administrator approval is required once to establish or transfer ownership"
     }
 
     private var networkEvidencePassed: Bool {

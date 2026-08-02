@@ -30,7 +30,6 @@ struct StudioNetworkServicesView: View {
             .studioContentWidth()
             .padding(StudioSpacing.xLarge)
         }
-        .navigationTitle("Network & Services")
     }
 
     private var interfaceGroup: some View {
@@ -116,38 +115,19 @@ struct StudioNetworkServicesView: View {
     }
 
     private func dependencyRow(_ dependency: ServiceDependency, index: Int) -> some View {
-        HStack(alignment: .top, spacing: StudioSpacing.medium) {
-            VStack(spacing: 2) {
-                Image(systemName: dependency.symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(dependency.tint)
-                    .frame(width: 28, height: 28)
-                    .background(dependency.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: StudioRadius.control))
-                    .accessibilityHidden(true)
-                if index < dependencies.count - 1 {
-                    Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1, height: 12)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                dependencyIcon(dependency, index: index)
+                dependencyContent(dependency)
+                Spacer(minLength: StudioSpacing.small)
+                dependencyObservation(dependency)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: StudioSpacing.small) {
-                    Text(dependency.name).font(StudioTypography.groupTitle)
-                    StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: dependency.tint)
-                }
-                Text(dependency.endpoint).font(StudioTypography.log).foregroundStyle(.secondary)
-                Text(dependency.evidence).font(StudioTypography.caption).foregroundStyle(.secondary)
-                if let metadata = dependency.metadata {
-                    Text(metadata).font(.caption2.monospaced()).foregroundStyle(.tertiary)
-                }
-                if let impact = dependency.impact {
-                    Text("Impact: \(impact)").font(.caption2).foregroundStyle(dependency.tint)
-                }
-            }
-            Spacer(minLength: StudioSpacing.small)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("Last check").font(.caption2).foregroundStyle(.tertiary)
-                Text(dependency.lastCheck).font(.caption2)
-                if dependency.name == "HTTP" {
-                    Text(currentTraffic).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
+
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                dependencyIcon(dependency, index: index)
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    dependencyContent(dependency)
+                    dependencyCompactObservation(dependency)
                 }
             }
         }
@@ -156,15 +136,73 @@ struct StudioNetworkServicesView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func dependencyIcon(_ dependency: ServiceDependency, index: Int) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: dependency.symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(dependency.tint)
+                .frame(width: 28, height: 28)
+                .background(dependency.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: StudioRadius.control))
+                .accessibilityHidden(true)
+            if index < dependencies.count - 1 {
+                Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 1, height: 12)
+            }
+        }
+    }
+
+    private func dependencyContent(_ dependency: ServiceDependency) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudioSpacing.small) {
+                    Text(dependency.name).font(StudioTypography.groupTitle)
+                    StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: dependency.tint)
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                    Text(dependency.name).font(StudioTypography.groupTitle)
+                    StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: dependency.tint)
+                }
+            }
+            Text(dependency.endpoint).font(StudioTypography.log).foregroundStyle(.secondary)
+            Text(dependency.evidence).font(StudioTypography.caption).foregroundStyle(.secondary)
+            if let metadata = dependency.metadata {
+                Text(metadata).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+            }
+            if let impact = dependency.impact {
+                Text("Impact: \(impact)").font(.caption2).foregroundStyle(dependency.tint)
+            }
+        }
+    }
+
+    private func dependencyObservation(_ dependency: ServiceDependency) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text("Last check").font(.caption2).foregroundStyle(.tertiary)
+            Text(dependency.lastCheck).font(.caption2)
+            if dependency.name == "HTTP" {
+                Text(currentTraffic).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
+            }
+        }
+    }
+
+    private func dependencyCompactObservation(_ dependency: ServiceDependency) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Last check · \(dependency.lastCheck)")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+            if dependency.name == "HTTP" {
+                Text(currentTraffic).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
+            }
+        }
+    }
+
     private var preflightGroup: some View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                HStack {
-                    StudioSectionHeader("Start preflight", subtitle: "Read-only host checks before any listener is opened")
-                    Spacer()
-                    Button("Run Checks", systemImage: "stethoscope") { model.runDiagnostics() }
-                        .disabled(model.isDiagnosticsRunning)
-                }
+                StudioSectionHeader(
+                    "Start preflight",
+                    subtitle: "Read-only host checks before any listener is opened",
+                    actionTitle: "Run Checks",
+                    actionDisabled: !model.canRunDiagnostics
+                ) { model.runDiagnostics() }
 
                 if model.snapshot.diagnostics.isEmpty {
                     Text("Preflight has not run for the selected configuration.")
@@ -191,11 +229,9 @@ struct StudioNetworkServicesView: View {
                 }
 
                 Divider()
-                HStack {
-                    Text(preflightSummary).font(StudioTypography.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    StudioServerToggle()
-                }
+                Text(preflightSummary)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }

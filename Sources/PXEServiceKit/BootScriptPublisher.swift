@@ -540,6 +540,7 @@ public actor BootScriptPublisher {
                     id: entryID,
                     title: profile.name,
                     subtitle: image.classification.version,
+                    allowedFirmware: profile.allowedFirmware,
                     scriptPath: PXECore.ManagedRelativePath("boot/profile/\(filename)")
                 ))
                 if profile.isDefault {
@@ -588,6 +589,12 @@ public actor BootScriptPublisher {
                 id: "image-\(image.id.uuidString.lowercased())",
                 title: image.classification.displayName,
                 subtitle: image.classification.version,
+                allowedFirmware: image.classification.supportedFirmware.compactMap { firmware in
+                    switch firmware {
+                    case .bios: PXECore.FirmwareMode.legacyBIOS
+                    case .uefiX64, .secureBootX64: PXECore.FirmwareMode.uefiX64
+                    }
+                }.sorted { $0.rawValue < $1.rawValue },
                 scriptPath: PXECore.ManagedRelativePath("boot/image/\(filename)")
             ))
             }

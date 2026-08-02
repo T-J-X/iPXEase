@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+enum StudioWindowIdentity {
+    static let main = NSUserInterfaceItemIdentifier("dev.pxestudio.main")
+}
+
 @main
 @MainActor
 struct PXEStudioApp: App {
@@ -8,6 +12,7 @@ struct PXEStudioApp: App {
     @State private var model: StudioAppModel
 
     init() {
+        NSWindow.allowsAutomaticWindowTabbing = false
         _model = State(initialValue: StudioAppModel())
     }
 
@@ -16,6 +21,7 @@ struct PXEStudioApp: App {
             StudioRootView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 620)
+                .background(StudioWindowTabbingDisabler())
                 .onAppear { appDelegate.model = model }
         }
         .defaultSize(width: 1_420, height: 880)
@@ -25,7 +31,7 @@ struct PXEStudioApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Import ISO…") { model.isShowingImporter = true }
                     .keyboardShortcut("o", modifiers: .command)
-                    .disabled(!model.canBeginPrivilegedOperation)
+                    .disabled(!model.canImportImage)
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { model.checkForUpdates() }
@@ -45,7 +51,7 @@ struct PXEStudioApp: App {
                     model.runDiagnostics()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(model.isDiagnosticsRunning || !model.canBeginPrivilegedOperation)
+                .disabled(!model.canRunDiagnostics)
 
                 Divider()
 
@@ -63,7 +69,7 @@ struct PXEStudioApp: App {
             }
 
             CommandGroup(after: .sidebar) {
-                Button(model.isInspectorPresented ? "Hide Inspector" : "Show Inspector") {
+                Button(model.isInspectorVisibleInWorkspace ? "Hide Inspector" : "Show Inspector") {
                     model.isInspectorPresented.toggle()
                 }
                 .disabled(!model.canPresentInspector)
@@ -89,5 +95,24 @@ struct PXEStudioApp: App {
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 520)
         }
+    }
+}
+
+private final class StudioWindowConfigurationView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.tabbingMode = .disallowed
+        window?.identifier = StudioWindowIdentity.main
+    }
+}
+
+private struct StudioWindowTabbingDisabler: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        StudioWindowConfigurationView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        nsView.window?.tabbingMode = .disallowed
+        nsView.window?.identifier = StudioWindowIdentity.main
     }
 }

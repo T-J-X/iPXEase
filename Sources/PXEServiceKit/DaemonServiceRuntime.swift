@@ -1869,12 +1869,35 @@ public actor DaemonServiceRuntime {
         case .gap: "HTTP transfer telemetry is incomplete."
         }
 
+        var observedImageID = record.resource?.imageID
+        var observedProfileID: UUID?
+        if record.phase == .completed,
+           let profileID = record.resource?.profileID {
+            do {
+                guard let library,
+                      let profile = try await library.catalogMetadataSnapshot().profiles.first(where: {
+                          $0.id == profileID
+                      }) else {
+                    throw ServiceError.invalidConfiguration(
+                        "The observed boot profile is absent from the durable catalog."
+                    )
+                }
+                observedImageID = profile.imageID
+                observedProfileID = profileID
+            } catch {
+                await noteTelemetryDiscontinuity(
+                    "A completed profile-script transfer could not be correlated with the durable catalog."
+                )
+            }
+        }
+
         if let sessionID {
             _ = await updateTelemetrySession(
                 id: sessionID,
                 observedAt: observedAt,
                 proposedStage: sessionStage,
-                imageID: record.resource?.imageID,
+                imageID: observedImageID,
+                profileID: observedProfileID,
                 addedBytes: record.phase == .completed ? record.bytesTransferred : 0,
                 message: message,
                 alwaysAppendEvent: record.phase == .failed
@@ -1997,6 +2020,7 @@ public actor DaemonServiceRuntime {
         ipAddress: PXECore.IPv4Address? = nil,
         hostName: String? = nil,
         imageID: UUID? = nil,
+        profileID: UUID? = nil,
         addedBytes: Int64 = 0,
         message: String,
         alwaysAppendEvent: Bool = false
@@ -2018,6 +2042,10 @@ public actor DaemonServiceRuntime {
         }
         if let imageID, next.imageID != imageID {
             next.imageID = imageID
+            changed = true
+        }
+        if let profileID, next.profileID != profileID {
+            next.profileID = profileID
             changed = true
         }
         if addedBytes > 0 {

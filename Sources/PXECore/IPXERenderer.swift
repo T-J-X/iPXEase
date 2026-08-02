@@ -5,6 +5,7 @@ public enum IPXERenderError: Error, Equatable, Sendable, CustomStringConvertible
     case invalidIdentifier(String)
     case unsafeText(String)
     case invalidDestinationName(String)
+    case invalidFirmwarePolicy
     case missingInitialRAMDisk
 
     public var description: String {
@@ -13,6 +14,7 @@ public enum IPXERenderError: Error, Equatable, Sendable, CustomStringConvertible
         case .invalidIdentifier(let identifier): "Invalid iPXE identifier: \(identifier)"
         case .unsafeText(let value): "Unsafe text in iPXE script: \(value)"
         case .invalidDestinationName(let value): "Invalid wimboot destination name: \(value)"
+        case .invalidFirmwarePolicy: "An iPXE menu entry requires a unique, non-empty firmware policy"
         case .missingInitialRAMDisk: "Linux boot entries require at least one initial RAM disk"
         }
     }
@@ -55,19 +57,33 @@ public struct IPXEMenuEntry: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
     public var subtitle: String?
+    public var allowedFirmware: [FirmwareMode]
     public var scriptPath: ManagedRelativePath
 
-    public init(id: String, title: String, subtitle: String? = nil, scriptPath: ManagedRelativePath) throws {
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        allowedFirmware: [FirmwareMode] = FirmwareMode.allCases,
+        scriptPath: ManagedRelativePath
+    ) throws {
         try IPXEScriptRenderer.validateIdentifier(id)
         try IPXEScriptRenderer.validateText(title)
         if let subtitle { try IPXEScriptRenderer.validateText(subtitle) }
+        guard !allowedFirmware.isEmpty,
+              Set(allowedFirmware).count == allowedFirmware.count else {
+            throw IPXERenderError.invalidFirmwarePolicy
+        }
         self.id = id
         self.title = title
         self.subtitle = subtitle
+        self.allowedFirmware = allowedFirmware
         self.scriptPath = scriptPath
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, subtitle, scriptPath }
+    private enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, allowedFirmware, scriptPath
+    }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +91,10 @@ public struct IPXEMenuEntry: Codable, Hashable, Sendable, Identifiable {
             id: values.decode(String.self, forKey: .id),
             title: values.decode(String.self, forKey: .title),
             subtitle: values.decodeIfPresent(String.self, forKey: .subtitle),
+            allowedFirmware: values.decodeIfPresent(
+                [FirmwareMode].self,
+                forKey: .allowedFirmware
+            ) ?? FirmwareMode.allCases,
             scriptPath: values.decode(ManagedRelativePath.self, forKey: .scriptPath)
         )
     }
@@ -175,21 +195,40 @@ public enum IPXEScriptRenderer {
         }
         let boundedTimeout = min(max(timeoutMilliseconds, 0), 300_000)
 
-        var lines = ["#!ipxe", "", "menu \(quote(title))"]
-        for entry in entries {
-            lines.append("item \(entry.id) \(quote(entry.title))")
-            if let subtitle = entry.subtitle, !subtitle.isEmpty {
-                lines.append("item --gap -- \(quote("  " + subtitle))")
-            }
-        }
-        lines.append("item --gap -- ------------------------------")
-        lines.append("item local \(quote("Boot from local disk"))")
-
-        var choose = "choose --timeout \(boundedTimeout)"
-        if let defaultEntryID { choose += " --default \(defaultEntryID)" }
-        choose += " selected || goto cancelled"
-        lines.append(choose)
-        lines.append("goto ${selected}")
+        let biosEntries = entries.filter { $0.allowedFirmware.contains(.legacyBIOS) }
+        let uefiEntries = entries.filter { $0.allowedFirmware.contains(.uefiX64) }
+        var lines = [
+            "#!ipxe",
+            "",
+            "iseq ${platform} pcbios && goto menu_pcbios ||",
+            "iseq ${platform} efi && iseq ${buildarch} x86_64 && goto menu_uefi_x64 ||",
+            "goto menu_unsupported",
+            "",
+            ":menu_pcbios",
+        ]
+        lines.append(contentsOf: renderMenuBody(
+            title: title,
+            entries: biosEntries,
+            configuredDefaultEntryID: defaultEntryID,
+            timeoutMilliseconds: boundedTimeout,
+            emptyMessage: "No BIOS-compatible boot profiles are enabled."
+        ))
+        lines.append(contentsOf: ["", ":menu_uefi_x64"])
+        lines.append(contentsOf: renderMenuBody(
+            title: title,
+            entries: uefiEntries,
+            configuredDefaultEntryID: defaultEntryID,
+            timeoutMilliseconds: boundedTimeout,
+            emptyMessage: "No UEFI x86-64-compatible boot profiles are enabled."
+        ))
+        lines.append(contentsOf: ["", ":menu_unsupported"])
+        lines.append(contentsOf: renderMenuBody(
+            title: title,
+            entries: [],
+            configuredDefaultEntryID: defaultEntryID,
+            timeoutMilliseconds: boundedTimeout,
+            emptyMessage: "This firmware platform is not supported."
+        ))
 
         for entry in entries {
             lines.append("")
@@ -211,6 +250,40 @@ public enum IPXEScriptRenderer {
             "",
         ])
         return lines.joined(separator: "\n")
+    }
+
+    private static func renderMenuBody(
+        title: String,
+        entries: [IPXEMenuEntry],
+        configuredDefaultEntryID: String?,
+        timeoutMilliseconds: Int,
+        emptyMessage: String
+    ) -> [String] {
+        var lines = ["menu \(quote(title))"]
+        if entries.isEmpty {
+            lines.append("item --gap -- \(quote(emptyMessage))")
+        } else {
+            for entry in entries {
+                lines.append("item \(entry.id) \(quote(entry.title))")
+                if let subtitle = entry.subtitle, !subtitle.isEmpty {
+                    lines.append("item --gap -- \(quote("  " + subtitle))")
+                }
+            }
+        }
+        lines.append("item --gap -- ------------------------------")
+        lines.append("item local \(quote("Boot from local disk"))")
+
+        var choose = "choose --timeout \(timeoutMilliseconds)"
+        if let configuredDefaultEntryID {
+            let defaultEntryID = entries.contains { $0.id == configuredDefaultEntryID }
+                ? configuredDefaultEntryID
+                : "local"
+            choose += " --default \(defaultEntryID)"
+        }
+        choose += " selected || goto cancelled"
+        lines.append(choose)
+        lines.append("goto ${selected}")
+        return lines
     }
 
     public static func renderBootScript(

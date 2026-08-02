@@ -58,6 +58,7 @@ final class ProductionLaunchUITests: XCTestCase {
         let destinations = [
             ("overview", "screen.overview"),
             ("images", "screen.images"),
+            ("downloads", "screen.downloads"),
             ("profiles", "screen.profiles"),
             ("devices", "screen.devices"),
             ("network", "screen.network"),
@@ -84,6 +85,50 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testMinimumWindowLayoutAcrossDestinations() throws {
+        let app = productionApplication()
+        app.launch()
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        resize(window: window, to: CGSize(width: 900, height: 620))
+        XCTAssertLessThanOrEqual(abs(window.frame.width - 900), 24)
+        XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
+        XCTAssertEqual(app.tabGroups.count, 0, "The main window must not expose a native tab strip")
+
+        let destinations = [
+            ("overview", "screen.overview"),
+            ("images", "screen.images"),
+            ("downloads", "screen.downloads"),
+            ("profiles", "screen.profiles"),
+            ("devices", "screen.devices"),
+            ("network", "screen.network"),
+            ("activity", "screen.activity"),
+            ("diagnostics", "screen.diagnostics"),
+        ]
+
+        for (destination, screen) in destinations {
+            let row = element("sidebar.\(destination)", in: app)
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.click()
+            XCTAssertTrue(element(screen, in: app).waitForExistence(timeout: 5))
+            XCTAssertEqual(
+                app.buttons.matching(
+                    NSPredicate(format: "label MATCHES[c] %@", "(Start|Stop)( PXE)? (server|Server)")
+                ).count,
+                1,
+                "The main workspace must expose one server control on \(destination)"
+            )
+            try app.performAccessibilityAudit(for: .all)
+
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "minimum-window-\(destination)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    @MainActor
     private func productionApplication(
         hasCompletedOnboarding: Bool = true,
         onboardingStep: Int? = 0
@@ -105,5 +150,32 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    @MainActor
+    private func resize(window: XCUIElement, to size: CGSize) {
+        let initial = window.frame
+        if initial.width > size.width + 8 {
+            let horizontalTarget = max(0.1, min(0.99, size.width / initial.width))
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.998, dy: 0.5))
+                .press(
+                    forDuration: 0.1,
+                    thenDragTo: window.coordinate(
+                        withNormalizedOffset: CGVector(dx: horizontalTarget, dy: 0.5)
+                    )
+                )
+        }
+
+        let afterWidth = window.frame
+        if afterWidth.height > size.height + 8 {
+            let verticalTarget = max(0.1, min(0.99, size.height / afterWidth.height))
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998))
+                .press(
+                    forDuration: 0.1,
+                    thenDragTo: window.coordinate(
+                        withNormalizedOffset: CGVector(dx: 0.5, dy: verticalTarget)
+                    )
+                )
+        }
     }
 }

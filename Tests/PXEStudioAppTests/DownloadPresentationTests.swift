@@ -18,6 +18,31 @@ struct DownloadPresentationTests {
         #expect(model.presentedError == nil)
     }
 
+    @Test("workspace presents every current and historical artifact supplied by a provider")
+    func catalogVersionsAndSearch() throws {
+        var provider = DownloadProviderManifest.builtInUbuntu
+        let current = try #require(provider.artifacts.first)
+        var historical = current
+        historical.id = "ubuntu-22.04.5-desktop-amd64"
+        historical.displayName = "Ubuntu 22.04.5 LTS Desktop"
+        historical.version = "22.04.5"
+        historical.filename = "ubuntu-22.04.5-desktop-amd64.iso"
+        provider.artifacts = [historical, current]
+
+        let allItems = StudioDownloadCatalogPresentation.items(
+            in: [provider],
+            matching: ""
+        )
+        let historicalItems = StudioDownloadCatalogPresentation.items(
+            in: [provider],
+            matching: "22.04"
+        )
+
+        #expect(allItems.map(\.artifact.id) == [current.id, historical.id])
+        #expect(historicalItems.map(\.artifact.id) == [historical.id])
+        #expect(StudioDownloadCatalogPresentation.itemCount(in: [provider]) == 2)
+    }
+
     @Test("creation and controls preserve the authoritative optimistic revision")
     func creationAndControl() async throws {
         let provider = DownloadProviderManifest.builtInUbuntu
@@ -57,6 +82,7 @@ struct DownloadPresentationTests {
             jobs: [job]
         )
         let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
         service.downloadListingResults = [.success(initial)]
         service.downloadMutationResults = [
             .success(.init(commandID: UUID(), listing: created)),

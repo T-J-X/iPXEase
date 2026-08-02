@@ -157,6 +157,9 @@ targets:
       - path: Tests/PXECoreTests
     dependencies:
       - target: PXECore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 
   PXEServiceKitTests:
     type: bundle.unit-test
@@ -166,6 +169,9 @@ targets:
     dependencies:
       - target: PXECore
       - target: PXEServiceKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 
   PXEStudioAppTests:
     type: bundle.unit-test
@@ -178,6 +184,7 @@ targets:
       - target: PXEStudioApp
     settings:
       base:
+        GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
@@ -192,6 +199,7 @@ targets:
       - target: PXEStudioApp
     settings:
       base:
+        GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
@@ -204,6 +212,7 @@ targets:
       - target: PXEStudioApp
     settings:
       base:
+        GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: PXEStudioApp
 
 schemes:

@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 enum StudioDestination: String, CaseIterable, Identifiable {
     case overview
     case images
+    case downloads
     case profiles
     case devices
     case network
@@ -22,6 +23,7 @@ enum StudioDestination: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "Overview"
         case .images: "Image Library"
+        case .downloads: "Downloads"
         case .profiles: "Boot Profiles"
         case .devices: "Devices & Sessions"
         case .network: "Network & Services"
@@ -34,6 +36,7 @@ enum StudioDestination: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "circle.grid.cross.fill"
         case .images: "square.stack.3d.up.fill"
+        case .downloads: "arrow.down.circle.fill"
         case .profiles: "list.bullet.rectangle.portrait.fill"
         case .devices: "laptopcomputer.and.arrow.down"
         case .network: "point.3.connected.trianglepath.dotted"
@@ -99,9 +102,11 @@ final class StudioAppModel {
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private let interfaceDiscovery: @Sendable () -> [StudioNetworkInterface]
     @ObservationIgnored private let heartbeatInterval: Duration
+    @ObservationIgnored private let currentDate: @Sendable () -> Date
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var isReconcilingSnapshot = false
+    @ObservationIgnored private var needsFollowUpSnapshotReconciliation = false
     @ObservationIgnored private var updateAdmissionExpiresAt: Date?
     @ObservationIgnored private var legacyOperationID: UUID?
     @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
@@ -112,18 +117,22 @@ final class StudioAppModel {
     private static let diagnosticRunFailureID = "preflight-run"
     private static let fullPreflightDiagnosticPrefix = "fullPreflight-"
 
+    private enum PrivilegedServiceFailureKind: Equatable {
+        case authorization
+        case unavailable
+        case interrupted
+        case operation
+    }
+
     var snapshot: StudioSnapshot
     var operations = StudioOperationTracker()
-    var destination: StudioDestination = .overview {
-        didSet {
-            if destination == .devices, snapshot.sessions.isEmpty {
-                isInspectorPresented = false
-            }
-        }
-    }
+    var destination: StudioDestination = .overview
     var selectedImageIDs: Set<UUID> = []
     var selectedSessionID: UUID?
     var selectedProfileID: UUID?
+    // Fail closed until the workspace reports its actual restored geometry. This
+    // prevents a compact window from briefly presenting an overlapping inspector.
+    var inspectorFitsCurrentWindow = false
     var isInspectorPresented: Bool {
         didSet {
             persistPreferences()
@@ -233,11 +242,13 @@ final class StudioAppModel {
         updater: any StudioUpdating = StudioUpdateController(),
         preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore(),
         interfaceDiscovery: @escaping @Sendable () -> [StudioNetworkInterface] = StudioNetworkInterfaceDiscovery.activeWiredInterfaces,
-        heartbeatInterval: Duration = .seconds(10)
+        heartbeatInterval: Duration = .seconds(10),
+        currentDate: @escaping @Sendable () -> Date = Date.init
     ) {
         let preferences = preferencesStore.load()
         self.interfaceDiscovery = interfaceDiscovery
         self.heartbeatInterval = heartbeatInterval
+        self.currentDate = currentDate
         let interfaces = interfaceDiscovery()
         let selectedInterface = interfaces.first {
             $0.name == preferences.preferredInterfaceName
@@ -279,8 +290,12 @@ final class StudioAppModel {
 
     var serviceModeDescription: String { service.modeDescription }
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
-    var canEditProfiles: Bool { service.supportsProfileEditing && canBeginPrivilegedOperation }
-    var canReorderProfiles: Bool { service.supportsProfileEditing && canBeginPrivilegedOperation }
+    var canEditProfiles: Bool {
+        service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+    }
+    var canReorderProfiles: Bool {
+        service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+    }
     var activeOperations: [StudioOperationRecord] { operations.activeRecords }
     var isServerCommandRunning: Bool { operations.isActive(.server) }
     var isDiagnosticsRunning: Bool { operations.isActive(.diagnostics) }
@@ -304,7 +319,7 @@ final class StudioAppModel {
     }
     var isOnline: Bool { snapshot.phase == .online }
     var isConfirmedOnline: Bool {
-        isOnline && snapshot.connectionState == .available
+        isOnline && hasCurrentConnectionEvidence
     }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
@@ -316,7 +331,7 @@ final class StudioAppModel {
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
         if snapshot.connectionState == .unavailable { return "Reconnect the privileged helper before starting services" }
-        if snapshot.connectionState == .stale { return "Refresh the privileged service state before starting services" }
+        if !hasCurrentConnectionEvidence { return "Refresh the privileged service state before starting services" }
         if interfaceName.isEmpty || serverAddress.isEmpty { return "Connect and select an active wired IPv4 interface" }
         if preflightState != .passed { return "Run and pass current preflight diagnostics before starting services" }
         if service.requiresEnabledHelper && helperStatus != .enabled {
@@ -328,11 +343,10 @@ final class StudioAppModel {
         guard !isServerCommandRunning, !isImporting, !isDiagnosticsRunning else { return false }
         if shouldOfferServerStop { return true }
         guard canBeginPrivilegedOperation else { return false }
-        return snapshot.connectionState == .available
+        return hasPrivilegedServiceAuthority
             && !interfaceName.isEmpty
             && !serverAddress.isEmpty
             && preflightState == .passed
-            && (!service.requiresEnabledHelper || helperStatus == .enabled)
     }
     var selectedImageID: UUID? {
         get { selectedImageIDs.first }
@@ -346,7 +360,10 @@ final class StudioAppModel {
     }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
     var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
-    var canPresentInspector: Bool { destination != .devices || !snapshot.sessions.isEmpty }
+    var canPresentInspector: Bool {
+        inspectorFitsCurrentWindow && (destination != .devices || !snapshot.sessions.isEmpty)
+    }
+    var isInspectorVisibleInWorkspace: Bool { isInspectorPresented && canPresentInspector }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
 
     func isImageRemovalRunning(_ imageID: UUID) -> Bool {
@@ -398,9 +415,6 @@ final class StudioAppModel {
         if let imageID = imageRemovalPreflight?.imageID, !visibleImageIDs.contains(imageID) {
             imageRemovalPreflight = nil
         }
-        if destination == .devices, candidate.sessions.isEmpty {
-            isInspectorPresented = false
-        }
         return true
     }
 
@@ -439,7 +453,48 @@ final class StudioAppModel {
         }
     }
     var canRunManualScan: Bool {
-        canBeginPrivilegedOperation && (usesPrivilegedService ? hasManagementOwner : true)
+        canManageLibrarySources
+    }
+    var canManageLibrarySources: Bool {
+        canBeginPrivilegedOperation && !isLibrarySourceDomainBusy && hasPrivilegedServiceAuthority
+    }
+    var librarySourceManagementHelp: String {
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
+        if isLibrarySourceDomainBusy { return "Wait for the current source-folder operation to finish." }
+        if !usesPrivilegedService { return "Add a folder to discover ISO files without serving them." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper to manage source folders." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper to manage source folders." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings to manage source folders." }
+        return "Add a folder to discover ISO files; discovered files remain unserved until imported and validated."
+    }
+    var canManageDownloads: Bool {
+        canBeginPrivilegedOperation && !isDownloadDomainBusy && hasPrivilegedServiceAuthority
+    }
+    var downloadManagementHelp: String {
+        if isDownloadDomainBusy { return "Wait for the current download operation to finish." }
+        if !usesPrivilegedService { return "Queue a verified download." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper to manage downloads." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper to manage downloads." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings to manage downloads." }
+        return "Queue a verified download from a configured provider."
+    }
+    private var hasCurrentConnectionEvidence: Bool {
+        guard snapshot.connectionState == .available else { return false }
+        return currentDate().timeIntervalSince(snapshot.generatedAt) <= max(snapshot.staleAfter, 0)
+    }
+    private var hasPrivilegedServiceAuthority: Bool {
+        !usesPrivilegedService || (
+            helperStatus == .enabled
+                && hasCurrentConnectionEvidence
+                && hasManagementOwner
+        )
+    }
+    var canImportImage: Bool {
+        canBeginPrivilegedOperation && !isImporting && hasPrivilegedServiceAuthority
+    }
+    var canRunDiagnostics: Bool {
+        canBeginPrivilegedOperation && !isDiagnosticsRunning && hasPrivilegedServiceAuthority
     }
     var activeWorkCount: Int? {
         guard let authoritative = snapshot.authoritativeActiveWorkCount else { return nil }
@@ -464,6 +519,9 @@ final class StudioAppModel {
     }
 
     var preflightState: StudioPreflightState {
+        if snapshot.connectionState == .available, !hasCurrentConnectionEvidence {
+            return .stale
+        }
         switch snapshot.connectionState {
         case .unavailable:
             return .unavailable
@@ -656,6 +714,7 @@ final class StudioAppModel {
 
     func importImage(at url: URL) {
         guard admitPrivilegedOperation("import an image"),
+              admitPrivilegedServiceAuthority("import an image"),
               let operationID = beginOperation(.imageImport, label: "Importing image…") else { return }
         destination = .images
         let hasScopedAccess = url.startAccessingSecurityScopedResource()
@@ -691,6 +750,7 @@ final class StudioAppModel {
 
     func prepareImageRemoval(for imageID: UUID) {
         guard admitPrivilegedOperation("prepare image removal"),
+              admitPrivilegedServiceAuthority("prepare image removal"),
               let operationID = beginOperation(
                 .imageRemoval(imageID),
                 label: "Preparing image removal…"
@@ -722,6 +782,7 @@ final class StudioAppModel {
             return
         }
         guard admitPrivilegedOperation("remove an image"),
+              admitPrivilegedServiceAuthority("remove an image"),
               let operationID = beginOperation(
                 .imageRemoval(preflight.imageID),
                 label: "Removing image…"
@@ -753,7 +814,7 @@ final class StudioAppModel {
         prepareImageRemoval()
     }
 
-    func refreshLibrarySources() async {
+    func refreshLibrarySources(presentsError: Bool = false) async {
         guard !isRefreshingLibrarySources,
               !operations.hasActiveOperation(in: .librarySource) else { return }
         librarySourceState.beginLoading()
@@ -761,12 +822,12 @@ final class StudioAppModel {
             let listing = try await service.listLibrarySources()
             applyLibrarySourceListing(listing)
         } catch {
-            recordLibrarySourceFailure(error, phase: .listing)
+            recordLibrarySourceFailure(error, phase: .listing, presentsError: presentsError)
         }
     }
 
-    func refreshLibrarySources() {
-        Task { await refreshLibrarySources() }
+    func refreshLibrarySources(presentsError: Bool = false) {
+        Task { await refreshLibrarySources(presentsError: presentsError) }
     }
 
     func refreshRecipePacks() async {
@@ -817,8 +878,9 @@ final class StudioAppModel {
         let label = automaticallyImport
             ? "Queueing verified download and import…"
             : "Queueing verified download…"
-        guard !isRefreshingDownloads,
-              admitPrivilegedOperation("queue a download"),
+        guard admitPrivilegedOperation("queue a download"),
+              admitPrivilegedServiceAuthority("queue a download"),
+              !isRefreshingDownloads,
               let operationID = beginOperation(.download(artifact.id), label: label) else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -851,8 +913,9 @@ final class StudioAppModel {
         keepReusablePartial: Bool = false
     ) {
         let operationKey = StudioOperationKey.download(job.id.uuidString)
-        guard !isRefreshingDownloads,
-              admitPrivilegedOperation("change a download"),
+        guard admitPrivilegedOperation("change a download"),
+              admitPrivilegedServiceAuthority("change a download"),
+              !isRefreshingDownloads,
               let operationID = beginOperation(operationKey, label: "Updating download…") else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -879,8 +942,9 @@ final class StudioAppModel {
 
     func installRecipePack(from url: URL, activateAfterInstall: Bool = true) {
         let operationKey = StudioOperationKey.recipePack("install:\(url.lastPathComponent)")
-        guard !isRefreshingRecipePacks,
-              admitPrivilegedOperation("install a recipe pack"),
+        guard admitPrivilegedOperation("install a recipe pack"),
+              admitPrivilegedServiceAuthority("install a recipe pack"),
+              !isRefreshingRecipePacks,
               let operationID = beginOperation(operationKey, label: "Verifying recipe pack…") else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -950,8 +1014,9 @@ final class StudioAppModel {
     ) {
         let operationKey = StudioOperationKey.recipePack(targetID)
         let label = action.prefix(1).uppercased() + action.dropFirst() + "…"
-        guard !isRefreshingRecipePacks,
-              admitPrivilegedOperation(action),
+        guard admitPrivilegedOperation(action),
+              admitPrivilegedServiceAuthority(action),
+              !isRefreshingRecipePacks,
               let operationID = beginOperation(operationKey, label: label) else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -1017,6 +1082,7 @@ final class StudioAppModel {
                 let proof = try makeManagementOwnerProof()
                 try await service.claimManagementOwner(proof: proof)
                 hasManagementOwner = true
+                reconcileServiceState()
             } catch {
                 outcome = .failed(error.localizedDescription)
                 hasManagementOwner = false
@@ -1026,8 +1092,9 @@ final class StudioAppModel {
     }
 
     func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {
-        guard !isRefreshingLibrarySources,
-              admitPrivilegedOperation("save a library source") else { return }
+        guard admitPrivilegedOperation("save a library source"),
+              admitPrivilegedServiceAuthority("save a library source"),
+              !isRefreshingLibrarySources else { return }
         guard let bookmark = try? folderURL.bookmarkData(
             options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
             includingResourceValuesForKeys: [.volumeIdentifierKey],
@@ -1045,6 +1112,18 @@ final class StudioAppModel {
             do {
                 let listing = try await service.upsertLibrarySource(source)
                 applyLibrarySourceListing(listing)
+                guard source.isEnabled else { return }
+                do {
+                    let result = try await LibrarySourceScanner().scan(source.asCore())
+                    applyLibrarySourceListing(try await service.commitLibrarySourceScan(result))
+                    if result.outcome != .completed {
+                        outcome = .failed(result.errorMessage ?? "The source-folder scan did not complete.")
+                        recordLibrarySourceScanFailure(result)
+                    }
+                } catch {
+                    outcome = .failed(error.localizedDescription)
+                    recordLibrarySourceFailure(error, phase: .scanning, sourceID: source.id)
+                }
             } catch {
                 outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .saving, sourceID: source.id)
@@ -1054,8 +1133,9 @@ final class StudioAppModel {
 
     func removeLibrarySource(_ sourceID: UUID) {
         let operationKey = StudioOperationKey.librarySource(sourceID)
-        guard !isRefreshingLibrarySources,
-              admitPrivilegedOperation("remove a library source"),
+        guard admitPrivilegedOperation("remove a library source"),
+              admitPrivilegedServiceAuthority("remove a library source"),
+              !isRefreshingLibrarySources,
               let source = librarySources.first(where: { $0.id == sourceID }),
               let operationID = beginOperation(operationKey, label: "Removing library source…") else { return }
         Task {
@@ -1096,8 +1176,9 @@ final class StudioAppModel {
         mutation: (inout StudioLibrarySource) -> Void
     ) {
         let operationKey = StudioOperationKey.librarySource(sourceID)
-        guard !isRefreshingLibrarySources,
-              admitPrivilegedOperation("update a library source"),
+        guard admitPrivilegedOperation("update a library source"),
+              admitPrivilegedServiceAuthority("update a library source"),
+              !isRefreshingLibrarySources,
               var source = librarySources.first(where: { $0.id == sourceID }) else { return }
         mutation(&source)
         guard let operationID = beginOperation(operationKey, label: "Updating library source…") else { return }
@@ -1114,12 +1195,9 @@ final class StudioAppModel {
     }
 
     func scanLibrarySource(_ sourceID: UUID) {
-        guard canRunManualScan else {
-            presentedError = "Claim a management owner before scanning library sources."
-            return
-        }
-        guard !isRefreshingLibrarySources,
-              admitPrivilegedOperation("scan a library source") else { return }
+        guard admitPrivilegedOperation("scan a library source"),
+              admitPrivilegedServiceAuthority("scan a library source"),
+              !isRefreshingLibrarySources else { return }
         guard let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
         let operationKey = StudioOperationKey.librarySource(sourceID)
         guard let operationID = beginOperation(operationKey, label: "Scanning library source…") else { return }
@@ -1142,8 +1220,10 @@ final class StudioAppModel {
     }
 
     func runDiagnostics() {
-        if !isOnline { refreshNetworkInterfaces() }
         guard admitPrivilegedOperation("run privileged diagnostics"),
+              admitPrivilegedServiceAuthority("run privileged diagnostics") else { return }
+        if !isOnline { refreshNetworkInterfaces() }
+        guard
               let operationID = beginOperation(.diagnostics, label: "Running diagnostics…") else { return }
         let configuration = currentConfiguration
         let previousDiagnostics = snapshot.diagnostics
@@ -1196,7 +1276,7 @@ final class StudioAppModel {
         return StudioLibrarySource(
             id: prior?.id ?? UUID(),
             name: sourceName,
-            isEnabled: true,
+            isEnabled: prior?.isEnabled ?? true,
             bookmarkData: bookmark,
             bookmarkSHA256: PXECore.LibrarySource.digest(bookmark),
             folderDisplayHint: sourceName,
@@ -1223,9 +1303,11 @@ final class StudioAppModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         let operationKey = StudioOperationKey.taxonomy(category.id)
-        guard !isRefreshingLibraryTaxonomy,
+        guard admitPrivilegedOperation("save an image category"),
+              admitPrivilegedServiceAuthority("save an image category"),
+              !isRefreshingLibraryTaxonomy,
               !isImageMetadataOperationRunning,
-              admitPrivilegedOperation("save an image category") else {
+              !isTaxonomyOperationRunning else {
             completion?(false)
             return
         }
@@ -1252,9 +1334,10 @@ final class StudioAppModel {
 
     func deleteImageCategory(_ id: UUID) {
         let operationKey = StudioOperationKey.taxonomy(id)
-        guard !isRefreshingLibraryTaxonomy,
+        guard admitPrivilegedOperation("remove an image category"),
+              admitPrivilegedServiceAuthority("remove an image category"),
+              !isRefreshingLibraryTaxonomy,
               !isImageMetadataOperationRunning,
-              admitPrivilegedOperation("remove an image category"),
               let operationID = beginOperation(operationKey, label: "Removing image category…") else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -1275,9 +1358,11 @@ final class StudioAppModel {
         completion: ((Bool) -> Void)? = nil
     ) {
         let operationKey = StudioOperationKey.taxonomy(tag.id)
-        guard !isRefreshingLibraryTaxonomy,
+        guard admitPrivilegedOperation("save an image tag"),
+              admitPrivilegedServiceAuthority("save an image tag"),
+              !isRefreshingLibraryTaxonomy,
               !isImageMetadataOperationRunning,
-              admitPrivilegedOperation("save an image tag") else {
+              !isTaxonomyOperationRunning else {
             completion?(false)
             return
         }
@@ -1304,9 +1389,10 @@ final class StudioAppModel {
 
     func deleteImageTag(_ id: UUID) {
         let operationKey = StudioOperationKey.taxonomy(id)
-        guard !isRefreshingLibraryTaxonomy,
+        guard admitPrivilegedOperation("remove an image tag"),
+              admitPrivilegedServiceAuthority("remove an image tag"),
+              !isRefreshingLibraryTaxonomy,
               !isImageMetadataOperationRunning,
-              admitPrivilegedOperation("remove an image tag"),
               let operationID = beginOperation(operationKey, label: "Removing image tag…") else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -1323,9 +1409,10 @@ final class StudioAppModel {
     }
 
     func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) {
-        guard !isRefreshingLibraryTaxonomy,
+        guard admitPrivilegedOperation("organize image metadata"),
+              admitPrivilegedServiceAuthority("organize image metadata"),
+              !isRefreshingLibraryTaxonomy,
               !isTaxonomyOperationRunning,
-              admitPrivilegedOperation("organize image metadata"),
               let operationID = beginOperation(.imageMetadata, label: "Organizing selected images…") else { return }
         bulkImageMetadataResult = nil
         Task {
@@ -1356,13 +1443,16 @@ final class StudioAppModel {
     private func recordLibrarySourceFailure(
         _ error: any Error,
         phase: StudioLibrarySourceFailurePhase,
-        sourceID: UUID? = nil
+        sourceID: UUID? = nil,
+        presentsError: Bool = true
     ) {
         let action = librarySourceAction(for: phase)
         let message = "Could not \(action): \(mapServiceError(error, action: action))"
         let recovery: String
         if usesPrivilegedService && helperStatus != .enabled {
             recovery = "Register and approve the privileged helper, then retry."
+        } else if isManagementAuthorizationFailure(error) {
+            recovery = "Open Security settings and claim or transfer the management owner, then retry."
         } else if let accessError = error as? LibrarySourceAccessError {
             recovery = librarySourceRecovery(for: accessError)
         } else {
@@ -1376,7 +1466,9 @@ final class StudioAppModel {
             recoverySuggestion: recovery
         )
         librarySourceState.fail(message)
-        presentedError = "\(message) \(recovery)"
+        if presentsError {
+            presentedError = "\(message) \(recovery)"
+        }
     }
 
     func recordLibrarySourceScanFailure(_ result: PXECore.LibrarySourceScanResult) {
@@ -1471,8 +1563,38 @@ final class StudioAppModel {
     }
 
     private func mapServiceError(_ error: Error, action: String) -> String {
+        switch classifyPrivilegedServiceFailure(error) {
+        case .authorization:
+            hasManagementOwner = false
+        case .unavailable:
+            snapshot.markConnectionUnavailable(
+                at: currentDate(),
+                reason: "The privileged helper could not be reached."
+            )
+        case .interrupted:
+            if snapshot.connectionState == .available {
+                snapshot.markConnectionStale(at: currentDate())
+            }
+        case .operation:
+            break
+        }
         if let recipePackError = error as? RecipePackError {
             return recipePackError.description
+        }
+        if let responseError = error as? PXECore.ServiceErrorDTO {
+            switch responseError.code {
+            case "authorizationRequired":
+                return "Management-owner authorization is required before you can \(action). Open Security and claim the management owner with administrator approval."
+            case "managementOwnerMismatch":
+                return "The current local user is not the approved management owner. Claim ownership as the approved user first."
+            case "busy":
+                if let retry = responseError.retryAfterMilliseconds {
+                    return "PXE Studio is busy. Retry in \(max(retry, 1)) ms."
+                }
+                return responseError.message
+            default:
+                return responseError.message
+            }
         }
         if let serviceError = error as? ServiceError {
             switch serviceError {
@@ -1501,6 +1623,58 @@ final class StudioAppModel {
             return "Administrator authorization is required for \(action)."
         }
         return localized
+    }
+
+    private func classifyPrivilegedServiceFailure(_ error: Error) -> PrivilegedServiceFailureKind {
+        if let responseError = error as? PXECore.ServiceErrorDTO {
+            switch responseError.code {
+            case "authorizationRequired", "managementOwnerMismatch":
+                return .authorization
+            case "helperUnavailable", "connectionInvalidated", "connectionUnavailable":
+                return .unavailable
+            case "deadlineExceeded", "connectionInterrupted":
+                return .interrupted
+            default:
+                return .operation
+            }
+        }
+        if let studioError = error as? StudioServiceError {
+            switch studioError {
+            case .helperUnavailable:
+                return .unavailable
+            case .invalidImage, .profileUnavailable:
+                return .operation
+            }
+        }
+        if let serviceError = error as? ServiceError {
+            switch serviceError {
+            case .managementAuthorizationRequired, .managementOwnerMismatch:
+                return .authorization
+            case .invalidConfiguration(let message)
+                where message.localizedCaseInsensitiveContains("helper")
+                    && (message.localizedCaseInsensitiveContains("unavailable")
+                        || message.localizedCaseInsensitiveContains("no response")):
+                return .unavailable
+            default:
+                return .operation
+            }
+        }
+        if let contractError = error as? DaemonXPCContractError,
+           contractError == .deadlineExceeded {
+            return .interrupted
+        }
+        let nsError = error as NSError
+        if nsError.domain == "dev.pxestudio.xpc" {
+            return .interrupted
+        }
+        if nsError.domain == NSCocoaErrorDomain, [4097, 4099].contains(nsError.code) {
+            return .interrupted
+        }
+        return .operation
+    }
+
+    private func isManagementAuthorizationFailure(_ error: Error) -> Bool {
+        classifyPrivilegedServiceFailure(error) == .authorization
     }
 
     func setProfileEnabled(_ id: UUID, enabled: Bool) {
@@ -1659,7 +1833,7 @@ final class StudioAppModel {
         let status: StudioDiagnosticStatus
         switch helperStatus {
         case .enabled:
-            detail = "The signed privileged helper is enabled and ready for an authenticated XPC connection."
+            detail = "The signed privileged helper registration is enabled. Connection and management ownership are verified separately."
             status = .passed
         case .requiresApproval:
             detail = "macOS requires approval in Login Items before the helper can run."
@@ -1695,15 +1869,23 @@ final class StudioAppModel {
     }
 
     func reconcileServiceState() {
-        guard usesPrivilegedService,
-              helperStatus == .enabled,
-              !isReconcilingSnapshot else { return }
+        guard usesPrivilegedService, helperStatus == .enabled else { return }
+        if isReconcilingSnapshot {
+            needsFollowUpSnapshotReconciliation = true
+            return
+        }
         isReconcilingSnapshot = true
         Task {
-            defer { isReconcilingSnapshot = false }
+            defer {
+                isReconcilingSnapshot = false
+                if needsFollowUpSnapshotReconciliation {
+                    needsFollowUpSnapshotReconciliation = false
+                    reconcileServiceState()
+                }
+            }
             do {
                 let refreshed = try await service.refreshSnapshot()
-                guard applySnapshot(refreshed) else { return }
+                _ = applySnapshot(refreshed)
                 if snapshot.phase == .online {
                     if snapshot.selectedInterface != "—" { interfaceName = snapshot.selectedInterface }
                     if snapshot.serverAddress != "Not configured" { serverAddress = snapshot.serverAddress }
@@ -1711,11 +1893,21 @@ final class StudioAppModel {
                 hasManagementOwner = true
                 heartbeatFailureCount = 0
             } catch {
+                let failureKind = classifyPrivilegedServiceFailure(error)
+                if failureKind == .authorization {
+                    hasManagementOwner = false
+                }
                 // Registration can be enabled while launchd is still activating the
                 // helper. Preserve the last observation as stale rather than
                 // reporting cached services as healthy.
-                if snapshot.connectionState == .available {
-                    snapshot.markConnectionStale(at: Date())
+                if failureKind == .unavailable {
+                    snapshot.markConnectionUnavailable(
+                        at: currentDate(),
+                        reason: "The privileged helper could not be reached."
+                    )
+                } else if failureKind == .interrupted || failureKind == .operation,
+                          snapshot.connectionState == .available {
+                    snapshot.markConnectionStale(at: currentDate())
                 }
             }
         }
@@ -1848,6 +2040,30 @@ final class StudioAppModel {
         return true
     }
 
+    @discardableResult
+    private func admitPrivilegedServiceAuthority(_ action: String) -> Bool {
+        guard usesPrivilegedService else { return true }
+        guard helperStatus == .enabled else {
+            presentedError = "Register and approve the privileged helper before you \(action)."
+            return false
+        }
+        guard hasCurrentConnectionEvidence else {
+            if snapshot.connectionState == .available {
+                snapshot.markConnectionStale(at: currentDate())
+            }
+            reconcileServiceState()
+            presentedError = snapshot.connectionState == .stale
+                ? "Wait for current privileged-helper evidence before you \(action)."
+                : "Reconnect the privileged helper before you \(action)."
+            return false
+        }
+        guard hasManagementOwner else {
+            presentedError = "Claim the management owner in Security settings before you \(action)."
+            return false
+        }
+        return true
+    }
+
     private func invalidateUpdateAdmission() {
         updateAdmissionExpiresAt = nil
     }
@@ -1924,6 +2140,14 @@ final class StudioAppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: heartbeatInterval)
                 guard !Task.isCancelled else { return }
+                if self.usesPrivilegedService,
+                   self.helperStatus == .enabled,
+                   !self.isOnline,
+                   !self.isReconcilingSnapshot,
+                   !self.hasCurrentConnectionEvidence {
+                    self.reconcileServiceState()
+                    continue
+                }
                 if self.isOnline || (self.snapshot.phase == .degraded && self.heartbeatFailureCount > 0) {
                     let interfaces = self.interfaceDiscovery()
                     self.availableInterfaces = interfaces
@@ -2067,6 +2291,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private var willSleepObservation: NSObjectProtocol?
     private var didWakeObservation: NSObjectProtocol?
     private var isObservingPowerEvents = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
 
     private func registerForPowerNotifications() {
         guard !isObservingPowerEvents else { return }

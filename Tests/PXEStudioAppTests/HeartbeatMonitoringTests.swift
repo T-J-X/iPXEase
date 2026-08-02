@@ -226,6 +226,36 @@ struct HeartbeatMonitoringTests {
         #expect(model.serverAddress == "")
     }
 
+    @Test("offline heartbeat monitoring retries helper reconciliation and restores authority")
+    func offlineMonitoringReconnectsHelper() async {
+        let service = StudioServiceStub()
+        var unavailable = StudioSnapshot.empty
+        unavailable.connectionState = .unavailable
+        unavailable.phase = .offline
+        service.initialSnapshot = unavailable
+        var restored = unavailable
+        restored.connectionState = .available
+        restored.revision = 1
+        restored.generatedAt = Date()
+        service.refreshSnapshotResults = [.success(restored)]
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: { [] },
+            heartbeatInterval: .milliseconds(25)
+        )
+        model.helperStatus = .enabled
+        model.startHeartbeatLoop()
+
+        await waitUntil {
+            service.refreshSnapshotCalls >= 1 && model.hasManagementOwner
+        }
+
+        #expect(service.refreshSnapshotCalls >= 1)
+        #expect(model.snapshot.connectionState == .available)
+        #expect(model.hasManagementOwner)
+        model.prepareForApplicationTermination()
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(20),
         condition: @escaping @MainActor () -> Bool

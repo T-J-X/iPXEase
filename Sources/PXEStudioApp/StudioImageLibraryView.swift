@@ -77,7 +77,10 @@ struct StudioImageLibraryView: View {
         .background(dropBackground)
         .overlay { dropOverlay }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let iso = urls.first(where: { $0.pathExtension.lowercased() == "iso" }) else { return false }
+            guard model.canImportImage,
+                  let iso = urls.first(where: { $0.pathExtension.lowercased() == "iso" }) else {
+                return false
+            }
             model.importImage(at: iso)
             return true
         } isTargeted: { isDropTargeted = $0 }
@@ -213,22 +216,26 @@ struct StudioImageLibraryView: View {
         .sheet(isPresented: $model.isShowingBulkOrganizer) {
             StudioBulkOrganizationSheet()
         }
-        .navigationTitle("Image Library")
     }
 
     @ViewBuilder
     private var content: some View {
+        if model.snapshot.images.isEmpty || filteredImages.isEmpty {
+            ScrollView {
+                contentStack
+            }
+        } else {
+            contentStack
+        }
+    }
+
+    private var contentStack: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.large) {
             if model.snapshot.images.isEmpty {
                 StudioCard {
-                    StudioEmptyState(
-                        symbol: "opticaldisc.fill",
-                        title: "Build your boot library",
-                        detail: "Drop a supported Linux or Windows ISO here. PXE Studio inspects it before advertising anything.",
-                        actionTitle: "Import ISO"
-                    ) { model.isShowingImporter = true }
-                    .disabled(!model.canBeginPrivilegedOperation)
+                    StudioImageLibraryEmptyState()
                 }
+                .accessibilityIdentifier("images.emptyState")
                 .padding(StudioSpacing.xLarge)
             } else if filteredImages.isEmpty {
                 StudioEmptyState(
@@ -251,10 +258,13 @@ struct StudioImageLibraryView: View {
                 }
             }
 
+            sourceSection
+
             if !model.sortedDiscoveredLibraryImages.isEmpty {
                 discoveredImageSection
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var header: some View {
@@ -266,7 +276,9 @@ struct StudioImageLibraryView: View {
                 accessibilityIdentifier: "screen.images"
             )
 
-            libraryControls
+            if !model.snapshot.images.isEmpty {
+                libraryControls
+            }
         }
     }
 
@@ -355,7 +367,7 @@ struct StudioImageLibraryView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.primaryAction)
-                .disabled(!model.canBeginPrivilegedOperation)
+                .disabled(!model.canImportImage)
             }
         }
     }
@@ -566,6 +578,15 @@ struct StudioImageLibraryView: View {
         .padding(.bottom, StudioSpacing.xLarge)
     }
 
+    private var sourceSection: some View {
+        StudioCard {
+            StudioLibrarySourcesManager(presentation: .library)
+                .padding(StudioSpacing.medium)
+        }
+        .padding(.horizontal, StudioSpacing.xLarge)
+        .padding(.bottom, StudioSpacing.xLarge)
+    }
+
     private func discoveredAvailabilityTitle(_ value: PXECore.DiscoveredLibraryImageAvailability) -> String {
         switch value {
         case .available: "Available"
@@ -634,6 +655,74 @@ struct StudioImageLibraryView: View {
                 .studioLiquidControl(in: Capsule(), tint: StudioPalette.cyan.opacity(0.18))
                 .allowsHitTesting(false)
         }
+    }
+}
+
+private struct StudioImageLibraryEmptyState: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: StudioSpacing.medium) {
+            Image(systemName: "opticaldisc.fill")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(StudioPalette.cyan)
+                .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
+            Text(model.isImporting ? "Importing and verifying media" : "Build your boot library")
+                .font(StudioTypography.sectionTitle)
+            Text(model.isImporting
+                 ? "The helper is copying the selected ISO into managed storage and validating its boot recipe."
+                 : "Import a supported Linux or Windows ISO, or add a folder to discover ISO files without serving them.")
+                .font(StudioTypography.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudioSpacing.small) {
+                    primaryAction
+                    addFolderAction
+                }
+                VStack(spacing: StudioSpacing.small) {
+                    primaryAction
+                    addFolderAction
+                }
+            }
+
+            Text("Discovered files remain unverified and unserved until you import and validate them.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, minHeight: 180)
+        .padding(StudioSpacing.page)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var primaryAction: some View {
+        if model.isImporting {
+            Button("Cancel Import", role: .cancel, action: model.cancelImport)
+                .buttonStyle(.borderedProminent)
+                .tint(StudioPalette.primaryAction)
+        } else {
+            Button("Import ISO", systemImage: "square.and.arrow.down") {
+                model.isShowingImporter = true
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(StudioPalette.primaryAction)
+            .disabled(!model.canImportImage)
+            .accessibilityIdentifier("images.importISO")
+        }
+    }
+
+    private var addFolderAction: some View {
+        StudioLibrarySourcePickerButton(
+            title: "Add ISO Folder…",
+            systemImage: "folder.badge.plus",
+            accessibilityIdentifier: "images.addSourceFolder"
+        )
+        .buttonStyle(.bordered)
     }
 }
 

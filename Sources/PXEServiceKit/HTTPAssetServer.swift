@@ -178,6 +178,17 @@ public struct HTTPAssetRouter: Sendable {
                 .init(kind: .imageScript, imageID: imageID)
             )
         }
+        if decoded.hasPrefix("/boot/profile/"), decoded.hasSuffix(".ipxe") {
+            let filename = String(decoded.dropFirst("/boot/profile/".count))
+            let identifier = String(filename.dropLast(".ipxe".count))
+            guard let profileID = UUID(uuidString: identifier) else {
+                throw ServiceError.unsafePath("Invalid boot profile identifier.")
+            }
+            return .manifestRoute(
+                "/boot/profile/\(profileID.uuidString).ipxe",
+                .init(kind: .imageScript, profileID: profileID)
+            )
+        }
         if decoded.hasPrefix("/assets/") {
             let remainder = String(decoded.dropFirst("/assets/".count))
             let parts = remainder.split(separator: "/", maxSplits: 1).map(String.init)

@@ -61,6 +61,7 @@ struct BootPublicationTests {
                     id: recoveryID,
                     title: recoveryProfile.name,
                     subtitle: recovery.classification.version,
+                    allowedFirmware: recoveryProfile.allowedFirmware,
                     scriptPath: PXECore.ManagedRelativePath(
                         "boot/profile/\(recoveryProfile.id.uuidString).ipxe"
                     )
@@ -69,6 +70,7 @@ struct BootPublicationTests {
                     id: installID,
                     title: installProfile.name,
                     subtitle: ubuntu.classification.version,
+                    allowedFirmware: installProfile.allowedFirmware,
                     scriptPath: PXECore.ManagedRelativePath(
                         "boot/profile/\(installProfile.id.uuidString).ipxe"
                     )
@@ -80,6 +82,17 @@ struct BootPublicationTests {
         )
         #expect(menu == expectedMenu)
         #expect(!menu.contains(hiddenProfile.id.uuidString.lowercased()))
+        let biosStart = try #require(menu.range(of: ":menu_pcbios\n"))
+        let uefiStart = try #require(menu.range(of: ":menu_uefi_x64\n"))
+        let unsupportedStart = try #require(menu.range(of: ":menu_unsupported\n"))
+        let biosMenu = menu[biosStart.lowerBound..<uefiStart.lowerBound]
+        let uefiMenu = menu[uefiStart.lowerBound..<unsupportedStart.lowerBound]
+        #expect(!biosMenu.contains("item \(recoveryID)"))
+        #expect(biosMenu.contains("item \(installID)"))
+        #expect(biosMenu.contains("--default local"))
+        #expect(uefiMenu.contains("item \(recoveryID)"))
+        #expect(uefiMenu.contains("item \(installID)"))
+        #expect(uefiMenu.contains("--default \(recoveryID)"))
 
         let recoveryScript = try String(
             contentsOf: publication.generationURL.appendingPathComponent(
@@ -97,6 +110,35 @@ struct BootPublicationTests {
         #expect(manifest.scripts.allSatisfy {
             $0.route == "/boot/menu.ipxe" || $0.route.hasPrefix("/boot/profile/")
         })
+        let router = try HTTPAssetRouter(contentRoot: fixture.root)
+        #expect(
+            try router.route(uri: "/boot/profile/\(recoveryProfile.id.uuidString).ipxe")
+                == .file(publication.generationURL.appendingPathComponent(
+                    "Profiles/\(recoveryProfile.id.uuidString).ipxe"
+                ))
+        )
+        #expect(
+            try router.route(uri: "/boot/profile/\(installProfile.id.uuidString).ipxe")
+                == .file(publication.generationURL.appendingPathComponent(
+                    "Profiles/\(installProfile.id.uuidString).ipxe"
+                ))
+        )
+        guard case .file(_, let routedResource) = try router.openRoute(
+            uri: "/boot/profile/\(recoveryProfile.id.uuidString).ipxe"
+        ) else {
+            Issue.record("Expected the published profile script to resolve as a file route.")
+            return
+        }
+        #expect(
+            routedResource
+                == HTTPTransferResource(kind: .imageScript, profileID: recoveryProfile.id)
+        )
+        #expect(throws: ServiceError.self) {
+            try router.route(uri: "/boot/profile/not-a-uuid.ipxe")
+        }
+        #expect(throws: ServiceError.self) {
+            try router.route(uri: "/boot/profile/\(recoveryProfile.id.uuidString)%2f..%2fmenu.ipxe")
+        }
         try assertSealedGeneration(publication)
     }
 

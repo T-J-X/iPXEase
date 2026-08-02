@@ -59,6 +59,7 @@ struct ServiceTelemetryTests {
     @Test("HTTP child telemetry is versioned, bounded, and fail-closed")
     func httpTelemetryContract() throws {
         let imageID = UUID()
+        let profileID = UUID()
         let record = HTTPTransferTelemetryRecord(
             phase: .completed,
             remoteAddress: "192.168.50.37",
@@ -75,6 +76,19 @@ struct ServiceTelemetryTests {
             + String(decoding: try encoder.encode(record), as: UTF8.self)
         #expect(try HTTPTransferTelemetryRecord.decodeTelemetryLine(line) == record)
         #expect(try HTTPTransferTelemetryRecord.decodeTelemetryLine("ordinary child output") == nil)
+
+        let profileScript = HTTPTransferResource(kind: .imageScript, profileID: profileID)
+        try profileScript.validate()
+        #expect(throws: HTTPTransferTelemetryContractError.invalid) {
+            try HTTPTransferResource(kind: .imageScript).validate()
+        }
+        #expect(throws: HTTPTransferTelemetryContractError.invalid) {
+            try HTTPTransferResource(
+                kind: .imageScript,
+                imageID: imageID,
+                profileID: profileID
+            ).validate()
+        }
 
         var forged = record
         forged.bytesTransferred = -1
@@ -137,6 +151,15 @@ struct ServiceTelemetryTests {
         let bootstrap = tftpRoot.appendingPathComponent("snponly-unsigned.efi")
         try Data(repeating: 0xA5, count: 512).write(to: bootstrap)
 
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: libraryRoot, withIntermediateDirectories: true)
+        let image = telemetryReadyImage()
+        let catalogStore = CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        try await catalogStore.save(ImageCatalog(revision: 1, images: [image]))
+        let profileID = try #require(
+            try await catalogStore.catalogMetadataSnapshot().profiles.first?.id
+        )
+
         let runtime = DaemonServiceRuntime(baseRoot: root)
         _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
         let macAddress = try MACAddress("02:00:00:00:00:37")
@@ -158,6 +181,14 @@ struct ServiceTelemetryTests {
             elapsedNanoseconds: 5_000_000,
             activeTransferCount: 0
         )))
+        await runtime.consumeDataPlaneObservationForTesting(.http(.init(
+            phase: .completed,
+            remoteAddress: ipAddress.rawValue,
+            resource: .init(kind: .imageScript, profileID: profileID),
+            bytesTransferred: 1_024,
+            elapsedNanoseconds: 1_000_000,
+            activeTransferCount: 0
+        )))
 
         let live = try await runtime.telemetrySnapshotForTesting()
         #expect(live.sessions.availability == .available)
@@ -165,11 +196,13 @@ struct ServiceTelemetryTests {
         #expect(liveSession.client.macAddress == macAddress)
         #expect(liveSession.client.ipAddress == ipAddress)
         #expect(liveSession.stage == .ipxeMenu)
-        #expect(liveSession.bytesTransferred == 4_608)
+        #expect(liveSession.imageID == image.id)
+        #expect(liveSession.profileID == profileID)
+        #expect(liveSession.bytesTransferred == 5_632)
         #expect(liveSession.events.isEmpty)
         #expect(live.throughput.availability == .available)
-        #expect(live.throughput.value?.bytesPerSecond == 819_200)
-        #expect(live.throughput.value?.totalBytesServed == 4_608)
+        #expect(live.throughput.value?.bytesPerSecond == 1_024_000)
+        #expect(live.throughput.value?.totalBytesServed == 5_632)
 
         await runtime.finishDataPlaneObservationCaptureForTesting()
         let reopened = DaemonServiceRuntime(baseRoot: root)
@@ -178,7 +211,8 @@ struct ServiceTelemetryTests {
         let persistedSession = try #require(persisted.sessions.value?.first)
         #expect(persistedSession.id == liveSession.id)
         #expect(persistedSession.endedAt != nil)
-        #expect(persistedSession.bytesTransferred == 4_608)
+        #expect(persistedSession.profileID == profileID)
+        #expect(persistedSession.bytesTransferred == 5_632)
         #expect(persistedSession.events.isEmpty)
 
         let client = DaemonXPCClientIdentity(processIdentifier: 81, effectiveUserIdentifier: 501)
@@ -191,7 +225,7 @@ struct ServiceTelemetryTests {
             return
         }
         #expect(summaries.first?.id == liveSession.id)
-        #expect(summaries.first?.bytesTransferred == 4_608)
+        #expect(summaries.first?.bytesTransferred == 5_632)
 
         let eventRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
         let eventResponse = await reopened.handle(eventRequest, client: client)
@@ -346,6 +380,28 @@ struct ServiceTelemetryTests {
         #expect(!sessions.contains(where: { $0.id == inserted[0].id }))
         #expect(Set(sessions.map(\.id)) == Set(inserted.dropFirst().map(\.id)))
     }
+}
+
+private func telemetryReadyImage(id: UUID = UUID()) -> ManagedBootImage {
+    ManagedBootImage(
+        id: id,
+        originalFilename: "ubuntu-24.04.4-live-server-amd64.iso",
+        storedFilename: "\(id.uuidString).iso",
+        byteCount: 1_024,
+        sha256: String(repeating: "a", count: 64),
+        importedAt: Date(timeIntervalSince1970: 1_800_000_000),
+        classification: ISOClassification(
+            family: .ubuntu,
+            displayName: "Ubuntu 24.04.4 LTS",
+            version: "24.04.4",
+            architecture: .x86_64,
+            supportedFirmware: [.bios, .uefiX64],
+            requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
+            recipeID: "org.pxestudio.ubuntu.lts",
+            kernelArguments: ["ip=dhcp", "boot=casper"]
+        ),
+        state: .ready
+    )
 }
 
 private final class HTTPRecordCollector: @unchecked Sendable {

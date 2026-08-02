@@ -8,6 +8,7 @@ struct ImportCancellationTests {
     @Test("the visible cancel action cancels the in-flight service request without an error alert")
     func cancelImport() async throws {
         let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
         service.importImageHandler = { _ in
             try await Task.sleep(for: .seconds(60))
             return .empty

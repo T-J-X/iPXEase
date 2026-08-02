@@ -37,6 +37,78 @@ struct IPXERendererTests {
         #expect(script.contains(":local\nexit 0"))
     }
 
+    @Test("Menu entries are advertised only to compatible BIOS or UEFI clients")
+    func firmwareFilteredMenuScript() throws {
+        let biosOnly = try IPXEMenuEntry(
+            id: "bios-only",
+            title: "BIOS recovery",
+            allowedFirmware: [.legacyBIOS],
+            scriptPath: ManagedRelativePath("boot/profile/bios.ipxe")
+        )
+        let uefiOnly = try IPXEMenuEntry(
+            id: "uefi-only",
+            title: "UEFI installer",
+            allowedFirmware: [.uefiX64],
+            scriptPath: ManagedRelativePath("boot/profile/uefi.ipxe")
+        )
+        let shared = try IPXEMenuEntry(
+            id: "shared",
+            title: "Shared tools",
+            allowedFirmware: [.legacyBIOS, .uefiX64],
+            scriptPath: ManagedRelativePath("boot/profile/shared.ipxe")
+        )
+
+        let script = try IPXEScriptRenderer.renderMenu(
+            endpoint: endpoint,
+            entries: [biosOnly, uefiOnly, shared],
+            defaultEntryID: uefiOnly.id
+        )
+        let biosStart = try #require(script.range(of: ":menu_pcbios\n"))
+        let uefiStart = try #require(script.range(of: ":menu_uefi_x64\n"))
+        let unsupportedStart = try #require(script.range(of: ":menu_unsupported\n"))
+        let entryLabelsStart = try #require(script.range(of: "\n:bios-only\n"))
+        let biosMenu = script[biosStart.lowerBound..<uefiStart.lowerBound]
+        let uefiMenu = script[uefiStart.lowerBound..<unsupportedStart.lowerBound]
+        let unsupportedMenu = script[unsupportedStart.lowerBound..<entryLabelsStart.lowerBound]
+
+        #expect(script.contains("iseq ${platform} pcbios && goto menu_pcbios ||"))
+        #expect(script.contains(
+            "iseq ${platform} efi && iseq ${buildarch} x86_64 && goto menu_uefi_x64 ||"
+        ))
+        #expect(biosMenu.contains("item bios-only"))
+        #expect(biosMenu.contains("item shared"))
+        #expect(!biosMenu.contains("item uefi-only"))
+        #expect(biosMenu.contains("--default local"))
+        #expect(uefiMenu.contains("item uefi-only"))
+        #expect(uefiMenu.contains("item shared"))
+        #expect(!uefiMenu.contains("item bios-only"))
+        #expect(uefiMenu.contains("--default uefi-only"))
+        #expect(!unsupportedMenu.contains("item bios-only"))
+        #expect(!unsupportedMenu.contains("item uefi-only"))
+        #expect(!unsupportedMenu.contains("item shared"))
+        #expect(unsupportedMenu.contains("--default local"))
+    }
+
+    @Test("Menu entries reject empty or duplicated firmware policy")
+    func invalidFirmwarePolicy() throws {
+        #expect(throws: IPXERenderError.self) {
+            _ = try IPXEMenuEntry(
+                id: "empty",
+                title: "Empty",
+                allowedFirmware: [],
+                scriptPath: ManagedRelativePath("boot/profile/empty.ipxe")
+            )
+        }
+        #expect(throws: IPXERenderError.self) {
+            _ = try IPXEMenuEntry(
+                id: "duplicate",
+                title: "Duplicate",
+                allowedFirmware: [.legacyBIOS, .legacyBIOS],
+                scriptPath: ManagedRelativePath("boot/profile/duplicate.ipxe")
+            )
+        }
+    }
+
     @Test("Linux paths are encoded and arguments cannot inject commands")
     func linuxScript() throws {
         let entry = try IPXEBootEntry(

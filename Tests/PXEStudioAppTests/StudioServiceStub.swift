@@ -13,6 +13,12 @@ final class StudioServiceStub: StudioServiceFacade {
     var requiresEnabledHelper = true
     var supportsProfileEditing = false
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var librarySourceUpsertResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var librarySourceRemovalResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var librarySourceScanCommitResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var upsertedLibrarySources: [StudioLibrarySource] = []
+    var removedLibrarySources: [StudioLibrarySource] = []
+    var committedLibrarySourceScans: [LibrarySourceScanResult] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
@@ -40,6 +46,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var importedURLs: [URL] = []
     var refreshSnapshotCalls = 0
     var refreshSnapshotResults: [Result<StudioSnapshot, any Error>] = []
+    var refreshSnapshotHandler: (() async throws -> StudioSnapshot)?
     var stopResults: [Result<StudioSnapshot, any Error>] = []
     var stopCalls = 0
     var helperMaintenanceResults: [Result<StudioSnapshot, any Error>] = []
@@ -64,6 +71,9 @@ final class StudioServiceStub: StudioServiceFacade {
     }
     func refreshSnapshot() async throws -> StudioSnapshot {
         refreshSnapshotCalls += 1
+        if let refreshSnapshotHandler {
+            return try await refreshSnapshotHandler()
+        }
         if !refreshSnapshotResults.isEmpty {
             return try refreshSnapshotResults.removeFirst().get()
         }
@@ -143,16 +153,22 @@ final class StudioServiceStub: StudioServiceFacade {
         throw StubError.unimplemented
     }
 
-    func upsertLibrarySource(_: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
-        throw StubError.unimplemented
+    func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
+        upsertedLibrarySources.append(source)
+        guard !librarySourceUpsertResults.isEmpty else { throw StubError.unimplemented }
+        return try librarySourceUpsertResults.removeFirst().get()
     }
 
-    func removeLibrarySource(_: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
-        throw StubError.unimplemented
+    func removeLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
+        removedLibrarySources.append(source)
+        guard !librarySourceRemovalResults.isEmpty else { throw StubError.unimplemented }
+        return try librarySourceRemovalResults.removeFirst().get()
     }
 
-    func commitLibrarySourceScan(_: LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
-        throw StubError.unimplemented
+    func commitLibrarySourceScan(_ result: LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
+        committedLibrarySourceScans.append(result)
+        guard !librarySourceScanCommitResults.isEmpty else { throw StubError.unimplemented }
+        return try librarySourceScanCommitResults.removeFirst().get()
     }
 
     func upsertImageCategory(_: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {

@@ -12,7 +12,6 @@ struct StudioSettingsView: View {
     @AppStorage("PXEStudio.onboardingStep") private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
     @State private var isConfirmingHelperRemoval = false
-    @State private var sourcePendingRemoval: StudioLibrarySource?
     private let buildInfo = StudioBuildInfo()
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
@@ -73,7 +72,7 @@ struct StudioSettingsView: View {
                 case .general: generalSettings
                 case .storage: storageSettings
                 case .network: networkSettings
-                case .downloads: downloadsSettings
+                case .downloads: StudioDownloadsSettingsView()
                 case .recipes: recipeSettings
                 case .security: securitySettings
                 case .updates: updateSettings
@@ -85,23 +84,16 @@ struct StudioSettingsView: View {
             .navigationTitle(selection.rawValue)
         }
         .navigationSplitViewStyle(.balanced)
-        .confirmationDialog(
-            "Remove this library source?",
+        .alert(
+            "PXE Studio couldn’t complete that action",
             isPresented: Binding(
-                get: { sourcePendingRemoval != nil },
-                set: { if !$0 { sourcePendingRemoval = nil } }
-            ),
-            titleVisibility: .visible
+                get: { model.presentedError != nil },
+                set: { if !$0 { model.presentedError = nil } }
+            )
         ) {
-            Button("Remove Source", role: .destructive) {
-                if let sourcePendingRemoval {
-                    model.removeLibrarySource(sourcePendingRemoval.id)
-                }
-                sourcePendingRemoval = nil
-            }
-            Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
+            Button("OK", role: .cancel) { model.presentedError = nil }
         } message: {
-            Text("PXE Studio removes the saved folder grant and discovered-source records. It does not delete files in the folder.")
+            Text(model.presentedError ?? "Unknown error")
         }
     }
 
@@ -141,92 +133,7 @@ struct StudioSettingsView: View {
             }
 
             Section("Library sources") {
-                if model.librarySourcesAreStale, let failure = model.librarySourceFailure {
-                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                        Label("Showing the last known source listing", systemImage: "clock.badge.exclamationmark")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(StudioPalette.amber)
-                        Text(failure.message)
-                            .font(.caption)
-                        Text(failure.recoverySuggestion)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if failure.isRetryable {
-                            Button("Retry source refresh") { model.refreshLibrarySources() }
-                                .disabled(model.isRefreshingLibrarySources)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                if model.librarySources.isEmpty {
-                    Text(model.librarySourcesAreStale
-                         ? "No cached library sources are available. The current helper state is unknown."
-                         : "No library source directories are configured.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(model.librarySources) { source in
-                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                            HStack {
-                                Text(source.name).font(.headline)
-                                Spacer()
-                                StudioStatusPill(
-                                    text: source.availability.rawValue,
-                                    symbol: source.availability == .available ? "checkmark.seal.fill" : "exclamationmark.triangle.fill",
-                                    color: source.availability.toneColor
-                                )
-                            }
-                            Text(source.folderDisplayHint)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            if let errorMessage = source.errorMessage, !errorMessage.isEmpty {
-                                Text(errorMessage)
-                                    .font(.caption)
-                                    .foregroundStyle(StudioPalette.rose)
-                            }
-                            if let code = source.errorCode {
-                                Text("Error code: \(code)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            HStack(spacing: StudioSpacing.large) {
-                                Toggle("Scan source", isOn: Binding(
-                                    get: { source.isEnabled },
-                                    set: { model.setLibrarySourceEnabled(source.id, enabled: $0) }
-                                ))
-                                Toggle("Include subfolders", isOn: Binding(
-                                    get: { source.isRecursive },
-                                    set: { model.setLibrarySourceRecursive(source.id, recursive: $0) }
-                                ))
-                            }
-                            .toggleStyle(.switch)
-                            .disabled(model.isLibrarySourceOperationRunning(source.id))
-                            Text(source.isRecursive
-                                 ? "Reconciliation includes safe regular ISO files in subfolders."
-                                 : "Reconciliation is limited to ISO files immediately inside this folder.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            HStack {
-                                Button("Scan now") { model.scanLibrarySource(source.id) }
-                                    .disabled(model.isLibrarySourceOperationRunning(source.id) || !model.canRunManualScan || !source.isEnabled)
-                                Button(source.bookmarkIsStale ? "Repair bookmark" : "Replace folder") {
-                                    chooseLibrarySourceFolder(replacing: source.id)
-                                }
-                                .disabled(model.isLibrarySourceOperationRunning(source.id))
-                                Button("Remove", role: .destructive) { sourcePendingRemoval = source }
-                                    .disabled(model.isLibrarySourceOperationRunning(source.id))
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        Divider()
-                    }
-                }
-                Button("Add library source…") {
-                    chooseLibrarySourceFolder()
-                }
-                .disabled(!model.usesPrivilegedService || !model.canBeginPrivilegedOperation)
+                StudioLibrarySourcesManager(presentation: .settings)
             }
             StudioLibraryOrganizationSettings()
             Section {
@@ -236,7 +143,6 @@ struct StudioSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { model.refreshLibrarySources() }
     }
 
     private var networkSettings: some View {
@@ -266,223 +172,6 @@ struct StudioSettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    private var downloadsSettings: some View {
-        Form {
-            Section("Official images") {
-                if let failure = model.downloadFailure,
-                   !model.downloadListing.providers.isEmpty {
-                    Label("Showing last-known download data: \(failure)", systemImage: "clock.badge.exclamationmark")
-                        .font(.caption)
-                        .foregroundStyle(StudioPalette.amber)
-                }
-                if model.isRefreshingDownloads, model.downloadListing.providers.isEmpty {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text("Loading signed provider manifests…").foregroundStyle(.secondary)
-                    }
-                } else if model.downloadListing.providers.isEmpty {
-                    ContentUnavailableView(
-                        "Official downloads unavailable",
-                        systemImage: "arrow.down.circle",
-                        description: Text(model.downloadFailure ?? "Enable the helper, establish the management owner, and refresh.")
-                    )
-                } else {
-                    ForEach(model.downloadListing.providers, id: \.providerID) { provider in
-                        ForEach(provider.artifacts) { artifact in
-                            downloadArtifactRow(provider: provider, artifact: artifact)
-                        }
-                    }
-                }
-            }
-
-            Section("Activity") {
-                if model.downloadListing.jobs.isEmpty {
-                    Text("No download history yet.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(model.downloadListing.jobs.sorted(by: { $0.createdAt > $1.createdAt })) { job in
-                        downloadJobRow(job)
-                    }
-                }
-            }
-
-            Section("Verification policy") {
-                HStack {
-                    Button("Refresh") { model.refreshDownloads() }
-                        .disabled(model.isRefreshingDownloads)
-                    if model.isRefreshingDownloads {
-                        ProgressView().controlSize(.small)
-                    }
-                    Spacer()
-                    Text("Revision \(model.downloadListing.revision)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Text("Downloads use credential-free HTTPS, bounded managed staging, strong ETag resume, exact byte counts, SHA-256 verification, and publisher-signature provenance. Unverified bytes never enter the Image Library.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .task {
-            await model.refreshDownloads()
-            while !Task.isCancelled {
-                let hasActiveWork = model.downloadListing.jobs.contains { !$0.state.isTerminal && $0.state != .paused }
-                try? await Task.sleep(for: .seconds(hasActiveWork ? 1 : 5))
-                guard !Task.isCancelled else { return }
-                await model.refreshDownloads()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func downloadArtifactRow(
-        provider: PXECore.DownloadProviderManifest,
-        artifact: PXECore.DownloadProviderArtifact
-    ) -> some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                    Text(artifact.displayName).font(StudioTypography.sectionTitle)
-                    Text("\(artifact.architecture.rawValue) · \(ByteCountFormatter.string(fromByteCount: artifact.byteCount, countStyle: .file))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Label("Official", systemImage: "checkmark.seal.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(StudioPalette.mint)
-            }
-
-            Text(artifact.releaseNotes)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-
-            HStack {
-                Text(provider.publisher)
-                Text("SHA-256 \(artifact.sha256.prefix(12))…")
-                    .font(.caption.monospaced())
-                if let licenseURL = artifact.licenseURL {
-                    Link("Licence", destination: licenseURL)
-                }
-                Spacer()
-                Button("Download Only") {
-                    model.createDownload(provider: provider, artifact: artifact, automaticallyImport: false)
-                }
-                Button("Download & Import") {
-                    model.createDownload(provider: provider, artifact: artifact, automaticallyImport: true)
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .font(.caption)
-            .disabled(model.isDownloadOperationRunning(artifact.id) || artifact.requiresUserInteraction)
-        }
-        .padding(.vertical, StudioSpacing.xSmall)
-    }
-
-    @ViewBuilder
-    private func downloadJobRow(_ job: PXECore.DownloadJob) -> some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                    Text(job.artifactDisplayName).font(StudioTypography.sectionTitle)
-                    Text(job.destinationMode == .managedLibrary ? "Managed library" : "Download only")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(downloadStateTitle(job.state))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(downloadStateColor(job.state))
-            }
-
-            if !job.state.isTerminal || job.state == .completed {
-                ProgressView(
-                    value: Double(job.receivedByteCount),
-                    total: Double(max(job.expectedByteCount, 1))
-                )
-                .accessibilityLabel("Download progress")
-                Text("\(ByteCountFormatter.string(fromByteCount: job.receivedByteCount, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: job.expectedByteCount, countStyle: .file))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-
-            if let failure = job.failureMessage {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(StudioPalette.amber)
-            } else if let latest = job.events.last?.message {
-                Text(latest)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack {
-                if job.verificationState == .verified {
-                    Label("SHA-256 verified", systemImage: "checkmark.shield.fill")
-                        .foregroundStyle(StudioPalette.mint)
-                } else if job.receivedByteCount > 0, let etag = job.etag {
-                    Label("Resumable \(etag)", systemImage: "arrow.clockwise")
-                        .lineLimit(1)
-                }
-                Spacer()
-                downloadControls(job)
-            }
-            .font(.caption)
-        }
-        .padding(.vertical, StudioSpacing.xSmall)
-    }
-
-    @ViewBuilder
-    private func downloadControls(_ job: PXECore.DownloadJob) -> some View {
-        Group {
-            switch job.state {
-            case .queued, .preflighting, .downloading:
-                Button("Pause") { model.controlDownload(job, action: .pause) }
-                Button("Cancel", role: .destructive) {
-                    model.controlDownload(job, action: .cancel, keepReusablePartial: true)
-                }
-            case .verifying, .importing:
-                Text("Finalizing verified content…")
-                    .foregroundStyle(.secondary)
-            case .paused, .interrupted:
-                Button("Resume") { model.controlDownload(job, action: .resume) }
-                Button("Cancel", role: .destructive) {
-                    model.controlDownload(job, action: .cancel, keepReusablePartial: true)
-                }
-            case .failed, .cancelled:
-                Button("Retry") { model.controlDownload(job, action: .retry) }
-                Button("Remove History", role: .destructive) {
-                    model.controlDownload(job, action: .removeHistory)
-                }
-            case .completed:
-                Button("Remove History", role: .destructive) {
-                    model.controlDownload(job, action: .removeHistory)
-                }
-            }
-        }
-        .disabled(model.isDownloadOperationRunning(job.id.uuidString))
-    }
-
-    private func downloadStateTitle(_ state: PXECore.DownloadJobState) -> String {
-        switch state {
-        case .preflighting: "Checking space"
-        case .downloading: "Downloading"
-        case .verifying: "Verifying"
-        case .importing: "Importing"
-        default: state.rawValue.capitalized
-        }
-    }
-
-    private func downloadStateColor(_ state: PXECore.DownloadJobState) -> Color {
-        switch state {
-        case .completed: StudioPalette.mint
-        case .failed, .cancelled, .interrupted: StudioPalette.amber
-        default: .secondary
-        }
     }
 
     private var recipeSettings: some View {
@@ -785,21 +474,6 @@ struct StudioSettingsView: View {
 
     private var interfaceSelection: Binding<String> {
         Binding(get: { model.interfaceName }, set: { model.selectNetworkInterface($0) })
-    }
-
-    private func chooseLibrarySourceFolder(replacing sourceID: UUID? = nil) {
-        guard let window = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
-        let panel = NSOpenPanel()
-        panel.title = sourceID == nil ? "Choose library source folder" : "Choose replacement source folder"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.resolvesAliases = true
-        panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let folderURL = panel.url else { return }
-            model.upsertLibrarySource(from: folderURL, replacing: sourceID)
-        }
     }
 
     private func chooseRecipePack() {
