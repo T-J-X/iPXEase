@@ -293,7 +293,15 @@ changed, and restored availability to linked locations, and the ISO Folders
 sheet exposes an explicit Verify Identity action. The implementation boundary is
 recorded in
 [`validation/SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md`](validation/SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md);
-its final complete local gate is still pending.
+its complete local gate passes.
+
+The schema-11 commit is protected by a post-hash descriptor/bookmark authority
+recheck and a final cancellation/deadline gate. Its bounded command receipt is
+written atomically with the source, identity, location, and catalog revisions,
+survives daemon restart and mutable source deletion, rejects command collisions,
+and replays the exact committed response without rehashing. Late XPC cancellation
+cannot replace a terminal committed result, and client retry is limited to
+transport interruption or an indeterminate local deadline.
 
 This is now a real user-facing managed/hybrid location-management workflow, but
 not complete Image Library V2. Explicit source hashing can now reconcile with an

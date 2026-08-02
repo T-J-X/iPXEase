@@ -42,7 +42,7 @@ ARM64 clients, firmware Wi-Fi PXE, routed/VLAN PXE, and full-DHCP mode are inten
 
 ## Import and storage model
 
-An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Catalog schema 11 preserves exact Windows qualification metadata, image locations, and source-observation identity across restart. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
+An import is copied into an application-managed root while its SHA-256 is calculated. The service can mount disk images read-only, classify media, match a bundled recipe, and persist catalog metadata in SQLite. Catalog schema 11 preserves exact Windows qualification metadata, image locations, source-observation identity, and command-bound reconciliation receipts across restart. Receipt replay is independent of mutable source rows and retains the exact committed response. Asset resolution rejects absolute paths, traversal, embedded NULs, and symlinks escaping the content root.
 
 Folder scanning creates observations, not trusted images. For an explicit
 identity check, the app sends a read-only descriptor plus a per-file bookmark;

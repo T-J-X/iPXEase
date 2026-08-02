@@ -2,10 +2,10 @@
 
 ## Status
 
-This document records the implementation boundary for the source-observation
-identity slice. The focused and complete local gates are still being run, so
-this is not yet a new `GATE_PASSED_LOCAL` claim. No running-app visual inspection
-is claimed here.
+The bounded source-observation identity slice is `GATE_PASSED_LOCAL`. The
+focused suites, complete repository gate, generated-project repeatability, and
+universal unsigned Xcode build pass. No running-app visual inspection is claimed
+for this slice.
 
 ## Contract and trust boundary
 
@@ -28,10 +28,11 @@ same regular file:
 The verifier compares device, inode, size, mode, ownership, link count, flags,
 modification time, and change time across the independently opened descriptors.
 It also checks the stored observation metadata, including file and volume
-resource identifiers, before and after hashing. Hashing starts at offset zero,
-is bounded by the admitted byte count, checks cancellation between 4 MiB chunks,
-rejects short reads and trailing growth, rechecks the descriptor seal, and
-restores the caller's original file offset on success and failure.
+resource identifiers, before and after hashing. Offset-independent `pread`
+hashing starts at byte zero without observing or mutating the caller's shared
+file offset. It is bounded by the admitted byte count, checks cancellation
+between 4 MiB chunks, rejects short reads and trailing growth, and rechecks the
+descriptor seal.
 
 ## Concurrency and commit authority
 
@@ -43,17 +44,37 @@ changes.
 
 The commit opens an immediate SQLite transaction and rechecks both the expected
 source revision and the complete observation fingerprint derived from the
-source/observation IDs, normalized relative path, filename, byte count,
+source/observation IDs, validated relative path, filename, byte count,
 modification time, and optional file/volume identifiers. It rejects a source or
-observation that changed during verification. A successful commit advances the
-source revision exactly once, advances the catalog revision, and supports only
-an exact durable replay at the immediately following source revision.
+observation that changed during verification. The transaction also reopens and
+revalidates the saved source bookmark, relative-path descriptor chain, per-file
+bookmark, caller descriptor, and post-hash authority seal immediately before
+the irreversible decision. In-place mutation and atomic path replacement after
+hashing therefore roll back without identity or catalog mutation.
+
+The final transaction gate checks cancellation and the request deadline, records
+the commit-decision time, inserts the replay receipt, and commits without a later
+failure substitution. Once the handler has produced a terminal result, a late
+XPC cancellation cannot replace that result. The app retries only transport
+interruption or an indeterminate local descriptor deadline with the same command
+ID; definitive helper errors are not broadly retried.
 
 ## Durable identity and reconciliation semantics
 
 Catalog schema 11 adds `source_observation_identity` with strict state, digest,
 byte-count, canonical-image, and image-location shapes plus foreign-key,
-uniqueness, index, and deletion-trigger checks.
+uniqueness, index, and deletion-trigger checks. It also adds a bounded,
+command-bound `source_observation_reconciliation_receipt` table with no foreign
+keys to mutable source, observation, image, or location rows. A same-command
+retry returns the exact committed result before descriptor hashing or mutable
+revision checks, including after daemon restart or source-row deletion. A
+command collision is rejected, and a different command carrying the old source
+revision cannot masquerade as replay.
+
+New receipts use a versioned payload that round-trips response and decision
+timestamps exactly while retaining the indexed schema-11 decision time. The
+reader remains compatible with the earlier schema-11 result-only receipt shape
+and fails closed if a versioned payload and its indexed timestamp disagree.
 
 Reconciliation is deliberately limited to existing canonical content:
 
@@ -93,18 +114,27 @@ The slice adds or extends tests for:
 - rejection of the ordinary no-descriptor route and descriptor-method payload
   mismatches;
 - descriptor/bookmark/path identity, read-only and regular-file enforcement,
-  offset restoration, cancellation, short/growing/changing files, and metadata
-  races;
+  offset-independent concurrent hashing, cancellation, short/growing/changing
+  files, post-hash in-place mutation, atomic replacement, and metadata races;
 - schema-10-to-11 migration, rollback, schema-shape validation, attach/unmatched
-  persistence, stale revision/fingerprint rejection, replay, location reuse,
-  cascade behavior, and availability propagation; and
+  persistence, stale revision/fingerprint rejection, command collision,
+  restart/deletion replay, exact and legacy receipt timestamps, receipt-insert
+  rollback, final deadline rollback, location reuse, cascade behavior, and
+  availability propagation;
+- completion-wins XPC delivery and strict client retry classification; and
 - native source-flow refresh where a verified observation links to an existing
   canonical image without starting managed import.
 
-Passing focused-command output, the complete `./Scripts/check.sh` result,
-generated-project repeatability, and Xcode build evidence must be recorded by the
-final slice gate before this implementation is promoted beyond its current
-candidate status.
+The retained local gate on 2026-08-02 records:
+
+- focused `LibrarySourceTests`: 12 tests passed;
+- complete `./Scripts/check.sh`: passed 516 tests across the four test runs
+  (18 integration, 115 app, 316 service, and 67 core), plus the production
+  fixture guard, manifest/runtime validation, Q2 workflow smoke, and an unsigned
+  universal `arm64 x86_64` Xcode build with `** BUILD SUCCEEDED **`;
+- two consecutive `xcodegen generate --spec project.yml` runs produced the same
+  project SHA-256,
+  `33ce307f4e502df6d3e5ae96afa21c0281933a45b6103b5d4f4ae731f60506c4`.
 
 ## Remaining Image Library V2 work
 

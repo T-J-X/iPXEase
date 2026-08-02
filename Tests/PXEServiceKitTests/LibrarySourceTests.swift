@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import PXECore
 import SQLite3
@@ -232,7 +231,8 @@ struct LibrarySourceTests {
         #expect(verifiedObservation.id == observation.id)
         #expect(fingerprint == observation.observationFingerprintSHA256)
 
-        let verifiedAt = scannedAt.addingTimeInterval(5)
+        let verifiedAt = scannedAt.addingTimeInterval(5.123_456_7)
+        let commitDecidedAt = Date(timeIntervalSinceReferenceDate: 807_348_403.653_138)
         let digest = String(repeating: "b", count: 64)
         let committed = try await store.commitLibrarySourceObservationReconciliation(
             request,
@@ -240,7 +240,8 @@ struct LibrarySourceTests {
             observationFingerprintSHA256: fingerprint,
             contentSHA256: digest,
             verifiedByteCount: observation.byteCount,
-            verifiedAt: verifiedAt
+            verifiedAt: verifiedAt,
+            commitDecisionClock: { commitDecidedAt }
         )
         let committedResult = committed.result
         #expect(committedResult.disposition == .verifiedUnmatched)
@@ -248,6 +249,8 @@ struct LibrarySourceTests {
         #expect(committedResult.catalogRevision == 1)
         #expect(committedResult.canonicalImageID == nil)
         #expect(committedResult.imageLocationID == nil)
+        #expect(committedResult.verifiedAt == verifiedAt)
+        #expect(committed.commitDecidedAt == commitDecidedAt)
         #expect((try await store.load()).images.isEmpty)
 
         let listed = try #require(
@@ -272,12 +275,110 @@ struct LibrarySourceTests {
             commandID: commandID
         )
         #expect(replayPreflight == .replay(committed))
+        let restartedStore = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let restartedPreflight = try await restartedStore.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        #expect(restartedPreflight == .replay(committed))
         await #expect(throws: ServiceError.self) {
             _ = try await store.librarySourceObservationReconciliationPreflight(
                 request,
                 commandID: UUID()
             )
         }
+        try executeLibrarySourceSQL(
+            at: root.appendingPathComponent("catalog.sqlite3"),
+            sql: """
+                UPDATE source_observation_reconciliation_receipt
+                SET commit_decided_at = commit_decided_at + 1
+                WHERE command_id = '\(commandID.uuidString)'
+                """
+        )
+        await #expect(throws: ServiceError.self) {
+            _ = try await restartedStore.librarySourceObservationReconciliationPreflight(
+                request,
+                commandID: commandID
+            )
+        }
+    }
+
+    @Test("schema 11 result-only receipts remain replayable after the envelope upgrade")
+    func legacyReconciliationReceiptRemainsReplayable() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+        let store = CatalogStore(catalogURL: databaseURL)
+        let source = sourceFixture(name: "Legacy receipt")
+        let observation = discoveredFixture(
+            sourceID: source.id,
+            filename: "Legacy.iso",
+            byteCount: 4_096
+        )
+        let scannedAt = Date(timeIntervalSince1970: 1_832_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: scannedAt,
+            completedAt: scannedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("legacy-file-bookmark".utf8)
+        )
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(_, _, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
+        let decisionTime = Date(timeIntervalSince1970: 1_900_000_000)
+        let committed = try await store.commitLibrarySourceObservationReconciliation(
+            request,
+            commandID: commandID,
+            observationFingerprintSHA256: fingerprint,
+            contentSHA256: String(repeating: "c", count: 64),
+            verifiedByteCount: observation.byteCount,
+            verifiedAt: scannedAt.addingTimeInterval(5),
+            commitDecisionClock: { decisionTime }
+        )
+
+        let legacyEncoder = JSONEncoder()
+        legacyEncoder.dateEncodingStrategy = .millisecondsSince1970
+        let legacyResultData = try legacyEncoder.encode(committed.result)
+        try executeLibrarySourceSQL(
+            at: databaseURL,
+            sql: """
+                UPDATE source_observation_reconciliation_receipt
+                SET result_json = \(sqliteBlobLiteral(legacyResultData))
+                WHERE command_id = '\(commandID.uuidString)'
+                """
+        )
+
+        let restartedStore = CatalogStore(catalogURL: databaseURL)
+        let replay = try await restartedStore.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .replay(let legacyReceipt) = replay else {
+            Issue.record("A legacy result-only receipt was not replayed")
+            return
+        }
+        #expect(legacyReceipt.result == committed.result)
+        #expect(
+            abs(
+                legacyReceipt.commitDecidedAt.timeIntervalSinceReferenceDate
+                    - committed.commitDecidedAt.timeIntervalSinceReferenceDate
+            ) < 0.000_001
+        )
     }
 
     @Test("a deadline expiring at the final commit gate rolls back identity and receipt")
@@ -317,6 +418,7 @@ struct LibrarySourceTests {
             return
         }
 
+        let deadline = Date().addingTimeInterval(60)
         await #expect(throws: DaemonXPCContractError.deadlineExceeded) {
             _ = try await store.commitLibrarySourceObservationReconciliation(
                 request,
@@ -325,8 +427,8 @@ struct LibrarySourceTests {
                 contentSHA256: String(repeating: "d", count: 64),
                 verifiedByteCount: observation.byteCount,
                 verifiedAt: scannedAt.addingTimeInterval(1),
-                deadline: Date().addingTimeInterval(0.2),
-                precommitValidation: { _ = usleep(300_000) }
+                deadline: deadline,
+                commitDecisionClock: { deadline.addingTimeInterval(1) }
             )
         }
         #expect(try await store.listLibrarySources().first?.revision == 2)
@@ -852,6 +954,10 @@ private func executeLibrarySourceSQL(at url: URL, sql: String) throws {
     guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
         throw LibrarySourceSQLTestError.statementFailed(String(cString: sqlite3_errmsg(database)))
     }
+}
+
+private func sqliteBlobLiteral(_ data: Data) -> String {
+    "X'\(data.map { String(format: "%02x", $0) }.joined())'"
 }
 
 private enum LibrarySourceSQLTestError: Error {

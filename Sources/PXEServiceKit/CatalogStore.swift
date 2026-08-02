@@ -63,6 +63,23 @@ private struct LibrarySourceObservationReconciliationReceipt: Equatable, Sendabl
     let commitDecidedAt: Date
 }
 
+private struct LibrarySourceObservationReconciliationReceiptPayload: Codable, Equatable, Sendable {
+    static let currentFormatVersion = 1
+
+    let formatVersion: Int
+    let result: PXECore.LibrarySourceObservationReconciliationResult
+    let commitDecidedAt: Date
+
+    init(
+        result: PXECore.LibrarySourceObservationReconciliationResult,
+        commitDecidedAt: Date
+    ) {
+        formatVersion = Self.currentFormatVersion
+        self.result = result
+        self.commitDecidedAt = commitDecidedAt
+    }
+}
+
 enum LibrarySourceObservationReconciliationError: Error, LocalizedError, Equatable, Sendable {
     case duplicateCommand
 
@@ -1432,7 +1449,8 @@ public actor CatalogStore {
         verifiedByteCount: Int64,
         verifiedAt: Date,
         deadline: Date = .distantFuture,
-        precommitValidation: @Sendable () throws -> Void = {}
+        precommitValidation: @Sendable () throws -> Void = {},
+        commitDecisionClock: @Sendable () -> Date = Date.init
     ) throws -> LibrarySourceObservationReconciliationReplay {
         try request.validate()
         guard Self.isLowercaseSHA256(observationFingerprintSHA256),
@@ -1557,7 +1575,12 @@ public actor CatalogStore {
             try Task.checkCancellation()
             try precommitValidation()
             try Task.checkCancellation()
-            let commitDecidedAt = Date()
+            let commitDecidedAt = commitDecisionClock()
+            guard commitDecidedAt.timeIntervalSinceReferenceDate.isFinite else {
+                throw ServiceError.invalidConfiguration(
+                    "The source-observation commit decision time is invalid."
+                )
+            }
             guard commitDecidedAt <= deadline else {
                 throw DaemonXPCContractError.deadlineExceeded
             }
@@ -2638,22 +2661,49 @@ public actor CatalogStore {
                 )
             }
             let expectedSourceRevision = UInt64(sqlite3_column_int64(statement, 3))
-            let commitDecidedAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, 6))
-            guard commitDecidedAt.timeIntervalSinceReferenceDate.isFinite else {
+            let indexedCommitDecidedAtSeconds = sqlite3_column_double(statement, 6)
+            guard indexedCommitDecidedAtSeconds.isFinite else {
                 throw ServiceError.catalogCorrupt(
                     "A source-observation reconciliation receipt has an invalid decision time."
                 )
             }
             let result: PXECore.LibrarySourceObservationReconciliationResult
+            let commitDecidedAt: Date
             do {
                 let receiptDecoder = JSONDecoder()
-                receiptDecoder.dateDecodingStrategy = .millisecondsSince1970
-                result = try receiptDecoder.decode(
-                    PXECore.LibrarySourceObservationReconciliationResult.self,
+                if let payload = try? receiptDecoder.decode(
+                    LibrarySourceObservationReconciliationReceiptPayload.self,
                     from: resultData
-                )
+                ) {
+                    guard payload.formatVersion == LibrarySourceObservationReconciliationReceiptPayload.currentFormatVersion,
+                          payload.commitDecidedAt.timeIntervalSinceReferenceDate.isFinite,
+                          payload.commitDecidedAt.timeIntervalSince1970
+                            == indexedCommitDecidedAtSeconds else {
+                        throw ServiceError.catalogCorrupt(
+                            "A source-observation reconciliation receipt has inconsistent decision time evidence."
+                        )
+                    }
+                    result = payload.result
+                    commitDecidedAt = payload.commitDecidedAt
+                } else {
+                    // Schema 11 initially persisted only the result using a
+                    // millisecond date strategy. Keep those local receipts
+                    // replayable while new payloads retain exact Date values.
+                    let legacyDecoder = JSONDecoder()
+                    legacyDecoder.dateDecodingStrategy = .millisecondsSince1970
+                    result = try legacyDecoder.decode(
+                        PXECore.LibrarySourceObservationReconciliationResult.self,
+                        from: resultData
+                    )
+                    commitDecidedAt = Date(
+                        timeIntervalSince1970: indexedCommitDecidedAtSeconds
+                    )
+                }
                 try result.identity.validateForPersistence()
             } catch {
+                if let serviceError = error as? ServiceError {
+                    throw serviceError
+                }
                 throw ServiceError.catalogCorrupt(
                     "A source-observation reconciliation receipt result cannot be decoded."
                 )
@@ -2715,8 +2765,12 @@ public actor CatalogStore {
         do {
             let receiptEncoder = JSONEncoder()
             receiptEncoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            receiptEncoder.dateEncodingStrategy = .millisecondsSince1970
-            resultData = try receiptEncoder.encode(result)
+            resultData = try receiptEncoder.encode(
+                LibrarySourceObservationReconciliationReceiptPayload(
+                    result: result,
+                    commitDecidedAt: commitDecidedAt
+                )
+            )
         } catch {
             throw ServiceError.catalogCorrupt(
                 "The source-observation reconciliation receipt could not be encoded."

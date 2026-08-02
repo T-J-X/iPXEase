@@ -51,6 +51,14 @@ library mutation section. A missing canonical digest-and-size match must remain
 `verifiedUnmatched`; tests must not manufacture a canonical image, Ready state,
 or boot publication for that case.
 
+Preserve command-bound receipt lookup before descriptor hashing and mutable
+source preflight. The final transaction gate must revalidate descriptor authority,
+check cancellation/deadline, insert the immutable receipt, and then commit with
+completion winning over late cancellation. New receipts use their versioned
+payload for exact response timestamps; the indexed decision time remains an
+integrity/retention field and legacy result-only schema-11 receipts remain
+readable.
+
 Useful focused filters while editing this path are:
 
 ```sh

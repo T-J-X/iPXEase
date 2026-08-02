@@ -62,7 +62,7 @@ Verify Identity action.
 
 This extension does not alter the historical S6 gate result above and is not
 evidence for referenced-only canonical creation or boot. Its implementation
-boundary and still-pending final local gate are recorded in
+boundary and passing complete local gate are recorded in
 [`SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md`](SOURCE_OBSERVATION_RECONCILIATION_2026-08-02.md).
 
 ## Durable taxonomy and bulk evidence
