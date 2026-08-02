@@ -82,6 +82,25 @@ extension DaemonDiagnosticPayload {
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
     private enum MutationPhase { case starting, stopping, importing, removing, configuringLibrary }
+    struct ImageLocationPrimarySelectionState: Sendable {
+        let backendState: ServiceRunState?
+        let backendHasLease: Bool
+        let backendShareCount: Int
+        let runtimeHasLease: Bool
+        let runtimeHasOwner: Bool
+        let cleanupBlocked: Bool
+        let activeWorkCount: Int
+
+        var isAllowed: Bool {
+            guard !cleanupBlocked,
+                  !backendHasLease,
+                  backendShareCount == 0,
+                  !runtimeHasLease,
+                  !runtimeHasOwner,
+                  activeWorkCount == 0 else { return false }
+            return backendState == nil || backendState == .idle
+        }
+    }
     private static let maximumPendingCommands = 24
     private static let maximumPendingCommandsWithControl = 32
     private static let maximumPendingPerClient = 8
@@ -259,6 +278,14 @@ public actor DaemonServiceRuntime {
                     for: request,
                     payload: .downloadsListed(try await ensureDownloadManager().listing())
                 )
+            case .listImageLocations(let listingRequest):
+                response = .success(
+                    for: request,
+                    payload: .imageLocationsListed(try await imageLocationListing(
+                        listingRequest,
+                        client: client
+                    ))
+                )
             case .listCatalogMetadata(let listingRequest):
                 if listingRequest.kind == .sessions || listingRequest.kind == .sessionEvents {
                     try await authorizeSensitiveRead(client: client)
@@ -327,6 +354,24 @@ public actor DaemonServiceRuntime {
                         commandID: request.commandID,
                         auditResult: result,
                         snapshot: try? await snapshot()
+                    ))
+                )
+            case .detachImageLocation(let payload):
+                response = .success(
+                    for: request,
+                    payload: .imageLocationDetached(try await detachImageLocation(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .setPrimaryImageLocation(let payload):
+                response = .success(
+                    for: request,
+                    payload: .primaryImageLocationSet(try await setPrimaryImageLocation(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
                     ))
                 )
             case .upsertLibrarySource(let payload):
@@ -432,6 +477,10 @@ public actor DaemonServiceRuntime {
                 response = .success(for: request, payload: .diagnosticsCompleted(try await snapshot()))
             case .importImage:
                 throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle XPC method.")
+            case .attachImageLocation:
+                throw ServiceError.invalidConfiguration(
+                    "Referenced image-location attachment requires the dedicated read-only file-handle XPC method."
+                )
             }
         } catch {
             response = .failure(for: request, error: Self.transportError(error))
@@ -538,6 +587,73 @@ public actor DaemonServiceRuntime {
                 if let library { await recordCatalogOperation(library: library, id: trackedJobID) }
                 await recordRevisionChange()
             }
+            response = .failure(for: request, error: Self.transportError(error))
+        }
+        finishCommand(response, key: commandKey, fingerprint: fingerprint)
+        return response
+    }
+
+    public func attachImageLocation(
+        _ request: DaemonXPCRequest,
+        readOnlyFileHandle: FileHandle,
+        client: DaemonXPCClientIdentity
+    ) async -> DaemonXPCResponse {
+        do {
+            try request.validate()
+        } catch {
+            return .failure(for: request, error: Self.transportError(error))
+        }
+        let admission = await admit(request, client: client)
+        let commandKey: CommandKey
+        let fingerprint: CommandFingerprint
+        switch admission {
+        case .respond(let response): return response
+        case .execute(let key, let admittedFingerprint):
+            commandKey = key
+            fingerprint = admittedFingerprint
+        }
+        await refreshExpiredSession()
+        let response: DaemonXPCResponse
+        do {
+            try request.validate()
+            guard case .attachImageLocation(let payload) = request.payload else {
+                throw ServiceError.invalidConfiguration(
+                    "The file-handle method requires an image-location attachment payload."
+                )
+            }
+            let locationID = request.commandID
+            let authorization = try await ensureManagementPolicy().authorize(
+                operationID: request.commandID,
+                operation: .changeLibraryConfiguration,
+                target: "image-location-attach:\(payload.imageID.uuidString):\(locationID.uuidString)",
+                client: client
+            )
+            try await acquireMutation(
+                .configuringLibrary,
+                authorization: authorization,
+                client: client
+            )
+            defer { releaseMutation() }
+            try authorizeLibraryMutation(client)
+            guard let library = try existingManagedLibrary() else {
+                throw ServiceError.invalidConfiguration("The managed library does not exist.")
+            }
+            let listing = try await library.attachReferencedImageLocation(
+                fromReadOnlyFileHandle: readOnlyFileHandle,
+                request: payload,
+                locationID: locationID
+            )
+            revision &+= 1
+            await recordRevisionChange()
+            response = .success(
+                for: request,
+                payload: .imageLocationAttached(PXECore.ImageLocationMutationResult(
+                    commandID: request.commandID,
+                    affectedLocationID: locationID,
+                    listing: listing
+                ))
+            )
+        } catch {
             response = .failure(for: request, error: Self.transportError(error))
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
@@ -1027,6 +1143,92 @@ public actor DaemonServiceRuntime {
                 ? "The exact confirmed removal targets were committed and cleanup completed."
                 : "Catalog removal committed; publication or exact-target cleanup remains pending and will be retried."
         )
+    }
+
+    private func imageLocationListing(
+        _ request: PXECore.ImageLocationListingRequest,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        try await authorizeImageLocationRead(client)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        return try await library.imageLocations(for: request.imageID)
+    }
+
+    private func detachImageLocation(
+        _ request: PXECore.ImageLocationDetachmentRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageLocationMutationResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "image-location-detach:\(request.imageID.uuidString):\(request.locationID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        let listing = try await library.detachReferencedImageLocation(request)
+        revision &+= 1
+        await recordRevisionChange()
+        return PXECore.ImageLocationMutationResult(
+            commandID: operationID,
+            affectedLocationID: request.locationID,
+            listing: listing
+        )
+    }
+
+    private func setPrimaryImageLocation(
+        _ request: PXECore.ImageLocationPrimarySelectionRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.ImageLocationMutationResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "image-location-primary:\(request.imageID.uuidString):\(request.locationID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let backend = await coordinator?.snapshot()
+        let selectionState = ImageLocationPrimarySelectionState(
+            backendState: backend?.state,
+            backendHasLease: backend?.lease != nil,
+            backendShareCount: backend?.activeSMBShares.count ?? 0,
+            runtimeHasLease: lease != nil,
+            runtimeHasOwner: owner != nil,
+            cleanupBlocked: cleanupBlocked,
+            activeWorkCount: await authoritativeActiveWorkCount()
+        )
+        guard Self.imageLocationPrimarySelectionIsAllowed(selectionState) else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        let listing = try await library.setPrimaryImageLocation(request)
+        revision &+= 1
+        await recordRevisionChange()
+        return PXECore.ImageLocationMutationResult(
+            commandID: operationID,
+            affectedLocationID: request.locationID,
+            listing: listing
+        )
+    }
+
+    nonisolated static func imageLocationPrimarySelectionIsAllowed(
+        _ state: ImageLocationPrimarySelectionState
+    ) -> Bool {
+        state.isAllowed
     }
 
     private func librarySourceListing(
@@ -2657,6 +2859,7 @@ public actor DaemonServiceRuntime {
         let isControl = request.kind == .snapshot || request.kind == .listLibrarySources ||
             request.kind == .listRecipePacks ||
             request.kind == .listDownloads ||
+            request.kind == .listImageLocations ||
             request.kind == .listCatalogMetadata ||
             request.kind == .stop || request.kind == .heartbeat
         let clientPending = pendingCommands.keys.filter {
@@ -2717,6 +2920,15 @@ public actor DaemonServiceRuntime {
     private func authorizeSensitiveRead(client: DaemonXPCClientIdentity) async throws {
         guard enforceSensitiveReadAuthorization else { return }
         try await ensureManagementPolicy().authorizeSensitiveRead(client: client)
+    }
+
+    private func authorizeImageLocationRead(_ client: DaemonXPCClientIdentity) async throws {
+        try await authorizeSensitiveRead(client: client)
+        // Preserve the live-service lease boundary without recording a read as
+        // a privileged library mutation.
+        if let owner, owner != client {
+            throw ServiceError.leaseRejected
+        }
     }
 
     func disableSensitiveReadAuthorizationForTesting() {

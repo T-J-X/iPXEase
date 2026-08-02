@@ -32,6 +32,12 @@ final class StudioServiceStub: StudioServiceFacade {
     var downloadSourceRemovalCalls: [UserTrustedDownloadSourceRemovalRequest] = []
     var downloadCreationCalls: [DownloadJobCreationRequest] = []
     var downloadControlCalls: [DownloadJobControlRequest] = []
+    var imageLocationListingResults: [Result<ImageLocationDisclosureListing, any Error>] = []
+    var imageLocationMutationResults: [Result<ImageLocationDisclosureListing, any Error>] = []
+    var imageLocationListingCalls: [UUID] = []
+    var imageLocationAttachmentCalls: [(url: URL, imageID: UUID, expectedRevision: UInt64)] = []
+    var imageLocationDetachmentCalls: [(locationID: UUID, imageID: UUID, expectedRevision: UInt64)] = []
+    var imageLocationPrimaryCalls: [(locationID: UUID, imageID: UUID, expectedRevision: UInt64)] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
     var bulkMetadataResults: [Result<PXECore.ImageMetadataBulkResult, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
@@ -105,6 +111,42 @@ final class StudioServiceStub: StudioServiceFacade {
     func listDownloads() async throws -> DownloadListing {
         guard !downloadListingResults.isEmpty else { return .init() }
         return try downloadListingResults.removeFirst().get()
+    }
+
+    func listImageLocations(for imageID: UUID) async throws -> ImageLocationDisclosureListing {
+        imageLocationListingCalls.append(imageID)
+        guard !imageLocationListingResults.isEmpty else { throw StubError.unimplemented }
+        return try imageLocationListingResults.removeFirst().get()
+    }
+
+    func attachReferencedImageLocation(
+        from url: URL,
+        to imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> ImageLocationDisclosureListing {
+        imageLocationAttachmentCalls.append((url, imageID, expectedRevision))
+        guard !imageLocationMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try imageLocationMutationResults.removeFirst().get()
+    }
+
+    func detachImageLocation(
+        id locationID: UUID,
+        from imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> ImageLocationDisclosureListing {
+        imageLocationDetachmentCalls.append((locationID, imageID, expectedRevision))
+        guard !imageLocationMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try imageLocationMutationResults.removeFirst().get()
+    }
+
+    func setPrimaryImageLocation(
+        id locationID: UUID,
+        for imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> ImageLocationDisclosureListing {
+        imageLocationPrimaryCalls.append((locationID, imageID, expectedRevision))
+        guard !imageLocationMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try imageLocationMutationResults.removeFirst().get()
     }
 
     func createDownloadJob(_ request: DownloadJobCreationRequest) async throws -> DownloadJobMutationResult {

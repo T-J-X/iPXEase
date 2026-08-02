@@ -29,7 +29,26 @@ struct PXEStudioDaemonMain {
                         await runtime.handle(request, client: client)
                     },
                     importHandler: { request, handle, client in
-                        await runtime.importImage(request, readOnlyFileHandle: handle, client: client)
+                        switch request.kind {
+                        case .importImage:
+                            await runtime.importImage(
+                                request,
+                                readOnlyFileHandle: handle,
+                                client: client
+                            )
+                        case .attachImageLocation:
+                            await runtime.attachImageLocation(
+                                request,
+                                readOnlyFileHandle: handle,
+                                client: client
+                            )
+                        default:
+                            await runtime.importImage(
+                                request,
+                                readOnlyFileHandle: handle,
+                                client: client
+                            )
+                        }
                     }
                 )
                 listener.resume()

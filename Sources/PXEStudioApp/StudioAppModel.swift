@@ -198,6 +198,8 @@ final class StudioAppModel {
     var isShowingBulkOrganizer = false
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
+    private var imageLocationStates: [UUID: StudioLoadableState<PXECore.ImageLocationDisclosureListing?>] = [:]
+    var imageLocationManagerImageID: UUID?
     var isRefreshingLibrarySources: Bool { librarySourceState.phase.isLoading }
     private var recipePackState = StudioLoadableState(value: PXECore.RecipePackListing())
     var recipePackListing: PXECore.RecipePackListing {
@@ -362,6 +364,10 @@ final class StudioAppModel {
     }
     var selectedImages: [StudioBootImage] { snapshot.images.filter { selectedImageIDs.contains($0.id) } }
     var selectedImage: StudioBootImage? { selectedImages.count == 1 ? selectedImages.first : nil }
+    var imageLocationManagerImage: StudioBootImage? {
+        guard let imageLocationManagerImageID else { return nil }
+        return snapshot.images.first { $0.id == imageLocationManagerImageID }
+    }
     var pendingRemovalImage: StudioBootImage? {
         guard let preflightImageID = imageRemovalPreflight?.imageID else { return nil }
         return snapshot.images.first { $0.id == preflightImageID }
@@ -394,6 +400,16 @@ final class StudioAppModel {
         operations.isActive(.imageRemoval(imageID))
     }
 
+    func isImageLocationOperationRunning(_ imageID: UUID) -> Bool {
+        operations.isActive(.imageLocation(imageID))
+    }
+
+    func imageLocationState(
+        for imageID: UUID
+    ) -> StudioLoadableState<PXECore.ImageLocationDisclosureListing?> {
+        imageLocationStates[imageID] ?? StudioLoadableState(value: nil)
+    }
+
     func isDownloadOperationRunning(_ targetID: String) -> Bool {
         operations.isActive(.download(targetID)) || isDownloadDomainBusy
     }
@@ -424,6 +440,11 @@ final class StudioAppModel {
 
         let visibleImageIDs = Set(candidate.images.map(\.id))
         selectedImageIDs.formIntersection(visibleImageIDs)
+        imageLocationStates = imageLocationStates.filter { visibleImageIDs.contains($0.key) }
+        if let imageLocationManagerImageID,
+           !visibleImageIDs.contains(imageLocationManagerImageID) {
+            self.imageLocationManagerImageID = nil
+        }
         if hadImageSelection, selectedImageIDs.isEmpty, let firstImageID = candidate.images.first?.id {
             selectedImageIDs = [firstImageID]
         }
@@ -491,6 +512,28 @@ final class StudioAppModel {
         if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper to manage source folders." }
         if !hasManagementOwner { return "Claim the management owner in Security settings to manage source folders." }
         return "Add a folder to discover ISO files; discovered files remain unserved until imported and validated."
+    }
+    var canManageImageLocations: Bool {
+        canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+    }
+    var imageLocationManagementHelp: String {
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
+        if !usesPrivilegedService { return "Review and manage the selected image's recorded storage locations." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper to manage image locations." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper to manage image locations." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings to manage image locations." }
+        return "Review managed copies and verified user-owned ISO references."
+    }
+    var canSelectPrimaryImageLocation: Bool {
+        canManageImageLocations && snapshot.phase == .offline && activeWorkCount == 0
+    }
+    var primaryImageLocationHelp: String {
+        if !canManageImageLocations { return imageLocationManagementHelp }
+        if snapshot.phase != .offline || activeWorkCount != 0 {
+            return "Stop PXE services and wait for active work before changing the managed primary copy."
+        }
+        return "Use this managed ISO copy as the compatibility primary."
     }
     var canManageDownloads: Bool {
         canBeginPrivilegedOperation && !isDownloadDomainBusy && hasPrivilegedServiceAuthority
@@ -831,6 +874,170 @@ final class StudioAppModel {
 
     func cancelImageRemoval() {
         imageRemovalPreflight = nil
+    }
+
+    func openImageLocationManager(for imageID: UUID) {
+        guard snapshot.images.contains(where: { $0.id == imageID }) else {
+            presentedError = "The selected image no longer exists."
+            return
+        }
+        imageLocationManagerImageID = imageID
+        guard canManageImageLocations else { return }
+        Task { await refreshImageLocations(for: imageID) }
+    }
+
+    func closeImageLocationManager() {
+        imageLocationManagerImageID = nil
+    }
+
+    func refreshImageLocations(for imageID: UUID, presentsError: Bool = false) async {
+        var state = imageLocationState(for: imageID)
+        guard !state.phase.isLoading,
+              !isImageLocationOperationRunning(imageID) else { return }
+        state.beginLoading()
+        imageLocationStates[imageID] = state
+        do {
+            let listing = try await service.listImageLocations(for: imageID)
+            try listing.validate()
+            guard listing.canonicalImageID == imageID else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            applyImageLocationListing(listing)
+        } catch {
+            let message = mapServiceError(error, action: "load image locations")
+            var failed = imageLocationState(for: imageID)
+            failed.fail(message)
+            imageLocationStates[imageID] = failed
+            if presentsError { presentedError = message }
+        }
+    }
+
+    func refreshImageLocations(for imageID: UUID, presentsError: Bool = false) {
+        Task { await refreshImageLocations(for: imageID, presentsError: presentsError) }
+    }
+
+    func attachReferencedImageLocation(from url: URL, to imageID: UUID) {
+        guard admitPrivilegedOperation("attach a referenced ISO"),
+              admitPrivilegedServiceAuthority("attach a referenced ISO") else { return }
+        performImageLocationMutation(
+            for: imageID,
+            action: "attach referenced ISO",
+            label: "Verifying referenced ISO…"
+        ) { expectedRevision in
+            try await self.service.attachReferencedImageLocation(
+                from: url,
+                to: imageID,
+                expectedRevision: expectedRevision
+            )
+        }
+    }
+
+    func detachImageLocation(_ locationID: UUID, from imageID: UUID) {
+        guard admitPrivilegedOperation("detach a referenced ISO"),
+              admitPrivilegedServiceAuthority("detach a referenced ISO") else { return }
+        performImageLocationMutation(
+            for: imageID,
+            action: "detach referenced ISO",
+            label: "Detaching referenced ISO…"
+        ) { expectedRevision in
+            try await self.service.detachImageLocation(
+                id: locationID,
+                from: imageID,
+                expectedRevision: expectedRevision
+            )
+        }
+    }
+
+    func setPrimaryImageLocation(_ locationID: UUID, for imageID: UUID) {
+        guard canSelectPrimaryImageLocation else {
+            presentedError = primaryImageLocationHelp
+            return
+        }
+        performImageLocationMutation(
+            for: imageID,
+            action: "select managed primary copy",
+            label: "Selecting managed primary copy…",
+            admissionFailure: { listing in
+                guard let location = listing.locations.first(where: { $0.id == locationID }),
+                      location.hasManagedCopy,
+                      location.availability == .available,
+                      !location.isPrimary else {
+                    return "Only an available secondary managed copy can become the primary copy."
+                }
+                return nil
+            },
+            refreshSnapshotOnSuccess: true
+        ) { expectedRevision in
+            try await self.service.setPrimaryImageLocation(
+                id: locationID,
+                for: imageID,
+                expectedRevision: expectedRevision
+            )
+        }
+    }
+
+    private func performImageLocationMutation(
+        for imageID: UUID,
+        action: String,
+        label: String,
+        admissionFailure: @escaping @MainActor (
+            PXECore.ImageLocationDisclosureListing
+        ) -> String? = { _ in nil },
+        refreshSnapshotOnSuccess: Bool = false,
+        operation: @escaping @MainActor (
+            UInt64
+        ) async throws -> PXECore.ImageLocationDisclosureListing
+    ) {
+        guard let listing = imageLocationState(for: imageID).value else {
+            presentedError = "Refresh image locations before attempting to \(action)."
+            return
+        }
+        if let failure = admissionFailure(listing) {
+            presentedError = failure
+            return
+        }
+        let operationKey = StudioOperationKey.imageLocation(imageID)
+        guard let operationID = beginOperation(operationKey, label: label) else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            do {
+                applyImageLocationListing(try await operation(listing.revision))
+                if refreshSnapshotOnSuccess,
+                   let refreshed = try? await service.refreshSnapshot() {
+                    applySnapshot(refreshed)
+                }
+            } catch is CancellationError {
+                outcome = .cancelled
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                recordImageLocationMutationFailure(
+                    error,
+                    imageID: imageID,
+                    action: action
+                )
+            }
+        }
+    }
+
+    private func applyImageLocationListing(
+        _ listing: PXECore.ImageLocationDisclosureListing
+    ) {
+        var state = imageLocationState(for: listing.canonicalImageID)
+        _ = state.succeed(with: listing, revision: listing.revision)
+        imageLocationStates[listing.canonicalImageID] = state
+    }
+
+    private func recordImageLocationMutationFailure(
+        _ error: any Error,
+        imageID: UUID,
+        action: String
+    ) {
+        let message = mapServiceError(error, action: action)
+        var state = imageLocationState(for: imageID)
+        state.fail(message)
+        imageLocationStates[imageID] = state
+        presentedError = message
     }
 
     func removeSelectedImage() {

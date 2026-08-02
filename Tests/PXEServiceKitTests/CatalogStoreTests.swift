@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import PXECore
 import SQLite3
@@ -588,6 +589,61 @@ func imageLocationPrimarySurvivesCatalogSave() async throws {
     #expect(reopened.revision == 3)
     #expect(reopened.locations.map(\.id) == [secondary.id, image.id])
     #expect(reopened.locations.filter(\.isPrimary).first?.storedFilename == secondary.storedFilename)
+}
+
+@Test("managed primary selection verifies current canonical bytes before committing")
+func managedPrimarySelectionVerifiesCurrentBytes() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+    let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+    let canonicalBytes = Data((0..<1_024).map { UInt8(truncatingIfNeeded: $0 &* 13) })
+    let digest = SHA256.hash(data: canonicalBytes)
+        .map { String(format: "%02x", $0) }
+        .joined()
+    let primary = catalogTestImage(sha256: digest)
+    let secondary = catalogTestImage(
+        id: UUID(uuidString: "E0121974-AE4B-44B3-A0AA-788544B92183")!,
+        storedFilename: "alternate-managed.iso",
+        sha256: digest
+    )
+    let databaseURL = libraryRoot.appendingPathComponent("catalog.sqlite3")
+    try createExactCatalogSchemaTwo(
+        at: databaseURL,
+        catalog: ImageCatalog(revision: 1, images: [primary, secondary])
+    )
+    let primaryURL = libraryRoot.appendingPathComponent("Images/\(primary.storedFilename)")
+    let secondaryURL = libraryRoot.appendingPathComponent("Images/\(secondary.storedFilename)")
+    try canonicalBytes.write(to: primaryURL)
+    var tampered = canonicalBytes
+    tampered[tampered.startIndex] ^= 0xFF
+    try tampered.write(to: secondaryURL)
+
+    await #expect(throws: ServiceError.importFailed(
+        "The managed primary copy SHA-256 does not match the canonical image."
+    )) {
+        _ = try await library.setPrimaryImageLocation(.init(
+            imageID: primary.id,
+            locationID: secondary.id,
+            expectedRevision: 1
+        ))
+    }
+    var unchanged = try await CatalogStore(catalogURL: databaseURL)
+        .listImageLocations(for: primary.id)
+    #expect(unchanged.revision == 1)
+    #expect(unchanged.locations.first?.id == primary.id)
+
+    try canonicalBytes.write(to: secondaryURL)
+    let selected = try await library.setPrimaryImageLocation(.init(
+        imageID: primary.id,
+        locationID: secondary.id,
+        expectedRevision: 1
+    ))
+    #expect(selected.revision == 2)
+    #expect(selected.locations.first?.id == secondary.id)
+    unchanged = try await CatalogStore(catalogURL: databaseURL)
+        .listImageLocations(for: primary.id)
+    #expect(unchanged.locations.first?.id == secondary.id)
 }
 
 @Test("a location ID collision cannot reassign another image's location")

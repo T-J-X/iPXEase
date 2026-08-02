@@ -8,6 +8,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case listLibrarySources
     case listRecipePacks
     case listDownloads
+    case listImageLocations
     case listCatalogMetadata
     case mutateCatalogMetadata
     case bulkMutateImageMetadata
@@ -16,6 +17,9 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case stop
     case heartbeat
     case importImage
+    case attachImageLocation
+    case detachImageLocation
+    case setPrimaryImageLocation
     case preflightImageRemoval
     case removeImage
     case upsertLibrarySource
@@ -148,6 +152,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case listLibrarySources(PXECore.LibrarySourceListingRequest)
     case listRecipePacks(PXECore.RecipePackListingRequest)
     case listDownloads(PXECore.DownloadListingRequest)
+    case listImageLocations(PXECore.ImageLocationListingRequest)
     case listCatalogMetadata(PXECore.CatalogMetadataListingRequest)
     case mutateCatalogMetadata(PXECore.CatalogMetadataMutationRequest)
     case bulkMutateImageMetadata(PXECore.ImageMetadataBulkRequest)
@@ -156,6 +161,9 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case stop(DaemonStopPayload)
     case heartbeat(DaemonHeartbeatPayload)
     case importImage(DaemonImportPayload)
+    case attachImageLocation(PXECore.ImageLocationAttachmentRequest)
+    case detachImageLocation(PXECore.ImageLocationDetachmentRequest)
+    case setPrimaryImageLocation(PXECore.ImageLocationPrimarySelectionRequest)
     case preflightImageRemoval(PXECore.ImageRemovalPreflightRequest)
     case removeImage(PXECore.ImageRemovalExecutionRequest)
     case upsertLibrarySource(PXECore.LibrarySourceUpsertRequest)
@@ -178,6 +186,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .listLibrarySources: .listLibrarySources
         case .listRecipePacks: .listRecipePacks
         case .listDownloads: .listDownloads
+        case .listImageLocations: .listImageLocations
         case .listCatalogMetadata: .listCatalogMetadata
         case .mutateCatalogMetadata: .mutateCatalogMetadata
         case .bulkMutateImageMetadata: .bulkMutateImageMetadata
@@ -186,6 +195,9 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .stop: .stop
         case .heartbeat: .heartbeat
         case .importImage: .importImage
+        case .attachImageLocation: .attachImageLocation
+        case .detachImageLocation: .detachImageLocation
+        case .setPrimaryImageLocation: .setPrimaryImageLocation
         case .preflightImageRemoval: .preflightImageRemoval
         case .removeImage: .removeImage
         case .upsertLibrarySource: .upsertLibrarySource
@@ -205,7 +217,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
 
     fileprivate var defaultTimeout: TimeInterval {
         switch self {
-        case .importImage: 7_200
+        case .importImage, .attachImageLocation: 7_200
         case .installRecipePack: 120
         case .diagnostics: 120
         default: 30
@@ -219,6 +231,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case librarySourcesListed(PXECore.LibrarySourceListing)
     case recipePacksListed(PXECore.RecipePackListing)
     case downloadsListed(PXECore.DownloadListing)
+    case imageLocationsListed(PXECore.ImageLocationDisclosureListing)
     case catalogMetadataListed(PXECore.CatalogMetadataPage)
     case catalogMetadataMutated(PXECore.CatalogMetadataMutationReceipt)
     case imageMetadataBulkMutated(PXECore.ImageMetadataBulkResult)
@@ -227,6 +240,9 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case serverStopped(PXECore.ServiceSnapshot)
     case heartbeatAccepted(PXECore.ServiceSnapshot)
     case imageImported(PXECore.ServiceSnapshot)
+    case imageLocationAttached(PXECore.ImageLocationMutationResult)
+    case imageLocationDetached(PXECore.ImageLocationMutationResult)
+    case primaryImageLocationSet(PXECore.ImageLocationMutationResult)
     case imageRemovalPrepared(PXECore.ImageRemovalPreflightResponse)
     case imageRemoved(PXECore.ImageRemovalResponse)
     case librarySourceUpserted(PXECore.LibrarySourceListing)
@@ -249,6 +265,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .librarySourcesListed: .listLibrarySources
         case .recipePacksListed: .listRecipePacks
         case .downloadsListed: .listDownloads
+        case .imageLocationsListed: .listImageLocations
         case .catalogMetadataListed: .listCatalogMetadata
         case .catalogMetadataMutated: .mutateCatalogMetadata
         case .imageMetadataBulkMutated: .bulkMutateImageMetadata
@@ -257,6 +274,9 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .serverStopped: .stop
         case .heartbeatAccepted: .heartbeat
         case .imageImported: .importImage
+        case .imageLocationAttached: .attachImageLocation
+        case .imageLocationDetached: .detachImageLocation
+        case .primaryImageLocationSet: .setPrimaryImageLocation
         case .imageRemovalPrepared: .preflightImageRemoval
         case .imageRemoved: .removeImage
         case .librarySourceUpserted: .upsertLibrarySource
@@ -279,6 +299,9 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .imageRemovalPrepared(let response): response.commandID
         case .imageRemoved(let response): response.commandID
         case .imageMetadataBulkMutated(let response): response.commandID
+        case .imageLocationAttached(let response),
+             .imageLocationDetached(let response),
+             .primaryImageLocationSet(let response): response.commandID
         case .recipePackInstalled(let response),
              .recipePackActivated(let response),
              .recipePackRolledBack(let response),
@@ -343,6 +366,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .listServiceEvents(let request): try request.validate()
         case .listDownloads(let request): try request.validate()
         case .listLibrarySources(let request): try request.validate()
+        case .listImageLocations:
+            break
         case .listCatalogMetadata(let request): try request.validate()
         case .mutateCatalogMetadata(let request): try request.mutation.validateForPersistence()
         case .bulkMutateImageMetadata(let request): try request.validate()
@@ -365,6 +390,9 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .stop(let payload): try payload.validate()
         case .heartbeat(let payload): try payload.validate()
         case .importImage(let payload): try payload.validate()
+        case .attachImageLocation(let request): try request.validate()
+        case .detachImageLocation(let request): try request.validate()
+        case .setPrimaryImageLocation(let request): try request.validate()
         case .preflightImageRemoval(let request): try request.validate()
         case .removeImage(let request): try request.validate()
         case .diagnostics(let payload): try payload.validate()
@@ -570,6 +598,13 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try page.validate(for: listingRequest)
             case (.listLibrarySources(let listingRequest), .librarySourcesListed(let listing)):
                 try listing.validate(for: listingRequest)
+            case (.listImageLocations(let listingRequest), .imageLocationsListed(let listing)):
+                try listing.validate()
+                guard listing.canonicalImageID == listingRequest.imageID else {
+                    throw ServiceError.invalidConfiguration(
+                        "The image-location listing is not bound to the requested canonical image."
+                    )
+                }
             case (.upsertLibrarySource, .librarySourceUpserted(let listing)):
                 try listing.validate(for: .init())
             case (.removeLibrarySource, .librarySourceRemoved(let listing)):
@@ -599,12 +634,37 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try result.validate(for: request.payload)
             case (.removeImage, .imageRemoved(let result)):
                 try result.validate()
+            case (.attachImageLocation(let mutationRequest), .imageLocationAttached(let result)):
+                try result.validate(commandID: request.commandID, imageID: mutationRequest.imageID)
+                try validateImageLocationMutationResult {
+                    try result.validate(commandID: request.commandID, for: mutationRequest)
+                }
+            case (.detachImageLocation(let mutationRequest), .imageLocationDetached(let result)):
+                try result.validate(commandID: request.commandID, imageID: mutationRequest.imageID)
+                try validateImageLocationMutationResult {
+                    try result.validate(commandID: request.commandID, for: mutationRequest)
+                }
+            case (.setPrimaryImageLocation(let mutationRequest), .primaryImageLocationSet(let result)):
+                try result.validate(commandID: request.commandID, imageID: mutationRequest.imageID)
+                try validateImageLocationMutationResult {
+                    try result.validate(commandID: request.commandID, for: mutationRequest)
+                }
             default:
                 break
             }
             if let embedded = payload.embeddedCommandID, embedded != commandID {
                 throw DaemonXPCContractError.embeddedCommandMismatch
             }
+        }
+    }
+
+    private func validateImageLocationMutationResult(
+        _ validation: () throws -> Void
+    ) throws {
+        do {
+            try validation()
+        } catch let error as PXECore.ImageLocationContractError {
+            throw ServiceError.invalidConfiguration(error.localizedDescription)
         }
     }
 }
@@ -614,6 +674,11 @@ public protocol PXEDaemonXPCProtocol {
     func negotiateVersion(_ clientVersion: Int, withReply reply: @escaping (Int, NSError?) -> Void)
     func sendRequest(_ requestData: Data, withReply reply: @escaping (Data?, NSError?) -> Void)
     func importImage(
+        _ requestData: Data,
+        readOnlyFileHandle: FileHandle,
+        withReply reply: @escaping (Data?, NSError?) -> Void
+    )
+    func attachImageLocation(
         _ requestData: Data,
         readOnlyFileHandle: FileHandle,
         withReply reply: @escaping (Data?, NSError?) -> Void
@@ -875,15 +940,48 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         readOnlyFileHandle: FileHandle,
         withReply reply: @escaping (Data?, NSError?) -> Void
     ) {
+        handleReadOnlyFileRequest(
+            requestData,
+            readOnlyFileHandle: readOnlyFileHandle,
+            expectedKind: .importImage,
+            operationName: "ISO import",
+            reply: reply
+        )
+    }
+
+    func attachImageLocation(
+        _ requestData: Data,
+        readOnlyFileHandle: FileHandle,
+        withReply reply: @escaping (Data?, NSError?) -> Void
+    ) {
+        handleReadOnlyFileRequest(
+            requestData,
+            readOnlyFileHandle: readOnlyFileHandle,
+            expectedKind: .attachImageLocation,
+            operationName: "referenced image-location attachment",
+            reply: reply
+        )
+    }
+
+    private func handleReadOnlyFileRequest(
+        _ requestData: Data,
+        readOnlyFileHandle: FileHandle,
+        expectedKind: DaemonXPCRequestKind,
+        operationName: String,
+        reply: @escaping (Data?, NSError?) -> Void
+    ) {
         let replyBox = XPCReplyBox(reply)
         do {
             let request = try Self.decodeRequest(requestData)
-            guard request.kind == .importImage else {
+            guard request.kind == expectedKind else {
                 Self.encode(
                     .failure(for: request, error: PXECore.ServiceErrorDTO(
                         code: "invalidRequestKind",
-                        message: "The file-handle request is not an import operation.",
-                        details: ["receivedKind": request.kind.rawValue]
+                        message: "The file-handle request is not a valid \(operationName) operation.",
+                        details: [
+                            "expectedKind": expectedKind.rawValue,
+                            "receivedKind": request.kind.rawValue,
+                        ]
                     )),
                     replyTo: replyBox
                 )
@@ -906,7 +1004,7 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
         } catch {
             replyBox.call(nil, Self.transportError(
                 code: "invalidEnvelope",
-                message: "The XPC import request could not be decoded or validated."
+                message: "The XPC \(operationName) request could not be decoded or validated."
             ))
         }
     }
@@ -1020,16 +1118,17 @@ private final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @u
     }
 }
 
-private extension DaemonXPCRequestKind {
+extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
         case .stop: .shutdown
         case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks, .listDownloads,
-             .listCatalogMetadata, .heartbeat: .control
+             .listImageLocations, .listCatalogMetadata, .heartbeat: .control
         case .diagnostics: .diagnostics
-        case .importImage: .importDescriptor
+        case .importImage, .attachImageLocation: .importDescriptor
         case .claimManagementOwner, .start, .preflightImageRemoval, .removeImage,
              .mutateCatalogMetadata, .bulkMutateImageMetadata,
+             .detachImageLocation, .setPrimaryImageLocation,
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
              .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
@@ -1234,10 +1333,51 @@ public final class ServiceXPCClient: @unchecked Sendable {
             deadline: deadline,
             payload: .importImage(payload)
         )
+        return try await sendReadOnlyFileRequest(request) { proxy, encoded, reply in
+            proxy.importImage(
+                encoded,
+                readOnlyFileHandle: readOnlyFileHandle,
+                withReply: reply
+            )
+        }
+    }
+
+    public func attachImageLocation(
+        readOnlyFileHandle: FileHandle,
+        request attachment: PXECore.ImageLocationAttachmentRequest,
+        commandID: UUID = UUID(),
+        correlationID: UUID = UUID(),
+        issuedAt: Date = Date(),
+        deadline: Date? = nil
+    ) async throws -> DaemonXPCResponsePayload {
+        let request = DaemonXPCRequest(
+            commandID: commandID,
+            correlationID: correlationID,
+            issuedAt: issuedAt,
+            deadline: deadline,
+            payload: .attachImageLocation(attachment)
+        )
+        return try await sendReadOnlyFileRequest(request) { proxy, encoded, reply in
+            proxy.attachImageLocation(
+                encoded,
+                readOnlyFileHandle: readOnlyFileHandle,
+                withReply: reply
+            )
+        }
+    }
+
+    private func sendReadOnlyFileRequest(
+        _ request: DaemonXPCRequest,
+        invoke: @escaping @Sendable (
+            PXEDaemonXPCProtocol,
+            Data,
+            @escaping (Data?, NSError?) -> Void
+        ) -> Void
+    ) async throws -> DaemonXPCResponsePayload {
         try request.validate()
         let encoded = try JSONEncoder().encode(request)
         let responseData = try await performWithCancellation(request: request) { proxy, reply in
-            proxy.importImage(encoded, readOnlyFileHandle: readOnlyFileHandle, withReply: reply)
+            invoke(proxy, encoded, reply)
         }
         let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
         return try response.successPayload(for: request)

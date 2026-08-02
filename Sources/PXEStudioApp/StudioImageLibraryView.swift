@@ -179,6 +179,15 @@ struct StudioImageLibraryView: View {
             StudioISOFoldersSheet()
                 .environment(model)
         }
+        .sheet(isPresented: Binding(
+            get: { model.imageLocationManagerImageID != nil },
+            set: { if !$0 { model.closeImageLocationManager() } }
+        )) {
+            if let image = model.imageLocationManagerImage {
+                StudioImageLocationsSheet(image: image)
+                    .environment(model)
+            }
+        }
     }
 
     @ViewBuilder
@@ -245,6 +254,7 @@ struct StudioImageLibraryView: View {
                 Spacer(minLength: StudioSpacing.small)
                 layoutPicker
                 organizeButton
+                manageLocationsButton
                 manageSourcesButton
                 importButton
             }
@@ -253,8 +263,7 @@ struct StudioImageLibraryView: View {
             HStack(alignment: .center, spacing: StudioSpacing.small) {
                 compactViewMenu
                 Spacer(minLength: 0)
-                organizeButton
-                manageSourcesButton
+                compactManageMenu
                 importButton
             }
             .accessibilityIdentifier("images.controls.compact")
@@ -312,6 +321,50 @@ struct StudioImageLibraryView: View {
 
     private var manageSourcesButton: some View {
         StudioManageISOFoldersButton(action: showISOFolders)
+    }
+
+    private var compactManageMenu: some View {
+        Menu("Manage", systemImage: "ellipsis.circle") {
+            if !model.selectedImageIDs.isEmpty {
+                Button("Organize Selection…", systemImage: "tag") {
+                    model.bulkImageMetadataResult = nil
+                    model.isShowingBulkOrganizer = true
+                }
+                .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
+            }
+
+            if let selected = model.selectedImage {
+                Button("Image Locations…", systemImage: "internaldrive") {
+                    model.openImageLocationManager(for: selected.id)
+                }
+                .disabled(
+                    !model.canManageImageLocations
+                        || model.isImageLocationOperationRunning(selected.id)
+                        || selected.readiness == .importing
+                )
+                .accessibilityIdentifier("images.locations.manageCompact")
+            }
+
+            StudioManageISOFoldersButton(action: showISOFolders)
+        }
+        .help("Organize images and manage their storage locations or discovery folders")
+        .accessibilityIdentifier("images.manage.compact")
+    }
+
+    @ViewBuilder
+    private var manageLocationsButton: some View {
+        if let selected = model.selectedImage {
+            Button("Locations…", systemImage: "internaldrive") {
+                model.openImageLocationManager(for: selected.id)
+            }
+            .disabled(
+                !model.canManageImageLocations
+                    || model.isImageLocationOperationRunning(selected.id)
+                    || selected.readiness == .importing
+            )
+            .help(model.imageLocationManagementHelp)
+            .accessibilityIdentifier("images.locations.manage")
+        }
     }
 
     private var importButton: some View {
@@ -481,6 +534,15 @@ struct StudioImageLibraryView: View {
             model.isShowingBulkOrganizer = true
         }
         .disabled(!model.canBeginPrivilegedOperation)
+        Button("Manage Locations…", systemImage: "internaldrive") {
+            model.selectedImageIDs = [image.id]
+            model.openImageLocationManager(for: image.id)
+        }
+        .disabled(
+            !model.canManageImageLocations
+                || model.isImageLocationOperationRunning(image.id)
+                || image.readiness == .importing
+        )
         Divider()
         Button("Remove Image", systemImage: "trash", role: .destructive) {
             model.prepareImageRemoval(for: image.id)
@@ -721,6 +783,35 @@ struct StudioImageInspector: View {
                 StudioPropertyRow(title: "Integrity", value: image.checksum, monospaced: true)
                 StudioPropertyRow(title: "Imported", value: image.importedAt.formatted(date: .abbreviated, time: .shortened))
                 StudioPropertyRow(title: "Provenance", value: "Not reported by current service contract")
+
+                Divider()
+                let locationState = model.imageLocationState(for: image.id)
+                if let listing = locationState.value {
+                    StudioPropertyRow(
+                        title: "Storage",
+                        value: listing.storageMode.studioTitle
+                    )
+                    StudioPropertyRow(title: "Locations", value: "\(listing.locations.count)")
+                    StudioPropertyRow(
+                        title: "Available",
+                        value: "\(listing.locations.filter { $0.availability == .available }.count)"
+                    )
+                } else {
+                    Text("Load authoritative managed and referenced storage locations on demand.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Manage Locations…", systemImage: "internaldrive") {
+                    model.openImageLocationManager(for: image.id)
+                }
+                .disabled(
+                    !model.canManageImageLocations
+                        || model.isImageLocationOperationRunning(image.id)
+                        || image.readiness == .importing
+                )
+                .help(model.imageLocationManagementHelp)
+                .accessibilityIdentifier("images.locations.manageInspector")
 
                 Divider()
                 Button("Remove Image", role: .destructive) { model.prepareImageRemoval(for: image.id) }

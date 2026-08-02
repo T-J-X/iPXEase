@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v11 contract")
+@Suite("Daemon XPC v12 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {

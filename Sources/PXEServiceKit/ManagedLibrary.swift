@@ -63,6 +63,15 @@ public actor ManagedLibrary {
             isPrimary = location.isPrimary
         }
     }
+    private struct DescriptorSeal: Equatable, Sendable {
+        var device: UInt64
+        var inode: UInt64
+        var byteCount: Int64
+        var modifiedSeconds: Int64
+        var modifiedNanoseconds: Int64
+        var changedSeconds: Int64
+        var changedNanoseconds: Int64
+    }
     private struct PendingRemoval {
         var preflight: PXECore.ImageRemovalPreflight
         var targets: Set<PXECore.ImageRemovalTarget>
@@ -587,6 +596,330 @@ public actor ManagedLibrary {
         guard fsync(descriptor) == 0 else {
             throw ServiceError.importFailed("Could not synchronize a recipe-pack file.")
         }
+    }
+
+    // MARK: - Image locations
+
+    public func imageLocations(
+        for imageID: UUID
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let listing = try await catalogStore.listImageLocationDisclosures(for: imageID)
+        try listing.validate()
+        return listing
+    }
+
+    /// Attaches a user-owned ISO as a referenced secondary location only after
+    /// the helper proves that the supplied read-only descriptor contains the
+    /// canonical image's exact byte count and SHA-256. The bookmark remains an
+    /// opaque access grant in the root-owned catalog and is never returned by
+    /// the disclosure API.
+    public func attachReferencedImageLocation(
+        fromReadOnlyFileHandle input: FileHandle,
+        request: PXECore.ImageLocationAttachmentRequest,
+        locationID: UUID,
+        verifiedAt: Date = Date()
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        try request.validate()
+        let preflight = try await catalogStore.imageLocationAttachmentPreflight(
+            for: request.imageID,
+            bookmarkSHA256: request.bookmarkSHA256
+        )
+        guard preflight.revision == request.expectedRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The image catalog changed before the referenced location was verified. Refresh and try again."
+            )
+        }
+        guard preflight.locationCount < PXECore.ImageLocationDisclosureListing.maximumLocations else {
+            throw ServiceError.invalidConfiguration(
+                "This canonical image already has the maximum number of manageable locations."
+            )
+        }
+        guard !preflight.bookmarkAlreadyAttached else {
+            throw ServiceError.invalidConfiguration(
+                "This security-scoped ISO location is already attached to the canonical image."
+            )
+        }
+        try await Self.verifyReferencedDescriptor(
+            input,
+            bookmarkData: request.bookmarkData,
+            matches: preflight.canonicalImage
+        )
+        try Task.checkCancellation()
+
+        // Hashing may take minutes for large ISOs. Reserve the short mutation
+        // lane only for the revision-checked transactional insert.
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+
+        let location = PXECore.ImageLocation(
+            id: locationID,
+            canonicalImageID: request.imageID,
+            ownership: .referenced,
+            bookmarkData: request.bookmarkData,
+            bookmarkSHA256: request.bookmarkSHA256,
+            volumeIdentifierHint: request.volumeIdentifierHint,
+            availability: .available,
+            isPrimary: false,
+            verifiedAt: verifiedAt,
+            createdAt: verifiedAt
+        )
+        let attached = try await catalogStore.attachImageLocation(
+            location,
+            expectedRevision: request.expectedRevision
+        )
+        cachedCatalog?.revision = attached.revision
+        let disclosure = attached.disclosure()
+        try disclosure.validate()
+        return disclosure
+    }
+
+    public func detachReferencedImageLocation(
+        _ request: PXECore.ImageLocationDetachmentRequest
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        try request.validate()
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        let detached = try await catalogStore.detachImageLocation(
+            id: request.locationID,
+            from: request.imageID,
+            expectedRevision: request.expectedRevision
+        )
+        cachedCatalog?.revision = detached.revision
+        let disclosure = detached.disclosure()
+        try disclosure.validate()
+        return disclosure
+    }
+
+    public func setPrimaryImageLocation(
+        _ request: PXECore.ImageLocationPrimarySelectionRequest
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        try request.validate()
+        let candidate = try await catalogStore.imageLocationPrimaryCandidate(
+            id: request.locationID,
+            imageID: request.imageID
+        )
+        guard candidate.revision == request.expectedRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The image catalog changed before the managed primary was verified. Refresh and try again."
+            )
+        }
+        guard candidate.location.hasManagedCopy,
+              let storedFilename = candidate.location.storedFilename,
+              candidate.location.availability == .available,
+              !candidate.location.isPrimary else {
+            throw ServiceError.invalidConfiguration(
+                "Select an available secondary managed copy as the compatibility primary."
+            )
+        }
+        try await verifyManagedPrimaryCandidate(
+            storedFilename,
+            matches: candidate.canonicalImage
+        )
+        try Task.checkCancellation()
+
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+
+        let updated = try await catalogStore.setPrimaryImageLocation(
+            id: request.locationID,
+            for: request.imageID,
+            expectedRevision: request.expectedRevision
+        )
+        // The legacy image projection stores the selected managed filename, so
+        // every cached projection must be rebuilt after primary selection.
+        cachedCatalog = nil
+        let disclosure = updated.disclosure()
+        try disclosure.validate()
+        return disclosure
+    }
+
+    private nonisolated static func verifyReferencedDescriptor(
+        _ input: FileHandle,
+        bookmarkData: Data,
+        matches image: CanonicalImageContentIdentity
+    ) async throws {
+        var bookmarkIsStale = false
+        let bookmarkedURL: URL
+        do {
+            bookmarkedURL = try URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope, .withoutUI],
+                relativeTo: nil,
+                bookmarkDataIsStale: &bookmarkIsStale
+            )
+        } catch {
+            throw ServiceError.importFailed(
+                "The referenced ISO bookmark could not be resolved safely."
+            )
+        }
+        guard !bookmarkIsStale else {
+            throw ServiceError.importFailed(
+                "The referenced ISO bookmark is stale. Choose the ISO again."
+            )
+        }
+        guard bookmarkedURL.startAccessingSecurityScopedResource() else {
+            throw ServiceError.importFailed(
+                "The referenced ISO bookmark no longer grants read access."
+            )
+        }
+        defer { bookmarkedURL.stopAccessingSecurityScopedResource() }
+
+        let bookmarkedDescriptor = open(
+            bookmarkedURL.path,
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard bookmarkedDescriptor >= 0 else {
+            throw ServiceError.importFailed(
+                "The referenced ISO bookmark does not resolve to a safe regular file."
+            )
+        }
+        defer { close(bookmarkedDescriptor) }
+        let bookmarkedSeal = try descriptorSeal(
+            bookmarkedDescriptor,
+            failureMessage: "The referenced ISO bookmark does not resolve to a regular file."
+        )
+        let verifiedSeal = try await verifyCanonicalDescriptor(
+            input,
+            matches: image,
+            label: "referenced ISO"
+        )
+        guard bookmarkedSeal == verifiedSeal,
+              try descriptorSeal(
+                  bookmarkedDescriptor,
+                  failureMessage: "The referenced ISO bookmark target disappeared during verification."
+              ) == bookmarkedSeal else {
+            throw ServiceError.importFailed(
+                "The referenced ISO bookmark does not identify the verified file descriptor."
+            )
+        }
+    }
+
+    private func verifyManagedPrimaryCandidate(
+        _ storedFilename: String,
+        matches image: CanonicalImageContentIdentity
+    ) async throws {
+        let candidateURL = imagesDirectory.appendingPathComponent(storedFilename)
+        let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The selected managed copy is missing or cannot be opened safely."
+            )
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        let seal = try await Self.verifyCanonicalDescriptor(
+            handle,
+            matches: image,
+            label: "managed primary copy"
+        )
+        var pathMetadata = stat()
+        guard lstat(candidateURL.path, &pathMetadata) == 0,
+              pathMetadata.st_mode & S_IFMT == S_IFREG,
+              Self.descriptorSeal(pathMetadata) == seal else {
+            throw ServiceError.invalidConfiguration(
+                "The selected managed copy changed before it could become primary."
+            )
+        }
+    }
+
+    private nonisolated static func verifyCanonicalDescriptor(
+        _ input: FileHandle,
+        matches image: CanonicalImageContentIdentity,
+        label: String
+    ) async throws -> DescriptorSeal {
+        let descriptor = input.fileDescriptor
+        guard descriptor >= 0, fcntl(descriptor, F_GETFL) & O_ACCMODE == O_RDONLY else {
+            throw ServiceError.importFailed(
+                "The \(label) must be supplied through a read-only file handle."
+            )
+        }
+        var initial = stat()
+        guard fstat(descriptor, &initial) == 0,
+              initial.st_mode & S_IFMT == S_IFREG else {
+            throw ServiceError.importFailed("The \(label) is not a regular file.")
+        }
+        guard Int64(initial.st_size) == image.byteCount else {
+            throw ServiceError.importFailed(
+                "The \(label) size does not match the canonical image."
+            )
+        }
+
+        let originalOffset = try input.offset()
+        defer { try? input.seek(toOffset: originalOffset) }
+        try input.seek(toOffset: 0)
+        var hasher = SHA256()
+        var consumed: Int64 = 0
+        let chunkSize = 4 * 1_024 * 1_024
+        while consumed < image.byteCount {
+            try Task.checkCancellation()
+            let requested = Int(min(Int64(chunkSize), image.byteCount - consumed))
+            guard let data = try input.read(upToCount: requested), !data.isEmpty else {
+                throw ServiceError.importFailed(
+                    "The \(label) became shorter while it was being verified."
+                )
+            }
+            hasher.update(data: data)
+            consumed += Int64(data.count)
+        }
+        if let trailing = try input.read(upToCount: 1), !trailing.isEmpty {
+            throw ServiceError.importFailed(
+                "The \(label) grew while it was being verified."
+            )
+        }
+
+        var final = stat()
+        guard fstat(descriptor, &final) == 0,
+              initial.st_dev == final.st_dev,
+              initial.st_ino == final.st_ino,
+              initial.st_size == final.st_size,
+              initial.st_mtimespec.tv_sec == final.st_mtimespec.tv_sec,
+              initial.st_mtimespec.tv_nsec == final.st_mtimespec.tv_nsec,
+              initial.st_ctimespec.tv_sec == final.st_ctimespec.tv_sec,
+              initial.st_ctimespec.tv_nsec == final.st_ctimespec.tv_nsec else {
+            throw ServiceError.importFailed(
+                "The \(label) changed while it was being verified."
+            )
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard consumed == image.byteCount, digest == image.sha256 else {
+            throw ServiceError.importFailed(
+                "The \(label) SHA-256 does not match the canonical image."
+            )
+        }
+        return descriptorSeal(initial)
+    }
+
+    private nonisolated static func descriptorSeal(
+        _ descriptor: Int32,
+        failureMessage: String
+    ) throws -> DescriptorSeal {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG else {
+            throw ServiceError.importFailed(failureMessage)
+        }
+        return descriptorSeal(metadata)
+    }
+
+    private nonisolated static func descriptorSeal(_ metadata: stat) -> DescriptorSeal {
+        DescriptorSeal(
+            device: UInt64(metadata.st_dev),
+            inode: UInt64(metadata.st_ino),
+            byteCount: Int64(metadata.st_size),
+            modifiedSeconds: Int64(metadata.st_mtimespec.tv_sec),
+            modifiedNanoseconds: Int64(metadata.st_mtimespec.tv_nsec),
+            changedSeconds: Int64(metadata.st_ctimespec.tv_sec),
+            changedNanoseconds: Int64(metadata.st_ctimespec.tv_nsec)
+        )
     }
 
     public func librarySources() async throws -> [PXECore.LibrarySource] {

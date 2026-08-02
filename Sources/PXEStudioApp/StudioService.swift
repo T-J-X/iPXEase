@@ -18,6 +18,24 @@ protocol StudioServiceFacade: AnyObject {
     func listLibrarySources() async throws -> StudioLibrarySourceListing
     func listRecipePacks() async throws -> PXECore.RecipePackListing
     func listDownloads() async throws -> PXECore.DownloadListing
+    func listImageLocations(
+        for imageID: UUID
+    ) async throws -> PXECore.ImageLocationDisclosureListing
+    func attachReferencedImageLocation(
+        from url: URL,
+        to imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing
+    func detachImageLocation(
+        id locationID: UUID,
+        from imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing
+    func setPrimaryImageLocation(
+        id locationID: UUID,
+        for imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing
     func installUserTrustedDownloadSource(
         _ request: PXECore.UserTrustedDownloadSourceInstallRequest
     ) async throws -> PXECore.DownloadSourceMutationResult
@@ -88,12 +106,26 @@ extension PXECore.RecipePackMutationResult: StudioCommandMutationResult {
     }
 }
 
+extension PXECore.ImageLocationMutationResult: StudioCommandMutationResult {
+    fileprivate func validateStudioCommand(_ commandID: UUID) throws {
+        guard self.commandID == commandID else {
+            throw DaemonXPCContractError.embeddedCommandMismatch
+        }
+    }
+}
+
 /// Production composition root for the signed launch daemon. Constructing this
 /// adapter only creates inert registration/connection objects; it never installs
 /// the helper or starts a listener. Privileged work begins only after an explicit
 /// user action and an enabled SMAppService registration.
 @MainActor
 final class ProductionStudioService: StudioServiceFacade {
+    private struct ReadOnlyISOAccess {
+        let fileHandle: FileHandle
+        let bookmarkData: Data?
+        let volumeName: String?
+    }
+
     private struct SessionRateObservation {
         var bytesPerSecond: Double
         var observedAt: Date
@@ -169,31 +201,16 @@ final class ProductionStudioService: StudioServiceFacade {
     }
 
     func importImage(from url: URL) async throws -> StudioSnapshot {
-        guard url.pathExtension.lowercased() == "iso" else {
-            throw StudioServiceError.invalidImage
-        }
         try await connect()
-
-        // Keep the security-scoped grant alive until the helper has consumed the
-        // descriptor. The helper receives no client-controlled filesystem path.
-        let didAccessSecurityScope = url.startAccessingSecurityScopedResource()
-        defer {
-            if didAccessSecurityScope {
-                url.stopAccessingSecurityScopedResource()
-            }
+        return try await withSecurityScopedReadOnlyISO(at: url) { access in
+            let payload = DaemonImportPayload(originalFilename: url.lastPathComponent)
+            let response = try await self.client.importImage(
+                readOnlyFileHandle: access.fileHandle,
+                payload: payload
+            )
+            self.snapshot = try await self.decodeSnapshot(response)
+            return self.snapshot
         }
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw StudioServiceError.invalidImage
-        }
-        defer { try? handle.close() }
-
-        let payload = DaemonImportPayload(originalFilename: url.lastPathComponent)
-        let response = try await client.importImage(readOnlyFileHandle: handle, payload: payload)
-        snapshot = try await decodeSnapshot(response)
-        return snapshot
     }
 
     func removeImage(id: UUID) async throws -> StudioSnapshot {
@@ -235,6 +252,140 @@ final class ProductionStudioService: StudioServiceFacade {
         }
         try listing.validate()
         return listing
+    }
+
+    func listImageLocations(
+        for imageID: UUID
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        try await connect()
+        let response = try await client.send(payload: .listImageLocations(
+            PXECore.ImageLocationListingRequest(imageID: imageID)
+        ))
+        guard case .imageLocationsListed(let listing) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try listing.validate()
+        guard listing.canonicalImageID == imageID else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return listing
+    }
+
+    func attachReferencedImageLocation(
+        from url: URL,
+        to imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        try await connect()
+        return try await withSecurityScopedReadOnlyISO(at: url, createsBookmark: true) { access in
+            guard let bookmark = access.bookmarkData else {
+                throw StudioServiceError.invalidImage
+            }
+            let hintParts = [url.lastPathComponent, access.volumeName]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let displayHint = String(
+                hintParts.joined(separator: " — ")
+                    .replacingOccurrences(of: "\0", with: "")
+                    .replacingOccurrences(of: "\r", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .prefix(512)
+            )
+            let attachment = PXECore.ImageLocationAttachmentRequest(
+                imageID: imageID,
+                expectedRevision: expectedRevision,
+                originalFilename: url.lastPathComponent,
+                bookmarkData: bookmark,
+                volumeIdentifierHint: displayHint.isEmpty ? nil : displayHint
+            )
+            try attachment.validate()
+            let response = try await self.client.attachImageLocation(
+                readOnlyFileHandle: access.fileHandle,
+                request: attachment
+            )
+            guard case .imageLocationAttached(let result) = response else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return result.listing
+        }
+    }
+
+    /// Keeps the security-scoped grant and descriptor alive until the helper has
+    /// consumed the request. The helper receives no client-controlled path.
+    private func withSecurityScopedReadOnlyISO<Result>(
+        at url: URL,
+        createsBookmark: Bool = false,
+        operation: @MainActor (ReadOnlyISOAccess) async throws -> Result
+    ) async throws -> Result {
+        guard url.pathExtension.lowercased() == "iso" else {
+            throw StudioServiceError.invalidImage
+        }
+        let didAccessSecurityScope = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccessSecurityScope {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let access: ReadOnlyISOAccess
+        do {
+            let bookmark = try createsBookmark
+                ? url.bookmarkData(
+                    options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                    includingResourceValuesForKeys: [.volumeNameKey],
+                    relativeTo: nil
+                )
+                : nil
+            access = ReadOnlyISOAccess(
+                fileHandle: try FileHandle(forReadingFrom: url),
+                bookmarkData: bookmark,
+                volumeName: try? url.resourceValues(forKeys: [.volumeNameKey]).volumeName
+            )
+        } catch {
+            throw StudioServiceError.invalidImage
+        }
+        defer { try? access.fileHandle.close() }
+        return try await operation(access)
+    }
+
+    func detachImageLocation(
+        id locationID: UUID,
+        from imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let request = PXECore.ImageLocationDetachmentRequest(
+            imageID: imageID,
+            locationID: locationID,
+            expectedRevision: expectedRevision
+        )
+        try request.validate()
+        let result: PXECore.ImageLocationMutationResult = try await typedMutation(
+            .detachImageLocation(request)
+        ) { payload in
+            guard case .imageLocationDetached(let result) = payload else { return nil }
+            return result
+        }
+        return result.listing
+    }
+
+    func setPrimaryImageLocation(
+        id locationID: UUID,
+        for imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let request = PXECore.ImageLocationPrimarySelectionRequest(
+            imageID: imageID,
+            locationID: locationID,
+            expectedRevision: expectedRevision
+        )
+        try request.validate()
+        let result: PXECore.ImageLocationMutationResult = try await typedMutation(
+            .setPrimaryImageLocation(request)
+        ) { payload in
+            guard case .primaryImageLocationSet(let result) = payload else { return nil }
+            return result
+        }
+        return result.listing
     }
 
     func createDownloadJob(

@@ -343,6 +343,7 @@ private extension StudioOperationKey {
         case .server: "Server lifecycle"
         case .imageImport: "Managed image import"
         case .imageRemoval(let id): "Image \(id.uuidString)"
+        case .imageLocation(let id): "Image locations \(id.uuidString)"
         case .download(let id): "Download \(id)"
         case .recipePack(let id): "Recipe pack \(id)"
         case .managementOwner: "Management ownership"

@@ -4,6 +4,7 @@ enum StudioOperationDomain: String, CaseIterable, Sendable {
     case server
     case imageImport
     case imageRemoval
+    case imageLocation
     case download
     case recipePack
     case managementOwner
@@ -17,7 +18,7 @@ enum StudioOperationDomain: String, CaseIterable, Sendable {
 
     var allowsConcurrentTargets: Bool {
         switch self {
-        case .imageRemoval, .profile:
+        case .imageRemoval, .imageLocation, .profile:
             true
         default:
             false
@@ -29,6 +30,7 @@ enum StudioOperationKey: Hashable, Sendable {
     case server
     case imageImport
     case imageRemoval(UUID)
+    case imageLocation(UUID)
     case download(String)
     case recipePack(String)
     case managementOwner
@@ -46,6 +48,7 @@ enum StudioOperationKey: Hashable, Sendable {
         case .server: .server
         case .imageImport: .imageImport
         case .imageRemoval: .imageRemoval
+        case .imageLocation: .imageLocation
         case .download: .download
         case .recipePack: .recipePack
         case .managementOwner: .managementOwner
