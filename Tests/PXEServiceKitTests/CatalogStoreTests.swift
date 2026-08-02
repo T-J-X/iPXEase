@@ -30,6 +30,7 @@ func SQLiteCatalogRoundTrip() async throws {
         "boot_recipe", "media_provider", "compatibility_evidence", "image_category", "image_tag",
         "recipe_pack_state", "recipe_pack", "recipe_pack_asset",
         "discovered_library_image", "source_observation_identity",
+        "source_observation_reconciliation_receipt",
     ] {
         #expect(try SQLiteCatalogProbe.int(
             at: databaseURL,
@@ -462,6 +463,10 @@ func catalogSchemaElevenMigrationRollbackAndRecovery() async throws {
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'source_observation_identity%'"
     ) == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'source_observation_reconciliation_receipt%'"
+    ) == 0)
 
     let failingMigration = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 11)
     await #expect(throws: ServiceError.self) { _ = try await failingMigration.load() }
@@ -469,6 +474,10 @@ func catalogSchemaElevenMigrationRollbackAndRecovery() async throws {
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'source_observation_identity%'"
+    ) == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'source_observation_reconciliation_receipt%'"
     ) == 0)
     let backupURL = preMigrationBackupURL(for: databaseURL, fromVersion: 10)
     #expect(FileManager.default.fileExists(atPath: backupURL.path))
@@ -481,6 +490,18 @@ func catalogSchemaElevenMigrationRollbackAndRecovery() async throws {
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('source_observation_identity')"
     ) == 8)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('source_observation_reconciliation_receipt')"
+    ) == 7)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_foreign_key_list('source_observation_reconciliation_receipt')"
+    ) == 0)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'source_observation_reconciliation_receipt_time'"
+    ) == 1)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('source_observation_identity_content_match', 'source_observation_identity_canonical')"

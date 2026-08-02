@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import PXECore
+import SQLite3
 import Testing
 @testable import PXEServiceKit
 
@@ -217,48 +219,200 @@ struct LibrarySourceTests {
             expectedSourceRevision: 2,
             bookmarkData: Data("unknown-file-bookmark".utf8)
         )
-        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
-        #expect(preflight.source.revision == 2)
-        #expect(preflight.observation.id == observation.id)
-        #expect(preflight.observationFingerprintSHA256 == observation.observationFingerprintSHA256)
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(let verifiedSource, let verifiedObservation, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
+        #expect(verifiedSource.revision == 2)
+        #expect(verifiedObservation.id == observation.id)
+        #expect(fingerprint == observation.observationFingerprintSHA256)
 
         let verifiedAt = scannedAt.addingTimeInterval(5)
         let digest = String(repeating: "b", count: 64)
-        let commandID = UUID()
         let committed = try await store.commitLibrarySourceObservationReconciliation(
             request,
             commandID: commandID,
-            observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+            observationFingerprintSHA256: fingerprint,
             contentSHA256: digest,
             verifiedByteCount: observation.byteCount,
             verifiedAt: verifiedAt
         )
-        #expect(committed.disposition == .verifiedUnmatched)
-        #expect(committed.sourceRevision == 3)
-        #expect(committed.catalogRevision == 1)
-        #expect(committed.canonicalImageID == nil)
-        #expect(committed.imageLocationID == nil)
+        let committedResult = committed.result
+        #expect(committedResult.disposition == .verifiedUnmatched)
+        #expect(committedResult.sourceRevision == 3)
+        #expect(committedResult.catalogRevision == 1)
+        #expect(committedResult.canonicalImageID == nil)
+        #expect(committedResult.imageLocationID == nil)
         #expect((try await store.load()).images.isEmpty)
 
         let listed = try #require(
             (try await store.listDiscoveredLibraryImages(sourceID: source.id)).first
         )
-        #expect(listed.identity == committed.identity)
+        #expect(listed.identity == committedResult.identity)
         #expect(try await store.listLibrarySources().first?.revision == 3)
 
         let replay = try await store.commitLibrarySourceObservationReconciliation(
             request,
-            commandID: UUID(),
-            observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+            commandID: commandID,
+            observationFingerprintSHA256: fingerprint,
             contentSHA256: digest,
             verifiedByteCount: observation.byteCount,
             verifiedAt: verifiedAt.addingTimeInterval(300)
         )
-        #expect(replay.sourceRevision == committed.sourceRevision)
-        #expect(replay.catalogRevision == committed.catalogRevision)
-        #expect(replay.verifiedAt == committed.verifiedAt)
-        #expect(replay.identity == committed.identity)
+        #expect(replay.result == committedResult)
+        #expect(replay.commitDecidedAt == committed.commitDecidedAt)
         #expect(try await store.listLibrarySources().first?.revision == 3)
+        let replayPreflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        #expect(replayPreflight == .replay(committed))
+        await #expect(throws: ServiceError.self) {
+            _ = try await store.librarySourceObservationReconciliationPreflight(
+                request,
+                commandID: UUID()
+            )
+        }
+    }
+
+    @Test("a deadline expiring at the final commit gate rolls back identity and receipt")
+    func reconciliationDeadlineGateRollsBackAtomically() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let source = sourceFixture(name: "Deadline")
+        let observation = discoveredFixture(
+            sourceID: source.id,
+            filename: "Deadline.iso",
+            byteCount: 8_192
+        )
+        let scannedAt = Date(timeIntervalSince1970: 1_835_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: scannedAt,
+            completedAt: scannedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("deadline-file-bookmark".utf8)
+        )
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(_, _, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
+
+        await #expect(throws: DaemonXPCContractError.deadlineExceeded) {
+            _ = try await store.commitLibrarySourceObservationReconciliation(
+                request,
+                commandID: commandID,
+                observationFingerprintSHA256: fingerprint,
+                contentSHA256: String(repeating: "d", count: 64),
+                verifiedByteCount: observation.byteCount,
+                verifiedAt: scannedAt.addingTimeInterval(1),
+                deadline: Date().addingTimeInterval(0.2),
+                precommitValidation: { _ = usleep(300_000) }
+            )
+        }
+        #expect(try await store.listLibrarySources().first?.revision == 2)
+        #expect((try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.identity == nil)
+        #expect((try await store.load()).revision == 0)
+        let after = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify = after else {
+            Issue.record("A rolled-back command left a durable replay receipt")
+            return
+        }
+    }
+
+    @Test("receipt insertion failure rolls back the entire reconciliation transaction")
+    func reconciliationReceiptFailureRollsBackAtomically() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+        let store = CatalogStore(catalogURL: databaseURL)
+        let source = sourceFixture(name: "Receipt rollback")
+        let observation = discoveredFixture(
+            sourceID: source.id,
+            filename: "Receipt.iso",
+            byteCount: 16_384
+        )
+        let scannedAt = Date(timeIntervalSince1970: 1_836_000_000)
+        try await store.upsertLibrarySource(source)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            startedAt: scannedAt,
+            completedAt: scannedAt,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let request = LibrarySourceObservationReconciliationRequest(
+            sourceID: source.id,
+            observationID: observation.id,
+            expectedSourceRevision: 2,
+            bookmarkData: Data("receipt-file-bookmark".utf8)
+        )
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(_, _, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
+        try executeLibrarySourceSQL(
+            at: databaseURL,
+            sql: """
+                CREATE TRIGGER reject_source_observation_receipt
+                BEFORE INSERT ON source_observation_reconciliation_receipt
+                BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END
+                """
+        )
+
+        await #expect(throws: ServiceError.self) {
+            _ = try await store.commitLibrarySourceObservationReconciliation(
+                request,
+                commandID: commandID,
+                observationFingerprintSHA256: fingerprint,
+                contentSHA256: String(repeating: "e", count: 64),
+                verifiedByteCount: observation.byteCount,
+                verifiedAt: scannedAt.addingTimeInterval(1)
+            )
+        }
+        #expect(try await store.listLibrarySources().first?.revision == 2)
+        #expect((try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.identity == nil)
+        #expect((try await store.load()).revision == 0)
+        try executeLibrarySourceSQL(
+            at: databaseURL,
+            sql: "DROP TRIGGER reject_source_observation_receipt"
+        )
+        let after = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify = after else {
+            Issue.record("A failed receipt insert left a durable replay receipt")
+            return
+        }
     }
 
     @Test("matched observations attach once and scan state propagates without deleting the location")
@@ -291,18 +445,27 @@ struct LibrarySourceTests {
             expectedSourceRevision: 2,
             bookmarkData: Data("matched-file-bookmark".utf8)
         )
-        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(_, _, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
         let attached = try await store.commitLibrarySourceObservationReconciliation(
             request,
-            commandID: UUID(),
-            observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+            commandID: commandID,
+            observationFingerprintSHA256: fingerprint,
             contentSHA256: canonical.sha256,
             verifiedByteCount: canonical.byteCount,
             verifiedAt: firstScan.addingTimeInterval(1)
         )
-        let linkedLocationID = try #require(attached.imageLocationID)
-        #expect(attached.disposition == .attached)
-        #expect(attached.canonicalImageID == canonical.id)
+        let attachedResult = attached.result
+        let linkedLocationID = try #require(attachedResult.imageLocationID)
+        #expect(attachedResult.disposition == .attached)
+        #expect(attachedResult.canonicalImageID == canonical.id)
         var locations = try await store.listImageLocations(for: canonical.id)
         #expect(locations.locations.count == 2)
         #expect(locations.locations.first(where: { $0.id == linkedLocationID })?.ownership == .referenced)
@@ -464,12 +627,20 @@ struct LibrarySourceTests {
             expectedSourceRevision: 2,
             bookmarkData: Data("overflow-location".utf8)
         )
-        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(_, _, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
         await #expect(throws: ServiceError.self) {
             _ = try await store.commitLibrarySourceObservationReconciliation(
                 request,
-                commandID: UUID(),
-                observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+                commandID: commandID,
+                observationFingerprintSHA256: fingerprint,
                 contentSHA256: canonical.sha256,
                 verifiedByteCount: canonical.byteCount,
                 verifiedAt: scannedAt.addingTimeInterval(1)
@@ -509,11 +680,19 @@ struct LibrarySourceTests {
             expectedSourceRevision: 2,
             bookmarkData: Data("race-file-bookmark".utf8)
         )
-        let preflight = try await store.librarySourceObservationReconciliationPreflight(request)
+        let commandID = UUID()
+        let preflight = try await store.librarySourceObservationReconciliationPreflight(
+            request,
+            commandID: commandID
+        )
+        guard case .verify(_, _, let fingerprint) = preflight else {
+            Issue.record("A new command unexpectedly returned a replay receipt")
+            return
+        }
         await #expect(throws: ServiceError.self) {
             _ = try await store.commitLibrarySourceObservationReconciliation(
                 request,
-                commandID: UUID(),
+                commandID: commandID,
                 observationFingerprintSHA256: String(repeating: "f", count: 64),
                 contentSHA256: String(repeating: "c", count: 64),
                 verifiedByteCount: observation.byteCount,
@@ -539,7 +718,7 @@ struct LibrarySourceTests {
             _ = try await store.commitLibrarySourceObservationReconciliation(
                 request,
                 commandID: UUID(),
-                observationFingerprintSHA256: preflight.observationFingerprintSHA256,
+                observationFingerprintSHA256: fingerprint,
                 contentSHA256: String(repeating: "c", count: 64),
                 verifiedByteCount: observation.byteCount,
                 verifiedAt: racingScan.addingTimeInterval(1)
@@ -656,4 +835,26 @@ private func makeSourceTestDirectory() throws -> URL {
         .appendingPathComponent("PXELibrarySourceTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func executeLibrarySourceSQL(at url: URL, sql: String) throws {
+    var database: OpaquePointer?
+    guard sqlite3_open_v2(
+        url.path,
+        &database,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+        nil
+    ) == SQLITE_OK, let database else {
+        if let database { sqlite3_close_v2(database) }
+        throw LibrarySourceSQLTestError.openFailed
+    }
+    defer { sqlite3_close_v2(database) }
+    guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+        throw LibrarySourceSQLTestError.statementFailed(String(cString: sqlite3_errmsg(database)))
+    }
+}
+
+private enum LibrarySourceSQLTestError: Error {
+    case openFailed
+    case statementFailed(String)
 }

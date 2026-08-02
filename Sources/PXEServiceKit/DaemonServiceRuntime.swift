@@ -618,7 +618,6 @@ public actor DaemonServiceRuntime {
         }
         await refreshExpiredSession()
         let response: DaemonXPCResponse
-        var shouldRecordRevisionChange = false
         do {
             try request.validate()
             guard case .attachImageLocation(let payload) = request.payload else {
@@ -686,6 +685,7 @@ public actor DaemonServiceRuntime {
         }
         await refreshExpiredSession()
         let response: DaemonXPCResponse
+        var shouldRecordRevisionChange = false
         do {
             try request.validate()
             guard case .reconcileLibrarySourceObservation(let payload) = request.payload else {

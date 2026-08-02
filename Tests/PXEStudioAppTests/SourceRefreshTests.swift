@@ -1,11 +1,43 @@
 import Foundation
 import PXECore
+import PXEServiceKit
 import Testing
 @testable import PXEStudioApp
 
 @Suite("Library source refresh", .serialized)
 @MainActor
 struct SourceRefreshTests {
+    @Test("descriptor retry classification excludes logical helper failures")
+    func descriptorRetryClassification() {
+        let busy = ServiceErrorDTO(
+            code: "busy",
+            message: "The helper is busy.",
+            retryAfterMilliseconds: 250
+        )
+        let unauthorized = ServiceErrorDTO(
+            code: "authorizationRequired",
+            message: "Authorization is required."
+        )
+        let definitiveDeadline = ServiceErrorDTO(
+            code: "deadlineExceeded",
+            message: "The daemon rejected the operation before commit."
+        )
+        let interrupted = NSError(
+            domain: NSCocoaErrorDomain,
+            code: CocoaError.Code.xpcConnectionInterrupted.rawValue
+        )
+
+        #expect(!ProductionStudioService.isIndeterminateDescriptorOutcome(busy))
+        #expect(!ProductionStudioService.isIndeterminateDescriptorOutcome(unauthorized))
+        #expect(!ProductionStudioService.isIndeterminateDescriptorOutcome(definitiveDeadline))
+        #expect(ProductionStudioService.isIndeterminateDescriptorOutcome(interrupted))
+        #expect(ProductionStudioService.isIndeterminateDescriptorOutcome(
+            DaemonXPCContractError.deadlineExceeded
+        ))
+        #expect(!ProductionStudioService.isRetryableXPCTransportError(busy))
+        #expect(!ProductionStudioService.isRetryableXPCTransportError(unauthorized))
+    }
+
     @Test("passive helper-enabled failures retain the last listing without interrupting the user")
     func passiveEnabledHelperFailureIsNonmodal() async {
         let source = makeSource()

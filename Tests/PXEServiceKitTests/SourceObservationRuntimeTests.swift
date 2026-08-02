@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import PXECore
 import Testing
@@ -143,6 +144,86 @@ struct SourceObservationRuntimeTests {
         #expect(state.observation.identity == nil)
     }
 
+    @Test("in-place mutation after hashing is rejected before catalog commit")
+    func inPlaceMutationAfterHashingLeavesNoHiddenCommit() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+        let request = fixture.daemonRequest()
+        let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        defer { try? descriptor.close() }
+
+        try await runtime.beginHeldMutationForTesting()
+        let operation = Task {
+            await runtime.reconcileLibrarySourceObservation(
+                request,
+                readOnlyFileHandle: descriptor,
+                client: fixture.owner
+            )
+        }
+        guard try await sourceObservationRuntimeWaitForQueuedMutation(runtime) else {
+            await runtime.endHeldMutationForTesting()
+            _ = await operation.value
+            Issue.record("Reconciliation did not reach the held mutation lane")
+            return
+        }
+
+        let mutationDescriptor = open(fixture.observedISO.path, O_WRONLY | O_CLOEXEC)
+        #expect(mutationDescriptor >= 0)
+        var changedByte = fixture.observedBytes[0] ^ 0xFF
+        let writeCount = withUnsafeBytes(of: &changedByte) { bytes in
+            pwrite(mutationDescriptor, bytes.baseAddress, 1, 0)
+        }
+        #expect(writeCount == 1)
+        #expect(fsync(mutationDescriptor) == 0)
+        if mutationDescriptor >= 0 { close(mutationDescriptor) }
+        await runtime.endHeldMutationForTesting()
+
+        let response = await operation.value
+        #expect(response.failure?.code == "importFailed")
+        let state = try await fixture.catalogState()
+        #expect(state.source.revision == fixture.reconciliation.expectedSourceRevision)
+        #expect(state.observation.identity == nil)
+    }
+
+    @Test("atomic path replacement after hashing is rejected before catalog commit")
+    func atomicReplacementAfterHashingLeavesNoHiddenCommit() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+        let request = fixture.daemonRequest()
+        let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        defer { try? descriptor.close() }
+
+        try await runtime.beginHeldMutationForTesting()
+        let operation = Task {
+            await runtime.reconcileLibrarySourceObservation(
+                request,
+                readOnlyFileHandle: descriptor,
+                client: fixture.owner
+            )
+        }
+        guard try await sourceObservationRuntimeWaitForQueuedMutation(runtime) else {
+            await runtime.endHeldMutationForTesting()
+            _ = await operation.value
+            Issue.record("Reconciliation did not reach the held mutation lane")
+            return
+        }
+
+        let replacement = fixture.observedISO
+            .deletingLastPathComponent()
+            .appendingPathComponent("replacement.iso")
+        try fixture.observedBytes.write(to: replacement)
+        #expect(rename(replacement.path, fixture.observedISO.path) == 0)
+        await runtime.endHeldMutationForTesting()
+
+        let response = await operation.value
+        #expect(response.failure?.code == "importFailed")
+        let state = try await fixture.catalogState()
+        #expect(state.source.revision == fixture.reconciliation.expectedSourceRevision)
+        #expect(state.observation.identity == nil)
+    }
+
     @Test("duplicate command replay returns the cached result without reading another descriptor")
     func duplicateCommandReplayDoesNotReverifyOrMutate() async throws {
         let fixture = try await SourceObservationRuntimeFixture.make()
@@ -175,6 +256,100 @@ struct SourceObservationRuntimeTests {
         let state = try await fixture.catalogState()
         #expect(state.source.revision == firstResult.sourceRevision)
         #expect(state.observation.identity == firstResult.identity)
+    }
+
+    @Test("durable replay survives runtime restart and mutable source deletion")
+    func durableReplaySurvivesRestartAndSourceDeletion() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtimeA = try await fixture.authorizedRuntime()
+        let request = fixture.daemonRequest(
+            commandID: UUID(uuidString: "4411B28C-77DA-4714-8BA5-E0AABAB4C8B2")!
+        )
+        let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let first = await runtimeA.reconcileLibrarySourceObservation(
+            request,
+            readOnlyFileHandle: descriptor,
+            client: fixture.owner
+        )
+        try descriptor.close()
+        let firstResult = try sourceObservationRuntimeResult(first, for: request)
+
+        let removed = try await CatalogStore(catalogURL: fixture.catalogURL).removeLibrarySource(
+            id: fixture.source.id,
+            expectedRevision: firstResult.sourceRevision
+        )
+        #expect(removed)
+
+        let decoyURL = fixture.parentRoot.appendingPathComponent("restart-decoy.iso")
+        try Data("receipt replay must not read this descriptor".utf8).write(to: decoyURL)
+        let decoyDescriptor = try FileHandle(forReadingFrom: decoyURL)
+        defer { try? decoyDescriptor.close() }
+        let runtimeB = DaemonServiceRuntime(
+            baseRoot: fixture.baseRoot,
+            managementPolicy: fixture.policy
+        )
+        let replay = await runtimeB.reconcileLibrarySourceObservation(
+            request,
+            readOnlyFileHandle: decoyDescriptor,
+            client: fixture.owner
+        )
+
+        #expect(try sourceObservationRuntimeResult(replay, for: request) == firstResult)
+        #expect(replay.completedAt == first.completedAt)
+        #expect(try await CatalogStore(catalogURL: fixture.catalogURL).listLibrarySources().isEmpty)
+        #expect(try await CatalogStore(catalogURL: fixture.catalogURL)
+            .listDiscoveredLibraryImages(sourceID: fixture.source.id).isEmpty)
+    }
+
+    @Test("durable receipts reject command collisions and stale new commands")
+    func durableReceiptRejectsCollisionAndDifferentCommand() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtimeA = try await fixture.authorizedRuntime()
+        let commandID = UUID(uuidString: "07CEEBFA-4BCC-4597-A3D8-808FE9A5BD94")!
+        let request = fixture.daemonRequest(commandID: commandID)
+        let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        _ = await runtimeA.reconcileLibrarySourceObservation(
+            request,
+            readOnlyFileHandle: descriptor,
+            client: fixture.owner
+        )
+        try descriptor.close()
+
+        var collidingPayload = fixture.reconciliation
+        collidingPayload.bookmarkData = Data("different-bookmark-authority".utf8)
+        collidingPayload.bookmarkSHA256 = OpaqueBookmarkGrant.digest(collidingPayload.bookmarkData)
+        let collisionRequest = DaemonXPCRequest(
+            commandID: commandID,
+            payload: .reconcileLibrarySourceObservation(collidingPayload)
+        )
+        let decoyDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        defer { try? decoyDescriptor.close() }
+        let runtimeB = DaemonServiceRuntime(
+            baseRoot: fixture.baseRoot,
+            managementPolicy: fixture.policy
+        )
+        let collision = await runtimeB.reconcileLibrarySourceObservation(
+            collisionRequest,
+            readOnlyFileHandle: decoyDescriptor,
+            client: fixture.owner
+        )
+        #expect(collision.failure?.code == "duplicateCommand")
+
+        let differentCommand = fixture.daemonRequest(commandID: UUID())
+        let runtimeC = DaemonServiceRuntime(
+            baseRoot: fixture.baseRoot,
+            managementPolicy: fixture.policy
+        )
+        let stale = await runtimeC.reconcileLibrarySourceObservation(
+            differentCommand,
+            readOnlyFileHandle: decoyDescriptor,
+            client: fixture.owner
+        )
+        #expect(stale.failure?.code == "invalidRequest")
+        let state = try await fixture.catalogState()
+        #expect(state.source.revision == fixture.reconciliation.expectedSourceRevision + 1)
     }
 }
 

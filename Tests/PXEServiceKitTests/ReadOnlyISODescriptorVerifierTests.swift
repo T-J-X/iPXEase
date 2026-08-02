@@ -455,20 +455,30 @@ struct ReadOnlyISODescriptorVerifierTests {
         defer { if descriptor >= 0 { close(descriptor) } }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
 
-        let evidence = try await library.verifyLibrarySourceObservation(
+        let commandID = UUID()
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
             fromReadOnlyFileHandle: handle,
-            request: request
+            request: request,
+            commandID: commandID
         )
+        let evidence: VerifiedLibrarySourceObservation
+        guard case .verified(let verified) = preparation else {
+            Issue.record("A new reconciliation unexpectedly returned a replay receipt")
+            return
+        }
+        evidence = verified
         #expect(evidence.request == request)
         #expect(evidence.observationFingerprintSHA256 == observed.observationFingerprintSHA256)
         #expect(evidence.contentSHA256 == sha256(bytes))
         #expect(evidence.verifiedByteCount == Int64(bytes.count))
 
-        let commandID = UUID()
-        let result = try await library.commitLibrarySourceObservationReconciliation(
+        let committed = try await library.commitLibrarySourceObservationReconciliation(
             evidence,
-            commandID: commandID
+            revalidatingReadOnlyFileHandle: handle,
+            commandID: commandID,
+            deadline: Date().addingTimeInterval(30)
         )
+        let result = committed.result
         #expect(result.commandID == commandID)
         #expect(result.disposition == .verifiedUnmatched)
         #expect(result.contentSHA256 == sha256(bytes))
