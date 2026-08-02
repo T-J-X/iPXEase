@@ -210,11 +210,6 @@ public struct ImageLocation: Codable, Identifiable, Hashable, Sendable {
             verifiedAt: verifiedAt,
             failureMessage: "The image-location timestamp is invalid."
         )
-        guard !isPrimary || storedFilename != nil else {
-            throw ImageLocationContractError.invalid(
-                "The compatibility primary location must retain a managed filename."
-            )
-        }
     }
 }
 
@@ -345,11 +340,6 @@ public struct ImageLocationDisclosure: Codable, Identifiable, Hashable, Sendable
             verifiedAt: verifiedAt,
             failureMessage: "The disclosed image-location timestamp is invalid."
         )
-        guard !isPrimary || hasManagedCopy else {
-            throw ImageLocationContractError.invalid(
-                "The disclosed compatibility primary must contain a managed copy."
-            )
-        }
     }
 }
 

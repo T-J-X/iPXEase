@@ -187,7 +187,10 @@ public struct ISOClassification: Codable, Sendable, Equatable {
 public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public var originalFilename: String
-    public var storedFilename: String
+    /// The filename of PXE Studio's managed ISO copy. Referenced-only images
+    /// deliberately leave this nil so no caller can mistake user-owned media
+    /// for bytes beneath Library/Images.
+    public var storedFilename: String?
     public var byteCount: Int64
     public var sha256: String
     public var importedAt: Date
@@ -204,7 +207,7 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
     public init(
         id: UUID,
         originalFilename: String,
-        storedFilename: String,
+        storedFilename: String?,
         byteCount: Int64,
         sha256: String,
         importedAt: Date,

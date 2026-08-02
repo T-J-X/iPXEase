@@ -262,7 +262,10 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
     public var recipeID: String?
     public var status: BootImageStatus
     public var statusMessage: String?
-    public var relativeISOPath: ManagedRelativePath
+    /// Present only when PXE Studio owns a managed ISO copy. Referenced-only
+    /// catalog records remain Action Required until an explicit preparation
+    /// workflow creates bootable support assets and authority.
+    public var relativeISOPath: ManagedRelativePath?
     public var assets: [BootAsset]
     public var supportedFirmware: [FirmwareMode]
     public var kernelArguments: [String]?
@@ -280,7 +283,7 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         recipeID: String? = nil,
         status: BootImageStatus,
         statusMessage: String? = nil,
-        relativeISOPath: ManagedRelativePath,
+        relativeISOPath: ManagedRelativePath?,
         assets: [BootAsset] = [],
         supportedFirmware: [FirmwareMode] = [],
         kernelArguments: [String]? = nil,

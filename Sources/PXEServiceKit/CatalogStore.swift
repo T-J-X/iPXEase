@@ -59,6 +59,8 @@ private struct LibrarySourceObservationReconciliationReceipt: Equatable, Sendabl
     let observationID: UUID
     let expectedSourceRevision: UInt64
     let bookmarkSHA256: String
+    let intent: PXECore.LibrarySourceObservationReconciliationIntent
+    let admissionEvidence: PXECore.LibrarySourceObservationAdmissionEvidence?
     let result: PXECore.LibrarySourceObservationReconciliationResult
     let commitDecidedAt: Date
 }
@@ -112,11 +114,14 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// acceptance path as a publisher signature. Schema 11 records verified source
 /// observation identity separately from canonical images and referenced
 /// locations so discovery alone never promotes unverified media, plus bounded
-/// immutable command receipts for exact replay after a daemon restart.
+/// immutable command receipts for exact replay after a daemon restart. Schema
+/// 12 admits an explicitly selected verified observation as a referenced-only,
+/// Action Required canonical image while binding that intent and its prior
+/// evidence into the same durable command namespace.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 11
+    private static let databaseSchemaVersion: Int32 = 12
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -3816,6 +3821,10 @@ public actor CatalogStore {
             try migrateFromVersionTen(database, operation: operation)
             migratedVersion = 11
         }
+        if migratedVersion == 11 {
+            try migrateFromVersionEleven(database, operation: operation)
+            migratedVersion = 12
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -5023,6 +5032,48 @@ public actor CatalogStore {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }
         try execute("PRAGMA user_version = 11", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionEleven(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        for statement in [
+            """
+            ALTER TABLE source_observation_reconciliation_receipt
+            ADD COLUMN request_intent TEXT NOT NULL DEFAULT 'verifyOnly'
+                CHECK (request_intent IN ('verifyOnly', 'addReference'))
+            """,
+            """
+            ALTER TABLE source_observation_reconciliation_receipt
+            ADD COLUMN expected_observation_fingerprint_sha256 TEXT
+                CHECK (expected_observation_fingerprint_sha256 IS NULL
+                    OR length(expected_observation_fingerprint_sha256) = 64)
+            """,
+            """
+            ALTER TABLE source_observation_reconciliation_receipt
+            ADD COLUMN expected_content_sha256 TEXT
+                CHECK (expected_content_sha256 IS NULL OR length(expected_content_sha256) = 64)
+            """,
+            """
+            ALTER TABLE source_observation_reconciliation_receipt
+            ADD COLUMN expected_verified_byte_count INTEGER
+                CHECK (expected_verified_byte_count IS NULL OR expected_verified_byte_count > 0)
+            """,
+        ] {
+            try execute(statement, on: database, operation: operation)
+        }
+        if failMigrationToVersion == 12 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 12", on: database, operation: operation)
         try execute("COMMIT", on: database, operation: operation)
         committed = true
     }

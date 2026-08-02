@@ -87,6 +87,56 @@ public struct LibrarySourceObservationIdentity: Codable, Hashable, Sendable {
 public enum LibrarySourceObservationReconciliationDisposition: String, Codable, CaseIterable, Hashable, Sendable {
     case verifiedUnmatched
     case attached
+    case admittedReferenced
+}
+
+public enum LibrarySourceObservationReconciliationIntent: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Verify the exact observed bytes and attach only when their canonical
+    /// content identity already exists.
+    case verifyOnly
+    /// Explicitly admit verified unmatched bytes as a referenced-only,
+    /// non-bootable canonical record when no matching identity exists.
+    case addReference
+}
+
+public struct LibrarySourceObservationAdmissionEvidence: Codable, Hashable, Sendable {
+    public var observationFingerprintSHA256: String
+    public var contentSHA256: String
+    public var verifiedByteCount: Int64
+
+    public init(
+        observationFingerprintSHA256: String,
+        contentSHA256: String,
+        verifiedByteCount: Int64
+    ) {
+        self.observationFingerprintSHA256 = observationFingerprintSHA256
+        self.contentSHA256 = contentSHA256
+        self.verifiedByteCount = verifiedByteCount
+    }
+
+    public init(identity: LibrarySourceObservationIdentity) {
+        self.init(
+            observationFingerprintSHA256: identity.observationFingerprintSHA256,
+            contentSHA256: identity.contentSHA256,
+            verifiedByteCount: identity.verifiedByteCount
+        )
+    }
+
+    public func validate() throws {
+        try validateLibrarySourceObservationSHA256(
+            observationFingerprintSHA256,
+            field: "admission observation fingerprint"
+        )
+        try validateLibrarySourceObservationSHA256(
+            contentSHA256,
+            field: "admission content digest"
+        )
+        guard verifiedByteCount > 0 else {
+            throw LibrarySourceContractError.invalid(
+                "The source-observation admission byte count is invalid."
+            )
+        }
+    }
 }
 
 public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, Sendable {
@@ -97,19 +147,25 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
     public var expectedSourceRevision: UInt64
     public var bookmarkData: Data
     public var bookmarkSHA256: String
+    public var intent: LibrarySourceObservationReconciliationIntent
+    public var admissionEvidence: LibrarySourceObservationAdmissionEvidence?
 
     public init(
         sourceID: UUID,
         observationID: UUID,
         expectedSourceRevision: UInt64,
         bookmarkData: Data,
-        bookmarkSHA256: String? = nil
+        bookmarkSHA256: String? = nil,
+        intent: LibrarySourceObservationReconciliationIntent = .verifyOnly,
+        admissionEvidence: LibrarySourceObservationAdmissionEvidence? = nil
     ) {
         self.sourceID = sourceID
         self.observationID = observationID
         self.expectedSourceRevision = expectedSourceRevision
         self.bookmarkData = bookmarkData
         self.bookmarkSHA256 = bookmarkSHA256 ?? OpaqueBookmarkGrant.digest(bookmarkData)
+        self.intent = intent
+        self.admissionEvidence = admissionEvidence
     }
 
     public func validate() throws {
@@ -126,6 +182,21 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
             throw LibrarySourceContractError.invalid(
                 "The source-observation bookmark is empty, oversized, or has an invalid digest."
             )
+        }
+        switch intent {
+        case .verifyOnly:
+            guard admissionEvidence == nil else {
+                throw LibrarySourceContractError.invalid(
+                    "Identity admission evidence is not valid for a verify-only request."
+                )
+            }
+        case .addReference:
+            guard let admissionEvidence else {
+                throw LibrarySourceContractError.invalid(
+                    "Adding a referenced image requires the exact prior verification evidence."
+                )
+            }
+            try admissionEvidence.validate()
         }
     }
 }
@@ -175,7 +246,7 @@ public struct LibrarySourceObservationReconciliationResult: Codable, Hashable, S
     public var identity: LibrarySourceObservationIdentity {
         let state: LibrarySourceObservationIdentityState = switch disposition {
             case .verifiedUnmatched: .verifiedUnmatched
-            case .attached: .attached
+            case .attached, .admittedReferenced: .attached
         }
         return LibrarySourceObservationIdentity(
             state: state,
@@ -203,6 +274,24 @@ public struct LibrarySourceObservationReconciliationResult: Codable, Hashable, S
             )
         }
         try identity.validateForPersistence()
+        switch request.intent {
+        case .verifyOnly:
+            guard disposition != .admittedReferenced else {
+                throw LibrarySourceContractError.invalid(
+                    "A verify-only request cannot create a referenced canonical image."
+                )
+            }
+        case .addReference:
+            guard disposition == .attached || disposition == .admittedReferenced,
+                  let evidence = request.admissionEvidence,
+                  evidence.observationFingerprintSHA256 == observationFingerprintSHA256,
+                  evidence.contentSHA256 == contentSHA256,
+                  evidence.verifiedByteCount == verifiedByteCount else {
+                throw LibrarySourceContractError.invalid(
+                    "The referenced-image admission result is not bound to its verified evidence."
+                )
+            }
+        }
     }
 }
 
