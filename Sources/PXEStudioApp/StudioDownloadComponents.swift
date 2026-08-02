@@ -25,13 +25,13 @@ struct StudioDownloadsSettingsView: View {
             }
 
             Section("Provider configuration") {
-                Text("Provider archives use a bounded signed-manifest contract, but this app build does not yet expose provider installation or direct-URL downloads. A URL alone is not accepted because PXE Studio also requires an exact size, SHA-256 value, source policy, and provenance before network transfer.")
+                Text("Use Add Verified Source in Downloads to configure a direct HTTPS ISO. PXE Studio requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section("Verification policy") {
-                Text("Downloads use credential-free HTTPS, bounded managed staging, strong ETag resume, exact byte counts, SHA-256 verification, and publisher-signature provenance. Unverified bytes never enter the Image Library.")
+                Text("Downloads use credential-free HTTPS, bounded managed staging, strong ETag resume, exact byte counts, and SHA-256 verification. User-configured sources are clearly marked as local trust only and make no publisher-authenticity claim. Unverified bytes never enter the Image Library.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -49,6 +49,292 @@ struct StudioDownloadsSettingsView: View {
         }
         NSApp.activate(ignoringOtherApps: true)
     }
+}
+
+struct StudioUserTrustedDownloadSourceRow: View {
+    let provider: DownloadProviderManifest
+    let isReferencedByHistory: Bool
+    let isBusy: Bool
+    let authorityFailure: String?
+    let onRemove: () -> Void
+
+    private var artifact: DownloadProviderArtifact? { provider.artifacts.first }
+    private var source: DownloadProviderSource? { artifact?.sources.first }
+
+    private var removalFailure: String? {
+        if isReferencedByHistory {
+            return "Remove this source's completed or cancelled download history before removing the source."
+        }
+        if isBusy { return "Wait for the current source operation to finish." }
+        return authorityFailure
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                    titleBlock
+                    Spacer(minLength: StudioSpacing.medium)
+                    StudioStatusPill(
+                        text: "Local trust only",
+                        symbol: "person.badge.shield.checkmark.fill",
+                        color: StudioPalette.amber
+                    )
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    titleBlock
+                    StudioStatusPill(
+                        text: "Local trust only",
+                        symbol: "person.badge.shield.checkmark.fill",
+                        color: StudioPalette.amber
+                    )
+                }
+            }
+
+            Text("Exact size and SHA-256 are enforced. Publisher identity and authenticity are not verified by PXE Studio for this source.")
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: StudioSpacing.medium) { sourceDetails }
+                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) { sourceDetails }
+            }
+            .font(StudioTypography.caption)
+
+            HStack {
+                if let removalFailure {
+                    Label(removalFailure, systemImage: "info.circle")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: StudioSpacing.small)
+                Button("Remove Source…", role: .destructive, action: onRemove)
+                    .disabled(removalFailure != nil)
+                    .help(removalFailure ?? "Remove this user-configured source")
+                    .accessibilityIdentifier("downloads.source.\(provider.providerID).remove")
+            }
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            Text(provider.displayName).font(StudioTypography.sectionTitle)
+            Text(artifact?.filename ?? provider.providerID)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private var sourceDetails: some View {
+        if let source {
+            Label(source.url.host ?? "HTTPS source", systemImage: "link")
+                .help(source.url.absoluteString)
+        }
+        Link(destination: provider.provenance) {
+            Label("Provenance", systemImage: "doc.text.magnifyingglass")
+        }
+        if let artifact {
+            Label(
+                "SHA-256 \(artifact.sha256.prefix(12))…",
+                systemImage: "number"
+            )
+            Label(
+                ByteCountFormatter.string(fromByteCount: artifact.byteCount, countStyle: .file),
+                systemImage: "externaldrive"
+            )
+        }
+    }
+}
+
+struct StudioUserTrustedDownloadSourceEditor: View {
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var displayName = ""
+    @State private var sourceURLText = ""
+    @State private var provenanceURLText = ""
+    @State private var filename = ""
+    @State private var exactByteCountText = ""
+    @State private var sha256 = ""
+    @State private var redirectHostsText = ""
+    @State private var architecture: MachineArchitecture = .x86_64
+    @State private var family: OperatingSystemFamily = .custom
+    @State private var supportsRangeRequests = true
+    @State private var confirmsLocalUserTrust = false
+    @State private var attemptedSave = false
+    @State private var isSaving = false
+    @State private var validationMessage: String?
+
+    let expectedRevision: UInt64
+    let onSave: @MainActor (UserTrustedDownloadSourceInstallRequest) async -> Bool
+
+    private var selectableArchitectures: [MachineArchitecture] {
+        MachineArchitecture.allCases.filter { $0 != .unknown }
+    }
+
+    private var selectableFamilies: [OperatingSystemFamily] {
+        OperatingSystemFamily.allCases.filter { $0 != .unknown }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("ISO source") {
+                    TextField("Display name", text: $displayName)
+                        .accessibilityIdentifier("downloads.sourceEditor.name")
+                    TextField("Direct HTTPS ISO URL", text: $sourceURLText)
+                        .accessibilityIdentifier("downloads.sourceEditor.url")
+                    TextField("HTTPS provenance page", text: $provenanceURLText)
+                        .accessibilityIdentifier("downloads.sourceEditor.provenance")
+                    TextField("Filename override (optional)", text: $filename)
+                    Text("URLs must be credential-free HTTPS without query strings or fragments. The source must resolve to an ISO filename unless an override is supplied.")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Integrity") {
+                    TextField("Exact byte count", text: $exactByteCountText)
+                        .font(.body.monospacedDigit())
+                        .accessibilityIdentifier("downloads.sourceEditor.byteCount")
+                    TextField("SHA-256 (64 lowercase hexadecimal characters)", text: $sha256)
+                        .font(.body.monospaced())
+                        .accessibilityIdentifier("downloads.sourceEditor.sha256")
+                    TextField("Allowed redirect hosts (comma or line separated)", text: $redirectHostsText)
+                        .accessibilityIdentifier("downloads.sourceEditor.redirectHosts")
+                    Text("The source host must be present in the explicit redirect allowlist. Add a CDN host only when you have verified that redirect target.")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Media") {
+                    Picker("Architecture", selection: $architecture) {
+                        ForEach(selectableArchitectures, id: \.self) { value in
+                            Text(value.studioTitle).tag(value)
+                        }
+                    }
+                    Picker("Operating system", selection: $family) {
+                        ForEach(selectableFamilies, id: \.self) { value in
+                            Text(value.studioTitle).tag(value)
+                        }
+                    }
+                    Toggle("Source supports safe range requests", isOn: $supportsRangeRequests)
+                }
+
+                Section("Explicit local trust") {
+                    Label(
+                        "PXE Studio will verify the downloaded bytes against the size and SHA-256 you enter. It cannot establish that those values came from the software publisher.",
+                        systemImage: "exclamationmark.shield.fill"
+                    )
+                    .foregroundStyle(StudioPalette.amber)
+                    Toggle(
+                        "I trust this source, provenance page, exact size, digest, and redirect policy",
+                        isOn: $confirmsLocalUserTrust
+                    )
+                    .accessibilityIdentifier("downloads.sourceEditor.confirmTrust")
+                }
+
+                if attemptedSave, let validationMessage {
+                    Section {
+                        Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(StudioPalette.amber)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Add Verified Source")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "Adding…" : "Add Source") { submit() }
+                        .disabled(isSaving || !confirmsLocalUserTrust)
+                        .accessibilityIdentifier("downloads.sourceEditor.add")
+                }
+            }
+            .onChange(of: sourceURLText) { oldValue, newValue in
+                seedRedirectHost(from: newValue, replacingHostFrom: oldValue)
+            }
+        }
+        .frame(minWidth: 540, idealWidth: 640, minHeight: 560, idealHeight: 680)
+        .interactiveDismissDisabled(isSaving)
+    }
+
+    private func submit() {
+        attemptedSave = true
+        do {
+            let request = try makeRequest()
+            validationMessage = nil
+            isSaving = true
+            Task { @MainActor in
+                let succeeded = await onSave(request)
+                isSaving = false
+                if succeeded { dismiss() }
+            }
+        } catch {
+            validationMessage = error.localizedDescription
+        }
+    }
+
+    private func makeRequest() throws -> UserTrustedDownloadSourceInstallRequest {
+        let sourceText = sourceURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let provenanceText = provenanceURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let sourceURL = URL(string: sourceText),
+              let provenanceURL = URL(string: provenanceText),
+              let exactByteCount = Int64(exactByteCountText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw StudioUserTrustedSourceFormError.invalidURLOrSize
+        }
+        let hosts = redirectHostsText
+            .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        let request = UserTrustedDownloadSourceInstallRequest(
+            displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            sourceURL: sourceURL,
+            provenanceURL: provenanceURL,
+            filename: filename.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            exactByteCount: exactByteCount,
+            sha256: sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            allowedRedirectHosts: hosts,
+            architecture: architecture,
+            family: family,
+            supportsRangeRequests: supportsRangeRequests,
+            confirmsLocalUserTrust: confirmsLocalUserTrust,
+            expectedRevision: expectedRevision
+        )
+        try request.validate()
+        return request
+    }
+
+    private func seedRedirectHost(from newURLText: String, replacingHostFrom oldURLText: String) {
+        guard let newHost = URL(string: newURLText)?.host?.lowercased() else { return }
+        let oldHost = URL(string: oldURLText)?.host?.lowercased()
+        let current = redirectHostsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if current.isEmpty || current == oldHost {
+            redirectHostsText = newHost
+        }
+    }
+}
+
+private enum StudioUserTrustedSourceFormError: LocalizedError {
+    case invalidURLOrSize
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURLOrSize:
+            "Enter valid HTTPS source and provenance URLs plus the ISO's exact byte count."
+        }
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 struct StudioDownloadArtifactRow: View {
@@ -234,6 +520,7 @@ extension DownloadPublisherVerificationKind {
         case .signedChecksumDigestPinnedByApplication: "Digest pinned from publisher-signed checksum metadata"
         case .signedChecksumManifest: "Publisher-signed checksum manifest"
         case .checksumOnly: "Publisher checksum without signature evidence"
+        case .explicitLocalUserTrustDigest: "Exact digest accepted under explicit local trust"
         }
     }
 
@@ -241,6 +528,7 @@ extension DownloadPublisherVerificationKind {
         switch self {
         case .signedChecksumDigestPinnedByApplication, .signedChecksumManifest: "checkmark.seal.fill"
         case .checksumOnly: "number"
+        case .explicitLocalUserTrustDigest: "person.badge.shield.checkmark"
         }
     }
 }
@@ -252,6 +540,20 @@ extension MachineArchitecture {
         case .arm64: "Arm64"
         case .i386: "i386"
         case .unknown: "Unknown architecture"
+        }
+    }
+}
+
+extension OperatingSystemFamily {
+    var studioTitle: String {
+        switch self {
+        case .ubuntu: "Ubuntu"
+        case .debian: "Debian"
+        case .fedora: "Fedora"
+        case .archLinux: "Arch Linux"
+        case .windows: "Windows"
+        case .custom: "Custom / other"
+        case .unknown: "Unknown"
         }
     }
 }

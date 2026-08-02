@@ -18,6 +18,12 @@ protocol StudioServiceFacade: AnyObject {
     func listLibrarySources() async throws -> StudioLibrarySourceListing
     func listRecipePacks() async throws -> PXECore.RecipePackListing
     func listDownloads() async throws -> PXECore.DownloadListing
+    func installUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceInstallRequest
+    ) async throws -> PXECore.DownloadSourceMutationResult
+    func removeUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceRemovalRequest
+    ) async throws -> PXECore.DownloadSourceMutationResult
     func createDownloadJob(_ request: PXECore.DownloadJobCreationRequest) async throws -> PXECore.DownloadJobMutationResult
     func controlDownloadJob(_ request: PXECore.DownloadJobControlRequest) async throws -> PXECore.DownloadJobMutationResult
     func installRecipePack(_ request: PXECore.RecipePackInstallRequest) async throws -> PXECore.RecipePackMutationResult
@@ -225,6 +231,26 @@ final class ProductionStudioService: StudioServiceFacade {
         }
     }
 
+    func installUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceInstallRequest
+    ) async throws -> PXECore.DownloadSourceMutationResult {
+        try request.validate()
+        return try await downloadSourceMutation(.installUserTrustedDownloadSource(request)) { payload in
+            guard case .userTrustedDownloadSourceInstalled(let result) = payload else { return nil }
+            return result
+        }
+    }
+
+    func removeUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceRemovalRequest
+    ) async throws -> PXECore.DownloadSourceMutationResult {
+        try request.validate()
+        return try await downloadSourceMutation(.removeUserTrustedDownloadSource(request)) { payload in
+            guard case .userTrustedDownloadSourceRemoved(let result) = payload else { return nil }
+            return result
+        }
+    }
+
     func controlDownloadJob(
         _ request: PXECore.DownloadJobControlRequest
     ) async throws -> PXECore.DownloadJobMutationResult {
@@ -239,6 +265,21 @@ final class ProductionStudioService: StudioServiceFacade {
         _ payload: DaemonXPCRequestPayload,
         decode: (DaemonXPCResponsePayload) -> PXECore.DownloadJobMutationResult?
     ) async throws -> PXECore.DownloadJobMutationResult {
+        try await connect()
+        let request = DaemonXPCRequest(payload: payload)
+        let response = try await sendWithReconnectRetry(request)
+        let responsePayload = try response.successPayload(for: request)
+        guard let result = decode(responsePayload) else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(commandID: request.commandID)
+        return result
+    }
+
+    private func downloadSourceMutation(
+        _ payload: DaemonXPCRequestPayload,
+        decode: (DaemonXPCResponsePayload) -> PXECore.DownloadSourceMutationResult?
+    ) async throws -> PXECore.DownloadSourceMutationResult {
         try await connect()
         let request = DaemonXPCRequest(payload: payload)
         let response = try await sendWithReconnectRetry(request)
@@ -1063,6 +1104,8 @@ final class ProductionStudioService: StudioServiceFacade {
                     allowedFirmware: profile.allowedFirmware,
                     kernelArguments: profile.kernelArguments,
                     customScript: profile.customScript,
+                    installMode: profile.installMode,
+                    automatedInstall: profile.automatedInstall,
                     revision: profile.revision,
                     createdAt: profile.createdAt,
                     updatedAt: profile.updatedAt

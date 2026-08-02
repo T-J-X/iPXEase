@@ -12,7 +12,7 @@ private enum DownloadManagerError: Error, LocalizedError {
         case .insufficientCapacity(let required, let available):
             "The download requires \(required) available bytes including staging, import copy, and reserve; \(available) bytes are available."
         case .checksumMismatch:
-            "The downloaded SHA-256 does not match publisher-authenticated metadata."
+            "The downloaded SHA-256 does not match the provider metadata accepted for this source."
         }
     }
 }
@@ -87,6 +87,56 @@ public actor DownloadManager {
     }
 
     @discardableResult
+    public func installUserTrustedSource(
+        _ request: UserTrustedDownloadSourceInstallRequest
+    ) async throws -> DownloadListing {
+        do { try request.validate() }
+        catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        try await recoverIfNeeded()
+        let provider: VerifiedDownloadProvider
+        do { provider = try request.verifiedProvider() }
+        catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        let current = try await catalogStore.downloadListing()
+        if let active = current.providers.first(where: { $0.providerID == request.providerID }) {
+            guard active == provider.manifest,
+                  active.version == provider.manifest.version,
+                  current.providerManifestSHA256[active.providerID] == provider.manifestSHA256 else {
+                throw ServiceError.invalidConfiguration(
+                    "This immutable user download source identity already contains different metadata."
+                )
+            }
+            return current
+        }
+        guard current.revision == request.expectedRevision else {
+            throw ServiceError.invalidConfiguration("Download state changed. Refresh and try again.")
+        }
+        guard current.providers.count < DownloadListing.maximumProviders else {
+            throw ServiceError.invalidConfiguration(
+                "The bounded installed download-source limit has been reached. Remove a source and try again."
+            )
+        }
+        return try await catalogStore.installDownloadProvider(
+            provider,
+            activate: true,
+            expectedRevision: request.expectedRevision,
+            installedAt: request.trustedAt
+        )
+    }
+
+    @discardableResult
+    public func removeUserTrustedSource(
+        _ request: UserTrustedDownloadSourceRemovalRequest
+    ) async throws -> DownloadListing {
+        do { try request.validate() }
+        catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        try await recoverIfNeeded()
+        return try await catalogStore.removeUserTrustedDownloadProvider(
+            providerID: request.providerID,
+            expectedRevision: request.expectedRevision
+        )
+    }
+
+    @discardableResult
     public func createJob(
         _ request: DownloadJobCreationRequest,
         commandID: UUID
@@ -153,7 +203,6 @@ public actor DownloadManager {
             appendEvent(.paused, "Download paused.", to: &job, at: now)
             let result = try await catalogStore.updateDownloadJob(job, advanceRevision: true)
             activeTasks[job.id]?.cancel()
-            activeTasks.removeValue(forKey: job.id)
             await scheduleAvailableJob()
             return result
         case .resume:
@@ -178,7 +227,6 @@ public actor DownloadManager {
                 )
             }
             activeTasks[job.id]?.cancel()
-            activeTasks.removeValue(forKey: job.id)
             let mayKeep = request.keepReusablePartial &&
                 job.etag.map(DownloadTransferRequest.isStrongETag) == true &&
                 safeRegularFileSize(at: stagingURL(for: job)) == job.receivedByteCount
@@ -352,14 +400,16 @@ public actor DownloadManager {
             do {
                 let result: DownloadTransferResult
                 do {
-                    result = try await transport.transfer(request) { [weak self] received in
+                    let transferResult = try await transport.transfer(request) { [weak self] received in
                         guard let self else { return }
                         Task { await self.recordProgress(jobID: jobID, receivedByteCount: received) }
                     }
+                    try Task.checkCancellation()
+                    result = transferResult
                 } catch DownloadTransportError.restartRequired where job.receivedByteCount > 0 {
                     try resetPartial(for: &job, message: "The source validator changed; restarted from byte zero.")
                     _ = try await catalogStore.updateDownloadJob(job, advanceRevision: false)
-                    result = try await transport.transfer(DownloadTransferRequest(
+                    let transferResult = try await transport.transfer(DownloadTransferRequest(
                         sourceURL: source.url,
                         allowedRedirectHosts: allowedHosts,
                         destinationURL: destination,
@@ -368,6 +418,8 @@ public actor DownloadManager {
                         guard let self else { return }
                         Task { await self.recordProgress(jobID: jobID, receivedByteCount: received) }
                     }
+                    try Task.checkCancellation()
+                    result = transferResult
                 }
                 job.receivedByteCount = result.totalByteCount
                 job.resolvedURL = result.finalURL
@@ -418,7 +470,7 @@ public actor DownloadManager {
             current = try await catalogStore.downloadJob(id: job.id) ?? job
             job = current
         }
-        throw lastError ?? ServiceError.importFailed("Every official download source failed.")
+        throw lastError ?? ServiceError.importFailed("Every configured download source failed.")
     }
 
     private func finishVerified(
@@ -577,6 +629,8 @@ public actor DownloadManager {
             "SHA-256 matches the verified publisher-signed checksum manifest."
         case .checksumOnly:
             "SHA-256 matches provider metadata; no publisher-signature claim is made."
+        case .explicitLocalUserTrustDigest:
+            "Exact size and SHA-256 match metadata explicitly trusted by the local management owner; no publisher-authenticity claim is made."
         }
     }
 

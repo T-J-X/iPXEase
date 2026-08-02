@@ -178,6 +178,74 @@ struct ProfileMutationTests {
         #expect(service.removeProfileCalls == [.init(id: secondID, expectedRevision: 7)])
         #expect(model.snapshot.profiles == deleted.profiles)
     }
+
+    @Test("image changes clear stale automation bindings and unavailable drafts remain explicit")
+    func automationEditorPolicy() throws {
+        let firstImageID = UUID(uuidString: "7c000000-0000-0000-0000-000000000001")!
+        let secondImage = StudioBootImage(
+            id: UUID(uuidString: "7c000000-0000-0000-0000-000000000002")!,
+            name: "Ubuntu replacement",
+            release: "24.04.4",
+            family: .ubuntu,
+            architecture: "x86-64",
+            sizeBytes: 4_294_967_296,
+            readiness: .ready,
+            secureBoot: false,
+            supportedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            checksum: String(repeating: "a", count: 64),
+            importedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let reference = AutomatedInstallConfigurationReference(
+            adapter: .ubuntuAutoinstall,
+            recipePack: .init(
+                packID: "org.example.ubuntu",
+                version: SemanticVersion("1.0.0")!
+            ),
+            recipePackManifestSHA256: String(repeating: "b", count: 64),
+            bundleAsset: .init(
+                relativePath: try ManagedRelativePath("automation/ubuntu.pxebundle"),
+                byteCount: 4_096,
+                sha256: String(repeating: "c", count: 64)
+            )
+        )
+        var profile = BootProfile(
+            name: "Automated draft",
+            imageID: firstImageID,
+            isEnabled: false,
+            isDefault: false,
+            installMode: .automated,
+            automatedInstall: reference
+        )
+
+        StudioProfileEditorPolicy.applyImageSelection(secondImage, to: &profile)
+
+        #expect(profile.imageID == secondImage.id)
+        #expect(profile.allowedFirmware == secondImage.supportedFirmware)
+        #expect(profile.kernelArguments == secondImage.kernelArguments)
+        #expect(profile.installMode == .manual)
+        #expect(profile.automatedInstall == nil)
+
+        let studioDraft = StudioBootProfile(
+            id: profile.id,
+            name: profile.name,
+            subtitle: "Ubuntu",
+            imageID: firstImageID,
+            isEnabled: false,
+            isDefault: false,
+            timeoutSeconds: 8,
+            firmware: "uefiX64",
+            installMode: .automated,
+            automatedInstall: reference
+        )
+        #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: studioDraft)?.contains(
+            "not yet available"
+        ) == true)
+        var manual = studioDraft
+        manual.installMode = .manual
+        manual.automatedInstall = nil
+        #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: manual) == nil)
+    }
 }
 
 @MainActor

@@ -45,6 +45,9 @@ public enum DownloadPublisherVerificationKind: String, Codable, Hashable, Sendab
     /// time and install the resulting signed provider manifest.
     case signedChecksumManifest
     case checksumOnly
+    /// Exact size and SHA-256 supplied by the local management owner under an
+    /// explicit trust decision. This makes no publisher-authenticity claim.
+    case explicitLocalUserTrustDigest
 }
 
 public struct DownloadProviderSource: Codable, Hashable, Sendable, Identifiable {
@@ -122,7 +125,7 @@ public struct DownloadPublisherVerification: Codable, Hashable, Sendable {
                     "Publisher-signed checksum metadata requires a full uppercase key fingerprint and signature URL."
                 )
             }
-        case .checksumOnly:
+        case .checksumOnly, .explicitLocalUserTrustDigest:
             guard checksumSignatureURL == nil, signingKeyFingerprint == nil else {
                 throw DownloadProviderError.invalidManifest("Checksum-only metadata cannot claim a publisher signature.")
             }
@@ -381,6 +384,8 @@ public enum DownloadProviderCanonicalizer {
 }
 
 public enum DownloadProviderVerifier {
+    public static let explicitLocalUserTrustKeyID = "explicit-local-user-trust"
+
     public static func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -425,6 +430,70 @@ public enum DownloadProviderVerifier {
                 throw DownloadProviderError.signatureInvalid
             }
         }
+        return VerifiedDownloadProvider(
+            manifest: manifest,
+            canonicalManifest: archive.canonicalManifest,
+            manifestSHA256: archive.manifestSHA256,
+            signatureAlgorithm: archive.signatureAlgorithm,
+            keyID: archive.keyID
+        )
+    }
+
+    /// Converts an already validated, explicitly user-approved local manifest
+    /// into the same immutable integrity envelope used by installed providers.
+    ///
+    /// The one-shot signing key deliberately is not retained: its signature
+    /// proves that the canonical bytes passed through this exact acceptance
+    /// path, while the durable manifest digest protects those bytes after
+    /// installation. This does not claim publisher authenticity.
+    public static func acceptExplicitLocalUserTrust(
+        _ manifest: DownloadProviderManifest,
+        confirmed: Bool,
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+    ) throws -> VerifiedDownloadProvider {
+        guard confirmed, manifest.trustTier == .userTrusted else {
+            throw DownloadProviderError.invalidManifest(
+                "Installing a user-configured download source requires explicit local user trust."
+            )
+        }
+        try manifest.validateExplicitLocalUserTrustedSource(appVersion: appVersion)
+        let canonical = try DownloadProviderCanonicalizer.encode(manifest)
+        let privateKey = Curve25519.Signing.PrivateKey()
+        let archive = DownloadProviderArchive(
+            canonicalManifest: canonical,
+            manifestSHA256: sha256(canonical),
+            signatureAlgorithm: .ed25519,
+            keyID: explicitLocalUserTrustKeyID,
+            signature: try privateKey.signature(for: canonical)
+        )
+        return try verifyExplicitLocalUserTrust(
+            archive,
+            publicKey: privateKey.publicKey,
+            appVersion: appVersion
+        )
+    }
+
+    private static func verifyExplicitLocalUserTrust(
+        _ archive: DownloadProviderArchive,
+        publicKey: Curve25519.Signing.PublicKey,
+        appVersion: SemanticVersion
+    ) throws -> VerifiedDownloadProvider {
+        guard archive.schemaVersion == DownloadProviderArchive.currentSchemaVersion,
+              archive.signatureAlgorithm == .ed25519,
+              archive.keyID == explicitLocalUserTrustKeyID,
+              archive.signature.count == 64,
+              archive.canonicalManifest.count <= DownloadProviderArchive.maximumCanonicalManifestBytes,
+              DownloadProviderValidation.validDigest(archive.manifestSHA256),
+              sha256(archive.canonicalManifest) == archive.manifestSHA256 else {
+            throw DownloadProviderError.signatureInvalid
+        }
+        let manifest = try DownloadProviderCanonicalizer.decode(archive.canonicalManifest)
+        guard manifest.trustTier == .userTrusted,
+              try DownloadProviderCanonicalizer.encode(manifest) == archive.canonicalManifest,
+              publicKey.isValidSignature(archive.signature, for: archive.canonicalManifest) else {
+            throw DownloadProviderError.signatureInvalid
+        }
+        try manifest.validateExplicitLocalUserTrustedSource(appVersion: appVersion)
         return VerifiedDownloadProvider(
             manifest: manifest,
             canonicalManifest: archive.canonicalManifest,
@@ -660,7 +729,8 @@ public struct DownloadJob: Codable, Hashable, Sendable, Identifiable {
 }
 
 public struct DownloadListing: Codable, Hashable, Sendable {
-    public static let maximumProviders = 4
+    public static let maximumProviders = 32
+    public static let maximumSignedOrBuiltInProviders = 4
     public static let maximumJobs = 32
 
     public var revision: UInt64
@@ -683,6 +753,7 @@ public struct DownloadListing: Codable, Hashable, Sendable {
     public func validate(appVersion: SemanticVersion = SemanticVersion("0.1.0")!) throws {
         guard revision <= UInt64(Int64.max),
               providers.count <= Self.maximumProviders,
+              providers.filter({ $0.trustTier != .userTrusted }).count <= Self.maximumSignedOrBuiltInProviders,
               jobs.count <= Self.maximumJobs,
               Set(providers.map(\.providerID)).count == providers.count,
               Set(jobs.map(\.id)).count == jobs.count,
@@ -691,6 +762,9 @@ public struct DownloadListing: Codable, Hashable, Sendable {
         }
         for provider in providers {
             try provider.validate(appVersion: appVersion)
+            if provider.trustTier == .userTrusted {
+                try provider.validateExplicitLocalUserTrustedSource(appVersion: appVersion)
+            }
             guard let digest = providerManifestSHA256[provider.providerID],
                   DownloadProviderValidation.validDigest(digest) else {
                 throw DownloadProviderError.invalidManifest("A listed provider has no valid manifest digest.")
@@ -704,6 +778,273 @@ public struct DownloadListingRequest: Codable, Hashable, Sendable {
     public init() {}
 
     public func validate() throws {}
+}
+
+public struct UserTrustedDownloadSourceInstallRequest: Codable, Hashable, Sendable {
+    public static let providerIDPrefix = "org.pxestudio.user-source."
+    public static let manifestReleaseNotes = "Explicitly trusted local metadata. Exact byte count and SHA-256 are enforced; publisher authenticity is not asserted."
+    public static let artifactReleaseNotes = "PXE Studio will accept the ISO only after its exact size and SHA-256 match this explicitly trusted metadata."
+    public static let sourceDisplayName = "User-configured HTTPS source"
+
+    public var sourceID: UUID
+    public var displayName: String
+    public var sourceURL: URL
+    public var provenanceURL: URL
+    public var filename: String?
+    public var exactByteCount: Int64
+    public var sha256: String
+    public var allowedRedirectHosts: [String]
+    public var architecture: MachineArchitecture
+    public var family: OperatingSystemFamily
+    public var supportsRangeRequests: Bool
+    public var trustedAt: Date
+    public var confirmsLocalUserTrust: Bool
+    public var expectedRevision: UInt64
+
+    public init(
+        sourceID: UUID = UUID(),
+        displayName: String,
+        sourceURL: URL,
+        provenanceURL: URL,
+        filename: String? = nil,
+        exactByteCount: Int64,
+        sha256: String,
+        allowedRedirectHosts: [String],
+        architecture: MachineArchitecture,
+        family: OperatingSystemFamily = .custom,
+        supportsRangeRequests: Bool = true,
+        trustedAt: Date = Date(),
+        confirmsLocalUserTrust: Bool,
+        expectedRevision: UInt64
+    ) {
+        self.sourceID = sourceID
+        self.displayName = displayName
+        self.sourceURL = sourceURL
+        self.provenanceURL = provenanceURL
+        self.filename = filename
+        self.exactByteCount = exactByteCount
+        self.sha256 = sha256
+        self.allowedRedirectHosts = allowedRedirectHosts
+        self.architecture = architecture
+        self.family = family
+        self.supportsRangeRequests = supportsRangeRequests
+        self.trustedAt = trustedAt
+        self.confirmsLocalUserTrust = confirmsLocalUserTrust
+        self.expectedRevision = expectedRevision
+    }
+
+    public var providerID: String {
+        Self.providerIDPrefix + sourceID.uuidString.lowercased()
+    }
+
+    public var resolvedFilename: String {
+        filename ?? sourceURL.lastPathComponent
+    }
+
+    public func validate() throws {
+        try DownloadProviderValidation.text(displayName, field: "user download source name", maximumBytes: 255)
+        try DownloadProviderValidation.httpsURL(sourceURL, field: "user download source URL")
+        try DownloadProviderValidation.httpsURL(provenanceURL, field: "user download provenance URL")
+        try DownloadProviderValidation.identifier(providerID, field: "user download provider identifier", maximumBytes: 255)
+
+        guard confirmsLocalUserTrust,
+              expectedRevision <= UInt64(Int64.max),
+              trustedAt.timeIntervalSince1970.isFinite,
+              trustedAt.timeIntervalSince1970 >= 0,
+              architecture != .unknown,
+              family != .unknown,
+              exactByteCount > 0,
+              exactByteCount <= 64 * 1_024 * 1_024 * 1_024,
+              DownloadProviderValidation.validDigest(sha256),
+              Self.hasNoPersistedQueryOrFragment(sourceURL),
+              Self.hasNoPersistedQueryOrFragment(provenanceURL),
+              resolvedFilename.utf8.count <= 255,
+              URL(fileURLWithPath: resolvedFilename).lastPathComponent == resolvedFilename,
+              resolvedFilename.lowercased().hasSuffix(".iso"),
+              !allowedRedirectHosts.isEmpty,
+              allowedRedirectHosts.count <= 16,
+              let sourceHost = sourceURL.host?.lowercased(),
+              normalizedUserTrustedURLIdentity(sourceURL) != normalizedUserTrustedURLIdentity(provenanceURL),
+              !provenanceURL.path.lowercased().hasSuffix(".iso") else {
+            throw DownloadProviderError.invalidManifest(
+                "A user download source requires explicit trust, exact bounded metadata, a safe ISO filename, and credential-free HTTPS URLs without persisted query or fragment data."
+            )
+        }
+
+        var normalizedHosts = Set<String>()
+        for host in allowedRedirectHosts {
+            let normalized = host.lowercased()
+            guard DownloadProviderValidation.validHost(normalized),
+                  host == normalized,
+                  normalizedHosts.insert(normalized).inserted else {
+                throw DownloadProviderError.invalidManifest(
+                    "User download redirect hosts must be unique lowercase host names."
+                )
+            }
+        }
+        guard normalizedHosts.contains(sourceHost) else {
+            throw DownloadProviderError.invalidManifest(
+                "The redirect-host policy must explicitly include the source host."
+            )
+        }
+    }
+
+    public func verifiedProvider(
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+    ) throws -> VerifiedDownloadProvider {
+        try validate()
+        let manifest = DownloadProviderManifest(
+            providerID: providerID,
+            version: SemanticVersion("1.0.0")!,
+            displayName: displayName,
+            publisher: "Local user-configured source",
+            provenance: provenanceURL,
+            trustTier: .userTrusted,
+            createdAt: trustedAt,
+            releaseNotes: Self.manifestReleaseNotes,
+            artifacts: [
+                DownloadProviderArtifact(
+                    id: "iso",
+                    displayName: displayName,
+                    product: displayName,
+                    version: "User configured",
+                    architecture: architecture,
+                    family: family,
+                    filename: resolvedFilename,
+                    byteCount: exactByteCount,
+                    sha256: sha256,
+                    sources: [
+                        DownloadProviderSource(
+                            id: "direct-https",
+                            displayName: Self.sourceDisplayName,
+                            url: sourceURL,
+                            allowedRedirectHosts: allowedRedirectHosts
+                        ),
+                    ],
+                    publisherVerification: DownloadPublisherVerification(
+                        kind: .explicitLocalUserTrustDigest,
+                        checksumDocumentURL: provenanceURL
+                    ),
+                    releaseNotes: Self.artifactReleaseNotes,
+                    supportsRangeRequests: supportsRangeRequests
+                ),
+            ]
+        )
+        return try DownloadProviderVerifier.acceptExplicitLocalUserTrust(
+            manifest,
+            confirmed: confirmsLocalUserTrust,
+            appVersion: appVersion
+        )
+    }
+
+    private static func hasNoPersistedQueryOrFragment(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return components.query == nil && components.percentEncodedQuery == nil && components.fragment == nil
+    }
+}
+
+public extension DownloadProviderManifest {
+    func validateExplicitLocalUserTrustedSource(
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+    ) throws {
+        try validate(appVersion: appVersion)
+        let suffix = String(providerID.dropFirst(UserTrustedDownloadSourceInstallRequest.providerIDPrefix.count))
+        guard trustTier == .userTrusted,
+              providerID.hasPrefix(UserTrustedDownloadSourceInstallRequest.providerIDPrefix),
+              providerID == providerID.lowercased(),
+              UUID(uuidString: suffix) != nil,
+              version == SemanticVersion("1.0.0")!,
+              publisher == "Local user-configured source",
+              releaseNotes == UserTrustedDownloadSourceInstallRequest.manifestReleaseNotes,
+              artifacts.count == 1,
+              let artifact = artifacts.first,
+              artifact.id == "iso",
+              artifact.displayName == displayName,
+              artifact.product == displayName,
+              artifact.version == "User configured",
+              artifact.edition == nil,
+              artifact.variant == nil,
+              artifact.architecture != .unknown,
+              artifact.family != .unknown,
+              artifact.compatibleRecipeID == nil,
+              artifact.licenseURL == nil,
+              !artifact.requiresUserInteraction,
+              artifact.releaseNotes == UserTrustedDownloadSourceInstallRequest.artifactReleaseNotes,
+              artifact.sources.count == 1,
+              let source = artifact.sources.first,
+              source.id == "direct-https",
+              source.displayName == UserTrustedDownloadSourceInstallRequest.sourceDisplayName,
+              source.priority == 0,
+              !source.allowedRedirectHosts.isEmpty,
+              source.allowedRedirectHosts.contains(source.url.host?.lowercased() ?? ""),
+              source.allowedRedirectHosts.allSatisfy({ $0 == $0.lowercased() }),
+              artifact.publisherVerification.kind == .explicitLocalUserTrustDigest,
+              artifact.publisherVerification.checksumDocumentURL == provenance,
+              artifact.publisherVerification.checksumSignatureURL == nil,
+              artifact.publisherVerification.signingKeyFingerprint == nil,
+              Self.hasNoQueryOrFragment(provenance),
+              Self.hasNoQueryOrFragment(source.url),
+              normalizedUserTrustedURLIdentity(source.url) != normalizedUserTrustedURLIdentity(provenance),
+              !provenance.path.lowercased().hasSuffix(".iso") else {
+            throw DownloadProviderError.invalidManifest(
+                "The installed user-trusted download source does not match the bounded explicit-local-trust shape."
+            )
+        }
+    }
+
+    private static func hasNoQueryOrFragment(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return components.query == nil && components.percentEncodedQuery == nil && components.fragment == nil
+    }
+}
+
+private func normalizedUserTrustedURLIdentity(_ url: URL) -> String? {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    components.scheme = components.scheme?.lowercased()
+    components.host = components.host?.lowercased()
+    if components.port == 443 { components.port = nil }
+    if components.percentEncodedPath.isEmpty { components.percentEncodedPath = "/" }
+    return components.string
+}
+
+public struct UserTrustedDownloadSourceRemovalRequest: Codable, Hashable, Sendable {
+    public var sourceID: UUID
+    public var expectedRevision: UInt64
+
+    public init(sourceID: UUID, expectedRevision: UInt64) {
+        self.sourceID = sourceID
+        self.expectedRevision = expectedRevision
+    }
+
+    public var providerID: String {
+        UserTrustedDownloadSourceInstallRequest.providerIDPrefix + sourceID.uuidString.lowercased()
+    }
+
+    public func validate() throws {
+        try DownloadProviderValidation.identifier(providerID, field: "user download provider identifier", maximumBytes: 255)
+        guard expectedRevision <= UInt64(Int64.max) else {
+            throw DownloadProviderError.invalidManifest("The user download source removal revision is invalid.")
+        }
+    }
+}
+
+public struct DownloadSourceMutationResult: Codable, Hashable, Sendable {
+    public var commandID: UUID
+    public var listing: DownloadListing
+
+    public init(commandID: UUID, listing: DownloadListing) {
+        self.commandID = commandID
+        self.listing = listing
+    }
+
+    public func validate(commandID expectedCommandID: UUID) throws {
+        guard commandID == expectedCommandID else {
+            throw DownloadProviderError.invalidManifest(
+                "The download source result command ID does not match its request."
+            )
+        }
+        try listing.validate()
+    }
 }
 
 public struct DownloadJobMutationResult: Codable, Hashable, Sendable {

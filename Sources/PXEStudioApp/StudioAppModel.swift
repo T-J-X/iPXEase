@@ -860,7 +860,7 @@ final class StudioAppModel {
                 downloadFailure = nil
             }
         } catch {
-            let message = mapServiceError(error, action: "load official downloads")
+            let message = mapServiceError(error, action: "load downloads")
             downloadState.fail(message)
             downloadFailure = message
         }
@@ -868,6 +868,77 @@ final class StudioAppModel {
 
     func refreshDownloads() {
         Task { await refreshDownloads() }
+    }
+
+    @discardableResult
+    func installUserTrustedDownloadSource(
+        _ submittedRequest: PXECore.UserTrustedDownloadSourceInstallRequest
+    ) async -> Bool {
+        var request = submittedRequest
+        request.expectedRevision = downloadListing.revision
+        let operationKey = StudioOperationKey.download("source-install:\(request.sourceID.uuidString)")
+        guard admitPrivilegedOperation("add a verified download source"),
+              admitPrivilegedServiceAuthority("add a verified download source"),
+              !isRefreshingDownloads,
+              let operationID = beginOperation(operationKey, label: "Adding verified source…") else {
+            return false
+        }
+        var outcome: StudioOperationOutcome = .succeeded
+        defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+        do {
+            try request.validate()
+            let result = try await service.installUserTrustedDownloadSource(request)
+            if downloadState.succeed(with: result.listing, revision: result.listing.revision) {
+                downloadFailure = nil
+            }
+            return true
+        } catch {
+            outcome = .failed(error.localizedDescription)
+            let message = mapServiceError(error, action: "add the verified download source")
+            downloadState.fail(message)
+            downloadFailure = message
+            presentedError = message
+            return false
+        }
+    }
+
+    @discardableResult
+    func removeUserTrustedDownloadSource(
+        sourceID: UUID,
+        providerID: String
+    ) async -> Bool {
+        let operationKey = StudioOperationKey.download("source-remove:\(providerID)")
+        guard admitPrivilegedOperation("remove a download source"),
+              admitPrivilegedServiceAuthority("remove a download source"),
+              !isRefreshingDownloads,
+              let operationID = beginOperation(operationKey, label: "Removing download source…") else {
+            return false
+        }
+        var outcome: StudioOperationOutcome = .succeeded
+        defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+        do {
+            let request = PXECore.UserTrustedDownloadSourceRemovalRequest(
+                sourceID: sourceID,
+                expectedRevision: downloadListing.revision
+            )
+            guard request.providerID == providerID else {
+                throw PXECore.DownloadProviderError.invalidManifest(
+                    "The selected download source identity is invalid."
+                )
+            }
+            let result = try await service.removeUserTrustedDownloadSource(request)
+            if downloadState.succeed(with: result.listing, revision: result.listing.revision) {
+                downloadFailure = nil
+            }
+            return true
+        } catch {
+            outcome = .failed(error.localizedDescription)
+            let message = mapServiceError(error, action: "remove the download source")
+            downloadState.fail(message)
+            downloadFailure = message
+            presentedError = message
+            return false
+        }
     }
 
     func createDownload(
@@ -899,7 +970,7 @@ final class StudioAppModel {
                 }
             } catch {
                 outcome = .failed(error.localizedDescription)
-                let message = mapServiceError(error, action: "queue the official download")
+                let message = mapServiceError(error, action: "queue the verified download")
                 downloadState.fail(message)
                 downloadFailure = message
                 presentedError = message

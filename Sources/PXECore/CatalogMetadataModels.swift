@@ -763,7 +763,56 @@ public extension BootProfile {
             }
         }
         try CatalogMetadataValidation.optionalText(customScript, field: "boot profile custom script", maximumBytes: 65_536, multiline: true)
+        switch installMode {
+        case .manual:
+            guard automatedInstall == nil else {
+                throw CatalogMetadataContractError.invalid(
+                    "A manual boot profile cannot retain an automated-install configuration reference."
+                )
+            }
+        case .automated:
+            guard let automatedInstall else {
+                throw CatalogMetadataContractError.invalid(
+                    "An automated boot profile requires a hash-bound configuration bundle."
+                )
+            }
+            try automatedInstall.validateForPersistence()
+        }
         try CatalogMetadataValidation.timestampPair(createdAt: createdAt, updatedAt: updatedAt, field: "boot profile")
+    }
+}
+
+public extension AutomatedInstallConfigurationReference {
+    func validateForPersistence() throws {
+        try CatalogMetadataValidation.text(
+            recipePack.packID,
+            field: "automated-install recipe-pack identifier",
+            maximumBytes: 255
+        )
+        guard recipePack.packID.utf8.allSatisfy({ byte in
+            (48...57).contains(byte) ||
+            (65...90).contains(byte) ||
+            (97...122).contains(byte) ||
+            byte == 45 || byte == 46 || byte == 95
+        }) else {
+            throw CatalogMetadataContractError.invalid(
+                "The automated-install recipe-pack identifier is not a safe identifier."
+            )
+        }
+        try CatalogMetadataValidation.digest(
+            recipePackManifestSHA256,
+            field: "automated-install recipe-pack manifest digest"
+        )
+        guard bundleAsset.byteCount > 0,
+              bundleAsset.byteCount <= RecipePackVerifier.maximumAssetBytes else {
+            throw CatalogMetadataContractError.invalid(
+                "The automated-install configuration bundle has an invalid bounded size."
+            )
+        }
+        try CatalogMetadataValidation.digest(
+            bundleAsset.sha256,
+            field: "automated-install configuration bundle digest"
+        )
     }
 }
 

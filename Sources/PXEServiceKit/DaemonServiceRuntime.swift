@@ -390,6 +390,24 @@ public actor DaemonServiceRuntime {
                         client: client
                     ))
                 )
+            case .installUserTrustedDownloadSource(let payload):
+                response = .success(
+                    for: request,
+                    payload: .userTrustedDownloadSourceInstalled(try await installUserTrustedDownloadSource(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
+            case .removeUserTrustedDownloadSource(let payload):
+                response = .success(
+                    for: request,
+                    payload: .userTrustedDownloadSourceRemoved(try await removeUserTrustedDownloadSource(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
             case .createDownloadJob(let payload):
                 response = .success(
                     for: request,
@@ -1253,14 +1271,56 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity
     ) async throws -> PXECore.DownloadJobMutationResult {
         try request.validate()
-        _ = try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .manageDownloads,
             target: "download-create:\(request.providerID):\(request.artifactID)",
             client: client
         )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         let listing = try await ensureDownloadManager().createJob(request, commandID: operationID)
+        return .init(commandID: operationID, listing: listing)
+    }
+
+    private func installUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceInstallRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.DownloadSourceMutationResult {
+        do { try request.validate() }
+        catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageDownloads,
+            target: "download-source-install:\(request.sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let listing = try await ensureDownloadManager().installUserTrustedSource(request)
+        return .init(commandID: operationID, listing: listing)
+    }
+
+    private func removeUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceRemovalRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.DownloadSourceMutationResult {
+        do { try request.validate() }
+        catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageDownloads,
+            target: "download-source-remove:\(request.sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        let listing = try await ensureDownloadManager().removeUserTrustedSource(request)
         return .init(commandID: operationID, listing: listing)
     }
 
@@ -1270,12 +1330,14 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity
     ) async throws -> PXECore.DownloadJobMutationResult {
         try request.validate()
-        _ = try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .manageDownloads,
             target: "download-control:\(request.jobID.uuidString):\(request.action.rawValue)",
             client: client
         )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         let listing = try await ensureDownloadManager().controlJob(request)
         return .init(commandID: operationID, listing: listing)

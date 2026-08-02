@@ -84,27 +84,48 @@ extension CatalogStore {
               try DownloadProviderCanonicalizer.encode(provider.manifest) == provider.canonicalManifest else {
             throw ServiceError.invalidConfiguration("Only an exact verified download provider can be installed.")
         }
+        if provider.manifest.trustTier == .userTrusted {
+            guard provider.signatureAlgorithm == .ed25519,
+                  provider.keyID == DownloadProviderVerifier.explicitLocalUserTrustKeyID else {
+                throw ServiceError.invalidConfiguration(
+                    "A user-trusted provider must use the explicit local request-integrity envelope."
+                )
+            }
+            do { try provider.manifest.validateExplicitLocalUserTrustedSource() }
+            catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
+        }
         try prepareForRelationalMutation()
         return try withDatabase(allowCreate: true) { database in
             try configureAndMigrate(database, operation: .write)
             var committed = false
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
-            try requireDownloadRevision(expectedRevision, in: database)
 
             let existingDigest = try downloadProviderDigest(
                 providerID: provider.manifest.providerID,
                 version: provider.manifest.version,
                 in: database
             )
-            var changed = false
             if let existingDigest {
                 guard existingDigest == provider.manifestSHA256 else {
                     throw ServiceError.invalidConfiguration(
                         "Download-provider versions are immutable; this version already has different canonical bytes."
                     )
                 }
-            } else {
+                let activeVersion = try activeDownloadProviderVersion(
+                    providerID: provider.manifest.providerID,
+                    in: database
+                )
+                if !activate || activeVersion == provider.manifest.version {
+                    let listing = try readDownloadListing(from: database)
+                    try execute("COMMIT", on: database, operation: .write)
+                    committed = true
+                    return listing
+                }
+            }
+            try requireDownloadRevision(expectedRevision, in: database)
+            var changed = false
+            if existingDigest == nil {
                 try insertDownloadProvider(provider, installedAt: installedAt, into: database)
                 changed = true
             }
@@ -121,6 +142,133 @@ extension CatalogStore {
             try execute("COMMIT", on: database, operation: .write)
             committed = true
             return listing
+        }
+    }
+
+    @discardableResult
+    public func removeUserTrustedDownloadProvider(
+        providerID: String,
+        expectedRevision: UInt64
+    ) throws -> DownloadListing {
+        guard providerID.hasPrefix(UserTrustedDownloadSourceInstallRequest.providerIDPrefix),
+              expectedRevision <= UInt64(Int64.max) else {
+            throw ServiceError.invalidConfiguration("The user download source removal request is invalid.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            let metadataSQL = """
+                SELECT trust_tier, lifecycle_state FROM download_provider
+                WHERE provider_id = ?
+                """
+            var lifecycleState: String?
+            try withStatement(
+                metadataSQL,
+                database: database,
+                context: "inspect a user download source",
+                operation: .read
+            ) { statement in
+                guard bind(providerID, at: 1, to: statement) == SQLITE_OK else {
+                    throw currentSQLiteError(database, context: "bind a user download source", operation: .read)
+                }
+                guard sqlite3_step(statement) == SQLITE_ROW,
+                      text(at: 0, from: statement) == DownloadProviderTrustTier.userTrusted.rawValue,
+                      let state = text(at: 1, from: statement),
+                      (state == "active" || state == "installed"),
+                      sqlite3_step(statement) == SQLITE_DONE else {
+                    throw ServiceError.invalidConfiguration(
+                        "The selected user-trusted download source does not exist."
+                    )
+                }
+                lifecycleState = state
+            }
+
+            if lifecycleState == "installed" {
+                let listing = try readDownloadListing(from: database)
+                try execute("COMMIT", on: database, operation: .write)
+                committed = true
+                return listing
+            }
+            try requireDownloadRevision(expectedRevision, in: database)
+
+            let referenceSQL = "SELECT count(*) FROM download_job WHERE provider_id = ?"
+            try withStatement(
+                referenceSQL,
+                database: database,
+                context: "inspect user download source history",
+                operation: .read
+            ) { statement in
+                guard bind(providerID, at: 1, to: statement) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_ROW,
+                      sqlite3_column_int64(statement, 0) == 0,
+                      sqlite3_step(statement) == SQLITE_DONE else {
+                    throw ServiceError.invalidConfiguration(
+                        "Remove this source's download jobs and history before removing the source."
+                    )
+                }
+            }
+
+            try withStatement(
+                "UPDATE download_provider SET lifecycle_state = 'installed', activated_at = NULL WHERE provider_id = ? AND trust_tier = 'userTrusted' AND lifecycle_state = 'active'",
+                database: database,
+                context: "remove a user download source",
+                operation: .write
+            ) { statement in
+                guard bind(providerID, at: 1, to: statement) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE,
+                      sqlite3_changes(database) == 1 else {
+                    throw currentSQLiteError(database, context: "remove a user download source", operation: .write)
+                }
+            }
+            try pruneInactiveUserTrustedProviders(retaining: providerID, in: database)
+            try advanceDownloadRevision(in: database)
+            let listing = try readDownloadListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return listing
+        }
+    }
+
+    private func pruneInactiveUserTrustedProviders(
+        retaining providerID: String,
+        in database: OpaquePointer
+    ) throws {
+        // Retain the just-removed row plus the 63 most recent inactive rows so
+        // an immediate helper-restart replay can prove that removal already
+        // committed without permitting unbounded tombstone growth.
+        let sql = """
+            DELETE FROM download_provider
+            WHERE (provider_id, version) IN (
+                SELECT provider.provider_id, provider.version
+                FROM download_provider AS provider
+                WHERE provider.trust_tier = 'userTrusted'
+                  AND provider.lifecycle_state = 'installed'
+                  AND provider.provider_id != ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM download_job AS job
+                      WHERE job.provider_id = provider.provider_id
+                        AND job.provider_version = provider.version
+                  )
+                ORDER BY provider.installed_at DESC, provider.provider_id DESC, provider.version DESC
+                LIMIT -1 OFFSET 63
+            )
+            """
+        try withStatement(
+            sql,
+            database: database,
+            context: "bound inactive user download sources",
+            operation: .write
+        ) { statement in
+            guard bind(providerID, at: 1, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentSQLiteError(
+                    database,
+                    context: "bound inactive user download sources",
+                    operation: .write
+                )
+            }
         }
     }
 

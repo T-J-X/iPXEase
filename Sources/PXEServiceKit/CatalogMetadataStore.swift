@@ -447,6 +447,7 @@ extension CatalogStore {
 
     private func upsertProfile(_ profile: PXECore.BootProfile, into database: OpaquePointer) throws {
         try requireRecord(profile.imageID.uuidString, table: "canonical_image", field: "profile image", database: database)
+        try validateAutomatedInstallConfiguration(profile, database: database)
         try validateEnabledProfilePublicationPolicy(profile, database: database)
         try enforceInsertCapacity(table: "boot_profile", id: profile.id.uuidString, database: database)
         let currentRevision = try profileRevision(profile.id, database: database)
@@ -495,15 +496,25 @@ extension CatalogStore {
         let sql = """
             INSERT INTO boot_profile(
                 id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at,
-                sort_order, timeout_seconds, revision
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                sort_order, timeout_seconds, revision, install_mode, automation_adapter,
+                automation_pack_id, automation_pack_version, automation_pack_manifest_sha256,
+                automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 canonical_image_id = excluded.canonical_image_id, name = excluded.name,
                 enabled = excluded.enabled, is_default = excluded.is_default,
                 custom_script = excluded.custom_script, updated_at = excluded.updated_at,
                 sort_order = excluded.sort_order, timeout_seconds = excluded.timeout_seconds,
-                revision = excluded.revision
+                revision = excluded.revision, install_mode = excluded.install_mode,
+                automation_adapter = excluded.automation_adapter,
+                automation_pack_id = excluded.automation_pack_id,
+                automation_pack_version = excluded.automation_pack_version,
+                automation_pack_manifest_sha256 = excluded.automation_pack_manifest_sha256,
+                automation_bundle_path = excluded.automation_bundle_path,
+                automation_bundle_byte_count = excluded.automation_bundle_byte_count,
+                automation_bundle_sha256 = excluded.automation_bundle_sha256
             """
+        let automated = profile.automatedInstall
         try withStatement(sql, database: database, context: "write a boot profile", operation: .write) { statement in
             guard sqlite3_bind_text(statement, 1, profile.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
                   sqlite3_bind_text(statement, 2, profile.imageID.uuidString, -1, sqliteTransient) == SQLITE_OK,
@@ -516,6 +527,14 @@ extension CatalogStore {
                   sqlite3_bind_int64(statement, 9, Int64(profile.sortOrder)) == SQLITE_OK,
                   sqlite3_bind_int64(statement, 10, Int64(profile.timeoutSeconds)) == SQLITE_OK,
                   sqlite3_bind_text(statement, 11, String(storedRevision), -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 12, profile.installMode.rawValue, -1, sqliteTransient) == SQLITE_OK,
+                  bind(automated?.adapter.rawValue, at: 13, to: statement) == SQLITE_OK,
+                  bind(automated?.recipePack.packID, at: 14, to: statement) == SQLITE_OK,
+                  bind(automated?.recipePack.version.description, at: 15, to: statement) == SQLITE_OK,
+                  bind(automated?.recipePackManifestSHA256, at: 16, to: statement) == SQLITE_OK,
+                  bind(automated?.bundleAsset.relativePath.rawValue, at: 17, to: statement) == SQLITE_OK,
+                  bind(automated?.bundleAsset.byteCount, at: 18, to: statement) == SQLITE_OK,
+                  bind(automated?.bundleAsset.sha256, at: 19, to: statement) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a boot profile", operation: .write)
             }
@@ -531,6 +550,12 @@ extension CatalogStore {
         database: OpaquePointer
     ) throws {
         guard profile.isEnabled else { return }
+        guard profile.installMode == .manual else {
+            throw ServiceError.invalidConfiguration(
+                profile.automatedInstall?.adapter.availabilityHelp
+                    ?? "Automated PXE publication is not available in this build."
+            )
+        }
         guard profile.customScript == nil else {
             throw ServiceError.invalidConfiguration(
                 "Custom iPXE profile scripts are not enabled in the production publisher."
@@ -577,6 +602,91 @@ extension CatalogStore {
             throw ServiceError.invalidConfiguration(
                 "An enabled boot profile cannot advertise firmware its image has not validated."
             )
+        }
+    }
+
+    private func validateAutomatedInstallConfiguration(
+        _ profile: PXECore.BootProfile,
+        database: OpaquePointer
+    ) throws {
+        guard let reference = profile.automatedInstall else { return }
+
+        var imageFamily: PXECore.OperatingSystemFamily?
+        var imagePackID: String?
+        var imagePackVersion: String?
+        var imagePackManifestSHA256: String?
+        try withBoundStatement(
+            "SELECT os_family, recipe_pack_id, recipe_pack_version, recipe_pack_manifest_sha256 FROM canonical_image WHERE id = ?",
+            value: profile.imageID.uuidString,
+            database: database,
+            context: "read automated-install image binding"
+        ) { statement in
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  let rawFamily = text(at: 0, from: statement),
+                  let family = OperatingSystemFamily(rawValue: rawFamily) else {
+                throw corrupt("The automated-install image binding is invalid.")
+            }
+            let packID = text(at: 1, from: statement)
+            let packVersion = text(at: 2, from: statement)
+            let packManifestSHA256 = text(at: 3, from: statement)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw corrupt("The automated-install image binding is duplicated.")
+            }
+            imageFamily = switch family {
+            case .ubuntu: .ubuntu
+            case .debian: .debian
+            case .fedora: .fedora
+            case .archLinux: .archLinux
+            case .windows10, .windows11: .windows
+            case .unknown: .unknown
+            }
+            imagePackID = packID
+            imagePackVersion = packVersion
+            imagePackManifestSHA256 = packManifestSHA256
+        }
+
+        guard let imageFamily,
+              reference.adapter.supports(imageFamily) else {
+            throw ServiceError.invalidConfiguration(
+                "The selected automated-install adapter does not support this image's operating-system family."
+            )
+        }
+        guard imagePackID == reference.recipePack.packID,
+              imagePackVersion == reference.recipePack.version.description,
+              imagePackManifestSHA256 == reference.recipePackManifestSHA256 else {
+            throw ServiceError.invalidConfiguration(
+                "The automated-install configuration bundle is not bound to the image's exact verified recipe pack."
+            )
+        }
+
+        let sql = """
+            SELECT count(*)
+            FROM recipe_pack AS pack
+            JOIN recipe_pack_asset AS asset
+              ON asset.pack_id = pack.pack_id AND asset.version = pack.version
+            WHERE pack.pack_id = ? AND pack.version = ?
+              AND pack.manifest_sha256 = ? AND pack.lifecycle_state = 'active'
+              AND asset.relative_path = ? AND asset.byte_count = ? AND asset.sha256 = ?
+            """
+        try withStatement(
+            sql,
+            database: database,
+            context: "validate an automated-install configuration bundle",
+            operation: .read
+        ) { statement in
+            guard bind(reference.recipePack.packID, at: 1, to: statement) == SQLITE_OK,
+                  bind(reference.recipePack.version.description, at: 2, to: statement) == SQLITE_OK,
+                  bind(reference.recipePackManifestSHA256, at: 3, to: statement) == SQLITE_OK,
+                  bind(reference.bundleAsset.relativePath.rawValue, at: 4, to: statement) == SQLITE_OK,
+                  bind(reference.bundleAsset.byteCount, at: 5, to: statement) == SQLITE_OK,
+                  bind(reference.bundleAsset.sha256, at: 6, to: statement) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_ROW,
+                  sqlite3_column_int64(statement, 0) == 1,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.invalidConfiguration(
+                    "The automated-install configuration bundle is missing, inactive, or no longer matches its signed digest."
+                )
+            }
         }
     }
 
@@ -1413,7 +1523,9 @@ extension CatalogStore {
     ) throws -> [PXECore.BootProfile] {
         let sql = """
             SELECT id, canonical_image_id, name, enabled, is_default, custom_script, created_at, updated_at,
-                   sort_order, timeout_seconds, revision
+                   sort_order, timeout_seconds, revision, install_mode, automation_adapter,
+                   automation_pack_id, automation_pack_version, automation_pack_manifest_sha256,
+                   automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256
             FROM boot_profile ORDER BY sort_order, name COLLATE NOCASE, id
             """
         var result: [PXECore.BootProfile] = []
@@ -1428,9 +1540,45 @@ extension CatalogStore {
                       let updatedAt = requiredDate(at: 7, from: statement),
                       let revisionText = text(at: 10, from: statement),
                       let revision = UInt64(revisionText),
+                      let installModeText = text(at: 11, from: statement),
+                      let installMode = PXECore.BootInstallMode(rawValue: installModeText),
                       revision > 0,
                       String(revision) == revisionText else {
                     throw corrupt("A boot profile row is invalid.")
+                }
+                let automatedInstall: PXECore.AutomatedInstallConfigurationReference?
+                switch installMode {
+                case .manual:
+                    guard (12...18).allSatisfy({ sqlite3_column_type(statement, Int32($0)) == SQLITE_NULL }) else {
+                        throw corrupt("A manual boot profile contains automated-install metadata.")
+                    }
+                    automatedInstall = nil
+                case .automated:
+                    guard let adapterText = text(at: 12, from: statement),
+                          let adapter = PXECore.AutomatedInstallAdapter(rawValue: adapterText),
+                          let packID = text(at: 13, from: statement),
+                          let packVersionText = text(at: 14, from: statement),
+                          let packVersion = PXECore.SemanticVersion(packVersionText),
+                          let packManifestSHA256 = text(at: 15, from: statement),
+                          let bundlePathText = text(at: 16, from: statement),
+                          let bundlePath = try? PXECore.ManagedRelativePath(bundlePathText),
+                          let bundleByteCount = optionalInt64(at: 17, from: statement) ?? nil,
+                          let bundleSHA256 = text(at: 18, from: statement) else {
+                        throw corrupt("An automated boot profile has an invalid configuration reference.")
+                    }
+                    automatedInstall = PXECore.AutomatedInstallConfigurationReference(
+                        adapter: adapter,
+                        recipePack: PXECore.RecipePackVersionReference(
+                            packID: packID,
+                            version: packVersion
+                        ),
+                        recipePackManifestSHA256: packManifestSHA256,
+                        bundleAsset: PXECore.RecipePackSupportAsset(
+                            relativePath: bundlePath,
+                            byteCount: bundleByteCount,
+                            sha256: bundleSHA256
+                        )
+                    )
                 }
                 let profile = PXECore.BootProfile(
                     id: id,
@@ -1443,6 +1591,8 @@ extension CatalogStore {
                     allowedFirmware: try readProfileFirmware(profileID: id, database: database),
                     kernelArguments: try readProfileArguments(profileID: id, database: database),
                     customScript: text(at: 5, from: statement),
+                    installMode: installMode,
+                    automatedInstall: automatedInstall,
                     revision: revision,
                     createdAt: createdAt,
                     updatedAt: updatedAt

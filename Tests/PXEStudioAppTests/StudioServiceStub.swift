@@ -27,6 +27,9 @@ final class StudioServiceStub: StudioServiceFacade {
     var recipePackRemovalCalls: [RecipePackRemovalRequest] = []
     var downloadListingResults: [Result<DownloadListing, any Error>] = []
     var downloadMutationResults: [Result<DownloadJobMutationResult, any Error>] = []
+    var downloadSourceMutationResults: [Result<DownloadSourceMutationResult, any Error>] = []
+    var downloadSourceInstallCalls: [UserTrustedDownloadSourceInstallRequest] = []
+    var downloadSourceRemovalCalls: [UserTrustedDownloadSourceRemovalRequest] = []
     var downloadCreationCalls: [DownloadJobCreationRequest] = []
     var downloadControlCalls: [DownloadJobControlRequest] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
@@ -108,6 +111,22 @@ final class StudioServiceStub: StudioServiceFacade {
         downloadCreationCalls.append(request)
         guard !downloadMutationResults.isEmpty else { throw StubError.unimplemented }
         return try downloadMutationResults.removeFirst().get()
+    }
+
+    func installUserTrustedDownloadSource(
+        _ request: UserTrustedDownloadSourceInstallRequest
+    ) async throws -> DownloadSourceMutationResult {
+        downloadSourceInstallCalls.append(request)
+        guard !downloadSourceMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try downloadSourceMutationResults.removeFirst().get()
+    }
+
+    func removeUserTrustedDownloadSource(
+        _ request: UserTrustedDownloadSourceRemovalRequest
+    ) async throws -> DownloadSourceMutationResult {
+        downloadSourceRemovalCalls.append(request)
+        guard !downloadSourceMutationResults.isEmpty else { throw StubError.unimplemented }
+        return try downloadSourceMutationResults.removeFirst().get()
     }
 
     func controlDownloadJob(_ request: DownloadJobControlRequest) async throws -> DownloadJobMutationResult {

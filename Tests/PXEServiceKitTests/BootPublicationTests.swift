@@ -221,6 +221,51 @@ struct BootPublicationTests {
         try assertSealedGeneration(publication)
     }
 
+    @Test("automated profiles fail closed before scripts or generations are published")
+    func automatedProfilePublicationFailsClosed() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Automated draft image")
+        let profile = PXECore.BootProfile(
+            name: "Automated install",
+            imageID: image.id,
+            isDefault: true,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            installMode: .automated,
+            automatedInstall: .init(
+                adapter: .ubuntuAutoinstall,
+                recipePack: .init(
+                    packID: "org.example.automation",
+                    version: PXECore.SemanticVersion("1.0.0")!
+                ),
+                recipePackManifestSHA256: String(repeating: "a", count: 64),
+                bundleAsset: .init(
+                    relativePath: try PXECore.ManagedRelativePath("automation/config.pxebundle"),
+                    byteCount: 4_096,
+                    sha256: String(repeating: "b", count: 64)
+                )
+            )
+        )
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+
+        await #expect(throws: ServiceError.self) {
+            _ = try await publisher.publish(
+                catalog: ImageCatalog(revision: 1, images: [image]),
+                profiles: [profile],
+                serverAddress: "192.0.2.63",
+                httpPort: 8080,
+                minimumFreeSpaceReserve: 0
+            )
+        }
+
+        #expect(!FileManager.default.fileExists(
+            atPath: fixture.root.appendingPathComponent("Boot/Active").path
+        ))
+        let generations = fixture.root.appendingPathComponent("Boot/Generations")
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: generations.path))?.isEmpty == true)
+    }
+
     @Test("complete immutable generations switch atomically and revoke removed routes")
     func completeGenerationSwitch() async throws {
         let fixture = try PublicationFixture()

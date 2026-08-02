@@ -32,10 +32,12 @@ private final class CatalogSchemaLockRegistry: @unchecked Sendable {
 /// exact signed pack identity used to validate each canonical image. Schema 7
 /// adds verified download providers plus durable resumable job history. Schema 8
 /// persists exact qualified Windows-media metadata in normalized catalog rows.
+/// Schema 9 adds a manual-by-default unattended-install profile foundation that
+/// stores only signed configuration-bundle identity and digests, never payloads.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    private static let databaseSchemaVersion: Int32 = 8
+    private static let databaseSchemaVersion: Int32 = 9
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -1010,6 +1012,38 @@ public actor CatalogStore {
             guard referenceCount == 0 else {
                 throw ServiceError.invalidConfiguration(
                     "The recipe pack is still referenced by \(referenceCount) catalog image(s). Revalidate those images before removal."
+                )
+            }
+            var automationStatement: OpaquePointer?
+            let automationSQL = """
+                SELECT COUNT(*) FROM boot_profile
+                WHERE automation_pack_id = ? AND automation_pack_version = ?
+                """
+            guard sqlite3_prepare_v2(database, automationSQL, -1, &automationStatement, nil) == SQLITE_OK,
+                  let automationStatement,
+                  bind(request.packID, at: 1, to: automationStatement) == SQLITE_OK,
+                  bind(request.version.description, at: 2, to: automationStatement) == SQLITE_OK,
+                  sqlite3_step(automationStatement) == SQLITE_ROW else {
+                if let automationStatement { sqlite3_finalize(automationStatement) }
+                throw currentSQLiteError(
+                    database,
+                    context: "inspect recipe-pack automated-install references",
+                    operation: .read
+                )
+            }
+            let automationReferenceCount = sqlite3_column_int64(automationStatement, 0)
+            guard sqlite3_step(automationStatement) == SQLITE_DONE else {
+                sqlite3_finalize(automationStatement)
+                throw currentSQLiteError(
+                    database,
+                    context: "finish recipe-pack automated-install references",
+                    operation: .read
+                )
+            }
+            sqlite3_finalize(automationStatement)
+            guard automationReferenceCount == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The recipe pack is still referenced by \(automationReferenceCount) automated-install profile(s). Remove those references before removal."
                 )
             }
             var statement: OpaquePointer?
@@ -2120,6 +2154,10 @@ public actor CatalogStore {
             try migrateFromVersionSeven(database, operation: operation)
             migratedVersion = 8
         }
+        if migratedVersion == 8 {
+            try migrateFromVersionEight(database, operation: operation)
+            migratedVersion = 9
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -3012,6 +3050,80 @@ public actor CatalogStore {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }
         try execute("PRAGMA user_version = 8", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionEight(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let profileColumns = try columnNames("boot_profile", in: database)
+        if !profileColumns.contains("install_mode") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN install_mode TEXT NOT NULL DEFAULT 'manual' CHECK (install_mode IN ('manual', 'automated'))",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_adapter") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_adapter TEXT",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_pack_id") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_pack_id TEXT CHECK (automation_pack_id IS NULL OR length(automation_pack_id) BETWEEN 1 AND 255)",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_pack_version") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_pack_version TEXT CHECK (automation_pack_version IS NULL OR length(automation_pack_version) BETWEEN 1 AND 64)",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_pack_manifest_sha256") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_pack_manifest_sha256 TEXT CHECK (automation_pack_manifest_sha256 IS NULL OR length(automation_pack_manifest_sha256) = 64)",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_bundle_path") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_bundle_path TEXT CHECK (automation_bundle_path IS NULL OR length(automation_bundle_path) BETWEEN 1 AND 1024)",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_bundle_byte_count") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_bundle_byte_count INTEGER CHECK (automation_bundle_byte_count IS NULL OR automation_bundle_byte_count > 0)",
+                on: database,
+                operation: operation
+            )
+        }
+        if !profileColumns.contains("automation_bundle_sha256") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN automation_bundle_sha256 TEXT CHECK (automation_bundle_sha256 IS NULL OR length(automation_bundle_sha256) = 64)",
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 9 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 9", on: database, operation: operation)
         try execute("COMMIT", on: database, operation: operation)
         committed = true
     }
@@ -4102,7 +4214,9 @@ public actor CatalogStore {
             ],
             "boot_profile": [
                 "id", "canonical_image_id", "name", "enabled", "is_default", "custom_script", "created_at", "updated_at",
-                "sort_order", "timeout_seconds", "revision",
+                "sort_order", "timeout_seconds", "revision", "install_mode", "automation_adapter",
+                "automation_pack_id", "automation_pack_version", "automation_pack_manifest_sha256",
+                "automation_bundle_path", "automation_bundle_byte_count", "automation_bundle_sha256",
             ],
             "boot_profile_firmware": ["profile_id", "firmware"],
             "boot_profile_kernel_argument": ["profile_id", "ordinal", "argument"],
@@ -4164,7 +4278,7 @@ public actor CatalogStore {
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 8 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 9 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -4188,14 +4302,14 @@ public actor CatalogStore {
               try indexExists("download_job_listing", in: database),
               try indexExists("download_job_state", in: database),
               try indexExists("download_job_event_order", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 8 is missing a required table or index.")
+            throw ServiceError.catalogCorrupt("SQLite schema 9 is missing a required table or index.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 8 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 9 must contain exactly one catalog metadata row.")
         }
         guard try scalarInt32(
             """
@@ -4217,7 +4331,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 8 contains an invalid image-location ownership shape.")
+            throw ServiceError.catalogCorrupt("SQLite schema 9 contains an invalid image-location ownership shape.")
         }
         guard try scalarInt32(
             """
@@ -4229,6 +4343,38 @@ public actor CatalogStore {
                OR (length(revision) = 19 AND revision > '9223372036854775807')
                OR CAST(revision AS INTEGER) < 1
                OR (is_default = 1 AND enabled = 0)
+               OR (install_mode = 'manual' AND (
+                    automation_adapter IS NOT NULL
+                    OR automation_pack_id IS NOT NULL
+                    OR automation_pack_version IS NOT NULL
+                    OR automation_pack_manifest_sha256 IS NOT NULL
+                    OR automation_bundle_path IS NOT NULL
+                    OR automation_bundle_byte_count IS NOT NULL
+                    OR automation_bundle_sha256 IS NOT NULL
+               ))
+               OR (install_mode = 'automated' AND (
+                    automation_adapter IS NULL
+                    OR automation_pack_id IS NULL
+                    OR automation_pack_version IS NULL
+                    OR automation_pack_manifest_sha256 IS NULL
+                    OR automation_bundle_path IS NULL
+                    OR automation_bundle_byte_count IS NULL
+                    OR automation_bundle_sha256 IS NULL
+               ))
+               OR (automation_adapter IS NOT NULL AND automation_adapter NOT IN (
+                    'ubuntuAutoinstall', 'debianPreseed', 'fedoraKickstart', 'ignition', 'windowsUnattend'
+               ))
+               OR (automation_pack_manifest_sha256 IS NOT NULL AND (
+                    length(automation_pack_manifest_sha256) != 64
+                    OR lower(automation_pack_manifest_sha256) != automation_pack_manifest_sha256
+                    OR automation_pack_manifest_sha256 GLOB '*[^0-9a-f]*'
+               ))
+               OR (automation_bundle_sha256 IS NOT NULL AND (
+                    length(automation_bundle_sha256) != 64
+                    OR lower(automation_bundle_sha256) != automation_bundle_sha256
+                    OR automation_bundle_sha256 GLOB '*[^0-9a-f]*'
+               ))
+               OR automation_bundle_byte_count > 16777216
             """,
             on: database,
             operation: .read
@@ -4244,7 +4390,9 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 6 contains an invalid boot profile default or revision.")
+            throw ServiceError.catalogCorrupt(
+                "SQLite schema 9 contains an invalid boot profile default, revision, or install mode."
+            )
         }
         guard try scalarInt32(
             """
@@ -4313,7 +4461,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 8 contains inconsistent recipe-pack lifecycle state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 9 contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
               try scalarInt32(
@@ -4362,7 +4510,7 @@ public actor CatalogStore {
                 on: database,
                 operation: .read
               ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 8 contains inconsistent download state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 9 contains inconsistent download state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",

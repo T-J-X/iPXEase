@@ -25,6 +25,8 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case activateRecipePack
     case rollbackRecipePack
     case removeRecipePack
+    case installUserTrustedDownloadSource
+    case removeUserTrustedDownloadSource
     case createDownloadJob
     case controlDownloadJob
     case diagnostics
@@ -163,6 +165,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case activateRecipePack(PXECore.RecipePackActivationRequest)
     case rollbackRecipePack(PXECore.RecipePackRollbackRequest)
     case removeRecipePack(PXECore.RecipePackRemovalRequest)
+    case installUserTrustedDownloadSource(PXECore.UserTrustedDownloadSourceInstallRequest)
+    case removeUserTrustedDownloadSource(PXECore.UserTrustedDownloadSourceRemovalRequest)
     case createDownloadJob(PXECore.DownloadJobCreationRequest)
     case controlDownloadJob(PXECore.DownloadJobControlRequest)
     case diagnostics(DaemonDiagnosticPayload)
@@ -191,6 +195,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .activateRecipePack: .activateRecipePack
         case .rollbackRecipePack: .rollbackRecipePack
         case .removeRecipePack: .removeRecipePack
+        case .installUserTrustedDownloadSource: .installUserTrustedDownloadSource
+        case .removeUserTrustedDownloadSource: .removeUserTrustedDownloadSource
         case .createDownloadJob: .createDownloadJob
         case .controlDownloadJob: .controlDownloadJob
         case .diagnostics: .diagnostics
@@ -230,6 +236,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case recipePackActivated(PXECore.RecipePackMutationResult)
     case recipePackRolledBack(PXECore.RecipePackMutationResult)
     case recipePackRemoved(PXECore.RecipePackMutationResult)
+    case userTrustedDownloadSourceInstalled(PXECore.DownloadSourceMutationResult)
+    case userTrustedDownloadSourceRemoved(PXECore.DownloadSourceMutationResult)
     case downloadJobCreated(PXECore.DownloadJobMutationResult)
     case downloadJobControlled(PXECore.DownloadJobMutationResult)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
@@ -258,6 +266,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .recipePackActivated: .activateRecipePack
         case .recipePackRolledBack: .rollbackRecipePack
         case .recipePackRemoved: .removeRecipePack
+        case .userTrustedDownloadSourceInstalled: .installUserTrustedDownloadSource
+        case .userTrustedDownloadSourceRemoved: .removeUserTrustedDownloadSource
         case .downloadJobCreated: .createDownloadJob
         case .downloadJobControlled: .controlDownloadJob
         case .diagnosticsCompleted: .diagnostics
@@ -273,6 +283,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
              .recipePackActivated(let response),
              .recipePackRolledBack(let response),
              .recipePackRemoved(let response): response.commandID
+        case .userTrustedDownloadSourceInstalled(let response),
+             .userTrustedDownloadSourceRemoved(let response): response.commandID
         case .downloadJobCreated(let response),
              .downloadJobControlled(let response): response.commandID
         default: nil
@@ -344,6 +356,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .activateRecipePack(let request): try request.validate()
         case .rollbackRecipePack(let request): try request.validate()
         case .removeRecipePack(let request): try request.validate()
+        case .installUserTrustedDownloadSource(let request): try request.validate()
+        case .removeUserTrustedDownloadSource(let request): try request.validate()
         case .createDownloadJob(let request): try request.validate()
         case .controlDownloadJob(let request): try request.validate()
         case .claimManagementOwner(let request): try request.validate()
@@ -574,6 +588,9 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                  (.activateRecipePack, .recipePackActivated(let result)),
                  (.rollbackRecipePack, .recipePackRolledBack(let result)),
                  (.removeRecipePack, .recipePackRemoved(let result)):
+                try result.validate(commandID: request.commandID)
+            case (.installUserTrustedDownloadSource, .userTrustedDownloadSourceInstalled(let result)),
+                 (.removeUserTrustedDownloadSource, .userTrustedDownloadSourceRemoved(let result)):
                 try result.validate(commandID: request.commandID)
             case (.createDownloadJob, .downloadJobCreated(let result)),
                  (.controlDownloadJob, .downloadJobControlled(let result)):
@@ -1015,6 +1032,7 @@ private extension DaemonXPCRequestKind {
              .mutateCatalogMetadata, .bulkMutateImageMetadata,
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
              .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
+             .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
              .createDownloadJob, .controlDownloadJob: .mutation
         }
     }

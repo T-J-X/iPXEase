@@ -505,6 +505,84 @@ struct ManagementAuthorizationTests {
         #expect(receipt.recordIdentifier == tag.id.uuidString)
     }
 
+    @Test("owner transfer rejects a queued user download source before persistence")
+    func ownerTransferRejectsQueuedDownloadSourceMutation() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            downloadTransport: RejectingDownloadTransport(),
+            managementPolicy: policy
+        )
+        let first = DaemonXPCClientIdentity(processIdentifier: 615, effectiveUserIdentifier: 501)
+        let second = DaemonXPCClientIdentity(processIdentifier: 616, effectiveUserIdentifier: 502)
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: approvedManagementAuthorizationProof
+            ))),
+            client: first
+        )
+        let listedRequest = DaemonXPCRequest(payload: .listDownloads(.init()))
+        let listed = await runtime.handle(listedRequest, client: first)
+        guard case .success(.downloadsListed(let initial)) = listed.result else {
+            Issue.record("Expected an initial download listing")
+            return
+        }
+        try await runtime.beginHeldMutationForTesting()
+
+        let sourceID = UUID(uuidString: "7b000000-0000-0000-0000-000000000001")!
+        let installRequest = DaemonXPCRequest(payload: .installUserTrustedDownloadSource(.init(
+            sourceID: sourceID,
+            displayName: "Queued owner source",
+            sourceURL: URL(string: "https://downloads.example/queued.iso")!,
+            provenanceURL: URL(string: "https://downloads.example/releases/queued")!,
+            exactByteCount: 4_294_967_296,
+            sha256: String(repeating: "e", count: 64),
+            allowedRedirectHosts: ["downloads.example"],
+            architecture: .x86_64,
+            family: .custom,
+            trustedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            confirmsLocalUserTrust: true,
+            expectedRevision: initial.revision
+        )))
+        let queuedMutation = Task {
+            await runtime.handle(installRequest, client: first)
+        }
+        for _ in 0..<100 where await runtime.mutationWaiterCountForTesting() == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await runtime.mutationWaiterCountForTesting() == 1)
+
+        let transfer = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: approvedManagementAuthorizationProof
+            ))),
+            client: second
+        )
+        #expect(transfer.failure == nil)
+        await runtime.endHeldMutationForTesting()
+
+        let rejected = await queuedMutation.value
+        #expect(rejected.failure?.code == "managementOwnerMismatch")
+        let secondListing = await runtime.handle(
+            DaemonXPCRequest(payload: .listDownloads(.init())),
+            client: second
+        )
+        guard case .success(.downloadsListed(let final)) = secondListing.result else {
+            Issue.record("Expected a download listing after stale source rejection")
+            return
+        }
+        #expect(!final.providers.contains(where: {
+            $0.providerID == UserTrustedDownloadSourceInstallRequest.providerIDPrefix
+                + sourceID.uuidString.lowercased()
+        }))
+    }
+
     @Test("helper maintenance stop atomically blocks later privileged work")
     func helperMaintenanceReservationBlocksNewWork() async throws {
         let root = try temporaryPolicyDirectory()
@@ -1064,12 +1142,72 @@ struct ManagementAuthorizationTests {
         }
         try listed.validate(for: listedRequest)
 
+        let sourceID = UUID(uuidString: "79000000-0000-0000-0000-000000000001")!
+        let installPayload = UserTrustedDownloadSourceInstallRequest(
+            sourceID: sourceID,
+            displayName: "Owner-approved custom ISO",
+            sourceURL: URL(string: "https://downloads.example/owner-approved.iso")!,
+            provenanceURL: URL(string: "https://downloads.example/releases/owner-approved")!,
+            exactByteCount: 4_294_967_296,
+            sha256: String(repeating: "c", count: 64),
+            allowedRedirectHosts: ["downloads.example"],
+            architecture: .x86_64,
+            family: .custom,
+            trustedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            confirmsLocalUserTrust: true,
+            expectedRevision: listing.revision
+        )
+        let rejectedSourceInstall = await runtime.handle(
+            DaemonXPCRequest(payload: .installUserTrustedDownloadSource(installPayload)),
+            client: other
+        )
+        #expect(rejectedSourceInstall.failure?.code == "managementOwnerMismatch")
+
+        let installRequest = DaemonXPCRequest(payload: .installUserTrustedDownloadSource(installPayload))
+        let installedSource = await runtime.handle(installRequest, client: owner)
+        guard case .success(.userTrustedDownloadSourceInstalled(let installedSourceResult)) = installedSource.result else {
+            Issue.record("Expected an owner-authorized user download source installation")
+            return
+        }
+        try installedSource.validate(for: installRequest)
+        #expect(installedSourceResult.listing.providers.contains(where: {
+            $0.providerID == installPayload.providerID && $0.trustTier == .userTrusted
+        }))
+        #expect(try await store.auditLog().contains(where: {
+            $0.operationID == installRequest.commandID && $0.operation == .manageDownloads
+        }))
+
+        let reopenedRuntime = DaemonServiceRuntime(
+            baseRoot: root,
+            downloadTransport: RejectingDownloadTransport(),
+            managementPolicy: policy
+        )
+        let restartedListRequest = DaemonXPCRequest(payload: .listDownloads(.init()))
+        let restartedList = await reopenedRuntime.handle(restartedListRequest, client: owner)
+        guard case .success(.downloadsListed(let restartedListing)) = restartedList.result else {
+            Issue.record("Expected user download source state to survive daemon restart")
+            return
+        }
+        #expect(restartedListing.providers.contains(where: { $0.providerID == installPayload.providerID }))
+
+        let removeSourceRequest = DaemonXPCRequest(payload: .removeUserTrustedDownloadSource(.init(
+            sourceID: sourceID,
+            expectedRevision: restartedListing.revision
+        )))
+        let removedSource = await reopenedRuntime.handle(removeSourceRequest, client: owner)
+        guard case .success(.userTrustedDownloadSourceRemoved(let removedSourceResult)) = removedSource.result else {
+            Issue.record("Expected an owner-authorized user download source removal")
+            return
+        }
+        try removedSource.validate(for: removeSourceRequest)
+        #expect(!removedSourceResult.listing.providers.contains(where: { $0.providerID == installPayload.providerID }))
+
         let createRequest = DaemonXPCRequest(payload: .createDownloadJob(.init(
             providerID: provider.providerID,
             providerVersion: provider.version,
             artifactID: artifact.id,
             automaticallyImport: false,
-            expectedRevision: listing.revision
+            expectedRevision: removedSourceResult.listing.revision
         )))
         let created = await runtime.handle(createRequest, client: owner)
         guard case .success(.downloadJobCreated(let result)) = created.result else {

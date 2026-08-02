@@ -692,6 +692,12 @@ public actor BootScriptPublisher {
             guard let image = images[profile.imageID], image.state == .ready else {
                 throw ServiceError.invalidConfiguration("A boot profile references an image that is not Ready.")
             }
+            guard profile.installMode == .manual else {
+                throw ServiceError.invalidConfiguration(
+                    profile.automatedInstall?.adapter.availabilityHelp
+                        ?? "Automated PXE publication is not available in this build."
+                )
+            }
             guard profile.customScript == nil else {
                 throw ServiceError.invalidConfiguration(
                     "Custom iPXE profile scripts are not enabled in the production publisher."

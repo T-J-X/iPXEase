@@ -107,6 +107,97 @@ struct DownloadPresentationTests {
         #expect(model.downloadListing.revision == 9)
     }
 
+    @Test("user source install and removal preserve authority revisions")
+    func userSourceLifecycle() async throws {
+        let builtIn = DownloadProviderManifest.builtInUbuntu
+        let builtInDigest = try DownloadProviderManifest.verifiedBuiltInUbuntu().manifestSHA256
+        let sourceID = UUID(uuidString: "7a000000-0000-0000-0000-000000000001")!
+        let request = UserTrustedDownloadSourceInstallRequest(
+            sourceID: sourceID,
+            displayName: "Trusted recovery image",
+            sourceURL: URL(string: "https://downloads.example/recovery.iso")!,
+            provenanceURL: URL(string: "https://downloads.example/releases/recovery")!,
+            exactByteCount: 4_294_967_296,
+            sha256: String(repeating: "d", count: 64),
+            allowedRedirectHosts: ["downloads.example"],
+            architecture: .x86_64,
+            family: .custom,
+            confirmsLocalUserTrust: true,
+            expectedRevision: 0
+        )
+        let userProvider = try request.verifiedProvider()
+        let initial = DownloadListing(
+            revision: 11,
+            providers: [builtIn],
+            providerManifestSHA256: [builtIn.providerID: builtInDigest]
+        )
+        let installed = DownloadListing(
+            revision: 12,
+            providers: [builtIn, userProvider.manifest],
+            providerManifestSHA256: [
+                builtIn.providerID: builtInDigest,
+                userProvider.manifest.providerID: userProvider.manifestSHA256,
+            ]
+        )
+        let removed = DownloadListing(
+            revision: 13,
+            providers: [builtIn],
+            providerManifestSHA256: [builtIn.providerID: builtInDigest]
+        )
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.downloadListingResults = [.success(initial)]
+        service.downloadSourceMutationResults = [
+            .success(.init(commandID: UUID(), listing: installed)),
+            .success(.init(commandID: UUID(), listing: removed)),
+        ]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshDownloads()
+        #expect(await model.installUserTrustedDownloadSource(request))
+        #expect(service.downloadSourceInstallCalls.count == 1)
+        #expect(service.downloadSourceInstallCalls[0].expectedRevision == 11)
+        #expect(model.downloadListing.revision == 12)
+
+        #expect(await model.removeUserTrustedDownloadSource(
+            sourceID: sourceID,
+            providerID: request.providerID
+        ))
+        #expect(service.downloadSourceRemovalCalls.count == 1)
+        #expect(service.downloadSourceRemovalCalls[0].expectedRevision == 12)
+        #expect(model.downloadListing.revision == 13)
+    }
+
+    @Test("destructive history copy distinguishes retained ISO deletion")
+    func destructiveHistoryCopy() {
+        var retained = DownloadJob(
+            id: UUID(),
+            providerID: "org.example.provider",
+            providerVersion: SemanticVersion("1.0.0")!,
+            providerManifestSHA256: String(repeating: "a", count: 64),
+            artifactID: "installer",
+            artifactDisplayName: "Recovery installer",
+            filename: "recovery.iso",
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            state: .completed,
+            verificationState: .verified,
+            expectedByteCount: 1,
+            receivedByteCount: 1,
+            expectedSHA256: String(repeating: "b", count: 64),
+            actualSHA256: String(repeating: "b", count: 64),
+            stagingRelativePath: "jobs/test.part",
+            completedRelativePath: "completed/test/recovery.iso",
+            completedAt: Date()
+        )
+        #expect(StudioDownloadDestructiveCopy.historyRemovalTitle(for: retained).contains("Delete ISO"))
+        #expect(StudioDownloadDestructiveCopy.historyRemovalMessage(for: retained).contains("permanently deletes"))
+
+        retained.completedRelativePath = nil
+        #expect(StudioDownloadDestructiveCopy.historyRemovalTitle(for: retained) == "Remove History")
+        #expect(StudioDownloadDestructiveCopy.historyRemovalMessage(for: retained).contains("partial file"))
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(2),
         condition: @escaping @MainActor () -> Bool

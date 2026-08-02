@@ -85,4 +85,99 @@ struct DownloadProviderTests {
         )
         #expect(throws: DownloadProviderError.self) { try job.validate() }
     }
+
+    @Test("explicit local trust creates a bounded user provider without publisher-authenticity claims")
+    func explicitLocalUserTrustProvider() throws {
+        let request = userTrustedSourceRequest()
+        let verified = try request.verifiedProvider()
+        let artifact = try #require(verified.manifest.artifacts.first)
+        let source = try #require(artifact.sources.first)
+
+        #expect(verified.manifest.providerID == request.providerID)
+        #expect(verified.manifest.trustTier == .userTrusted)
+        #expect(verified.manifest.publisher == "Local user-configured source")
+        #expect(verified.manifest.releaseNotes.contains("publisher authenticity is not asserted"))
+        #expect(verified.signatureAlgorithm == .ed25519)
+        #expect(verified.keyID == DownloadProviderVerifier.explicitLocalUserTrustKeyID)
+        #expect(artifact.publisherVerification.kind == .explicitLocalUserTrustDigest)
+        #expect(artifact.publisherVerification.checksumDocumentURL == request.provenanceURL)
+        #expect(artifact.publisherVerification.checksumSignatureURL == nil)
+        #expect(artifact.publisherVerification.signingKeyFingerprint == nil)
+        #expect(artifact.byteCount == request.exactByteCount)
+        #expect(artifact.sha256 == request.sha256)
+        #expect(source.url == request.sourceURL)
+        #expect(source.allowedRedirectHosts == request.allowedRedirectHosts)
+    }
+
+    @Test("user sources reject raw URLs, missing trust, weak metadata, and redirect-host expansion")
+    func explicitLocalUserTrustBounds() {
+        var missingTrust = userTrustedSourceRequest()
+        missingTrust.confirmsLocalUserTrust = false
+        #expect(throws: DownloadProviderError.self) { try missingTrust.validate() }
+
+        var plaintext = userTrustedSourceRequest()
+        plaintext.sourceURL = URL(string: "http://downloads.example/custom.iso")!
+        #expect(throws: DownloadProviderError.self) { try plaintext.validate() }
+
+        var credentialed = userTrustedSourceRequest()
+        credentialed.sourceURL = URL(string: "https://user:secret@downloads.example/custom.iso")!
+        #expect(throws: DownloadProviderError.self) { try credentialed.validate() }
+
+        var queryBearing = userTrustedSourceRequest()
+        queryBearing.sourceURL = URL(string: "https://downloads.example/custom.iso?token=secret")!
+        #expect(throws: DownloadProviderError.self) { try queryBearing.validate() }
+
+        var fragmentBearing = userTrustedSourceRequest()
+        fragmentBearing.provenanceURL = URL(string: "https://downloads.example/releases/custom#untrusted-state")!
+        #expect(throws: DownloadProviderError.self) { try fragmentBearing.validate() }
+
+        var redirectExpanded = userTrustedSourceRequest()
+        redirectExpanded.allowedRedirectHosts = ["mirror.example"]
+        #expect(throws: DownloadProviderError.self) { try redirectExpanded.validate() }
+
+        var unsafeFilename = userTrustedSourceRequest()
+        unsafeFilename.filename = "../custom.iso"
+        #expect(throws: DownloadProviderError.self) { try unsafeFilename.validate() }
+
+        var unknownArchitecture = userTrustedSourceRequest()
+        unknownArchitecture.architecture = .unknown
+        #expect(throws: DownloadProviderError.self) { try unknownArchitecture.validate() }
+
+        var unknownFamily = userTrustedSourceRequest()
+        unknownFamily.family = .unknown
+        #expect(throws: DownloadProviderError.self) { try unknownFamily.validate() }
+
+        var sameProvenance = userTrustedSourceRequest()
+        sameProvenance.provenanceURL = sameProvenance.sourceURL
+        #expect(throws: DownloadProviderError.self) { try sameProvenance.validate() }
+
+        var isoProvenance = userTrustedSourceRequest()
+        isoProvenance.provenanceURL = URL(string: "https://downloads.example/provenance.iso")!
+        #expect(throws: DownloadProviderError.self) { try isoProvenance.validate() }
+
+        var uppercaseDigest = userTrustedSourceRequest()
+        uppercaseDigest.sha256 = String(repeating: "A", count: 64)
+        #expect(throws: DownloadProviderError.self) { try uppercaseDigest.validate() }
+
+        var absentSize = userTrustedSourceRequest()
+        absentSize.exactByteCount = 0
+        #expect(throws: DownloadProviderError.self) { try absentSize.validate() }
+    }
+}
+
+private func userTrustedSourceRequest() -> UserTrustedDownloadSourceInstallRequest {
+    UserTrustedDownloadSourceInstallRequest(
+        sourceID: UUID(uuidString: "66000000-0000-0000-0000-000000000001")!,
+        displayName: "Custom Linux 1.0",
+        sourceURL: URL(string: "https://downloads.example/custom-linux-1.0.iso")!,
+        provenanceURL: URL(string: "https://downloads.example/releases/custom-linux-1.0")!,
+        exactByteCount: 4_294_967_296,
+        sha256: String(repeating: "a", count: 64),
+        allowedRedirectHosts: ["downloads.example", "mirror.example"],
+        architecture: .x86_64,
+        family: .custom,
+        trustedAt: Date(timeIntervalSince1970: 1_800_000_000),
+        confirmsLocalUserTrust: true,
+        expectedRevision: 1
+    )
 }

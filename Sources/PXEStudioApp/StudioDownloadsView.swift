@@ -5,6 +5,9 @@ import SwiftUI
 struct StudioDownloadsView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var searchText = ""
+    @State private var isShowingSourceEditor = false
+    @State private var sourcePendingRemoval: DownloadProviderManifest?
+    @State private var historyPendingRemoval: DownloadJob?
 
     private var catalogItems: [StudioDownloadCatalogItem] {
         StudioDownloadCatalogPresentation.items(
@@ -15,6 +18,13 @@ struct StudioDownloadsView: View {
 
     private var downloadAuthorityFailure: String? {
         model.canManageDownloads ? nil : model.downloadManagementHelp
+    }
+
+    private var userTrustedProviders: [DownloadProviderManifest] {
+        model.downloadListing.providers.filter {
+            $0.trustTier == .userTrusted
+                && $0.providerID.hasPrefix(UserTrustedDownloadSourceInstallRequest.providerIDPrefix)
+        }
     }
 
     var body: some View {
@@ -39,6 +49,7 @@ struct StudioDownloadsView: View {
                     )
                 }
 
+                configuredSourcesSection
                 catalogSection
                 activitySection
 
@@ -53,6 +64,92 @@ struct StudioDownloadsView: View {
             .padding(StudioSpacing.xLarge)
         }
         .task { await pollDownloads() }
+        .sheet(isPresented: $isShowingSourceEditor) {
+            StudioUserTrustedDownloadSourceEditor(
+                expectedRevision: model.downloadListing.revision,
+                onSave: model.installUserTrustedDownloadSource
+            )
+        }
+        .confirmationDialog(
+            "Remove verified source?",
+            isPresented: Binding(
+                get: { sourcePendingRemoval != nil },
+                set: { if !$0 { sourcePendingRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: sourcePendingRemoval
+        ) { provider in
+            Button("Remove Source", role: .destructive) {
+                remove(provider)
+            }
+            Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
+        } message: { provider in
+            Text(StudioDownloadDestructiveCopy.sourceRemovalMessage(for: provider))
+        }
+        .confirmationDialog(
+            "Remove download history?",
+            isPresented: Binding(
+                get: { historyPendingRemoval != nil },
+                set: { if !$0 { historyPendingRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: historyPendingRemoval
+        ) { job in
+            Button(
+                StudioDownloadDestructiveCopy.historyRemovalTitle(for: job),
+                role: .destructive
+            ) {
+                historyPendingRemoval = nil
+                control(job, action: .removeHistory, keepReusablePartial: false)
+            }
+            Button("Cancel", role: .cancel) { historyPendingRemoval = nil }
+        } message: { job in
+            Text(StudioDownloadDestructiveCopy.historyRemovalMessage(for: job))
+        }
+    }
+
+    private var configuredSourcesSection: some View {
+        StudioCard {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                StudioSectionHeader(
+                    "Verified sources",
+                    subtitle: "Add a credential-free HTTPS ISO only with exact integrity metadata and an explicit local trust decision.",
+                    actionTitle: "Add Verified Source…",
+                    actionDisabled: !model.canManageDownloads,
+                    action: { isShowingSourceEditor = true }
+                )
+
+                if userTrustedProviders.isEmpty {
+                    StudioEmptyState(
+                        symbol: "link.badge.plus",
+                        title: "No user-configured sources",
+                        detail: "The built-in catalog remains available below. Add a source when you have its provenance page, exact byte count, SHA-256, and redirect hosts."
+                    )
+                } else {
+                    ForEach(Array(userTrustedProviders.enumerated()), id: \.element.providerID) { index, provider in
+                        if index > 0 { Divider() }
+                        StudioUserTrustedDownloadSourceRow(
+                            provider: provider,
+                            isReferencedByHistory: model.downloadListing.jobs.contains {
+                                $0.providerID == provider.providerID
+                            },
+                            isBusy: model.isDownloadOperationRunning(
+                                "source-remove:\(provider.providerID)"
+                            ),
+                            authorityFailure: downloadAuthorityFailure,
+                            onRemove: { sourcePendingRemoval = provider }
+                        )
+                    }
+                }
+
+                if let downloadAuthorityFailure {
+                    Label(downloadAuthorityFailure, systemImage: "info.circle")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     private var catalogSection: some View {
@@ -142,7 +239,11 @@ struct StudioDownloadsView: View {
                             isBusy: model.isDownloadOperationRunning(job.id.uuidString),
                             authorityFailure: downloadAuthorityFailure,
                             onControl: { action, keepReusablePartial in
-                                control(job, action: action, keepReusablePartial: keepReusablePartial)
+                                if action == .removeHistory {
+                                    historyPendingRemoval = job
+                                } else {
+                                    control(job, action: action, keepReusablePartial: keepReusablePartial)
+                                }
                             }
                         )
                     }
@@ -160,6 +261,20 @@ struct StudioDownloadsView: View {
 
     private func refresh() {
         model.refreshDownloads()
+    }
+
+    private func remove(_ provider: DownloadProviderManifest) {
+        sourcePendingRemoval = nil
+        let suffix = provider.providerID.dropFirst(
+            UserTrustedDownloadSourceInstallRequest.providerIDPrefix.count
+        )
+        guard let sourceID = UUID(uuidString: String(suffix)) else { return }
+        Task { @MainActor in
+            _ = await model.removeUserTrustedDownloadSource(
+                sourceID: sourceID,
+                providerID: provider.providerID
+            )
+        }
     }
 
     private func queue(_ item: StudioDownloadCatalogItem, automaticallyImport: Bool) {
@@ -192,6 +307,23 @@ struct StudioDownloadsView: View {
             guard !Task.isCancelled else { return }
             await model.refreshDownloads()
         }
+    }
+}
+
+enum StudioDownloadDestructiveCopy {
+    static func sourceRemovalMessage(for provider: DownloadProviderManifest) -> String {
+        "\(provider.displayName) will leave the catalog. Imported images are retained. This source cannot be removed until its history is cleared; removing Download Only history also deletes that job's retained ISO file."
+    }
+
+    static func historyRemovalTitle(for job: DownloadJob) -> String {
+        job.completedRelativePath == nil ? "Remove History" : "Delete ISO & Remove History"
+    }
+
+    static func historyRemovalMessage(for job: DownloadJob) -> String {
+        if job.completedRelativePath != nil {
+            return "This permanently deletes the verified Download Only ISO retained for \(job.artifactDisplayName) and removes its history. Any separately imported Image Library item is retained."
+        }
+        return "This removes the \(job.artifactDisplayName) job record and any job-owned partial file. Any imported Image Library item is retained."
     }
 }
 

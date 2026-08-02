@@ -28,6 +28,131 @@ public enum SecureBootPolicy: String, Codable, CaseIterable, Hashable, Sendable 
     case unsupported
 }
 
+/// Selects whether a client is handed the ordinary interactive installer or a
+/// separately validated unattended-install adapter.
+public enum BootInstallMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case manual
+    case automated
+}
+
+/// Typed configuration formats planned by the unattended-install track.
+///
+/// These cases identify and validate configuration bundles; they do not by
+/// themselves claim that the production publisher can deliver the format.
+public enum AutomatedInstallAdapter: String, Codable, CaseIterable, Hashable, Sendable {
+    case ubuntuAutoinstall
+    case debianPreseed
+    case fedoraKickstart
+    case ignition
+    case windowsUnattend
+
+    public var displayName: String {
+        switch self {
+        case .ubuntuAutoinstall: "Ubuntu autoinstall"
+        case .debianPreseed: "Debian Preseed"
+        case .fedoraKickstart: "Fedora Kickstart"
+        case .ignition: "Ignition"
+        case .windowsUnattend: "Windows unattend"
+        }
+    }
+
+    public var supportedOperatingSystemFamilies: [OperatingSystemFamily] {
+        switch self {
+        case .ubuntuAutoinstall: [.ubuntu]
+        case .debianPreseed: [.debian]
+        case .fedoraKickstart: [.fedora]
+        case .ignition: [.custom]
+        case .windowsUnattend: [.windows]
+        }
+    }
+
+    public func supports(_ family: OperatingSystemFamily) -> Bool {
+        supportedOperatingSystemFamilies.contains(family)
+    }
+
+    /// No unattended adapter has completed publication, recovery, VM, and
+    /// physical qualification yet. Keeping this metadata beside the typed
+    /// adapter lets native UI explain the unavailable state without guessing.
+    public var isPublicationAvailable: Bool { false }
+
+    public var availabilityHelp: String {
+        "\(displayName) configuration can be prepared as a signed, hash-bound bundle, but its production PXE publication adapter is not yet available."
+    }
+}
+
+/// An opaque unattended configuration bundle already verified as an immutable
+/// support asset in an exact signed recipe-pack version. Configuration bytes
+/// and secrets deliberately never enter boot profiles, snapshots, or logs.
+public struct AutomatedInstallConfigurationReference: Codable, Hashable, Sendable {
+    public var adapter: AutomatedInstallAdapter
+    public var recipePack: RecipePackVersionReference
+    public var recipePackManifestSHA256: String
+    public var bundleAsset: RecipePackSupportAsset
+
+    public init(
+        adapter: AutomatedInstallAdapter,
+        recipePack: RecipePackVersionReference,
+        recipePackManifestSHA256: String,
+        bundleAsset: RecipePackSupportAsset
+    ) {
+        self.adapter = adapter
+        self.recipePack = recipePack
+        self.recipePackManifestSHA256 = recipePackManifestSHA256
+        self.bundleAsset = bundleAsset
+    }
+}
+
+public struct BootInstallModeAvailability: Codable, Hashable, Sendable, Identifiable {
+    public var mode: BootInstallMode
+    public var title: String
+    public var isAvailable: Bool
+    public var help: String
+    public var adapters: [AutomatedInstallAdapter]
+
+    public var id: BootInstallMode { mode }
+
+    public init(
+        mode: BootInstallMode,
+        title: String,
+        isAvailable: Bool,
+        help: String,
+        adapters: [AutomatedInstallAdapter] = []
+    ) {
+        self.mode = mode
+        self.title = title
+        self.isAvailable = isAvailable
+        self.help = help
+        self.adapters = adapters
+    }
+}
+
+public enum BootInstallCapabilityCatalog {
+    public static func options(for family: OperatingSystemFamily) -> [BootInstallModeAvailability] {
+        let adapters = AutomatedInstallAdapter.allCases.filter { $0.supports(family) }
+        let automatedHelp: String
+        if adapters.isEmpty {
+            automatedHelp = "No automated-install configuration adapter is defined for this operating-system family."
+        } else {
+            automatedHelp = adapters.map(\.availabilityHelp).joined(separator: " ")
+        }
+        return [
+            BootInstallModeAvailability(
+                mode: .manual,
+                title: "Manual",
+                isAvailable: true,
+                help: "The client uses the validated interactive installer, live environment, or recovery flow."
+            ),
+            BootInstallModeAvailability(
+                mode: .automated,
+                title: "Automated",
+                isAvailable: adapters.contains(where: \.isPublicationAvailable),
+                help: automatedHelp,
+                adapters: adapters
+            ),
+        ]
+    }
+}
+
 public struct OperatingSystemDescriptor: Codable, Hashable, Sendable {
     public var family: OperatingSystemFamily
     public var name: String
@@ -160,6 +285,8 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     public var allowedFirmware: [FirmwareMode]
     public var kernelArguments: [String]
     public var customScript: String?
+    public var installMode: BootInstallMode
+    public var automatedInstall: AutomatedInstallConfigurationReference?
     public var revision: UInt64
     public var createdAt: Date
     public var updatedAt: Date
@@ -175,6 +302,8 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         allowedFirmware: [FirmwareMode] = FirmwareMode.allCases,
         kernelArguments: [String] = [],
         customScript: String? = nil,
+        installMode: BootInstallMode = .manual,
+        automatedInstall: AutomatedInstallConfigurationReference? = nil,
         revision: UInt64 = 1,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -189,6 +318,8 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         self.allowedFirmware = allowedFirmware
         self.kernelArguments = kernelArguments
         self.customScript = customScript
+        self.installMode = installMode
+        self.automatedInstall = automatedInstall
         self.revision = revision
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -196,7 +327,8 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, imageID, isEnabled, isDefault, sortOrder, timeoutSeconds
-        case allowedFirmware, kernelArguments, customScript, revision, createdAt, updatedAt
+        case allowedFirmware, kernelArguments, customScript, installMode, automatedInstall
+        case revision, createdAt, updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -211,6 +343,11 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         allowedFirmware = try values.decode([FirmwareMode].self, forKey: .allowedFirmware)
         kernelArguments = try values.decode([String].self, forKey: .kernelArguments)
         customScript = try values.decodeIfPresent(String.self, forKey: .customScript)
+        installMode = try values.decodeIfPresent(BootInstallMode.self, forKey: .installMode) ?? .manual
+        automatedInstall = try values.decodeIfPresent(
+            AutomatedInstallConfigurationReference.self,
+            forKey: .automatedInstall
+        )
         revision = try values.decodeIfPresent(UInt64.self, forKey: .revision) ?? 1
         createdAt = try values.decode(Date.self, forKey: .createdAt)
         updatedAt = try values.decode(Date.self, forKey: .updatedAt)
@@ -228,6 +365,8 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         try values.encode(allowedFirmware, forKey: .allowedFirmware)
         try values.encode(kernelArguments, forKey: .kernelArguments)
         try values.encodeIfPresent(customScript, forKey: .customScript)
+        try values.encode(installMode, forKey: .installMode)
+        try values.encodeIfPresent(automatedInstall, forKey: .automatedInstall)
         try values.encode(revision, forKey: .revision)
         try values.encode(createdAt, forKey: .createdAt)
         try values.encode(updatedAt, forKey: .updatedAt)

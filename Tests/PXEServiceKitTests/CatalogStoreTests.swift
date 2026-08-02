@@ -17,7 +17,7 @@ func SQLiteCatalogRoundTrip() async throws {
 
     let header = try Data(contentsOf: databaseURL).prefix(16)
     #expect(header == Data("SQLite format 3\0".utf8))
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.text(at: databaseURL, sql: "PRAGMA journal_mode")?.lowercased() == "wal")
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
@@ -38,8 +38,8 @@ func SQLiteCatalogRoundTrip() async throws {
     #expect(permissions?.intValue == 0o600)
 }
 
-@Test("catalog schema 1 migrates through schema 8 with a retained pre-migration backup")
-func catalogSchemaOneMigratesToSix() async throws {
+@Test("catalog schema 1 migrates through schema 9 with a retained pre-migration backup")
+func catalogSchemaOneMigratesToNine() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -47,7 +47,7 @@ func catalogSchemaOneMigratesToSix() async throws {
 
     let store = CatalogStore(catalogURL: databaseURL)
     #expect(try await store.listLibrarySources().isEmpty)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'catalog_state'"
@@ -88,11 +88,11 @@ func catalogSchemaTwoMigrationRollback() async throws {
 
     let recoveryStore = CatalogStore(catalogURL: databaseURL)
     #expect(try await recoveryStore.listLibrarySources().isEmpty)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
 }
 
-@Test("catalog schema 2 upgrades byte-preserving metadata into schema 8 normalized rows")
-func catalogSchemaTwoMigratesToSix() async throws {
+@Test("catalog schema 2 upgrades byte-preserving metadata into schema 9 normalized rows")
+func catalogSchemaTwoMigratesToNine() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -105,7 +105,7 @@ func catalogSchemaTwoMigratesToSix() async throws {
 
     let store = CatalogStore(catalogURL: databaseURL)
     #expect(try await store.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM canonical_image") == 1)
     #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM image_observation") == 1)
 
@@ -141,7 +141,7 @@ func catalogSchemaThreeMigrationRollback() async throws {
 
     let recoveredStore = CatalogStore(catalogURL: databaseURL)
     #expect(try await recoveredStore.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
 }
 
 @Test("a failed schema 4 migration preserves schema 3 and recovery keeps profile policy")
@@ -162,7 +162,7 @@ func catalogSchemaFourMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(FileManager.default.fileExists(
         atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 3).path
     ))
@@ -195,7 +195,7 @@ func catalogSchemaFiveMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'revision'"
@@ -231,7 +231,7 @@ func catalogSchemaSixMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM recipe_pack_state WHERE singleton = 1 AND revision = '0'"
@@ -271,7 +271,7 @@ func catalogSchemaSevenMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM download_state WHERE singleton = 1 AND revision = '0'"
@@ -303,13 +303,44 @@ func catalogSchemaEightMigrationRollbackAndRecovery() async throws {
 
     let recovered = CatalogStore(catalogURL: databaseURL)
     #expect(try await recovered.load() == expected)
-    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
     #expect(try SQLiteCatalogProbe.int(
         at: databaseURL,
         sql: "SELECT count(*) FROM pragma_table_info('canonical_image') WHERE name = 'windows_media_json'"
     ) == 1)
     #expect(FileManager.default.fileExists(
         atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 7).path
+    ))
+}
+
+@Test("a failed schema 9 migration preserves schema 8 and recovery defaults profiles to manual")
+func catalogSchemaNineMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 9, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let schemaEightStore = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 9)
+    await #expect(throws: ServiceError.self) { _ = try await schemaEightStore.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 8)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('boot_profile') WHERE name = 'install_mode'"
+    ) == 0)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    #expect(try await recovered.load() == expected)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 9)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('boot_profile') WHERE name = 'install_mode'"
+    ) == 1)
+    let profile = try #require((try await recovered.catalogMetadataSnapshot()).profiles.first)
+    #expect(profile.installMode == .manual)
+    #expect(profile.automatedInstall == nil)
+    #expect(FileManager.default.fileExists(
+        atPath: preMigrationBackupURL(for: databaseURL, fromVersion: 8).path
     ))
 }
 
@@ -1052,6 +1083,98 @@ func persistentBootProfileContracts() async throws {
     #expect(survivor.revision == persistedFirst.revision + 2)
 }
 
+@Test("automated profile drafts require an OS-compatible active signed bundle and remain disabled")
+func automatedInstallProfileFoundationPersistsFailClosed() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+
+    let bundleData = Data("opaque-test-configuration-bundle".utf8)
+    let bundlePath = try PXECore.ManagedRelativePath("automation/ubuntu/config.pxebundle")
+    let bundleDescriptor = PXECore.RecipePackSupportAsset(
+        relativePath: bundlePath,
+        byteCount: Int64(bundleData.count),
+        sha256: PXECore.RecipePackVerifier.sha256(bundleData)
+    )
+    var manifest = PXECore.RecipePackManifest.builtInCore
+    manifest.supportAssets = [bundleDescriptor]
+    let canonicalManifest = try PXECore.RecipePackCanonicalizer.encode(manifest)
+    let manifestSHA256 = PXECore.RecipePackVerifier.sha256(canonicalManifest)
+    let archive = PXECore.RecipePackArchive(
+        canonicalManifest: canonicalManifest,
+        manifestSHA256: manifestSHA256,
+        signatureAlgorithm: .applicationBundleSeal,
+        keyID: "application-bundle",
+        signature: Data(),
+        assets: [.init(relativePath: bundlePath, data: bundleData)]
+    )
+    let verifiedPack = try PXECore.RecipePackVerifier.verify(
+        archive,
+        trustStore: .init(),
+        context: .init(
+            appVersion: PXECore.SemanticVersion("0.1.0")!,
+            bundledManifestDigests: [manifest.packID: manifestSHA256]
+        )
+    )
+    _ = try await store.installRecipePack(
+        verifiedPack,
+        activateAfterInstall: true,
+        expectedRevision: 0
+    )
+
+    var image = catalogTestImage()
+    image.classification.recipePackID = manifest.packID
+    image.classification.recipePackVersion = manifest.version.description
+    image.classification.recipePackManifestSHA256 = manifestSHA256
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+
+    let reference = PXECore.AutomatedInstallConfigurationReference(
+        adapter: .ubuntuAutoinstall,
+        recipePack: .init(packID: manifest.packID, version: manifest.version),
+        recipePackManifestSHA256: manifestSHA256,
+        bundleAsset: bundleDescriptor
+    )
+    var draft = try #require((try await store.catalogMetadataSnapshot()).profiles.first)
+    draft.isEnabled = false
+    draft.isDefault = false
+    draft.installMode = .automated
+    draft.automatedInstall = reference
+    draft.updatedAt = draft.updatedAt.addingTimeInterval(1)
+    _ = try await store.applyCatalogMetadataMutation(.upsertProfile(draft))
+
+    let persisted = try #require((try await CatalogStore(
+        catalogURL: databaseURL
+    ).catalogMetadataSnapshot()).profiles.first)
+    #expect(persisted.installMode == .automated)
+    #expect(persisted.automatedInstall == reference)
+    #expect(!persisted.isEnabled)
+
+    var enabled = persisted
+    enabled.isEnabled = true
+    enabled.isDefault = true
+    enabled.updatedAt = enabled.updatedAt.addingTimeInterval(1)
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.applyCatalogMetadataMutation(.upsertProfile(enabled))
+    }
+
+    var wrongFamily = persisted
+    wrongFamily.automatedInstall?.adapter = .windowsUnattend
+    wrongFamily.updatedAt = wrongFamily.updatedAt.addingTimeInterval(1)
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.applyCatalogMetadataMutation(.upsertProfile(wrongFamily))
+    }
+
+    var wrongDigest = persisted
+    wrongDigest.automatedInstall?.bundleAsset.sha256 = String(repeating: "f", count: 64)
+    wrongDigest.updatedAt = wrongDigest.updatedAt.addingTimeInterval(1)
+    await #expect(throws: ServiceError.self) {
+        _ = try await store.applyCatalogMetadataMutation(.upsertProfile(wrongDigest))
+    }
+
+    #expect(try await store.catalogMetadataSnapshot().profiles == [persisted])
+}
+
 @Test("enabled profiles reject non-publishable firmware without partial persistence")
 func enabledProfilePublicationPolicyIsTransactional() async throws {
     let root = try makeCatalogTestDirectory()
@@ -1477,7 +1600,7 @@ private func createExactCatalogSchemaTwo(at url: URL, catalog: ImageCatalog) thr
 
 private func preMigrationBackupURL(for databaseURL: URL, fromVersion: Int32) -> URL {
     databaseURL.deletingLastPathComponent().appendingPathComponent(
-        "\(databaseURL.lastPathComponent).pre-migration-v\(fromVersion)-to-v8"
+        "\(databaseURL.lastPathComponent).pre-migration-v\(fromVersion)-to-v9"
     )
 }
 

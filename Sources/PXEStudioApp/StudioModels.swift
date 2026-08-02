@@ -111,6 +111,8 @@ struct StudioBootProfile: Identifiable, Hashable, Sendable {
     var allowedFirmware: [PXECore.FirmwareMode] = []
     var kernelArguments: [String] = []
     var customScript: String? = nil
+    var installMode: PXECore.BootInstallMode = .manual
+    var automatedInstall: PXECore.AutomatedInstallConfigurationReference? = nil
     var revision: UInt64 = 1
     var createdAt: Date = Date()
     var updatedAt: Date = Date()

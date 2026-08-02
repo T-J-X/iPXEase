@@ -229,3 +229,44 @@ revisioned/audited XPC v9, native lifecycle UI, 26 focused tests, all 270 packag
 tests, stable Xcode generation, exact arm64 application build, and the
 production-content guard pass. The phase remains visually pending until the
 locked Mac session can be inspected and the live Downloads screenshot retained.
+
+## 2026-08-02 continuation — explicit user-configured sources
+
+The first-class Downloads workspace now also supports owner-authorized,
+explicitly user-trusted direct HTTPS ISO sources. This extends the provider
+model without weakening the official-provider boundary:
+
+- a bare URL is rejected;
+- the request requires a display name, separate HTTPS provenance URL, exact
+  byte count, lowercase SHA-256, architecture, OS family, safe ISO filename,
+  and an explicit redirect-host allowlist that includes the origin;
+- credentials, HTTP, query strings, fragments, unknown architecture, unsafe
+  filenames, invalid sizes/digests, duplicate hosts, and unapproved redirects
+  fail before persistence or network work;
+- the management owner must explicitly confirm local trust;
+- UI and durable metadata state that exact bytes are verified but publisher
+  authenticity is not asserted;
+- one immutable provider identity is derived from the source UUID and survives
+  daemon restart;
+- removal is revision-bound, owner-authorized, and rejected while any retained
+  download job or history references the provider;
+- a downloaded file still crosses the Image Library boundary only after its
+  exact length and SHA-256 verify.
+
+XPC protocol v11 adds typed, command-bound install and removal envelopes. The
+listing remains bounded to 32 active providers, no more than four of which may
+be signed/built-in providers, plus the existing 32-job history bound and wire
+size validation.
+
+The native workspace exposes Add Verified Source, source provenance and trust
+state, removal, every provider-supplied current or historical artifact,
+Download Only, Download & Import, progress, pause/resume/cancel/retry, and
+history removal. The complete Swift package gate passed 416 tests (18
+integration, 94 app, 252 service, and 52 core), including malicious URL/trust
+shapes, stale revisions, wrong bytes, forged publisher-looking envelopes,
+restart durability, owner mismatch, and history-blocked removal.
+
+The visual gate remains pending because macOS Automation Mode requires local
+administrator authentication before the XCUI resize/accessibility run can
+execute. That operating-system setting is not treated as product-code failure
+or as evidence that the visual gate passed.

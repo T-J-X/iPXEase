@@ -232,7 +232,7 @@ struct DownloadManagerTests {
         let fixture = try DownloadFixture()
         defer { fixture.cleanup() }
         let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [
-            .waitForCancellation,
+            .waitForCancellationWithDelayedCleanup,
             .success(etag: "\"fixture-v1\""),
         ])
         let manager = try fixture.manager(transport: transport)
@@ -286,6 +286,7 @@ struct DownloadManagerTests {
         #expect(completed.providerVersion == fixture.provider.manifest.version)
         #expect(completed.providerManifestSHA256 == fixture.provider.manifestSHA256)
         #expect(completed.verificationState == .verified)
+        #expect(await transport.maximumActiveTransfers() == 1)
     }
 
     @Test("one-at-a-time scheduling keeps a second job queued until cancellation releases the lane")
@@ -424,6 +425,7 @@ private actor ScriptedDownloadTransport: DownloadTransport {
         case successBytes(Data, etag: String?)
         case failure(any Error)
         case waitForCancellation
+        case waitForCancellationWithDelayedCleanup
     }
 
     private var steps: [Step]
@@ -458,6 +460,14 @@ private actor ScriptedDownloadTransport: DownloadTransport {
                 try Task.checkCancellation()
                 try await Task.sleep(for: .milliseconds(10))
             }
+        case .waitForCancellationWithDelayedCleanup:
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+            await Task.detached {
+                try? await Task.sleep(for: .milliseconds(250))
+            }.value
+            throw CancellationError()
         case .success(let etag):
             return try write(bytes, for: request, etag: etag, progress: progress)
         case .successBytes(let suppliedBytes, let etag):
@@ -591,11 +601,25 @@ private func waitForDownload(
     id: UUID,
     state: DownloadJobState
 ) async throws -> DownloadJob {
-    for _ in 0..<500 {
-        if let job = try await manager.listing().jobs.first(where: { $0.id == id }), job.state == state {
-            return job
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(15))
+    var lastObserved: DownloadJob?
+    while clock.now < deadline {
+        if let job = try await manager.listing().jobs.first(where: { $0.id == id }) {
+            lastObserved = job
+            if job.state == state { return job }
+            if job.state.isTerminal {
+                throw ServiceError.importFailed(
+                    "Download reached terminal state \(job.state.rawValue) while waiting for \(state.rawValue): " +
+                    (job.failureMessage ?? "no failure detail")
+                )
+            }
         }
         try await Task.sleep(for: .milliseconds(10))
     }
-    throw ServiceError.importFailed("Timed out waiting for download state \(state.rawValue).")
+    let observed = lastObserved.map {
+        " Last observed state: \($0.state.rawValue); events: " +
+        $0.events.suffix(3).map { "\($0.kind.rawValue)=\($0.message)" }.joined(separator: " | ")
+    } ?? " The job was not present in the listing."
+    throw ServiceError.importFailed("Timed out waiting for download state \(state.rawValue).\(observed)")
 }

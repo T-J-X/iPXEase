@@ -214,6 +214,8 @@ struct ServiceDTOTests {
         object.removeValue(forKey: "sortOrder")
         object.removeValue(forKey: "timeoutSeconds")
         object.removeValue(forKey: "revision")
+        object.removeValue(forKey: "installMode")
+        object.removeValue(forKey: "automatedInstall")
         let decoded = try JSONDecoder().decode(
             BootProfile.self,
             from: JSONSerialization.data(withJSONObject: object)
@@ -221,6 +223,8 @@ struct ServiceDTOTests {
         #expect(decoded.sortOrder == 0)
         #expect(decoded.timeoutSeconds == 8)
         #expect(decoded.revision == 1)
+        #expect(decoded.installMode == .manual)
+        #expect(decoded.automatedInstall == nil)
         #expect(decoded.allowedFirmware == [.uefiX64])
         #expect(decoded.kernelArguments == ["ip=dhcp"])
     }

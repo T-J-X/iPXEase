@@ -196,7 +196,7 @@ struct StudioBootProfilesView: View {
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Text("\(profile.firmware) · \(profile.timeoutSeconds)s")
+            Text("\(profile.installMode == .manual ? "Manual" : "Automated draft") · \(profile.firmware) · \(profile.timeoutSeconds)s")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.tertiary)
         }
@@ -212,7 +212,9 @@ struct StudioBootProfilesView: View {
     }
 
     private func profileControls(_ profile: StudioBootProfile) -> some View {
-        HStack(spacing: StudioSpacing.small) {
+        let automationFailure = profileAutomationUnavailable(profile)
+        let enablingFailure = profile.isEnabled ? nil : automationFailure
+        return HStack(spacing: StudioSpacing.small) {
             Toggle(
                 "Enabled",
                 isOn: Binding(
@@ -223,8 +225,18 @@ struct StudioBootProfilesView: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
-            .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
-            .help(model.canEditProfiles ? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry") : "This service connection is read-only")
+            .disabled(
+                !model.canEditProfiles
+                    || model.isProfileOperationRunning(profile.id)
+                    || model.isProfileOrderRunning
+                    || enablingFailure != nil
+            )
+            .help(
+                enablingFailure
+                    ?? (model.canEditProfiles
+                        ? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry")
+                        : "This service connection is read-only")
+            )
             .accessibilityLabel("Enable \(profile.name)")
 
             Menu { profileCommands(profile) } label: {
@@ -238,16 +250,29 @@ struct StudioBootProfilesView: View {
 
     @ViewBuilder
     private func profileCommands(_ profile: StudioBootProfile) -> some View {
+        let automationFailure = profileAutomationUnavailable(profile)
+        let enablingFailure = profile.isEnabled ? nil : automationFailure
         if !profile.isDefault {
             Button("Make Default", systemImage: "checkmark.circle") {
                 model.makeDefaultProfile(profile.id)
             }
-            .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
+            .disabled(
+                !model.canEditProfiles
+                    || model.isProfileOperationRunning(profile.id)
+                    || model.isProfileOrderRunning
+                    || automationFailure != nil
+            )
         }
         Button(profile.isEnabled ? "Disable" : "Enable", systemImage: profile.isEnabled ? "eye.slash" : "eye") {
             model.setProfileEnabled(profile.id, enabled: !profile.isEnabled)
         }
-        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
+        .disabled(
+            !model.canEditProfiles
+                || model.isProfileOperationRunning(profile.id)
+                || model.isProfileOrderRunning
+                || enablingFailure != nil
+        )
+        .help(enablingFailure ?? (profile.isEnabled ? "Disable this menu entry" : "Enable this menu entry"))
         Divider()
         Button("Edit…", systemImage: "pencil") {
             if let core = coreProfile(profile) {
@@ -353,6 +378,9 @@ struct StudioBootProfilesView: View {
     }
 
     private func profileValidation(_ profile: StudioBootProfile) -> (title: String, symbol: String, color: Color) {
+        if profileAutomationUnavailable(profile) != nil {
+            return ("Automation unavailable", "lock.trianglebadge.exclamationmark", StudioPalette.amber)
+        }
         guard let imageID = profile.imageID else {
             return ("Built in", "internaldrive", StudioPalette.cyan)
         }
@@ -365,6 +393,10 @@ struct StudioBootProfilesView: View {
         case .importing: return ("Verifying", "clock.fill", StudioPalette.cyan)
         case .unsupported: return ("Unsupported", "nosign", StudioPalette.rose)
         }
+    }
+
+    private func profileAutomationUnavailable(_ profile: StudioBootProfile) -> String? {
+        StudioProfileEditorPolicy.automationUnavailableReason(for: profile)
     }
 
     private var readyImages: [StudioBootImage] {
@@ -397,6 +429,8 @@ struct StudioBootProfilesView: View {
             allowedFirmware: profile.allowedFirmware,
             kernelArguments: profile.kernelArguments,
             customScript: profile.customScript,
+            installMode: profile.installMode,
+            automatedInstall: profile.automatedInstall,
             revision: profile.revision,
             createdAt: profile.createdAt,
             updatedAt: profile.updatedAt
@@ -407,6 +441,27 @@ struct StudioBootProfilesView: View {
 private struct StudioProfileEditorContext: Identifiable {
     let id = UUID()
     var profile: PXECore.BootProfile
+}
+
+enum StudioProfileEditorPolicy {
+    static func automationUnavailableReason(for profile: StudioBootProfile) -> String? {
+        guard profile.installMode == .automated else { return nil }
+        return profile.automatedInstall?.adapter.availabilityHelp
+            ?? "Automated installation requires a supported, hash-bound configuration adapter."
+    }
+
+    static func applyImageSelection(
+        _ image: StudioBootImage,
+        to profile: inout PXECore.BootProfile
+    ) {
+        profile.imageID = image.id
+        profile.allowedFirmware = image.supportedFirmware
+        profile.kernelArguments = image.kernelArguments
+        if profile.installMode == .automated {
+            profile.installMode = .manual
+            profile.automatedInstall = nil
+        }
+    }
 }
 
 private struct StudioProfileEditor: View {
@@ -438,6 +493,35 @@ private struct StudioProfileEditor: View {
             && selectedImage != nil
             && (!profile.isEnabled || selectedImage?.readiness == .ready)
             && !profile.allowedFirmware.isEmpty
+            && installModeCanPersist
+    }
+
+    private var selectedImageFamily: PXECore.OperatingSystemFamily {
+        switch selectedImage?.family {
+        case .ubuntu: .ubuntu
+        case .debian: .debian
+        case .fedora: .fedora
+        case .arch: .archLinux
+        case .windows: .windows
+        case .custom, .none: .custom
+        }
+    }
+
+    private var installModeOptions: [PXECore.BootInstallModeAvailability] {
+        PXECore.BootInstallCapabilityCatalog.options(for: selectedImageFamily)
+    }
+
+    private var automatedAvailability: PXECore.BootInstallModeAvailability? {
+        installModeOptions.first { $0.mode == .automated }
+    }
+
+    private var installModeCanPersist: Bool {
+        switch profile.installMode {
+        case .manual:
+            profile.automatedInstall == nil
+        case .automated:
+            !profile.isEnabled && profile.automatedInstall != nil
+        }
     }
 
     var body: some View {
@@ -458,8 +542,13 @@ private struct StudioProfileEditor: View {
                         .foregroundStyle(StudioPalette.amber)
                     }
                     Toggle("Enabled", isOn: $profile.isEnabled)
+                        .disabled(profile.installMode == .automated)
+                        .help(profile.installMode == .automated
+                            ? (profile.automatedInstall?.adapter.availabilityHelp
+                                ?? "Automated publication is unavailable for this draft.")
+                            : "Advertise this profile in the client boot menu")
                     Toggle("Default client entry", isOn: $profile.isDefault)
-                        .disabled(!profile.isEnabled)
+                        .disabled(!profile.isEnabled || profile.installMode == .automated)
                     Stepper(
                         "Default timeout: \(profile.timeoutSeconds) seconds",
                         value: $profile.timeoutSeconds,
@@ -472,6 +561,46 @@ private struct StudioProfileEditor: View {
                         Toggle(firmwareLabel(mode), isOn: firmwareBinding(mode))
                             .disabled(!(selectedImage?.supportedFirmware.contains(mode) ?? false))
                     }
+                }
+
+                Section {
+                    Picker("Mode", selection: $profile.installMode) {
+                        ForEach(installModeOptions) { option in
+                            Text(option.isAvailable ? option.title : "\(option.title) — unavailable")
+                                .tag(option.mode)
+                                .disabled(!option.isAvailable && profile.installMode != option.mode)
+                        }
+                    }
+                    .pickerStyle(.radioGroup)
+                    .accessibilityIdentifier("profiles.editor.installMode")
+
+                    if profile.installMode == .manual {
+                        Label(
+                            "The client opens the validated interactive installer, live environment, or recovery flow.",
+                            systemImage: "person.crop.circle"
+                        )
+                        .foregroundStyle(.secondary)
+                    } else if let automatedAvailability {
+                        Label(
+                            automatedAvailability.help,
+                            systemImage: automatedAvailability.isAvailable
+                                ? "checkmark.shield.fill"
+                                : "lock.trianglebadge.exclamationmark"
+                        )
+                        .foregroundStyle(automatedAvailability.isAvailable ? StudioPalette.mint : StudioPalette.amber)
+                    }
+
+                    if profile.installMode == .automated && profile.automatedInstall == nil {
+                        Label(
+                            "Choose Manual to save this profile. Automated mode also requires a signed, hash-bound configuration bundle selected through a supported adapter.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(StudioPalette.amber)
+                    }
+                } header: {
+                    Text("Installation")
+                } footer: {
+                    Text("Automated options appear only when their OS-specific publication, recovery, and qualification path is available. PXE Studio never silently falls back from Automated to Manual.")
                 }
 
                 Section {
@@ -516,6 +645,9 @@ private struct StudioProfileEditor: View {
                             .map { String($0).trimmingCharacters(in: .whitespaces) }
                             .filter { !$0.isEmpty }
                         profile.customScript = nil
+                        if profile.installMode == .manual {
+                            profile.automatedInstall = nil
+                        }
                         profile.updatedAt = Date()
                         persistenceError = nil
                         isSaving = true
@@ -533,9 +665,16 @@ private struct StudioProfileEditor: View {
             }
             .onChange(of: profile.imageID) { _, imageID in
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
-                profile.allowedFirmware = image.supportedFirmware
-                profile.kernelArguments = image.kernelArguments
+                StudioProfileEditorPolicy.applyImageSelection(image, to: &profile)
                 argumentsText = image.kernelArguments.joined(separator: "\n")
+            }
+            .onChange(of: profile.installMode) { _, mode in
+                if mode == .manual {
+                    profile.automatedInstall = nil
+                } else {
+                    profile.isEnabled = false
+                    profile.isDefault = false
+                }
             }
             .onChange(of: profile.isEnabled) { _, enabled in
                 if !enabled { profile.isDefault = false }
@@ -592,6 +731,19 @@ struct StudioProfileInspector: View {
                 StudioPropertyRow(title: "Default", value: profile.isDefault ? "Yes" : "No")
                 StudioPropertyRow(title: "Firmware", value: profile.firmware)
                 StudioPropertyRow(title: "Timeout", value: "\(profile.timeoutSeconds) seconds", monospaced: true)
+                StudioPropertyRow(
+                    title: "Installation",
+                    value: profile.installMode == .manual ? "Manual" : "Automated draft"
+                )
+                if profile.installMode == .automated {
+                    StudioNotice(
+                        title: "Automation unavailable",
+                        detail: profile.automatedInstall?.adapter.availabilityHelp
+                            ?? "This draft has no supported hash-bound configuration adapter.",
+                        symbol: "lock.trianglebadge.exclamationmark",
+                        tint: StudioPalette.amber
+                    )
+                }
                 StudioPropertyRow(title: "Image", value: image?.name ?? (profile.imageID == nil ? "Local disk" : "Missing"))
                 StudioPropertyRow(title: "Image readiness", value: image?.readiness.rawValue ?? (profile.imageID == nil ? "Built in" : "Unavailable"))
                 StudioNotice(

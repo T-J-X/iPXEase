@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v10 contract")
+@Suite("Daemon XPC v11 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -266,12 +266,87 @@ struct DaemonXPCV2Tests {
         }
     }
 
+    @Test("user-trusted source install and removal envelopes remain typed and command-bound")
+    func userTrustedSourceLifecycleRoundTrip() throws {
+        let sourceID = UUID(uuidString: "78000000-0000-0000-0000-000000000001")!
+        let install = UserTrustedDownloadSourceInstallRequest(
+            sourceID: sourceID,
+            displayName: "Custom installer",
+            sourceURL: URL(string: "https://downloads.example/custom.iso")!,
+            provenanceURL: URL(string: "https://downloads.example/custom")!,
+            exactByteCount: 8_589_934_592,
+            sha256: String(repeating: "b", count: 64),
+            allowedRedirectHosts: ["downloads.example"],
+            architecture: .x86_64,
+            family: .custom,
+            trustedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            confirmsLocalUserTrust: true,
+            expectedRevision: 5
+        )
+        let payloads: [DaemonXPCRequestPayload] = [
+            .installUserTrustedDownloadSource(install),
+            .removeUserTrustedDownloadSource(.init(sourceID: sourceID, expectedRevision: 5)),
+        ]
+        let listing = DownloadListing(revision: 5)
+
+        for payload in payloads {
+            let request = DaemonXPCRequest(payload: payload)
+            let decoded = try JSONDecoder().decode(
+                DaemonXPCRequest.self,
+                from: JSONEncoder().encode(request)
+            )
+            #expect(decoded == request)
+            try decoded.validate()
+
+            let result = DownloadSourceMutationResult(commandID: request.commandID, listing: listing)
+            let responsePayload: DaemonXPCResponsePayload = switch payload {
+            case .installUserTrustedDownloadSource:
+                .userTrustedDownloadSourceInstalled(result)
+            case .removeUserTrustedDownloadSource:
+                .userTrustedDownloadSourceRemoved(result)
+            default:
+                fatalError("Unexpected user-source request")
+            }
+            let response = DaemonXPCResponse.success(for: request, payload: responsePayload)
+            try response.validate(for: request)
+
+            var mismatched = result
+            mismatched.commandID = UUID()
+            let mismatchedPayload: DaemonXPCResponsePayload = switch payload {
+            case .installUserTrustedDownloadSource:
+                .userTrustedDownloadSourceInstalled(mismatched)
+            case .removeUserTrustedDownloadSource:
+                .userTrustedDownloadSourceRemoved(mismatched)
+            default:
+                fatalError("Unexpected user-source request")
+            }
+            #expect(throws: DownloadProviderError.self) {
+                try DaemonXPCResponse.success(for: request, payload: mismatchedPayload)
+                    .validate(for: request)
+            }
+        }
+    }
+
     @Test("maximum download history remains below the XPC response cap")
     func maximumDownloadListingIsTransportBounded() throws {
         let now = Date(timeIntervalSince1970: 2_000_000_175)
         let provider = DownloadProviderManifest.builtInUbuntu
         let verified = try DownloadProviderManifest.verifiedBuiltInUbuntu()
         let artifact = try #require(provider.artifacts.first)
+        let userProviders = try (0..<(DownloadListing.maximumProviders - 1)).map { index in
+            try UserTrustedDownloadSourceInstallRequest(
+                displayName: "Bounded user source \(index)",
+                sourceURL: URL(string: "https://downloads\(index).example/image.iso")!,
+                provenanceURL: URL(string: "https://downloads\(index).example/releases/image")!,
+                exactByteCount: 4_294_967_296,
+                sha256: String(format: "%064x", index + 1),
+                allowedRedirectHosts: ["downloads\(index).example"],
+                architecture: .x86_64,
+                trustedAt: now,
+                confirmsLocalUserTrust: true,
+                expectedRevision: 42
+            ).verifiedProvider()
+        }
         let events = (0..<DownloadJob.maximumEvents).map { index in
             DownloadJobEvent(
                 sequence: UInt64(index),
@@ -307,8 +382,11 @@ struct DaemonXPCV2Tests {
         }
         let listing = DownloadListing(
             revision: 42,
-            providers: [provider],
-            providerManifestSHA256: [provider.providerID: verified.manifestSHA256],
+            providers: [provider] + userProviders.map(\.manifest),
+            providerManifestSHA256: Dictionary(uniqueKeysWithValues:
+                [(provider.providerID, verified.manifestSHA256)] +
+                userProviders.map { ($0.manifest.providerID, $0.manifestSHA256) }
+            ),
             jobs: jobs
         )
         try listing.validate()
