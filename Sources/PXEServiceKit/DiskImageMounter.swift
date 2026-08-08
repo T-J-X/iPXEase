@@ -1,6 +1,17 @@
 import Darwin
 import Foundation
 
+private func runCancellationResistantCommand(
+    runner: any CommandRunning,
+    executable: URL,
+    arguments: [String],
+    timeout: Duration
+) async throws -> CommandResult {
+    try await Task.detached(priority: .utility) {
+        try await runner.run(executable: executable, arguments: arguments, timeout: timeout)
+    }.value
+}
+
 public struct MountedDiskImage: Sendable, Equatable {
     public let deviceIdentifier: String
     public let mountPoint: URL
@@ -62,7 +73,7 @@ public struct DiskImageMountLedger: Sendable {
 
     public func recordAttached(imageURL: URL, mounted: MountedDiskImage) throws {
         let image = try validatedImageURL(imageURL.path)
-        guard mounted.deviceIdentifier.hasPrefix("/dev/disk"), mounted.mountPoint.isFileURL else {
+        guard Self.isWholeDevice(mounted.deviceIdentifier), mounted.mountPoint.isFileURL else {
             throw ServiceError.invalidConfiguration("The mounted disk-image identity is invalid.")
         }
         try persist(DiskImageMountRecord(
@@ -92,7 +103,7 @@ public struct DiskImageMountLedger: Sendable {
     ) async throws {
         guard let record = try loadRecord() else { return }
         let imageURL = try validatedImageURL(record.imagePath)
-        var attachments = try await attachedDevices(
+        var attachments = try await attachedAssociations(
             for: imageURL,
             runner: runner,
             executableURL: executableURL
@@ -103,8 +114,10 @@ public struct DiskImageMountLedger: Sendable {
             // the exact image association instead of clearing it too early.
             let deadline = min(record.createdAt.addingTimeInterval(65), Date().addingTimeInterval(65))
             while attachments.isEmpty, Date() < deadline {
-                try? await Task.sleep(for: .milliseconds(500))
-                attachments = try await attachedDevices(
+                await Task.detached(priority: .utility) {
+                    try? await Task.sleep(for: .milliseconds(500))
+                }.value
+                attachments = try await attachedAssociations(
                     for: imageURL,
                     runner: runner,
                     executableURL: executableURL
@@ -117,14 +130,24 @@ public struct DiskImageMountLedger: Sendable {
         }
         let target: String
         if let recorded = record.deviceIdentifier {
-            guard attachments.contains(recorded) else {
+            guard let normalized = Self.normalizedDeviceIdentifier(recorded) else {
+                throw ServiceError.invalidConfiguration("The disk-image ledger contains a malformed device identity.")
+            }
+            let matching = attachments.filter { $0.devices.contains(normalized) }
+            guard matching.count == 1, let wholeDevice = matching.first?.wholeDevice else {
                 throw ServiceError.invalidConfiguration("The mounted device no longer matches PXE Studio's ledger.")
             }
-            target = recorded
+            target = wholeDevice
         } else {
-            target = attachments.min(by: { $0.count < $1.count })!
+            guard attachments.count == 1, let wholeDevice = attachments.first?.wholeDevice else {
+                throw ServiceError.invalidConfiguration(
+                    "The provisional disk-image ledger matches more than one attachment; cleanup requires review."
+                )
+            }
+            target = wholeDevice
         }
-        let detach = try await runner.run(
+        let detach = try await runCancellationResistantCommand(
+            runner: runner,
             executable: executableURL,
             arguments: ["detach", target],
             timeout: .seconds(30)
@@ -136,23 +159,33 @@ public struct DiskImageMountLedger: Sendable {
                 message: detach.errorString
             )
         }
-        let remaining = try await attachedDevices(for: imageURL, runner: runner, executableURL: executableURL)
-        guard remaining.isEmpty else {
+        let remaining = try await attachedAssociations(
+            for: imageURL,
+            runner: runner,
+            executableURL: executableURL
+        )
+        guard !remaining.contains(where: { $0.wholeDevice == target }) else {
             throw ServiceError.commandFailed(
                 executable: executableURL.path,
                 status: -1,
-                message: "The PXE Studio inspection image remains attached after detach."
+                message: "The ledgered PXE Studio inspection device remains attached after detach."
             )
         }
         try clear()
     }
 
-    private func attachedDevices(
+    private struct AttachmentAssociation: Sendable {
+        let wholeDevice: String
+        let devices: Set<String>
+    }
+
+    private func attachedAssociations(
         for imageURL: URL,
         runner: any CommandRunning,
         executableURL: URL
-    ) async throws -> Set<String> {
-        let result = try await runner.run(
+    ) async throws -> [AttachmentAssociation] {
+        let result = try await runCancellationResistantCommand(
+            runner: runner,
             executable: executableURL,
             arguments: ["info", "-plist"],
             timeout: .seconds(15)
@@ -170,19 +203,56 @@ public struct DiskImageMountLedger: Sendable {
             throw ServiceError.importFailed("hdiutil returned malformed attachment state.")
         }
         let expectedPath = imageURL.standardizedFileURL.resolvingSymlinksInPath().path
-        var devices = Set<String>()
+        var associations: [AttachmentAssociation] = []
         for image in images {
             guard let rawPath = image["image-path"] as? String else { continue }
             let actualPath = URL(fileURLWithPath: rawPath).standardizedFileURL.resolvingSymlinksInPath().path
             guard actualPath == expectedPath,
                   let entities = image["system-entities"] as? [[String: Any]] else { continue }
-            for entity in entities {
-                if let device = entity["dev-entry"] as? String, device.hasPrefix("/dev/disk") {
-                    devices.insert(device)
-                }
+            guard (1...64).contains(entities.count) else {
+                throw ServiceError.importFailed("hdiutil returned an invalid attachment entity count.")
             }
+            var devices = Set<String>()
+            for entity in entities {
+                guard let rawDevice = entity["dev-entry"] as? String,
+                      let device = Self.normalizedDeviceIdentifier(rawDevice) else {
+                    throw ServiceError.importFailed("hdiutil returned a malformed attachment device identity.")
+                }
+                devices.insert(device)
+            }
+            let wholeDevices = devices.filter(Self.isWholeDevice)
+            guard wholeDevices.count == 1, let wholeDevice = wholeDevices.first,
+                  devices.allSatisfy({
+                      $0 == wholeDevice || Self.belongsToWholeDevice($0, wholeDevice: wholeDevice)
+                  }) else {
+                throw ServiceError.importFailed("hdiutil returned an ambiguous disk-image attachment.")
+            }
+            associations.append(AttachmentAssociation(wholeDevice: wholeDevice, devices: devices))
         }
-        return devices
+        return associations
+    }
+
+    private static func normalizedDeviceIdentifier(_ rawValue: String) -> String? {
+        let value = rawValue.hasPrefix("/dev/") ? String(rawValue.dropFirst(5)) : rawValue
+        guard value.utf8.count <= 64,
+              value.range(of: #"^disk[0-9]+(?:s[0-9]+)*$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return "/dev/\(value)"
+    }
+
+    private static func isWholeDevice(_ device: String) -> Bool {
+        guard let normalized = normalizedDeviceIdentifier(device) else { return false }
+        return !normalized.dropFirst("/dev/disk".count).contains("s")
+    }
+
+    private static func belongsToWholeDevice(_ device: String, wholeDevice: String) -> Bool {
+        guard normalizedDeviceIdentifier(device) == device,
+              normalizedDeviceIdentifier(wholeDevice) == wholeDevice,
+              isWholeDevice(wholeDevice) else { return false }
+        let suffix = device.dropFirst(wholeDevice.count)
+        guard suffix.first == "s", suffix.count > 1 else { return false }
+        return suffix.dropFirst().allSatisfy(\.isNumber)
     }
 
     private func validatedImageURL(_ path: String) throws -> URL {
@@ -403,19 +473,53 @@ public struct DiskImageMountLedger: Sendable {
 }
 
 public actor HDIUtilDiskImageMounter: DiskImageMounting {
+    private struct AttachmentEntity: Sendable {
+        let deviceIdentifier: String
+        let byteCount: Int64
+    }
+
     private let runner: any CommandRunning
-    private let executableURL: URL
+    private let diskutilURL: URL
+    private let cd9660MountURL: URL
+    private let udfMountURL: URL
+    private let unmountURL: URL
     private let stagingRoot: URL
+    private let mountStateValidator: @Sendable (URL, String) throws -> Void
     private var capabilitiesVerified = false
 
     public init(
         runner: any CommandRunning = FoundationCommandRunner(),
-        executableURL: URL = URL(fileURLWithPath: "/usr/bin/hdiutil"),
+        diskutilURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL = URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL = URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
         stagingRoot: URL = URL(fileURLWithPath: "/private/var/run/PXEStudio/ISOInspection", isDirectory: true)
     ) {
         self.runner = runner
-        self.executableURL = executableURL
+        self.diskutilURL = diskutilURL
+        self.cd9660MountURL = cd9660MountURL
+        self.udfMountURL = udfMountURL
+        self.unmountURL = unmountURL
         self.stagingRoot = stagingRoot.standardizedFileURL
+        self.mountStateValidator = Self.validateMountedFileSystem
+    }
+
+    init(
+        runner: any CommandRunning,
+        diskutilURL: URL,
+        cd9660MountURL: URL,
+        udfMountURL: URL,
+        unmountURL: URL,
+        stagingRoot: URL,
+        mountStateValidator: @escaping @Sendable (URL, String) throws -> Void
+    ) {
+        self.runner = runner
+        self.diskutilURL = diskutilURL
+        self.cd9660MountURL = cd9660MountURL
+        self.udfMountURL = udfMountURL
+        self.unmountURL = unmountURL
+        self.stagingRoot = stagingRoot.standardizedFileURL
+        self.mountStateValidator = mountStateValidator
     }
 
     public func mountReadOnly(imageURL: URL) async throws -> MountedDiskImage {
@@ -424,65 +528,165 @@ public actor HDIUtilDiskImageMounter: DiskImageMounting {
         }
         try preparePrivateStagingRoot()
         try await verifyAttachCapabilities()
+        let mountPoint = stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: mountPoint,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        do {
+            try validatePrivateMountPoint(mountPoint)
+        } catch {
+            try? FileManager.default.removeItem(at: mountPoint)
+            throw error
+        }
+
         let result = try await runner.run(
-            executable: executableURL,
+            executable: diskutilURL,
             arguments: [
-                "attach", "-readonly", "-nobrowse", "-noautofsck", "-noautoopen",
-                "-mountrandom", stagingRoot.path, "-plist", imageURL.path,
+                "image", "attach", "--readOnly", "--noMount", "--plist", imageURL.path,
             ],
             timeout: .seconds(60)
         )
         guard result.status == 0 else {
+            try? FileManager.default.removeItem(at: mountPoint)
             throw ServiceError.commandFailed(
-                executable: executableURL.path,
+                executable: diskutilURL.path,
                 status: result.status,
                 message: result.errorString
             )
         }
 
-        let plist = try PropertyListSerialization.propertyList(from: result.standardOutput, format: nil)
-        guard let dictionary = plist as? [String: Any],
-              let entities = dictionary["system-entities"] as? [[String: Any]] else {
-            throw ServiceError.importFailed("hdiutil returned an unexpected attachment response.")
-        }
-        let mountedEntity = entities.first { $0["mount-point"] is String }
-        guard let mountPoint = mountedEntity?["mount-point"] as? String,
-              let device = (mountedEntity?["dev-entry"] as? String)
-                ?? (entities.first?["dev-entry"] as? String) else {
-            throw ServiceError.importFailed("The disk image did not expose a mountable filesystem.")
-        }
-        let mounted = MountedDiskImage(
-            deviceIdentifier: device,
-            mountPoint: URL(fileURLWithPath: mountPoint, isDirectory: true)
-        )
+        let attachment: (wholeDevice: String, candidates: [AttachmentEntity])
         do {
-            try validatePrivateMountPoint(mounted.mountPoint)
+            attachment = try parseAttachment(result.standardOutput, imageURL: imageURL)
         } catch {
-            let detach = try? await runner.run(
-                executable: executableURL,
-                arguments: ["detach", mounted.deviceIdentifier],
+            try? FileManager.default.removeItem(at: mountPoint)
+            throw error
+        }
+        do {
+            try await validateReadOnlyAttachment(
+                attachment.wholeDevice,
+                expectedByteCount: Int64(try imageURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1)
+            )
+        } catch {
+            _ = try? await runCancellationResistantCommand(
+                runner: runner,
+                executable: diskutilURL,
+                arguments: ["eject", attachment.wholeDevice],
                 timeout: .seconds(30)
             )
-            let cleanupDetail = detach?.status == 0 ? "The unexpected mount was detached." : "Detach could not be confirmed."
-            throw ServiceError.importFailed("hdiutil mounted outside PXE Studio's private staging root. \(cleanupDetail) \(error.localizedDescription)")
+            try? FileManager.default.removeItem(at: mountPoint)
+            throw error
         }
-        return mounted
+
+        var failures: [String] = []
+        for filesystem in [cd9660MountURL, udfMountURL] {
+            for candidate in attachment.candidates {
+                let mount: CommandResult
+                do {
+                    mount = try await runner.run(
+                        executable: filesystem,
+                        arguments: [
+                            "-o", "rdonly,nobrowse,nodev,noexec,nosuid,noowners,quarantine",
+                            candidate.deviceIdentifier,
+                            mountPoint.path,
+                        ],
+                        timeout: .seconds(30)
+                    )
+                } catch {
+                    _ = try? await runCancellationResistantCommand(
+                        runner: runner,
+                        executable: diskutilURL,
+                        arguments: ["eject", attachment.wholeDevice],
+                        timeout: .seconds(30)
+                    )
+                    try? FileManager.default.removeItem(at: mountPoint)
+                    throw error
+                }
+                guard mount.status == 0 else {
+                    failures.append(Self.conciseMountFailure(
+                        executable: filesystem,
+                        device: candidate.deviceIdentifier,
+                        result: mount
+                    ))
+                    continue
+                }
+
+                do {
+                    try mountStateValidator(mountPoint, attachment.wholeDevice)
+                    return MountedDiskImage(
+                        deviceIdentifier: attachment.wholeDevice,
+                        mountPoint: mountPoint
+                    )
+                } catch {
+                    let unmount = try? await runCancellationResistantCommand(
+                        runner: runner,
+                        executable: unmountURL,
+                        arguments: [mountPoint.path],
+                        timeout: .seconds(30)
+                    )
+                    let eject = try? await runCancellationResistantCommand(
+                        runner: runner,
+                        executable: diskutilURL,
+                        arguments: ["eject", attachment.wholeDevice],
+                        timeout: .seconds(30)
+                    )
+                    try? FileManager.default.removeItem(at: mountPoint)
+                    let cleanupDetail = unmount?.status == 0 && eject?.status == 0
+                        ? "The unsafe attachment was removed."
+                        : "Cleanup could not be confirmed."
+                    throw ServiceError.importFailed(
+                        "The disk image mount did not satisfy PXE Studio's read-only isolation policy. "
+                            + "\(cleanupDetail) \(error.localizedDescription)"
+                    )
+                }
+            }
+        }
+
+        let eject = try? await runCancellationResistantCommand(
+            runner: runner,
+            executable: diskutilURL,
+            arguments: ["eject", attachment.wholeDevice],
+            timeout: .seconds(30)
+        )
+        try? FileManager.default.removeItem(at: mountPoint)
+        let cleanupDetail = eject?.status == 0
+            ? "The read-only attachment was ejected."
+            : "Eject could not be confirmed; startup recovery will retry the exact image association."
+        throw ServiceError.importFailed(
+            "The disk image did not expose a supported ISO9660 or UDF filesystem. "
+                + "\(cleanupDetail) \(failures.prefix(6).joined(separator: " "))"
+        )
     }
 
     public func unmount(_ image: MountedDiskImage) async throws {
-        guard image.deviceIdentifier.hasPrefix("/dev/disk") else {
+        guard Self.normalizedDeviceIdentifier(image.deviceIdentifier) == image.deviceIdentifier,
+              Self.isWholeDevice(image.deviceIdentifier) else {
             throw ServiceError.invalidConfiguration("Refusing to detach an unexpected device identifier.")
         }
-        let result = try await runner.run(
-            executable: executableURL,
-            arguments: ["detach", image.deviceIdentifier],
+        try validatePrivateMountPoint(image.mountPoint)
+        try mountStateValidator(image.mountPoint, image.deviceIdentifier)
+
+        let unmount = try await runCancellationResistantCommand(
+            runner: runner,
+            executable: unmountURL,
+            arguments: [image.mountPoint.path],
             timeout: .seconds(30)
         )
-        guard result.status == 0 else {
+        let eject = try await runCancellationResistantCommand(
+            runner: runner,
+            executable: diskutilURL,
+            arguments: ["eject", image.deviceIdentifier],
+            timeout: .seconds(30)
+        )
+        guard eject.status == 0 else {
             throw ServiceError.commandFailed(
-                executable: executableURL.path,
-                status: result.status,
-                message: result.errorString
+                executable: diskutilURL.path,
+                status: eject.status,
+                message: [unmount.errorString, eject.errorString]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
             )
         }
         if (try? validatePrivateMountPoint(image.mountPoint)) != nil {
@@ -516,25 +720,176 @@ public actor HDIUtilDiskImageMounter: DiskImageMounting {
     private func verifyAttachCapabilities() async throws {
         guard !capabilitiesVerified else { return }
         let result = try await runner.run(
-            executable: executableURL,
-            arguments: ["attach", "-help"],
+            executable: diskutilURL,
+            arguments: ["image", "attach", "-help"],
             timeout: .seconds(10)
         )
         let output = result.outputString + result.errorString
-        let requiredOptions: [(argument: String, helpSpellings: [String])] = [
-            ("-readonly", ["-readonly"]),
-            ("-noautofsck", ["-noautofsck", "-[no]autofsck"]),
-            ("-noautoopen", ["-noautoopen", "-[no]autoopen"]),
-            ("-mountrandom", ["-mountrandom"]),
-        ]
-        for requirement in requiredOptions {
-            guard requirement.helpSpellings.contains(where: output.contains) else {
+        for option in ["--readOnly", "--noMount", "--plist"] {
+            guard output.contains(option) else {
                 throw ServiceError.invalidConfiguration(
-                    "This macOS hdiutil build lacks required safe-attach option \(requirement.argument)."
+                    "This macOS diskutil build lacks required safe-attach option \(option)."
                 )
             }
         }
         capabilitiesVerified = true
+    }
+
+    private func parseAttachment(
+        _ data: Data,
+        imageURL: URL
+    ) throws -> (wholeDevice: String, candidates: [AttachmentEntity]) {
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+        guard let dictionary = plist as? [String: Any],
+              let rawEntities = dictionary["system-entities"] as? [[String: Any]],
+              (1...64).contains(rawEntities.count) else {
+            throw ServiceError.importFailed("diskutil returned an unexpected attachment response.")
+        }
+
+        var entities: [AttachmentEntity] = []
+        for rawEntity in rawEntities {
+            guard let rawDevice = rawEntity["dev-entry"] as? String,
+                  let device = Self.normalizedDeviceIdentifier(rawDevice) else { continue }
+            let byteCount = (rawEntity["size"] as? NSNumber)?.int64Value ?? 0
+            entities.append(AttachmentEntity(deviceIdentifier: device, byteCount: max(0, byteCount)))
+        }
+        let unique = Dictionary(grouping: entities, by: \.deviceIdentifier)
+            .compactMap { device, values in
+                values.max(by: { $0.byteCount < $1.byteCount }).map {
+                    AttachmentEntity(deviceIdentifier: device, byteCount: $0.byteCount)
+                }
+            }
+        let wholeDevices = unique.filter { Self.isWholeDevice($0.deviceIdentifier) }
+        guard wholeDevices.count == 1, let whole = wholeDevices.first else {
+            throw ServiceError.importFailed("diskutil did not identify the attached whole device.")
+        }
+        let wholeDevice = whole.deviceIdentifier
+        let imageValues = try imageURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard imageValues.isRegularFile == true,
+              let imageByteCount = imageValues.fileSize,
+              imageByteCount >= 0,
+              whole.byteCount == Int64(imageByteCount) else {
+            throw ServiceError.importFailed("The attached device size does not match the managed ISO.")
+        }
+
+        let slices = unique
+            .filter { $0.deviceIdentifier != wholeDevice }
+            .sorted {
+                if $0.byteCount != $1.byteCount { return $0.byteCount > $1.byteCount }
+                return $0.deviceIdentifier < $1.deviceIdentifier
+            }
+        guard slices.allSatisfy({ Self.belongsToWholeDevice($0.deviceIdentifier, wholeDevice: wholeDevice) }) else {
+            throw ServiceError.importFailed("diskutil returned a partition outside the attached whole device.")
+        }
+        return (wholeDevice, slices + [whole])
+    }
+
+    private func validateReadOnlyAttachment(
+        _ wholeDevice: String,
+        expectedByteCount: Int64
+    ) async throws {
+        let result = try await runner.run(
+            executable: diskutilURL,
+            arguments: ["info", "-plist", wholeDevice],
+            timeout: .seconds(15)
+        )
+        guard result.status == 0 else {
+            throw ServiceError.commandFailed(
+                executable: diskutilURL.path,
+                status: result.status,
+                message: result.errorString
+            )
+        }
+        let plist = try PropertyListSerialization.propertyList(from: result.standardOutput, format: nil)
+        guard let dictionary = plist as? [String: Any],
+              let rawDeviceNode = dictionary["DeviceNode"] as? String,
+              Self.normalizedDeviceIdentifier(rawDeviceNode) == wholeDevice,
+              dictionary["WholeDisk"] as? Bool == true,
+              dictionary["Writable"] as? Bool == false,
+              dictionary["WritableMedia"] as? Bool == false,
+              expectedByteCount >= 0,
+              let attachedByteCount = (dictionary["Size"] as? NSNumber)?.int64Value,
+              attachedByteCount == expectedByteCount else {
+            throw ServiceError.importFailed("diskutil did not confirm the exact read-only whole-image device.")
+        }
+        if let kind = dictionary["VirtualOrPhysical"] as? String, kind != "Virtual" {
+            throw ServiceError.importFailed("diskutil attached the managed ISO as an unexpected physical device.")
+        }
+    }
+
+    private nonisolated static func conciseMountFailure(
+        executable: URL,
+        device: String,
+        result: CommandResult
+    ) -> String {
+        let detail = (result.errorString.isEmpty ? result.outputString : result.errorString)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = String(detail.prefix(240))
+        return "\(executable.lastPathComponent) rejected \(device) (\(result.status)): \(prefix)"
+    }
+
+    private nonisolated static func normalizedDeviceIdentifier(_ rawValue: String) -> String? {
+        let value = rawValue.hasPrefix("/dev/") ? String(rawValue.dropFirst(5)) : rawValue
+        guard value.utf8.count <= 64,
+              value.range(of: #"^disk[0-9]+(?:s[0-9]+)*$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return "/dev/\(value)"
+    }
+
+    private nonisolated static func isWholeDevice(_ device: String) -> Bool {
+        guard let normalized = normalizedDeviceIdentifier(device) else { return false }
+        return !normalized.dropFirst("/dev/disk".count).contains("s")
+    }
+
+    private nonisolated static func belongsToWholeDevice(_ device: String, wholeDevice: String) -> Bool {
+        guard normalizedDeviceIdentifier(device) == device,
+              normalizedDeviceIdentifier(wholeDevice) == wholeDevice,
+              isWholeDevice(wholeDevice) else { return false }
+        let suffix = device.dropFirst(wholeDevice.count)
+        guard suffix.first == "s", suffix.count > 1 else { return false }
+        return suffix.dropFirst().allSatisfy(\.isNumber)
+    }
+
+    private nonisolated static func validateMountedFileSystem(
+        mountPoint: URL,
+        wholeDevice: String
+    ) throws {
+        var information = statfs()
+        guard statfs(mountPoint.path, &information) == 0 else {
+            throw ServiceError.importFailed("The private ISO mount state could not be inspected.")
+        }
+        var sourceBuffer = information.f_mntfromname
+        var mountPointBuffer = information.f_mntonname
+        var filesystemBuffer = information.f_fstypename
+        let sourceCapacity = MemoryLayout.size(ofValue: sourceBuffer)
+        let mountPointCapacity = MemoryLayout.size(ofValue: mountPointBuffer)
+        let filesystemCapacity = MemoryLayout.size(ofValue: filesystemBuffer)
+        let source = withUnsafePointer(to: &sourceBuffer) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: sourceCapacity) {
+                String(cString: $0)
+            }
+        }
+        let mountedAt = withUnsafePointer(to: &mountPointBuffer) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: mountPointCapacity) {
+                String(cString: $0)
+            }
+        }
+        let filesystem = withUnsafePointer(to: &filesystemBuffer) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: filesystemCapacity) {
+                String(cString: $0)
+            }
+        }
+        let requiredFlags = UInt32(
+            MNT_RDONLY | MNT_NODEV | MNT_NOEXEC | MNT_NOSUID | MNT_DONTBROWSE | MNT_QUARANTINE
+        )
+        let normalizedMountPoint = mountPoint.standardizedFileURL.resolvingSymlinksInPath().path
+        guard (information.f_flags & requiredFlags) == requiredFlags,
+              ["cd9660", "udf"].contains(filesystem.lowercased()),
+              URL(fileURLWithPath: mountedAt).standardizedFileURL.resolvingSymlinksInPath().path == normalizedMountPoint,
+              source == wholeDevice || belongsToWholeDevice(source, wholeDevice: wholeDevice) else {
+            throw ServiceError.importFailed("The private ISO mount is not the expected hardened read-only filesystem.")
+        }
     }
 
     private func validatePrivateMountPoint(_ mountPoint: URL) throws {

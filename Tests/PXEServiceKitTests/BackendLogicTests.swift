@@ -796,14 +796,14 @@ func diskImageMountCrashCleanup() async throws {
     try ledger.recordProvisional(imageURL: fixture.image)
     try ledger.recordAttached(
         imageURL: fixture.image,
-        mounted: MountedDiskImage(deviceIdentifier: "/dev/disk99s1", mountPoint: URL(fileURLWithPath: "/Volumes/PXE-Test"))
+        mounted: MountedDiskImage(deviceIdentifier: "/dev/disk99", mountPoint: URL(fileURLWithPath: "/Volumes/PXE-Test"))
     )
     let permissions = try FileManager.default.attributesOfItem(atPath: fixture.ledgerURL.path)[.posixPermissions] as? NSNumber
     #expect(permissions?.intValue == 0o600)
-    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99s1")
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99")
     try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
-    #expect(await runner.detachTargets == ["/dev/disk99s1"])
+    #expect(await runner.detachTargets == ["/dev/disk99"])
 }
 
 @Test("ISO mount ledger creates, atomically updates, and reopens private state")
@@ -830,7 +830,7 @@ func diskImageMountLedgerPersistence() async throws {
     try ledger.recordAttached(
         imageURL: fixture.image,
         mounted: MountedDiskImage(
-            deviceIdentifier: "/dev/disk99s1",
+            deviceIdentifier: "/dev/disk99",
             mountPoint: URL(fileURLWithPath: "/Volumes/PXE-Test")
         )
     )
@@ -843,7 +843,7 @@ func diskImageMountLedgerPersistence() async throws {
     #expect((attachedAttributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid())
     #expect((attachedAttributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     #expect(attachedAttributes[.protectionKey] as? FileProtectionType != .completeUnlessOpen)
-    #expect(attachedRecord.deviceIdentifier == "/dev/disk99s1")
+    #expect(attachedRecord.deviceIdentifier == "/dev/disk99")
     #expect(try FileManager.default.contentsOfDirectory(
         atPath: fixture.ledgerURL.deletingLastPathComponent().path
     ) == [fixture.ledgerURL.lastPathComponent])
@@ -852,9 +852,9 @@ func diskImageMountLedgerPersistence() async throws {
         ledgerURL: fixture.ledgerURL,
         allowedImagesRoot: fixture.images
     )
-    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99s1")
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99")
     try await reopened.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    #expect(await runner.detachTargets == ["/dev/disk99s1"])
+    #expect(await runner.detachTargets == ["/dev/disk99"])
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
 
@@ -868,10 +868,57 @@ func provisionalDiskImageMountCrashCleanup() async throws {
     )
     try ledger.recordProvisional(imageURL: fixture.image)
 
-    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk98s2")
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk98")
     try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    #expect(await runner.detachTargets == ["/dev/disk98s2"])
+    #expect(await runner.detachTargets == ["/dev/disk98"])
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
+}
+
+@Test("legacy slice ledger resolves and detaches its exact whole image device")
+func legacySliceDiskImageMountCrashCleanup() async throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    try FileManager.default.createDirectory(
+        at: fixture.ledgerURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try JSONEncoder().encode(DiskImageMountRecord(
+        imagePath: fixture.image.path,
+        deviceIdentifier: "/dev/disk96s1",
+        mountPoint: "/Volumes/PXE-Legacy",
+        createdAt: Date()
+    )).write(to: fixture.ledgerURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fixture.ledgerURL.path)
+
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk96")
+    try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    #expect(await runner.detachTargets == ["/dev/disk96"])
+    #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
+}
+
+@Test("provisional ISO cleanup fails closed for duplicate exact-image attachments")
+func duplicateDiskImageMountCrashCleanupFailsClosed() async throws {
+    let fixture = try makeDiskImageLedgerFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.root) }
+    let ledger = try DiskImageMountLedger(
+        ledgerURL: fixture.ledgerURL,
+        allowedImagesRoot: fixture.images
+    )
+    try ledger.recordProvisional(imageURL: fixture.image)
+    let runner = DiskImageStateRunner(
+        imagePath: fixture.image.path,
+        devices: ["/dev/disk94", "/dev/disk95"]
+    )
+
+    await #expect(throws: ServiceError.self) {
+        try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
+    }
+    #expect(await runner.detachTargets.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
 
 @Test("corrupt ISO mount ledger is preserved without detaching a device")
@@ -983,23 +1030,147 @@ func privateReadOnlyISOMount() async throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let staging = root.appendingPathComponent("private-mounts", isDirectory: true)
-    let mountPoint = staging.appendingPathComponent("dmg.123/Volume", isDirectory: true)
-    try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-    let runner = MountCommandRunner(mountPoint: mountPoint.path)
+    let imageURL = root.appendingPathComponent("image.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner()
     let mounter = HDIUtilDiskImageMounter(
         runner: runner,
-        executableURL: URL(fileURLWithPath: "/usr/bin/true"),
-        stagingRoot: staging
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: staging,
+        mountStateValidator: { _, _ in }
     )
-    let mounted = try await mounter.mountReadOnly(imageURL: root.appendingPathComponent("image.iso"))
-    #expect(mounted.mountPoint == mountPoint)
-    let attach = await runner.commands.first(where: { $0.first == "attach" && !$0.contains("-help") })
-    #expect(attach?.contains("-readonly") == true)
-    #expect(attach?.contains("-noautofsck") == true)
-    #expect(attach?.contains("-noautoopen") == true)
-    #expect(attach?.contains("-mountrandom") == true)
+    let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+    #expect(mounted.deviceIdentifier == "/dev/disk98")
+    #expect(mounted.mountPoint.deletingLastPathComponent() == staging)
+    let attach = await runner.commands.first(where: {
+        $0.executable.path == "/usr/sbin/diskutil"
+            && $0.arguments.prefix(2) == ["image", "attach"]
+            && !$0.arguments.contains("-help")
+    })
+    #expect(attach?.arguments.contains("--readOnly") == true)
+    #expect(attach?.arguments.contains("--noMount") == true)
+    #expect(attach?.arguments.contains("--plist") == true)
+    let filesystemMount = await runner.commands.first(where: {
+        $0.executable.path == "/sbin/mount_cd9660"
+    })
+    #expect(filesystemMount?.arguments.contains("rdonly,nobrowse,nodev,noexec,nosuid,noowners,quarantine") == true)
+    #expect(filesystemMount?.arguments.contains("/dev/disk98s1") == true)
     let permissions = try FileManager.default.attributesOfItem(atPath: staging.path)[.posixPermissions] as? NSNumber
     #expect(permissions?.intValue == 0o700)
+
+    try await mounter.unmount(mounted)
+    let commands = await runner.commands
+    #expect(commands.contains(where: {
+        $0.executable.path == "/sbin/umount" && $0.arguments == [mounted.mountPoint.path]
+    }))
+    #expect(commands.contains(where: {
+        $0.executable.path == "/usr/sbin/diskutil" && $0.arguments == ["eject", "/dev/disk98"]
+    }))
+}
+
+@Test("ISO mounting falls back from ISO9660 to UDF on the exact read-only attachment")
+func privateReadOnlyUDFMount() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("windows.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner(successfulFilesystemPath: "/sbin/mount_udf")
+    let mounter = HDIUtilDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+    let commands = await runner.commands
+    let cdIndex = try #require(commands.firstIndex(where: { $0.executable.path == "/sbin/mount_cd9660" }))
+    let udfIndex = try #require(commands.firstIndex(where: { $0.executable.path == "/sbin/mount_udf" }))
+    #expect(cdIndex < udfIndex)
+    #expect(commands[udfIndex].arguments.contains("/dev/disk98s1"))
+    try await mounter.unmount(mounted)
+}
+
+@Test("ISO mounting rejects ambiguous whole devices for ledger recovery")
+func ambiguousWholeDiskImageMountFailsClosed() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("ambiguous.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner(attachmentEntities: [("disk98", 0), ("disk99", 0)])
+    let mounter = HDIUtilDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    await #expect(throws: ServiceError.self) {
+        try await mounter.mountReadOnly(imageURL: imageURL)
+    }
+    #expect(await runner.commands.allSatisfy { $0.executable.path != "/sbin/mount_cd9660" })
+}
+
+@Test("ISO mount validation failure unmounts and ejects the exact attachment")
+func invalidPrivateISOMountIsCleanedUp() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("invalid-state.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner()
+    let mounter = HDIUtilDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in
+            throw ServiceError.importFailed("synthetic unsafe mount")
+        }
+    )
+
+    await #expect(throws: ServiceError.self) {
+        try await mounter.mountReadOnly(imageURL: imageURL)
+    }
+    let commands = await runner.commands
+    #expect(commands.contains(where: { $0.executable.path == "/sbin/umount" }))
+    #expect(commands.contains(where: {
+        $0.executable.path == "/usr/sbin/diskutil" && $0.arguments == ["eject", "/dev/disk98"]
+    }))
+}
+
+@Test("cancellation after ISO attachment still ejects the exact whole device")
+func cancelledPrivateISOMountIsCleanedUp() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("cancelled.iso")
+    try Data().write(to: imageURL)
+    let runner = CancellingMountCommandRunner()
+    let mounter = HDIUtilDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    let operation = Task { try await mounter.mountReadOnly(imageURL: imageURL) }
+    while !(await runner.mountStarted) { await Task.yield() }
+    operation.cancel()
+    await #expect(throws: CancellationError.self) { try await operation.value }
+    #expect(await runner.ejectTargets == ["/dev/disk98"])
 }
 
 @Test("capability negotiation does not advertise unfinished Windows SMB")
@@ -1044,21 +1215,30 @@ private final class TestMonotonicClock: @unchecked Sendable {
 
 private actor DiskImageStateRunner: CommandRunning {
     let imagePath: String
-    let device: String
-    private var isAttached = true
+    private var devices: Set<String>
     private(set) var detachTargets: [String] = []
 
     init(imagePath: String, device: String) {
         self.imagePath = imagePath
-        self.device = device
+        self.devices = [device]
+    }
+
+    init(imagePath: String, devices: [String]) {
+        self.imagePath = imagePath
+        self.devices = Set(devices)
     }
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
         if arguments == ["info", "-plist"] {
-            let images: [[String: Any]] = isAttached ? [[
-                "image-path": imagePath,
-                "system-entities": [["dev-entry": device, "mount-point": "/Volumes/PXE-Test"]],
-            ]] : []
+            let images: [[String: Any]] = devices.sorted().map { device in
+                [
+                    "image-path": imagePath,
+                    "system-entities": [
+                        ["dev-entry": device],
+                        ["dev-entry": "\(device)s1", "mount-point": "/Volumes/PXE-Test"],
+                    ],
+                ]
+            }
             let data = try PropertyListSerialization.data(
                 fromPropertyList: ["images": images],
                 format: .xml,
@@ -1068,7 +1248,7 @@ private actor DiskImageStateRunner: CommandRunning {
         }
         if arguments.first == "detach", let target = arguments.last {
             detachTargets.append(target)
-            isAttached = false
+            devices.remove(target)
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
         return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected".utf8))
@@ -1076,23 +1256,37 @@ private actor DiskImageStateRunner: CommandRunning {
 }
 
 private actor MountCommandRunner: CommandRunning {
-    let mountPoint: String
-    private(set) var commands: [[String]] = []
+    struct Invocation: Sendable {
+        let executable: URL
+        let arguments: [String]
+    }
 
-    init(mountPoint: String) { self.mountPoint = mountPoint }
+    private(set) var commands: [Invocation] = []
+    let attachmentEntities: [(device: String, size: Int64)]
+    let successfulFilesystemPath: String
+
+    init(
+        attachmentEntities: [(String, Int64)] = [("disk98", 0), ("disk98s1", 0)],
+        successfulFilesystemPath: String = "/sbin/mount_cd9660"
+    ) {
+        self.attachmentEntities = attachmentEntities
+        self.successfulFilesystemPath = successfulFilesystemPath
+    }
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
-        commands.append(arguments)
-        if arguments == ["attach", "-help"] {
+        commands.append(Invocation(executable: executable, arguments: arguments))
+        if arguments == ["image", "attach", "-help"] {
             return CommandResult(
                 status: 0,
-                standardOutput: Data("-readonly -[no]autofsck -[no]autoopen -mountrandom".utf8),
+                standardOutput: Data("--readOnly --noMount --plist".utf8),
                 standardError: Data()
             )
         }
-        if arguments.first == "attach" {
+        if arguments.prefix(2) == ["image", "attach"] {
             let plist: [String: Any] = [
-                "system-entities": [["dev-entry": "/dev/disk98s1", "mount-point": mountPoint]],
+                "system-entities": attachmentEntities.map {
+                    ["dev-entry": $0.device, "size": $0.size]
+                },
             ]
             return CommandResult(
                 status: 0,
@@ -1100,7 +1294,83 @@ private actor MountCommandRunner: CommandRunning {
                 standardError: Data()
             )
         }
-        if arguments.first == "detach" {
+        if arguments == ["info", "-plist", "/dev/disk98"] {
+            let plist: [String: Any] = [
+                "DeviceNode": "/dev/disk98",
+                "WholeDisk": true,
+                "Writable": false,
+                "WritableMedia": false,
+                "VirtualOrPhysical": "Virtual",
+                "Size": 0,
+            ]
+            return CommandResult(
+                status: 0,
+                standardOutput: try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+                standardError: Data()
+            )
+        }
+        if executable.path == "/sbin/mount_cd9660" || executable.path == "/sbin/mount_udf" {
+            return CommandResult(
+                status: executable.path == successfulFilesystemPath ? 0 : 1,
+                standardOutput: Data(),
+                standardError: Data("unsupported filesystem".utf8)
+            )
+        }
+        if executable.path == "/sbin/umount"
+            || arguments.first == "eject" {
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected".utf8))
+    }
+}
+
+private actor CancellingMountCommandRunner: CommandRunning {
+    private(set) var mountStarted = false
+    private(set) var ejectTargets: [String] = []
+
+    func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
+        if arguments == ["image", "attach", "-help"] {
+            return CommandResult(
+                status: 0,
+                standardOutput: Data("--readOnly --noMount --plist".utf8),
+                standardError: Data()
+            )
+        }
+        if arguments.prefix(2) == ["image", "attach"] {
+            let plist: [String: Any] = [
+                "system-entities": [
+                    ["dev-entry": "disk98", "size": 0],
+                    ["dev-entry": "disk98s1", "size": 0],
+                ],
+            ]
+            return CommandResult(
+                status: 0,
+                standardOutput: try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+                standardError: Data()
+            )
+        }
+        if arguments == ["info", "-plist", "/dev/disk98"] {
+            let plist: [String: Any] = [
+                "DeviceNode": "/dev/disk98",
+                "WholeDisk": true,
+                "Writable": false,
+                "WritableMedia": false,
+                "VirtualOrPhysical": "Virtual",
+                "Size": 0,
+            ]
+            return CommandResult(
+                status: 0,
+                standardOutput: try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+                standardError: Data()
+            )
+        }
+        if executable.path == "/sbin/mount_cd9660" {
+            mountStarted = true
+            try await Task.sleep(for: .seconds(30))
+            return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        }
+        if arguments.first == "eject", let target = arguments.last {
+            ejectTargets.append(target)
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
         return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected".utf8))

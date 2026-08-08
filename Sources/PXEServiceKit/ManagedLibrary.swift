@@ -933,8 +933,8 @@ public actor ManagedLibrary {
                 do {
                     try mountLedger.recordProvisional(imageURL: destinationURL)
                     let mounted = try await mounter.mountReadOnly(imageURL: destinationURL)
-                    try Self.checkCancellationAndDeadline(deadline)
                     mountedImage = mounted
+                    try Self.checkCancellationAndDeadline(deadline)
                     do {
                         try mountLedger.recordAttached(imageURL: destinationURL, mounted: mounted)
                     } catch {
@@ -943,7 +943,7 @@ public actor ManagedLibrary {
                             try mountLedger.clear()
                         } catch let cleanupError {
                             throw ServiceError.commandFailed(
-                                executable: "hdiutil",
+                                executable: "disk-image mount",
                                 status: -1,
                                 message: "Mount ledger failed: \(error.localizedDescription). Detach failed: \(cleanupError.localizedDescription)"
                             )
@@ -1827,7 +1827,7 @@ public actor ManagedLibrary {
                         try mountLedger.clear()
                     } catch let cleanupError {
                         throw ServiceError.commandFailed(
-                            executable: "hdiutil",
+                            executable: "disk-image mount",
                             status: -1,
                             message: "Mount ledger failed: \(error.localizedDescription). Detach failed: \(cleanupError.localizedDescription)"
                         )

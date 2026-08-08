@@ -60,6 +60,11 @@ let package = Package(
             name: "PXEHTTPServer",
             dependencies: ["PXECore", "PXEServiceKit"]
         ),
+        .executableTarget(
+            name: "PXERealUbuntuValidation",
+            dependencies: ["PXECore", "PXEServiceKit"],
+            path: ".build/validation"
+        ),
         .testTarget(
             name: "PXECoreTests",
             dependencies: ["PXECore"]
