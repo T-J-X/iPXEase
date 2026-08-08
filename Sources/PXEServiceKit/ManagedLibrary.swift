@@ -97,7 +97,7 @@ public actor ManagedLibrary {
     public init(
         root: URL,
         classifier: (any ISOClassifying)? = nil,
-        mounter: (any DiskImageMounting)? = HDIUtilDiskImageMounter(),
+        mounter: (any DiskImageMounting)? = SystemDiskImageMounter(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         recipePackTrustStore: RecipePackTrustStore = .init(),
         appVersion: SemanticVersion = SemanticVersion("0.1.0")!
@@ -116,7 +116,7 @@ public actor ManagedLibrary {
     init(
         root: URL,
         classifier: (any ISOClassifying)? = nil,
-        mounter: (any DiskImageMounting)? = HDIUtilDiskImageMounter(),
+        mounter: (any DiskImageMounting)? = SystemDiskImageMounter(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         availableCapacity: @escaping @Sendable (URL) throws -> Int64?,
         recipePackTrustStore: RecipePackTrustStore = .init(),
@@ -987,7 +987,7 @@ public actor ManagedLibrary {
                             try? mountLedger.clear()
                         }
                     } else {
-                        try? await mountLedger.cleanOrphan()
+                        try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
                     }
                     throw CancellationError()
                 } catch let capacityError as ImportCapacityReservationError {
@@ -998,7 +998,9 @@ public actor ManagedLibrary {
                     }
                     throw ServiceError.importFailed(capacityError.message)
                 } catch {
-                    if mountedImage == nil { try? await mountLedger.cleanOrphan() }
+                    if mountedImage == nil {
+                        try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+                    }
                     classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: nil)
                     inspectionMessage = "Read-only ISO inspection failed: \(error.localizedDescription)"
                 }
@@ -1863,7 +1865,7 @@ public actor ManagedLibrary {
                 if let mountedImage {
                     if (try? await mounter.unmount(mountedImage)) != nil { try? mountLedger.clear() }
                 } else {
-                    try? await mountLedger.cleanOrphan()
+                    try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
                 }
                 throw CancellationError()
             } catch let capacityError as ImportCapacityReservationError {
@@ -1872,7 +1874,9 @@ public actor ManagedLibrary {
                 }
                 throw ServiceError.importFailed(capacityError.message)
             } catch {
-                if mountedImage == nil { try? await mountLedger.cleanOrphan() }
+                if mountedImage == nil {
+                    try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+                }
                 classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: nil)
                 inspectionMessage = "Read-only ISO inspection failed: \(error.localizedDescription)"
             }

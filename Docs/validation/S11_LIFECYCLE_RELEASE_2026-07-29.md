@@ -2,7 +2,15 @@
 
 ## Result
 
-S11 is `IMPLEMENTED_LOCAL`. R0 release acceptance is `EXTERNAL_BLOCKED`.
+S11 is `IMPLEMENTED_LOCAL`. The original public Developer-ID/notarized R0 lane
+remains unverified. On 2026-08-09 Terry narrowed the immediate product to a
+personal GitHub/Homebrew/manual installation, so personal R0 is now
+`IN_PROGRESS` rather than externally blocked. It requires a reproducible
+ad-hoc-signed app/helper set, a bounded peer-identity policy that does not assume
+an Apple team identifier, explicit administrator-approved helper lifecycle, and
+retained install/replacement/rollback/removal evidence. Developer ID,
+notarization, stapling, and public Gatekeeper acceptance are deferred optional
+public-distribution work, not prerequisites for Terry's personal R0.
 
 PXE Studio now has versioned typed preferences, explicit privileged-helper
 registration/repair/removal, manual signed Sparkle updates, authoritative
@@ -73,7 +81,8 @@ remain unpassed.
 
 ## Test evidence
 
-The complete Swift package run passed:
+At the original S11 implementation checkpoint, the complete Swift package run
+passed:
 
 | Test target | Passed |
 |---|---:|
@@ -82,6 +91,11 @@ The complete Swift package run passed:
 | `PXEServiceKitTests` | 211 |
 | `PXECoreTests` | 45 |
 | **Total** | **324** |
+
+The current repository gate has since grown to 564 passing tests. Its exact
+target counts are retained in
+`MACOS_27_HYBRID_ISO_MOUNTING_2026-08-09.md`; the table above remains the
+historical S11 checkpoint rather than a claim about today's total.
 
 Focused evidence includes 16 release-tooling tests, 20 app lifecycle tests, and
 the daemon maintenance-barrier regression. The release tests exercise real
@@ -122,25 +136,30 @@ dnsmasq and Sparkle retain both x86_64 and arm64 slices. Strict code-signature
 verification does not pass for this intentionally unsigned Debug artifact and
 is not counted as release evidence.
 
-## External R0 blockers
+## Personal R0 blockers and optional public gates
 
-The following acceptance gates remain external and unpassed:
+The following acceptance gates remain unpassed for Terry's immediate personal
+GitHub/Homebrew/manual lane:
 
-1. Developer ID Application and Developer ID Installer signing with the
-   production team;
-2. notarization, stapling, and Gatekeeper acceptance of the final signed app,
-   ZIP, and package;
-3. clean-Mac install, helper approval, two-account authorization, repair,
-   update, rollback, interruption, and removal;
-4. production HTTPS feed/key/archive validation and a real update transition;
-5. universal-archive validation on the signed release artifacts, or an
-   explicitly narrowed supported-host declaration;
-6. listener/share/process cleanup across crash, force-quit, reboot, sleep/wake,
+1. a reproducible ad-hoc-signed app/helper set with a bounded peer-identity
+   policy that does not assume an Apple team identifier;
+2. administrator-approved helper installation plus retained repair, replacement,
+   rollback, interruption, and removal evidence on the supported Mac;
+3. either a verified universal archive or an explicit `arm64` supported-host
+   declaration for the personal release;
+4. listener/share/process cleanup across crash, force-quit, reboot, sleep/wake,
    and IPv4 change;
-7. the defined 24-hour soak and recovery matrix.
+5. the defined 24-hour soak and recovery matrix.
+
+Developer ID Application/Installer signing, notarization, stapling, public
+Gatekeeper acceptance, a production Sparkle HTTPS feed/key transition,
+multi-account and clean-Mac acceptance, and signed public universal artifacts
+are deferred optional public-distribution gates. They are not current personal
+R0 blockers.
 
 Local inspection confirms `/usr/bin/security find-identity -v -p codesigning`
 returns zero valid identities. The selected Xcode 27 beta 3 `xcrun` also cannot
 run on this arm64e host because its bundled `libxcrun.dylib` is arm64; direct
-tool binaries work for local tests and unsigned builds but do not remove the
-release-credential and clean-host blockers.
+tool binaries work for local tests and unsigned builds. They do not supply the
+Developer ID credentials or clean-host evidence that the optional future
+public-distribution lane would require; neither is a blocker for personal R0.

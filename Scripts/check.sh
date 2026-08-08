@@ -288,7 +288,7 @@ run_swift package resolve
 run_swift build
 run_swift test
 
-echo "Generating and building the universal Xcode application"
+echo "Generating the Xcode project and building requested architectures: $architectures"
 xcodegen generate --spec "$project_root/project.yml"
 "$xcodebuild_bin" \
   -project "$project_root/PXEStudio.xcodeproj" \
@@ -328,4 +328,4 @@ echo "Running Q2 compatibility workflow smoke validation"
 run_q2_compatibility_smoke
 echo "Q2 compatibility workflow smoke validation passed"
 
-echo "All manifest, SwiftPM, and universal Xcode checks passed."
+echo "All manifest, SwiftPM, and Xcode checks passed (validated architectures: $tested_architectures)."

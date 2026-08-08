@@ -34,7 +34,7 @@ Run the complete repository gate before handing off a change:
 make check
 ```
 
-This validates property lists, parses the runtime JSON manifest, verifies all pinned runtime and license hashes, confirms the dnsmasq slices, runs the SwiftPM build/tests, generates the Xcode project, and builds a universal unsigned application. The Xcode product is also checked for its app icon, Sparkle framework, helpers, launch-daemon metadata, and runtime assets.
+This validates property lists, parses the runtime JSON manifest, verifies all pinned runtime and license hashes, confirms the dnsmasq slices, runs the SwiftPM build/tests, generates the Xcode project, and requests an unsigned `arm64 x86_64` application. If the selected beta toolchain cannot link both slices, the gate explicitly reports and validates an `arm64` fallback instead of claiming a universal result. The Xcode product is also checked for its app icon, Sparkle framework, helpers, launch-daemon metadata, and runtime assets.
 
 ## Source-observation reconciliation development
 
@@ -121,4 +121,15 @@ Real system/network work begins through the authenticated XPC start request and 
 
 ## Release acceptance still required
 
-Source-level tests are not evidence that firmware will boot. A release needs SeaBIOS, OVMF UEFI, OVMF Secure Boot, real x86-64 hardware, supported USB Ethernet adapters, macOS firewall, sleep/wake, address changes, concurrent clients, a 24-hour soak, and clean Windows 10/11 installs through the temporary SMB source. Signing, helper approval, update, notarization, clean installation, upgrade, and uninstall must be tested on clean macOS 26 and 27 systems, including Intel macOS 26.
+Source-level tests are not evidence that firmware will boot. Product acceptance
+still needs SeaBIOS, OVMF UEFI, OVMF Secure Boot, real x86-64 hardware,
+supported USB Ethernet adapters, macOS firewall, sleep/wake, address changes,
+concurrent clients, a 24-hour soak, and clean Windows 10/11 installs through the
+temporary SMB source.
+
+Terry's personal R0 additionally requires a reproducible ad-hoc-signed
+app/helper set, explicit administrator approval, a declared supported host
+architecture, and retained install, replacement, rollback, interruption, and
+removal evidence on that supported Mac. Developer ID signing, notarization,
+stapling, public Gatekeeper acceptance, and clean macOS 26/27 testing—including
+Intel macOS 26—belong to the optional future public-distribution lane.

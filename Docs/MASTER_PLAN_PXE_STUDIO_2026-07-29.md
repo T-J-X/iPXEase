@@ -72,7 +72,9 @@ Phase 1 identity source and tests that the checked-in project had omitted.
   variables are supplied.
 - Repository does not currently earn VM, physical-client, Secure Boot,
   Developer ID, notarization, universal-build, completed Windows-installation,
-  Nobara, or soak-test claims. The exact retained LTSC ISO now passes the local
+  Nobara, or soak-test claims. Developer ID and notarization are no longer
+  prerequisites for Terry's personal R0 lane; they remain optional future
+  public-distribution evidence. The exact retained LTSC ISO now passes the local
   import/extraction/publication software gate only.
 
 ### 2.2 Toolchain caveat
@@ -237,20 +239,20 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S1 | XPC v2 and service identity | `GATE_PASSED_LOCAL` | Preserve typed negotiation, bounds, identity rejection, and app/daemon agreement |
 | S2 | Catalog v3 and authoritative persistence | `GATE_PASSED_LOCAL` | Preserve normalized single truth, bounded v4 paging, migrations, authorization freshness, and app/daemon round trips; see `Docs/validation/S2_CATALOG_V3_2026-07-29.md` |
 | S3 | Durable operations, events, sessions, telemetry | `GATE_PASSED_LOCAL` | Preserve durable replay, observed sessions/throughput, explicit gaps/staleness, owner-bound sensitive reads, and bounded projections; see `Docs/validation/S3_OPERATIONS_EVENTS_TELEMETRY_2026-07-29.md` |
-| S4 | Import, validation, and atomic publication | `GATE_PASSED_LOCAL` | Preserve pre-commit cancellation rollback, capacity admission, restart recovery, backward-decodable journal records, and generation-atomic publication; see `Docs/validation/S4_IMPORT_ATOMIC_PUBLICATION_2026-07-29.md` |
+| S4 | Import, validation, and atomic publication | `GATE_PASSED_LOCAL` | Preserve pre-commit cancellation rollback, exact read-only hybrid ISO mounting and cleanup, capacity admission, restart recovery, backward-decodable journal records, and generation-atomic publication; see `Docs/validation/S4_IMPORT_ATOMIC_PUBLICATION_2026-07-29.md` and `Docs/validation/MACOS_27_HYBRID_ISO_MOUNTING_2026-08-09.md` |
 | S5 | Persistent boot profiles | `GATE_PASSED_LOCAL` | Preserve revision-bound CRUD/reordering, exactly one durable default, typed firmware/arguments, profile-authored atomic publication, and app/daemon round trips; see `Docs/validation/S5_PERSISTENT_BOOT_PROFILES_2026-07-29.md` |
 | S6 | Sources, discovery, categories, tags, bulk actions | `GATE_PASSED_LOCAL` | Preserve revision-bound recursive reconciliation, explicit discovery states, durable taxonomy, and per-target bulk outcomes; see `Docs/validation/S6_LIBRARY_CONTROL_PLANE_2026-07-29.md` |
 | S7 | Trusted recipes and Linux workflows | `GATE_PASSED_LOCAL` | Preserve declarative exact-byte trust, immutable versions, durable provenance, rollback/removal safety, honest Linux tiers, and official Ubuntu evidence; see `Docs/validation/S7_TRUSTED_RECIPE_PACKS_LINUX_2026-07-29.md` |
 | S8 | Official and explicit user-trusted download providers | `GATE_SOFTWARE_PASSED_VISUAL_PENDING` | Preserve exact provider/job provenance, bounded resumable transport, verification-before-import, owner-gated XPC v11, safe configured-source lifecycle, and managed history; live screenshot inspection remains; see `Docs/validation/S8_OFFICIAL_DOWNLOAD_PROVIDERS_2026-07-29.md` |
 | S9 | Windows orchestration | `IMPLEMENTED_LOCAL` | Preserve exact media qualification, durable metadata, deterministic wimboot/WinPE staging, session-scoped read-only SMB ownership, share-before-unmount cleanup, and app-level Action Required truth; VM/physical Setup evidence remains under Q2; see `Docs/validation/S9_WINDOWS_ORCHESTRATION_2026-07-29.md` |
 | S10 | Secure Boot chain | `EXTERNAL_BLOCKED` | Preserve exact iPXE/Ubuntu chain provenance and fail-closed activation; a CA-2011-compatible or newer trusted first stage plus complete Q2-SB evidence is external; see `Docs/validation/S10_SECURE_BOOT_CHAIN_2026-07-29.md` |
-| S11 | Settings, helper lifecycle, update, release plumbing | `IMPLEMENTED_LOCAL` | Typed settings, daemon-reserved helper repair/removal, manual signed-update policy, exact release tooling, and 324 passing tests; signed/clean-Mac acceptance remains R0; see `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md` |
+| S11 | Settings, helper lifecycle, update, release plumbing | `IMPLEMENTED_LOCAL` | Typed settings, daemon-reserved helper repair/removal, manual signed-update policy, and exact public-release tooling exist; the personal ad-hoc identity/install lane and clean-Mac acceptance remain R0; see `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md` |
 | S12 | Native Control Room UI | `OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED` | Truthful feature/preflight state, scoped operations, resumable onboarding, durable Operations center, semantic contrast tests, and UI-test compilation pass; live capture, three grounded concepts, Terry selection, runtime accessibility, and performance evidence remain; see `Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md` |
 | S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests; see `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md` |
 | Q0 | VM IPv4 feasibility | `EMULATOR_PRECHECK_DONE` | SeaBIOS and OVMF emulator launch precheck completed; full PCAP-entrypoint gate requires privileged vmnet bridge support and physical-path evidence |
 | Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
 | Q2 | Compatibility qualification | not started | Evidence matrix per exact OS/release/firmware/recipe/build |
-| R0 | Personal alpha and release candidate | `EXTERNAL_BLOCKED` | Local S11 plumbing is implemented; Developer ID/notary credentials, production feed/artifacts, clean-Mac install/update/removal, universal signed build, soak, and recovery evidence remain external |
+| R0 | Personal alpha and release candidate | `IN_PROGRESS` | Build a locally reproducible ad-hoc-signed personal app/helper set, explicit administrator-approved helper install/repair/removal, exact-hash GitHub/manual/Homebrew delivery and rollback, compatible-host build, soak, and recovery evidence. Developer ID/notarization is deferred to an optional public lane |
 | X0 | Competitive expansion | required after R0 for the all-phases Goal Mode run | Close every scoped track under the repeated capability/evidence contract |
 
 “Started” means precursor code exists. It does not mean a phase gate passed.
@@ -450,22 +452,33 @@ a compatible first stage and complete Q2-SB network/entrypoint evidence exist.
 
 ### S11 and R0 — lifecycle and release
 
-S11's local implementation is complete: versioned preferences, manual
+S11's existing local implementation includes versioned preferences, manual
 Ed25519-authenticated Sparkle updates, authoritative termination, an atomic
 daemon maintenance reservation for helper replacement, and exact
-app/archive/package/appcast identity tooling are covered by 324 passing tests
-and an unsigned arm64 app build. See
+Developer-ID archive/package/appcast identity tooling. See
 `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md`.
 
-R0 remains `EXTERNAL_BLOCKED`. Before any release claim:
+Terry's current R0 is a personal, self-hosted product lane and does not require
+an Apple Developer membership, the App Store, or notarization. It remains
+`IN_PROGRESS`, not externally blocked. Before calling that lane usable:
 
-- install/approve/repair/remove the helper on a clean compatible Mac;
+- add and test a bounded ad-hoc app/helper peer-identity policy instead of
+  assuming an Apple team identifier;
+- produce a reproducible ad-hoc-signed application and helper set;
+- install/approve/repair/remove the helper through an explicit administrator
+  action on the target compatible Mac;
 - prove no privileged listener before Start and complete cleanup after Stop/Quit;
 - finalize owner/admin authorization;
-- archive with Developer ID, notarize, staple, and pass Gatekeeper;
-- validate universal architecture or explicitly narrow the supported host scope;
-- test update signature/feed, rollback, interrupted update, and removal;
+- publish exact hashes and rollback instructions through Terry's GitHub, with a
+  manual package and/or personal Homebrew cask/formula;
+- validate the target host architecture or explicitly narrow the supported host
+  scope;
+- test replacement/update, rollback, interrupted replacement, and removal;
 - run the defined soak and recovery matrix.
+
+Developer ID signing, notarization, stapling, public Gatekeeper acceptance, and
+a production Sparkle feed remain an optional later public-distribution gate.
+They must not be claimed by the personal artifact and do not block R0.
 
 ### S12 — native 2026 Control Room
 
@@ -717,8 +730,9 @@ PXE Studio 1.0 is done only when:
 - all shipping state is real, derived, or honestly unavailable;
 - S0–S13 required contracts and tests pass;
 - a clean generated project and release archive build reproducibly;
-- the helper lifecycle, signing, notarization, Gatekeeper, install, update,
-  rollback, and uninstall paths pass on a compatible clean Mac;
+- the helper lifecycle and the declared personal distribution path pass on a
+  compatible clean Mac: reproducible ad-hoc signing, administrator-approved
+  install, peer rejection, replacement/update, rollback, and uninstall;
 - Q0 and Q1 pass with verified Ubuntu media and retained evidence;
 - each advertised OS/release/firmware combination has its own Q2 evidence;
 - Windows and Secure Boot are either proven at their declared scope or clearly
@@ -728,6 +742,10 @@ PXE Studio 1.0 is done only when:
 - a 24-hour bounded soak and crash/restart/recovery matrix passes;
 - documentation, in-app claims, recipe capability records, and retained evidence
   agree.
+
+Developer ID, notarization, stapling, public Gatekeeper acceptance, and App
+Store distribution are required only if a later public release advertises them;
+they are not part of Terry's current personal 1.0 definition.
 
 Competitive expansion can follow. It must not delay an honest, beautiful,
 reliable personal build.

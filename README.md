@@ -16,7 +16,7 @@ This repository now contains an executable product foundation rather than only a
 
 It is not yet a release-qualified PXE appliance. The ordinary app composition always selects `ProductionStudioService`; production-composition tests and the built-app content guard protect that invariant. Test fixtures remain isolated to tests and must never be treated as runtime evidence. Normalized persistence, durable operations/events/sessions, observed telemetry, persistent profiles, generation-atomic publication, verified provider/recipe workflows, and local Windows orchestration now exist. Missing telemetry and unverified compatibility still render as unavailable or unknown rather than fabricated zero, healthy, or Ready values.
 
-The remaining completion work is evidence- and workflow-heavy: finish the user-facing referenced/hybrid image-location control plane, close the native UI selection/accessibility/performance gates, prove the declared Linux and Windows entrypoints in VM and physical hardware, qualify the complete Secure Boot chain, run soak/recovery coverage, and complete signed/notarized clean-machine install/update/removal. No complete Windows installation, physical PXE run, Secure Boot hardware run, or release qualification is claimed by this repository.
+The remaining completion work is evidence- and workflow-heavy: finish the user-facing referenced/hybrid image-location control plane, close the native UI selection/accessibility/performance gates, prove the declared Linux and Windows entrypoints in VM and physical hardware, qualify the complete Secure Boot chain, run soak/recovery coverage, and complete the personal ad-hoc install/helper/replacement/rollback/removal lane. Developer ID and notarization are deferred optional public-distribution work. No complete Windows installation, physical PXE run, Secure Boot hardware run, or release qualification is claimed by this repository.
 
 ## Requirements
 
@@ -24,11 +24,13 @@ The remaining completion work is evidence- and workflow-heavy: finish the user-f
 - Xcode 27 and Swift 6.4
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46 or newer
 - A wired Ethernet interface for real PXE testing
-- Developer ID Application credentials and an Apple Developer team for distribution
+- No Apple Developer membership for Terry's current personal build; Developer ID Application credentials and an Apple Developer team are needed only for the optional notarized public-distribution lane
 
 ## Safe local development
 
-Build and test both the package and the generated universal Xcode application:
+Build and test the package and generated Xcode application. The gate requests
+`arm64 x86_64` and reports the exact architecture set it validated; on the
+current beta toolchain it may fall back explicitly to this Mac's `arm64` slice:
 
 ```sh
 make check
@@ -49,6 +51,12 @@ Create an unsigned universal local archive:
 ```sh
 make app
 ```
+
+This unsigned archive is useful for local UI/build validation only. The current
+XPC peer policy still expects an Apple team identity, so it must not be described
+as helper-capable. The personal R0 work will add and prove a bounded ad-hoc
+app/helper identity contract plus explicit administrator-approved installation
+before publishing a GitHub/manual/Homebrew artifact.
 
 Create a Developer ID archive:
 

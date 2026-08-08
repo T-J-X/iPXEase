@@ -51,14 +51,17 @@ The qualification also pins these mounted-media sizes:
 | `sources/install.wim` | 4,332,322,774 |
 | `setup.exe` | 99,896 |
 
-The importer copied and hashed the complete 5.14 GB ISO, mounted that managed
-copy with `-readonly -nobrowse -noautofsck -noautoopen -mountrandom`, validated
-the exact layout, extracted and hashed 542,279,028 bytes of boot assets, detached
-the mount, and reopened the catalog record as Ready. That real-media run exposed
-and fixed two production-only gaps: macOS 27 describes two safe hdiutil switches
-as `-[no]...` in help output, and normalized catalog storage previously omitted
-the new Windows metadata. SQLite schema 8 now preserves it with migration and
-rollback coverage.
+The original S9 run used hdiutil automount flags. That historical mechanism is
+superseded on macOS 27 by the retained 2026-08-09 validation in
+[`MACOS_27_HYBRID_ISO_MOUNTING_2026-08-09.md`](MACOS_27_HYBRID_ISO_MOUNTING_2026-08-09.md):
+the managed ISO is attached read-only with automount disabled, its exact virtual
+whole-device association is proven, and the advertised UDF filesystem is mounted
+explicitly beneath an owner-only staging root. This matters for the retained
+disc because `mount_cd9660` succeeds but exposes only `README.TXT`; the explicit
+UDF view exposes every pinned Windows path. The current importer validated the
+exact layout, extracted and hashed 542,279,028 bytes of boot assets, detached the
+mount, and reopened the catalog record as Ready. A Windows session now repeats
+the pinned path/size validation on its fresh mount before creating SMB.
 
 The digest is an exact qualification identifier, not a publisher-provenance
 claim. A Microsoft-signed/public checksum record was not established during S9.
@@ -106,23 +109,29 @@ work.
 
 ## Tests and build evidence
 
-The complete package run included the retained ISO by setting
-`PXE_STUDIO_WINDOWS_ISO` and passed:
+The complete package run passed:
 
 | Test target | Passed |
 |---|---:|
-| `PXEStudioIntegrationTests` | 2 |
-| `PXEStudioAppTests` | 25 |
-| `PXEServiceKitTests` | 208 |
-| `PXECoreTests` | 43 |
-| **Total** | **278** |
+| `PXEStudioIntegrationTests` | 18 |
+| `PXEStudioAppTests` | 126 |
+| `PXEServiceKitTests` | 347 |
+| `PXECoreTests` | 73 |
+| **Total** | **564** |
 
-Focused Windows coverage includes exact qualification rejection, real import and
-detach, normalized metadata restart, deterministic wimboot destinations,
+The environment-gated retained-media test was then run separately with
+`PXE_STUDIO_WINDOWS_ISO` pointing to the exact qualified ISO and passed in 16.4
+seconds. That run copied and hashed the real media, validated and extracted its
+qualified UDF layout, reopened persisted catalog state, and proved detach and
+ledger cleanup.
+
+Focused Windows coverage includes exact qualification rejection, a retained
+real-media UDF import and detach, rejection of an incomplete mounted view before
+SMB creation, normalized metadata restart, deterministic wimboot destinations,
 generation-contained session assets, absence of credentials/mount paths, expiry
-ownership, and share-before-unmount cleanup. Recipe-pack, schema 1–8 migration,
-rollback, readiness, publication, identity, and production-composition tests
-also passed in the complete run.
+ownership, and share-before-unmount cleanup. Recipe-pack, migration, rollback,
+readiness, publication, identity, and production-composition tests also passed
+in the complete run.
 
 The generated unsigned Debug app then built successfully for arm64 with Xcode 27
 beta 3:

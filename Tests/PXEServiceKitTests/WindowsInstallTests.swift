@@ -57,7 +57,7 @@ struct WindowsInstallTests {
         let root = try windowsTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
-        let mounter = HDIUtilDiskImageMounter(
+        let mounter = SystemDiskImageMounter(
             stagingRoot: root.appendingPathComponent("ISOInspection", isDirectory: true)
         )
         let library = try ManagedLibrary(root: libraryRoot, mounter: mounter)
@@ -261,8 +261,64 @@ struct WindowsInstallTests {
         try await manager.stopAll()
         #expect(await manager.activeContexts().isEmpty)
         #expect(await smb.activeShares().isEmpty)
-        #expect(await mounter.unmountedDevices == ["/dev/disk99s1"])
+        #expect(await mounter.unmountedDevices == ["/dev/disk99"])
         #expect(await sharingRunner.removedNames == [context.shareName])
+        #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(
+            "windows-mounts/\(imageID.uuidString).json"
+        ).path))
+    }
+
+    @Test("session preparation rejects an incomplete qualified mount before creating its share")
+    func incompleteQualifiedMountNeverBecomesShare() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let images = library.appendingPathComponent("Images", isDirectory: true)
+        let mount = library.appendingPathComponent("WindowsSessions/Mounts/incomplete/Volume", isDirectory: true)
+        let state = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+
+        let imageID = UUID()
+        let isoData = Data("qualified-test-iso".utf8)
+        try isoData.write(to: images.appendingPathComponent("\(imageID.uuidString).iso"))
+        let qualification = WindowsMediaQualification(
+            isoSHA256: windowsDigest(isoData),
+            isoByteCount: Int64(isoData.count),
+            displayName: "Test Windows",
+            metadata: testWindowsMetadata(),
+            requiredFiles: [.init(relativePath: "sources/install.wim", byteCount: 4)]
+        )
+        let image = ManagedBootImage(
+            id: imageID,
+            originalFilename: "test-windows.iso",
+            storedFilename: "\(imageID.uuidString).iso",
+            byteCount: Int64(isoData.count),
+            sha256: qualification.isoSHA256,
+            importedAt: Date(),
+            classification: qualification.classification(),
+            state: .ready
+        )
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: state.appendingPathComponent("smb-shares.json"),
+            runner: WindowsSharingRunner()
+        )
+        let mounter = WindowsFakeMounter(mountPoint: mount)
+        let manager = try WindowsInstallSessionManager(
+            libraryRoot: library,
+            stateRoot: state,
+            smb: smb,
+            mounter: mounter,
+            timeToLive: 60,
+            qualifications: [qualification]
+        )
+
+        await #expect(throws: ServiceError.self) {
+            try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+        }
+        #expect(await mounter.unmountedDevices == ["/dev/disk99"])
+        #expect(await smb.activeShares().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(
             "windows-mounts/\(imageID.uuidString).json"
         ).path))
@@ -325,7 +381,7 @@ private actor WindowsFakeMounter: DiskImageMounting {
     }
 
     func mountReadOnly(imageURL _: URL) async throws -> MountedDiskImage {
-        MountedDiskImage(deviceIdentifier: "/dev/disk99s1", mountPoint: mountPoint)
+        MountedDiskImage(deviceIdentifier: "/dev/disk99", mountPoint: mountPoint)
     }
 
     func unmount(_ image: MountedDiskImage) async throws {

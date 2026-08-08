@@ -76,7 +76,7 @@ public actor WindowsInstallSessionManager {
         self.timeToLive = timeToLive
         self.now = now
         self.qualifications = qualifications
-        self.mounter = mounter ?? HDIUtilDiskImageMounter(
+        self.mounter = mounter ?? SystemDiskImageMounter(
             stagingRoot: self.libraryRoot.appendingPathComponent("WindowsSessions/Mounts", isDirectory: true)
         )
     }
@@ -187,7 +187,7 @@ public actor WindowsInstallSessionManager {
     ) async throws {
         guard image.classification.windowsMedia != nil,
               image.classification.recipeID == "org.pxestudio.windows11.ltsc2024",
-              qualifications.contains(where: {
+              let qualification = qualifications.first(where: {
                   $0.isoSHA256 == image.sha256 &&
                       $0.isoByteCount == image.byteCount &&
                       $0.metadata == image.classification.windowsMedia
@@ -215,27 +215,53 @@ public actor WindowsInstallSessionManager {
         let mounted: MountedDiskImage
         do {
             mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+        } catch {
+            try? await ledger.cleanOrphan(awaitProvisionalAttachment: false)
+            throw error
+        }
+        do {
             try ledger.recordAttached(imageURL: imageURL, mounted: mounted)
         } catch {
-            try? await ledger.cleanOrphan()
-            throw error
+            let preparationError = error
+            if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
+                throw ServiceError.commandFailed(
+                    executable: "Windows install-session preparation",
+                    status: -1,
+                    message: "Mount-ledger recording failed: \(preparationError.localizedDescription). "
+                        + "Mount cleanup failed: \(cleanupFailure)"
+                )
+            }
+            throw preparationError
+        }
+        do {
+            try qualification.validateMountedLayout(at: mounted.mountPoint)
+        } catch {
+            let validationError = error
+            if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
+                throw ServiceError.commandFailed(
+                    executable: "Windows install-session preparation",
+                    status: -1,
+                    message: "Mounted-media validation failed: \(validationError.localizedDescription). "
+                        + "Mount cleanup failed: \(cleanupFailure)"
+                )
+            }
+            throw validationError
         }
 
         let share: TemporarySMBShare
         do {
             share = try await smb.createShare(directory: mounted.mountPoint)
         } catch {
-            do {
-                try await mounter.unmount(mounted)
-                try ledger.clear()
-            } catch let cleanupError {
+            let shareError = error
+            if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
                 throw ServiceError.commandFailed(
                     executable: "Windows install-session preparation",
                     status: -1,
-                    message: "SMB creation failed: \(error.localizedDescription). Mount cleanup failed: \(cleanupError.localizedDescription)"
+                    message: "SMB creation failed: \(shareError.localizedDescription). "
+                        + "Mount cleanup failed: \(cleanupFailure)"
                 )
             }
-            throw error
+            throw shareError
         }
 
         let createdAt = now()
@@ -255,6 +281,19 @@ public actor WindowsInstallSessionManager {
             mountDetached: false
         )
         scheduleExpiry(imageID: image.id, expiresAt: expiresAt)
+    }
+
+    private func rollbackMountedPreparation(
+        _ mounted: MountedDiskImage,
+        ledger: DiskImageMountLedger
+    ) async -> String? {
+        do {
+            try await mounter.unmount(mounted)
+            try ledger.clear()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     private func stop(imageID: UUID, cancelExpiryTask: Bool = true) async throws {
