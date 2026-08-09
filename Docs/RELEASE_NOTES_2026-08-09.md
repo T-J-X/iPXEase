@@ -4,6 +4,13 @@ This is a development validation checkpoint, not a public release.
 
 ## Included
 
+- The current pinned-Xcode arm64 Release artifact was rebuilt for the local
+  helper replacement. App, daemon, and HTTP server are arm64; the production
+  fixture guard passes; and the package carries stable local identifiers with
+  exact per-build CDHashes. The focused managed-dnsmasq-lease regression passes
+  1/1. Package installation and helper replacement still require the explicit
+  administrator-approved installer step.
+
 - Mounted Windows metadata is now decoded from bounded UTF-8 or UTF-16 files,
   so a renamed Windows 11 ISO with UTF-16 `idwbinfo.txt` is classified from
   its build metadata instead of falling back to Windows 10. The focused

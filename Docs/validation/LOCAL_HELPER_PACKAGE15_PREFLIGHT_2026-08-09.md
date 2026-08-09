@@ -34,3 +34,31 @@ This is stronger local packaging evidence than the previous archive-only probe,
 but it is not administrator-approved installation, SMAppService registration,
 replacement/rollback, uninstall acceptance, signed distribution, or PXE boot
 evidence. The existing installed package and helper were left untouched.
+
+## Current source rerun — managed lease and catalog-import fixes
+
+The installed package-14 helper predates the source fix that passes dnsmasq an
+explicit managed lease path and the catalog-mutation guard that prevents a
+re-entrant snapshot from advancing an import revision during a long ISO
+inspection. Its failure mode was the observed attempt to create the default
+`/var/lib/misc/dnsmasq.leases` path, followed by the catalog revision conflict
+shown by the single-ISO importer.
+
+The current source was rebuilt as an arm64 Release package without installing
+or replacing the running helper:
+
+- Builder log: `.build/validation/local-helper-current-20260809.log`
+- Package:
+  `.build/validation/local-helper-current-20260809/PXEStudio-local-helper-0.1.0-15-20260809T191607Z.pkg`
+- Pair manifest: `.build/validation/local-helper-current-20260809/peer-pair.plist`
+- App CDHash: `5ecb9e3b9d18ef89ab88365121c9c2bfea2af01e`
+- Helper CDHash: `e2c222b090f5067631fa27da59edf33912c8ca1f`
+- App/helper identifiers: `dev.pxestudio.app` / `dev.pxestudio.daemon`
+- All three executable payloads are arm64 ad-hoc runtime signatures with no
+  Team ID; the package is unsigned and still requires administrator approval.
+
+The direct pinned-Xcode test `supervisorUsesManagedLeasePath` passed 1/1 in
+`.build/validation/dnsmasq-lease-focused-20260809.log`. This proves the source
+contract and package preflight only; it is not evidence that the new package
+has been installed, that dnsmasq has opened a listener, or that a PXE client
+has booted.

@@ -97,6 +97,13 @@ must remain visible until the corresponding evidence is retained.
   `.build/validation/windows-metadata-focused-20260809.xcresult`, including
   UTF-16 Windows build metadata. This does not close the separately listed VM,
   physical, signed-distribution, or full UI-matrix limitations.
+- A later arm64 Release rebuild at documentation checkpoint `bdcab82` also
+  passed the production-content verifier and produced a fresh package-15
+  replacement with the managed dnsmasq lease-path and catalog-import fixes.
+  The exact pair is recorded in
+  `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; it remains
+  uninstalled and therefore does not change the package-14 installed-lane
+  evidence or prove helper replacement/rollback.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`
   reran the same arm64 gate successfully (19/162/364/77, 622 tests, Debug
   build, fixture guard, and Q2 workflow smoke). This confirms checkout
