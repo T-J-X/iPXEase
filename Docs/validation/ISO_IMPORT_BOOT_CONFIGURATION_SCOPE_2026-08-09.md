@@ -100,6 +100,13 @@ It is a worklist and truth boundary, not a qualification claim.
   The initial `/usr/bin/xcrun` invocation is retained separately as an
   arm64e-toolchain infrastructure failure; the final run used the pinned
   Xcode Swift binary with its SDK and framework paths.
+- The built-in official download catalog now contains exact Canonical Ubuntu
+  24.04.4 and older 22.04.5 Desktop AMD64 artifacts. The older artifact is
+  intentionally Action Required because its image-specific recipe and Q0/Q1
+  client qualification are not retained; adding signed download provenance
+  does not make it Ready or publishable. The focused provider regression passed
+  5/5 and the durable catalog replacement/revision regressions passed 2/2
+  with the direct Xcode 27 arm64 Swift runner.
 - Exact mounted Windows inspection facts now travel through the service DTO
   into Image Library presentation metadata. Windows rows and the inspector
   can show the validated build, servicing build, language, and editions, and

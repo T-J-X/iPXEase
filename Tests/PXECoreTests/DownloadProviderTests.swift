@@ -18,6 +18,14 @@ struct DownloadProviderTests {
         #expect(artifact.publisherVerification.signingKeyFingerprint == "843938DF228D22F7B3742BC0D94AA3F0EFE21092")
         #expect(artifact.compatibleRecipeID == "org.pxestudio.ubuntu.lts")
         #expect(artifact.sources.allSatisfy { $0.url.scheme == "https" })
+
+        let older = try verified.manifest.artifact(id: "ubuntu-22.04.5-desktop-amd64")
+        #expect(older.byteCount == 4_762_707_968)
+        #expect(older.sha256 == "bfd1cee02bc4f35db939e69b934ba49a39a378797ce9aee20f6e3e3e728fefbf")
+        #expect(older.variant == "LTS · older release")
+        #expect(older.compatibleRecipeID == nil)
+        #expect(older.publisherVerification.signingKeyFingerprint == artifact.publisherVerification.signingKeyFingerprint)
+        #expect(older.sources.allSatisfy { $0.url.scheme == "https" })
     }
 
     @Test("pinned Ed25519 provider verifies exact bytes and rejects altered manifests")

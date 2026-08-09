@@ -1145,15 +1145,16 @@ private enum DownloadProviderValidation {
 public extension DownloadProviderManifest {
     static let builtInUbuntu: DownloadProviderManifest = {
         let releaseRoot = URL(string: "https://releases.ubuntu.com/noble/")!
+        let olderReleaseRoot = URL(string: "https://releases.ubuntu.com/jammy/")!
         return DownloadProviderManifest(
             providerID: "org.pxestudio.ubuntu-official",
-            version: SemanticVersion("1.0.0")!,
+            version: SemanticVersion("1.1.0")!,
             displayName: "Ubuntu official images",
             publisher: "Canonical Ltd.",
             provenance: releaseRoot,
             trustTier: .officialBuiltIn,
             createdAt: Date(timeIntervalSince1970: 1_770_907_582),
-            releaseNotes: "Canonical Ubuntu 24.04.4 LTS installation media with publisher-signed checksum provenance.",
+            releaseNotes: "Canonical Ubuntu 24.04.4 LTS and older 22.04.5 LTS installation media with publisher-signed checksum provenance.",
             artifacts: [
                 DownloadProviderArtifact(
                     id: "ubuntu-24.04.4-desktop-amd64",
@@ -1184,6 +1185,38 @@ public extension DownloadProviderManifest {
                     ),
                     compatibleRecipeID: "org.pxestudio.ubuntu.lts",
                     releaseNotes: "Ubuntu 24.04.4 LTS Noble Numbat desktop image for AMD64 systems.",
+                    licenseURL: URL(string: "https://ubuntu.com/legal/intellectual-property-policy"),
+                    supportsRangeRequests: true
+                ),
+                DownloadProviderArtifact(
+                    id: "ubuntu-22.04.5-desktop-amd64",
+                    displayName: "Ubuntu 22.04.5 LTS Desktop",
+                    product: "Ubuntu",
+                    version: "22.04.5",
+                    edition: "Desktop",
+                    variant: "LTS · older release",
+                    architecture: .x86_64,
+                    family: .ubuntu,
+                    filename: "ubuntu-22.04.5-desktop-amd64.iso",
+                    byteCount: 4_762_707_968,
+                    sha256: "bfd1cee02bc4f35db939e69b934ba49a39a378797ce9aee20f6e3e3e728fefbf",
+                    sources: [
+                        DownloadProviderSource(
+                            id: "canonical-releases",
+                            displayName: "Canonical releases",
+                            url: olderReleaseRoot.appendingPathComponent("ubuntu-22.04.5-desktop-amd64.iso"),
+                            allowedRedirectHosts: ["releases.ubuntu.com"],
+                            priority: 0
+                        ),
+                    ],
+                    publisherVerification: DownloadPublisherVerification(
+                        kind: .signedChecksumDigestPinnedByApplication,
+                        checksumDocumentURL: olderReleaseRoot.appendingPathComponent("SHA256SUMS"),
+                        checksumSignatureURL: olderReleaseRoot.appendingPathComponent("SHA256SUMS.gpg"),
+                        signingKeyFingerprint: "843938DF228D22F7B3742BC0D94AA3F0EFE21092"
+                    ),
+                    compatibleRecipeID: nil,
+                    releaseNotes: "Older Ubuntu 22.04.5 LTS Jammy desktop image. Download provenance is verified; PXEase keeps this older release Action Required until its image-specific recipe and client qualification are retained.",
                     licenseURL: URL(string: "https://ubuntu.com/legal/intellectual-property-policy"),
                     supportsRangeRequests: true
                 ),
