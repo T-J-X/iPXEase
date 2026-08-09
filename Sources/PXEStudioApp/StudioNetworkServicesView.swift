@@ -367,7 +367,7 @@ struct StudioNetworkServicesView: View {
         let tint = dependencyTint(dependency, index: index)
 
         return HStack(alignment: .top, spacing: StudioSpacing.medium) {
-            dependencyIcon(dependency, index: index, tint: tint)
+            dependencyIcon(dependency, tint: tint)
             dependencyContent(
                 dependency,
                 statusTint: dependencyStatusTint(dependency, index: index)
@@ -401,7 +401,7 @@ struct StudioNetworkServicesView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func dependencyIcon(_ dependency: ServiceDependency, index _: Int, tint: Color) -> some View {
+    private func dependencyIcon(_ dependency: ServiceDependency, tint: Color) -> some View {
         Image(systemName: dependency.symbol)
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(tint)
@@ -610,10 +610,6 @@ struct StudioNetworkServicesView: View {
             if failed > 0 { return "\(failed) blocking check\(failed == 1 ? "" : "s") must be resolved." }
             return "\(warning) advisory item\(warning == 1 ? "" : "s") need review."
         }
-    }
-
-    private var currentTraffic: String {
-        model.snapshot.currentThroughputText
     }
 
     private func binding<Value>(_ keyPath: ReferenceWritableKeyPath<StudioAppModel, Value>) -> Binding<Value> {

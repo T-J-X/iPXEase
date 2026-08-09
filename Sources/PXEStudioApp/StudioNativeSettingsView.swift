@@ -131,15 +131,8 @@ struct StudioSettingsView: View {
 
     private var settingsSidebarToggle: some View {
         Button {
-            let handled = NSApp.sendAction(
-                #selector(NSSplitViewController.toggleSidebar(_:)),
-                to: nil,
-                from: nil
-            )
-            if !handled {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
-                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-                }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
+                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
             }
         } label: {
             Image(systemName: "sidebar.leading")

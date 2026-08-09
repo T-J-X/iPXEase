@@ -209,18 +209,6 @@ struct StudioPaletteContrastTests {
         }
     }
 
-    @Test("sidebar hover and selection share stable geometry")
-    func sidebarSelectionGeometry() {
-        for state in [
-            StudioSidebarRowVisualState.inactive,
-            .hovered,
-            .selected,
-        ] {
-            #expect(state.horizontalScale == 1)
-            #expect(state.verticalScale == 1)
-        }
-    }
-
     private func surface(for appearance: StudioPalette.Appearance) -> StudioPalette.RGB {
         switch appearance {
         case .light: lightSurface

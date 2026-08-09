@@ -239,14 +239,6 @@ enum StudioSidebarRowVisualState: Equatable {
     case inactive
     case hovered
     case selected
-
-    var horizontalScale: CGFloat {
-        1
-    }
-
-    var verticalScale: CGFloat {
-        1
-    }
 }
 
 enum StudioTypography {
@@ -535,7 +527,6 @@ struct StudioSidebarRowBackground: View {
                     }
             }
         }
-        .scaleEffect(x: state.horizontalScale, y: state.verticalScale)
         .animation(
             reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.03),
             value: state

@@ -363,13 +363,25 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     func testSettingsUsesOneNativeSidebarToggleInTheNavigationPane() {
         let app = productionApplication()
-        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEase.sidebarVisible", "YES",
+            "-PXEase.isInspectorPresented", "NO",
+        ]
         app.launch()
 
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let mainWindow = app.windows.firstMatch
+        XCTAssertTrue(mainWindow.waitForExistence(timeout: 10))
+        resize(window: mainWindow, to: CGSize(width: 1_420, height: 880))
         let rightPanelToggle = element("toolbar.inspector", in: app)
         XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
+        waitForEnabled(true, of: rightPanelToggle)
+        XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
         let mainToggleSize = rightPanelToggle.frame.size
+        let mainSidebarSelection = element("sidebar.overview", in: app)
+        XCTAssertTrue(mainSidebarSelection.waitForExistence(timeout: 5))
+        let mainSidebarFrame = mainSidebarSelection.frame
+        let mainSidebarValue = mainSidebarSelection.value as? String
         let settings = element("sidebar.settings", in: app)
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.click()
@@ -377,40 +389,108 @@ final class ProductionLaunchUITests: XCTestCase {
             .matching(identifier: "com_apple_SwiftUI_Settings_window")
             .firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
-        let generalSection = element("settings.section.General", in: app)
+        let generalSection = element("settings.section.General", in: settingsWindow)
         XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
-        let settingsSidebar = element("settings.sidebar", in: app)
+        let settingsSidebar = element("settings.sidebar", in: settingsWindow)
         XCTAssertTrue(settingsSidebar.waitForExistence(timeout: 5))
 
         let toggleQuery = settingsSidebarToggleQuery(in: settingsWindow)
-        let settingsToggle = toggleQuery.matching(NSPredicate(format: "label == 'Hide Sidebar'")).firstMatch
+        let settingsToggle = customSettingsSidebarToggle(in: settingsWindow)
         XCTAssertTrue(settingsToggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(settingsToggle.label, "Hide Sidebar")
+        XCTAssertEqual(settingsToggle.value as? String, "Expanded")
         attachUIState("settings-sidebar-toggle", app: app, window: settingsWindow)
         XCTAssertEqual(toggleQuery.count, 1, "Settings must expose exactly one sidebar toggle")
         XCTAssertEqual(settingsToggle.frame.width, mainToggleSize.width, accuracy: 8)
         XCTAssertEqual(settingsToggle.frame.height, mainToggleSize.height, accuracy: 8)
+        let settingsToggleTrailingSpacing: CGFloat = 12
         XCTAssertEqual(
             settingsSidebar.frame.maxX - settingsToggle.frame.maxX,
-            StudioSpacing.medium,
+            settingsToggleTrailingSpacing,
             accuracy: 8
         )
         XCTAssertLessThan(settingsToggle.frame.midY, settingsSidebar.frame.minY)
-        XCTAssertLessThan(settingsToggle.frame.midX, generalSection.frame.maxX)
+        XCTAssertGreaterThanOrEqual(settingsToggle.frame.minX, settingsSidebar.frame.minX)
+        XCTAssertLessThanOrEqual(settingsToggle.frame.maxX, settingsSidebar.frame.maxX)
         XCTAssertLessThan(settingsToggle.frame.maxY, generalSection.frame.minY)
 
-        settingsToggle.click()
-        let showSidebar = toggleQuery.matching(NSPredicate(format: "label == 'Show Sidebar'")).firstMatch
-        XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
-        waitForHittability(false, of: generalSection)
-        XCTAssertFalse(generalSection.isHittable)
+        let sections = [
+            "General", "Storage", "Appearance", "Network", "Downloads",
+            "Recipe Packs", "Security", "Updates", "Advanced", "About & Licences",
+        ]
+        for sectionName in sections {
+            let section = element("settings.section.\(sectionName)", in: settingsWindow)
+            XCTAssertTrue(section.waitForExistence(timeout: 5), "Missing Settings section \(sectionName)")
+            section.click()
+            assertSettingsSidebarRoundTrip(
+                in: settingsWindow,
+                selectedSection: section,
+                context: sectionName
+            )
+            XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+            assertMainSidebarUnchanged(
+                mainSidebarSelection,
+                expectedFrame: mainSidebarFrame,
+                expectedValue: mainSidebarValue
+            )
+        }
 
-        showSidebar.click()
-        let restoredToggle = toggleQuery.matching(NSPredicate(format: "label == 'Hide Sidebar'")).firstMatch
-        XCTAssertTrue(restoredToggle.waitForExistence(timeout: 5))
-        XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
-        waitForHittability(true, of: generalSection)
-        XCTAssertTrue(generalSection.isHittable)
-        XCTAssertEqual(toggleQuery.count, 1, "Restoring the sidebar must not duplicate its toggle")
+        let closeSettings = settingsWindow.buttons["Close"]
+        XCTAssertTrue(closeSettings.waitForExistence(timeout: 5))
+        closeSettings.click()
+        waitForExistence(false, of: settingsWindow)
+
+        settings.click()
+        let reopenedSettingsWindow = app.windows
+            .matching(identifier: "com_apple_SwiftUI_Settings_window")
+            .firstMatch
+        XCTAssertTrue(reopenedSettingsWindow.waitForExistence(timeout: 5))
+        let reopenedToggleQuery = settingsSidebarToggleQuery(in: reopenedSettingsWindow)
+        XCTAssertEqual(reopenedToggleQuery.count, 1)
+        let reopenedShowSidebarIfCollapsed = customSettingsSidebarToggle(in: reopenedSettingsWindow)
+        if reopenedShowSidebarIfCollapsed.label == "Show Sidebar" {
+            XCTAssertEqual(reopenedShowSidebarIfCollapsed.value as? String, "Collapsed")
+            reopenedShowSidebarIfCollapsed.click()
+        }
+        let reopenedSelectedSection = element(
+            "settings.section.About & Licences",
+            in: reopenedSettingsWindow
+        )
+        XCTAssertTrue(reopenedSelectedSection.waitForExistence(timeout: 5))
+        assertSettingsSidebarRoundTrip(
+            in: reopenedSettingsWindow,
+            selectedSection: reopenedSelectedSection,
+            context: "window reopen"
+        )
+        XCTAssertEqual(reopenedToggleQuery.count, 1)
+        XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+        assertMainSidebarUnchanged(
+            mainSidebarSelection,
+            expectedFrame: mainSidebarFrame,
+            expectedValue: mainSidebarValue
+        )
+
+        let closeReopenedSettings = reopenedSettingsWindow.buttons["Close"]
+        XCTAssertTrue(closeReopenedSettings.waitForExistence(timeout: 5))
+        closeReopenedSettings.click()
+        waitForExistence(false, of: reopenedSettingsWindow)
+        XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
+        rightPanelToggle.click()
+        XCTAssertTrue(element("workspace.inspector", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(rightPanelToggle.value as? String, "Expanded")
+        assertMainSidebarUnchanged(
+            mainSidebarSelection,
+            expectedFrame: mainSidebarFrame,
+            expectedValue: mainSidebarValue
+        )
+        rightPanelToggle.click()
+        waitForExistence(false, of: element("workspace.inspector", in: app))
+        XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+        assertMainSidebarUnchanged(
+            mainSidebarSelection,
+            expectedFrame: mainSidebarFrame,
+            expectedValue: mainSidebarValue
+        )
     }
 
     @MainActor
@@ -551,10 +631,82 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    private func element(_ identifier: String, in root: XCUIElement) -> XCUIElement {
+        root.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    @MainActor
     private func settingsSidebarToggleQuery(in root: XCUIElement) -> XCUIElementQuery {
         root.descendants(matching: .button).matching(
             NSPredicate(format: "label == 'Hide Sidebar' OR label == 'Show Sidebar'")
         )
+    }
+
+    @MainActor
+    private func customSettingsSidebarToggle(in root: XCUIElement) -> XCUIElement {
+        root.descendants(matching: .button)
+            .matching(identifier: "settings.toolbar.sidebar")
+            .firstMatch
+    }
+
+    @MainActor
+    private func assertSettingsSidebarRoundTrip(
+        in window: XCUIElement,
+        selectedSection: XCUIElement,
+        context: String
+    ) {
+        let toggleQuery = settingsSidebarToggleQuery(in: window)
+        let sidebar = element("settings.sidebar", in: window)
+
+        XCTAssertEqual(
+            toggleQuery.count,
+            1,
+            "Settings must expose exactly one sidebar toggle in \(context)"
+        )
+        let hideSidebar = customSettingsSidebarToggle(in: window)
+        XCTAssertTrue(hideSidebar.waitForExistence(timeout: 5))
+        waitForValue("Expanded", of: hideSidebar)
+        XCTAssertEqual(hideSidebar.label, "Hide Sidebar")
+
+        hideSidebar.click()
+        let showSidebar = customSettingsSidebarToggle(in: window)
+        XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
+        waitForValue("Collapsed", of: showSidebar)
+        XCTAssertEqual(showSidebar.label, "Show Sidebar")
+        waitForExistence(false, of: sidebar)
+        waitForHittability(false, of: selectedSection)
+        XCTAssertFalse(selectedSection.isHittable)
+        XCTAssertEqual(
+            toggleQuery.count,
+            1,
+            "Hiding the Settings sidebar in \(context) must not duplicate its toggle"
+        )
+
+        showSidebar.click()
+        let restoredToggle = customSettingsSidebarToggle(in: window)
+        XCTAssertTrue(restoredToggle.waitForExistence(timeout: 5))
+        waitForValue("Expanded", of: restoredToggle)
+        XCTAssertEqual(restoredToggle.label, "Hide Sidebar")
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(selectedSection.waitForExistence(timeout: 5))
+        waitForHittability(true, of: selectedSection)
+        XCTAssertTrue(selectedSection.isHittable)
+        XCTAssertEqual(
+            toggleQuery.count,
+            1,
+            "Restoring the Settings sidebar in \(context) must not duplicate its toggle"
+        )
+    }
+
+    @MainActor
+    private func assertMainSidebarUnchanged(
+        _ sidebar: XCUIElement,
+        expectedFrame: CGRect,
+        expectedValue: String?
+    ) {
+        XCTAssertTrue(sidebar.exists)
+        XCTAssertEqual(sidebar.value as? String, expectedValue)
+        assertFrame(of: sidebar, matches: expectedFrame, accuracy: 2)
     }
 
     @MainActor

@@ -277,7 +277,7 @@ struct ReleaseToolingTests {
         #expect(valid.status == 0, Comment(rawValue: valid.output))
         let invalid = try runReleaseSecurity(command: command, arguments: [invalidBOM.path])
         #expect(invalid.status == 65)
-        #expect(invalid.output.contains("payload outside PXE Studio.app"))
+        #expect(invalid.output.contains("payload outside the PXEase application payload"))
     }
 
     @Test("release archive staging makes a digest-bound private copy")
@@ -354,7 +354,7 @@ struct ReleaseToolingTests {
             arguments: [distribution.path, packageInfo.path, payload.path]
         )
         #expect(rejected.status == 65)
-        #expect(rejected.output.contains("do not identify the same PXE Studio build"))
+        #expect(rejected.output.contains("do not identify the same PXEase build"))
     }
 
     @Test("package signature inspection failures are rejected explicitly")
