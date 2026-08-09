@@ -1034,30 +1034,64 @@ final class StudioAppModel {
     func handleImportResult(_ result: Result<[URL], any Error>) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            importImage(at: url)
+            importImages(at: urls)
         case .failure(let error):
             presentedError = error.localizedDescription
         }
     }
 
     func importImage(at url: URL) {
+        importImages(at: [url])
+    }
+
+    /// Imports selected media in order so each helper mutation observes the
+    /// catalog revision returned by the previous one. A single failed file is
+    /// reported after the remaining selections are attempted; successful
+    /// imports remain committed and are never rolled back as a batch.
+    func importImages(at urls: [URL]) {
+        let uniqueURLs = urls.reduce(into: [URL]()) { result, url in
+            let normalized = url.standardizedFileURL
+            guard !result.contains(where: { $0.standardizedFileURL == normalized }) else { return }
+            result.append(url)
+        }
+        guard !uniqueURLs.isEmpty else { return }
         guard admitPrivilegedOperation("import an image"),
               admitPrivilegedServiceAuthority("import an image"),
               let operationID = beginOperation(.imageImport, label: "Importing image…") else { return }
         destination = .images
-        let hasScopedAccess = url.startAccessingSecurityScopedResource()
 
         importTask = Task {
             var outcome: StudioOperationOutcome = .succeeded
+            var failures: [String] = []
+            var importedCount = 0
             defer {
-                if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
                 importTask = nil
                 finishOperation(.imageImport, id: operationID, outcome: outcome)
             }
             do {
-                if applySnapshot(try await service.importImage(from: url)) {
-                    selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                for url in uniqueURLs {
+                    try Task.checkCancellation()
+                    let hasScopedAccess = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
+                    }
+                    do {
+                        if applySnapshot(try await service.importImage(from: url)) {
+                            importedCount += 1
+                            selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        failures.append("\(url.lastPathComponent): \(mapServiceError(error, action: "import image"))")
+                    }
+                }
+                if !failures.isEmpty {
+                    outcome = .failed(failures.joined(separator: "\n"))
+                    let summary = importedCount == 0
+                        ? "No selected ISO was imported."
+                        : "\(importedCount) ISO\(importedCount == 1 ? "" : "s") imported; the remaining selection\(failures.count == 1 ? "" : "s") failed."
+                    presentedError = "\(summary)\n\n\(failures.joined(separator: "\n"))"
                 }
             } catch is CancellationError {
                 outcome = .cancelled

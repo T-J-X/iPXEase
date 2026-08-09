@@ -4,11 +4,13 @@ This is a development validation checkpoint, not a public release.
 
 ## Included
 
-- Settings now owns one native sidebar toggle through its bound split-view
-  visibility state; it no longer routes through the global responder chain.
-  The control is a custom native navigation `ToolbarItem`, so AppKit keeps its
-  visible 36 × 36 control outside the traffic lights and delivers clicks in
-  both expanded and collapsed states.
+- Settings now owns one native sidebar toggle through a local bridge to its
+  actual `NSSplitViewController`; it no longer routes through the global
+  responder chain. The control is a custom native navigation `ToolbarItem`, so
+  AppKit keeps its visible 36 × 36 control outside the traffic lights and
+  delivers clicks in both expanded and collapsed states. The latest direct
+  arm64 run passed 1/1 after every Settings tab, close/reopen, and main-panel
+  isolation check.
 - Settings tab changes, hide/show cycles, reopen persistence, and independent
   main-inspector ownership passed the retained macOS 27/arm64 focused UI test
   and a live accessibility pass.
@@ -42,7 +44,7 @@ This is a development validation checkpoint, not a public release.
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
   opens `/Applications/PXE Studio.app` for helper validation.
 - The canonical arm64 gate passes for this source checkpoint, including the
-  full serial SwiftPM matrix (19, 156, 362, and 75 tests), generated Xcode
+  full serial SwiftPM matrix (19, 157, 362, and 75 tests), generated Xcode
   project, Debug app, production fixture guard, and Q2 workflow smoke. The
   retained log is `.build/validation/check-iso-folder-ux-20260809.log`.
 - The exact retained Windows LTSC media test passes local inspection, asset
@@ -53,7 +55,12 @@ This is a development validation checkpoint, not a public release.
   and hides files that a completed scan no longer finds while retaining their
   bounded audit identity. Discovery remains distinct from library admission:
   the discovered list does not copy, serve, or advertise an ISO until its exact
-  bytes are verified and the image is explicitly admitted/prepared.
+ bytes are verified and the image is explicitly admitted/prepared.
+- The ISO importer now accepts multiple files in one panel, de-duplicates
+  repeated selections, imports sequentially against each returned catalog
+  revision, remains cancellable, and reports partial failures without
+  discarding completed imports. The focused app suite passed 6/6, including
+  this batch-import regression.
 - The catalog mutation lane now prevents background reconciliation from
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the

@@ -83,7 +83,7 @@ struct StudioRootView: View {
         .fileImporter(
             isPresented: $model.isShowingImporter,
             allowedContentTypes: [.pxeISOImage],
-            allowsMultipleSelection: false,
+            allowsMultipleSelection: true,
             onCompletion: model.handleImportResult
         )
         .alert(

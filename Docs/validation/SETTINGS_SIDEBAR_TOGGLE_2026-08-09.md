@@ -2,15 +2,16 @@
 
 ## Scope
 
-The Settings titlebar control is now a custom SwiftUI `ToolbarItem` in the
-native navigation placement and owns only the `StudioSettingsView`'s
-`NavigationSplitView` visibility binding. It no longer sends a global
-`NSSplitViewController.toggleSidebar(_:)` responder-chain action or draws a
+The Settings titlebar control is a custom SwiftUI `ToolbarItem` in the native
+navigation placement. Its click is first routed through a local AppKit bridge
+that captures only the Settings window's `NSSplitViewController` and calls its
+animated `toggleSidebar(_:)`; the SwiftUI visibility binding is synchronized
+without a second animation and remains a scoped fallback while the window is
+being constructed. It never sends a global responder-chain action or draws a
 negative-offset overlay into the window titlebar. AppKit therefore owns
-traffic-light clearance and hit delivery while the local binding owns only the
-Settings split view. The focused UI test covers all Settings sections,
-repeated hide/show cycles, reopening the Settings window, and independence
-from the main workspace inspector toggle.
+traffic-light clearance and hit delivery. The focused UI test covers all
+Settings sections, repeated hide/show cycles, reopening the Settings window,
+and independence from the main workspace inspector toggle.
 
 ## Build evidence
 
@@ -127,6 +128,14 @@ toolbar row as its outer accessibility frame and is not laid out inside the
 sidebar content frame; the final test asserts the visible-control width,
 bounded native-toolbar height, exclusion band, singleton state, and functional
 round trips instead.
+
+The current-tree native-bridge rerun is retained as
+`.build/validation/settings-native-batch-focused-pass-20260809.xcresult` with
+its matching `.log`. It passed 1/1 on macOS 27 arm64 in 240.266 seconds after
+the explicit Settings split-controller bridge was restored. This run also
+exercised the persisted main-inspector state without assuming a clean
+preferences payload, so the Settings result is independent of the host's
+previous inspector choice.
 
 ## Repository gates and stage audit
 

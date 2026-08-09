@@ -42,6 +42,10 @@ It is a worklist and truth boundary, not a qualification claim.
 - The source picker now accepts multiple folders for new sources. Replacing an
   existing source remains intentionally single-folder so one source identity
   cannot be overwritten by several selections.
+- The ISO importer now accepts multiple files in one panel. It imports them
+  sequentially against the helper's latest catalog revision, de-duplicates
+  repeated selections, remains cancellable, and reports partial failures while
+  retaining completed imports.
 - The folder sheet now says that changes save automatically, uses an OK action,
   warns when a source operation is still running, and keeps the existing stable
   accessibility identifier.
@@ -54,7 +58,11 @@ It is a worklist and truth boundary, not a qualification claim.
   `.build/validation/iso-folder-ux-20260809-build.log`.
 - The `Library source refresh` suite passed 18/18 in
   `.build/validation/iso-folder-ux-20260809-source-tests.log`, including the
-  missing-file projection regression.
+ missing-file projection regression.
+- The current direct Xcode 27 arm64 app-test suite passed 6/6 in
+  `.build/validation/batch-iso-import-action-suite-20260809.xcresult`,
+  including multi-file import, duplicate-selection de-duplication, and
+  revision-ordered snapshot application.
 
 ## Still open and deliberately gated
 

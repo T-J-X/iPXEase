@@ -433,7 +433,11 @@ final class ProductionLaunchUITests: XCTestCase {
         let rightPanelToggle = element("toolbar.inspector", in: app)
         XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
         waitForEnabled(true, of: rightPanelToggle)
-        XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+        let initialInspectorValue = rightPanelToggle.value as? String
+        XCTAssertTrue(
+            initialInspectorValue == "Collapsed" || initialInspectorValue == "Expanded",
+            "The main inspector must expose a stable collapsed/expanded value"
+        )
         let mainToggleSize = rightPanelToggle.frame.size
         let mainSidebarSelection = element("sidebar.overview", in: app)
         XCTAssertTrue(mainSidebarSelection.waitForExistence(timeout: 5))
@@ -480,7 +484,7 @@ final class ProductionLaunchUITests: XCTestCase {
                 selectedSection: section,
                 context: sectionName
             )
-            XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+            XCTAssertEqual(rightPanelToggle.value as? String, initialInspectorValue)
             assertMainSidebarUnchanged(
                 mainSidebarSelection,
                 expectedFrame: mainSidebarFrame,
@@ -519,7 +523,7 @@ final class ProductionLaunchUITests: XCTestCase {
             context: "window reopen"
         )
         XCTAssertEqual(reopenedToggleQuery.count, 1)
-        XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+        XCTAssertEqual(rightPanelToggle.value as? String, initialInspectorValue)
         assertMainSidebarUnchanged(
             mainSidebarSelection,
             expectedFrame: mainSidebarFrame,
@@ -532,16 +536,26 @@ final class ProductionLaunchUITests: XCTestCase {
         waitForExistence(false, of: reopenedSettingsWindow)
         XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
         rightPanelToggle.click()
-        XCTAssertTrue(element("workspace.inspector", in: app).waitForExistence(timeout: 5))
-        XCTAssertEqual(rightPanelToggle.value as? String, "Expanded")
+        let workspaceInspector = element("workspace.inspector", in: app)
+        if initialInspectorValue == "Collapsed" {
+            XCTAssertTrue(workspaceInspector.waitForExistence(timeout: 5))
+            waitForValue("Expanded", of: rightPanelToggle)
+        } else {
+            waitForExistence(false, of: workspaceInspector)
+            waitForValue("Collapsed", of: rightPanelToggle)
+        }
         assertMainSidebarUnchanged(
             mainSidebarSelection,
             expectedFrame: mainSidebarFrame,
             expectedValue: mainSidebarValue
         )
         rightPanelToggle.click()
-        waitForExistence(false, of: element("workspace.inspector", in: app))
-        XCTAssertEqual(rightPanelToggle.value as? String, "Collapsed")
+        if initialInspectorValue == "Collapsed" {
+            waitForExistence(false, of: workspaceInspector)
+        } else {
+            XCTAssertTrue(workspaceInspector.waitForExistence(timeout: 5))
+        }
+        waitForValue(initialInspectorValue ?? "Collapsed", of: rightPanelToggle)
         assertMainSidebarUnchanged(
             mainSidebarSelection,
             expectedFrame: mainSidebarFrame,

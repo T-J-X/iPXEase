@@ -12,6 +12,7 @@ struct StudioSettingsView: View {
     @AppStorage(PXEasePreferenceKeys.onboardingStep) private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var settingsSidebarAction = StudioSettingsSidebarAction()
     @State private var isConfirmingHelperRemoval = false
     private let buildInfo = StudioBuildInfo()
 
@@ -96,7 +97,10 @@ struct StudioSettingsView: View {
             }
         }
         .background {
-            StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)
+            ZStack {
+                StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)
+                StudioSettingsSidebarControllerBridge(action: settingsSidebarAction)
+            }
         }
         .alert(
             "PXEase couldn’t complete that action",
@@ -113,8 +117,18 @@ struct StudioSettingsView: View {
 
     private var settingsSidebarToggle: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
-                columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+            if let visibility = settingsSidebarAction.toggle() {
+                // NSSplitViewController owns the native slide animation. Keep
+                // SwiftUI's binding synchronized without starting a second
+                // animation or touching the main window's split controller.
+                columnVisibility = visibility
+            } else {
+                // The bridge can be temporarily detached while a Settings
+                // window is being constructed. The local binding remains a
+                // safe, Settings-scoped fallback for that short interval.
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
+                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                }
             }
         } label: {
             Image(systemName: "sidebar.leading")
@@ -564,6 +578,88 @@ struct StudioSettingsView: View {
             guard response == .OK, let url = panel.url else { return }
             model.installRecipePack(from: url)
         }
+    }
+}
+
+@MainActor
+private final class StudioSettingsSidebarAction {
+    weak var splitViewController: NSSplitViewController?
+
+    func toggle() -> NavigationSplitViewVisibility? {
+        guard let controller = splitViewController,
+              controller.view.window != nil,
+              let sidebar = controller.splitViewItems.first(where: {
+                  $0.behavior == .sidebar
+              }) else {
+            return nil
+        }
+        controller.toggleSidebar(nil)
+        return sidebar.isCollapsed ? .detailOnly : .all
+    }
+}
+
+private struct StudioSettingsSidebarControllerBridge: NSViewRepresentable {
+    let action: StudioSettingsSidebarAction
+
+    func makeNSView(context: Context) -> StudioSettingsSidebarControllerBridgeView {
+        StudioSettingsSidebarControllerBridgeView(action: action)
+    }
+
+    func updateNSView(
+        _ nsView: StudioSettingsSidebarControllerBridgeView,
+        context: Context
+    ) {
+        nsView.action = action
+        nsView.refreshController()
+    }
+}
+
+private final class StudioSettingsSidebarControllerBridgeView: NSView {
+    var action: StudioSettingsSidebarAction
+
+    init(action: StudioSettingsSidebarAction) {
+        self.action = action
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
+        setContentHuggingPriority(.fittingSizeCompression, for: .vertical)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshController()
+    }
+
+    override func layout() {
+        super.layout()
+        refreshController()
+    }
+
+    func refreshController() {
+        guard let window else {
+            action.splitViewController = nil
+            return
+        }
+
+        var responder: NSResponder? = self
+        while let current = responder {
+            if let controller = current as? NSSplitViewController,
+               controller.view.window === window,
+               controller.splitViewItems.contains(where: { $0.behavior == .sidebar }) {
+                action.splitViewController = controller
+                return
+            }
+            responder = current.nextResponder
+        }
+
+        // Hosting wrappers still remain in this view's local responder chain;
+        // never search NSApp windows or the global responder chain.
+        action.splitViewController = nil
     }
 }
 

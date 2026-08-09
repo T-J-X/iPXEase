@@ -104,6 +104,42 @@ struct ActionCapabilityTests {
         #expect(service.diagnosticCalls == 1)
     }
 
+    @Test("batch import processes every selected ISO and preserves successful results")
+    func batchImportProcessesEverySelection() async {
+        let observedAt = Date(timeIntervalSince1970: 15_000)
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.generatedAt = observedAt
+        initial.staleAfter = 30
+        service.initialSnapshot = initial
+        var revision: UInt64 = 0
+        service.importImageHandler = { _ in
+            revision += 1
+            var imported = initial
+            imported.revision = Int(revision)
+            imported.generatedAt = observedAt.addingTimeInterval(TimeInterval(revision))
+            return imported
+        }
+        let model = StudioAppModel(
+            service: service,
+            currentDate: { observedAt.addingTimeInterval(3) }
+        )
+        let urls = [
+            URL(fileURLWithPath: "/tmp/ubuntu.iso"),
+            URL(fileURLWithPath: "/tmp/windows.iso"),
+            URL(fileURLWithPath: "/tmp/ubuntu.iso"),
+        ]
+
+        model.importImages(at: urls)
+        await waitUntil { !model.isImporting }
+
+        #expect(service.importedURLs == Array(urls.prefix(2)))
+        #expect(model.presentedError == nil)
+        #expect(model.snapshot.revision == 2)
+    }
+
     @Test("expired connection evidence fails closed even when cached state says available")
     func expiredConnectionEvidenceFailsClosed() {
         let observedAt = Date(timeIntervalSince1970: 20_000)
