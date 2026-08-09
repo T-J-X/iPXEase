@@ -1282,7 +1282,11 @@ public extension DownloadProviderManifest {
                             id: "debian-cdimage",
                             displayName: "Debian CD image service",
                             url: releaseRoot.appendingPathComponent("debian-13.6.0-amd64-netinst.iso"),
-                            allowedRedirectHosts: ["cdimage.debian.org"],
+                            // cdimage.debian.org selects a concrete Debian
+                            // mirror. Keep the redirect bounded to the
+                            // observed official mirror host rather than
+                            // allowing arbitrary mirror expansion.
+                            allowedRedirectHosts: ["cdimage.debian.org", "saimei.ftp.acc.umu.se"],
                             priority: 0
                         ),
                     ],

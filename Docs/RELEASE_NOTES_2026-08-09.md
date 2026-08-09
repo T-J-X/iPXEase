@@ -21,7 +21,7 @@ This is a development validation checkpoint, not a public release.
   `.build/validation/official-provider-catalog-focused-20260809.log`.
   The follow-up canonical gate for this code slice passed 20/167/369/78
   (634 total) plus the arm64 Debug build and Q2 structural smoke; see
-  `.build/validation/check-official-download-catalog-20260809.log`.
+  `.build/validation/check-official-download-catalog-redirect-20260809.log`.
 
 ## Latest local helper preflight
 

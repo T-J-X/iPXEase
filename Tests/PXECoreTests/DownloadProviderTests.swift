@@ -43,6 +43,7 @@ struct DownloadProviderTests {
         #expect(debian.sha256 == "65273beed27b2df543b68b65630ba525cfbad8df2b12035732b2dff87d6664e7")
         #expect(debian.compatibleRecipeID == "org.pxestudio.debian.stable")
         #expect(debian.publisherVerification.signingKeyFingerprint == "10460DAD76165AD81FBC0CE9988021A964E6EA7D")
+        #expect(debian.sources.first?.allowedRedirectHosts.contains("saimei.ftp.acc.umu.se") == true)
 
         let arch = try #require(providers[2].manifest.artifacts.first)
         #expect(arch.version == "2026.07.01")

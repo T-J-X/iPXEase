@@ -11,6 +11,9 @@ service data root:
 
 The Debian and Arch entries use official HTTPS checksum metadata and retain
 their exact publisher key fingerprints in the immutable provider manifests.
+The Debian ISO URL's observed `cdimage.debian.org` redirect to
+`saimei.ftp.acc.umu.se` is explicitly allowlisted; arbitrary mirror expansion
+remains rejected by the transport.
 They are download sources only: their current recipes remain Action Required,
 and neither provider is treated as a client-menu qualification claim.
 
@@ -30,5 +33,5 @@ jobs retain their original provider manifest binding.
 The follow-up canonical arm64 gate passed with 20 + 167 + 369 + 78 = 634
 SwiftPM tests, the arm64 Debug build, production fixture guard, and Q2
 workflow structural smoke. The retained log is
-`.build/validation/check-official-download-catalog-20260809.log`; Q2 remains
-workflow smoke rather than client or physical qualification.
+`.build/validation/check-official-download-catalog-redirect-20260809.log`;
+Q2 remains workflow smoke rather than client or physical qualification.
