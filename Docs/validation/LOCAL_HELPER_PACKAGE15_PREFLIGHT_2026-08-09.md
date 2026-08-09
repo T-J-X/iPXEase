@@ -1,0 +1,31 @@
+# Local helper package 15 preflight — 2026-08-09
+
+The private local-helper builder was rerun from the current source with the
+pinned Xcode 27 beta, `ARCHS=arm64`, and build number 15. This produced a
+fresh exact-pair package without installing it or changing the running helper.
+
+## Evidence
+
+- Builder log: `.build/validation/local-helper-package-final-20260809.log`
+- Archive: `** ARCHIVE SUCCEEDED **`
+- Package:
+  `.build/validation/local-helper-package-final-20260809/PXEStudio-local-helper-0.1.0-15-20260809T162617Z.pkg`
+- Pair manifest:
+  `.build/validation/local-helper-package-final-20260809/peer-pair.plist`
+- App CDHash: `50923eb4be24a70fd16fec851e1aceb5d0af7ba9`
+- Helper CDHash: `713f5e07cc01e178e03f651422559b730f33c6ce`
+- Embedded HTTP identifier: `dev.pxestudio.http` (arm64)
+- Embedded daemon identifier: `dev.pxestudio.daemon` (arm64)
+- App identifier: `dev.pxestudio.app` (arm64)
+- All three payloads are ad-hoc runtime signatures with no Team ID; the
+  package itself is unsigned (`pkgutil --check-signature` reports no signature).
+
+The package builder’s production-content, embedded-runtime hash, exact
+identifier/CDHash, strict signature, helper `--help`, and arm64 checks passed.
+
+## Boundary
+
+This is stronger local packaging evidence than the previous archive-only probe,
+but it is not administrator-approved installation, SMAppService registration,
+replacement/rollback, uninstall acceptance, signed distribution, or PXE boot
+evidence. The existing installed package and helper were left untouched.

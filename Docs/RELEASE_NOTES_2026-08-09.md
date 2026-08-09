@@ -114,6 +114,12 @@ preflight evidence; it is not SMAppService approval, signed/notarized
 distribution, or PXE boot proof. Details are in
 `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
 
+The current source also produced a fresh arm64 package-15 exact-pair preflight
+without replacing that installed lane. Its app/helper CDHashes and stable
+identifiers are recorded in
+`Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; the package is
+unsigned and remains uninstalled.
+
 The follow-up Ubuntu direct-ISO VM smoke reached the Ubuntu GRUB menu and was
 cleanly interrupted after the bounded serial window without a guest marker,
 installer completion, or reboot. It remains transport/firmware evidence only;
