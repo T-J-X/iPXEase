@@ -375,58 +375,46 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
 
-        let network = element("sidebar.network", in: app)
+        let network = element("sidebar.network", in: window)
         XCTAssertTrue(network.waitForExistence(timeout: 5))
         network.click()
-        XCTAssertTrue(element("screen.network", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("screen.network", in: window).waitForExistence(timeout: 5))
 
-        let inspector = element("toolbar.inspector", in: app)
+        let inspector = element("toolbar.inspector", in: window)
         XCTAssertTrue(inspector.waitForExistence(timeout: 5))
         waitForEnabled(true, of: inspector)
-        XCTAssertTrue(element("network.layout.wide", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(element("network.rail", in: app).waitForExistence(timeout: 5))
-        XCTAssertFalse(element("network.layout.compact", in: app).exists)
+        XCTAssertTrue(element("network.layout.wide", in: window).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("network.rail", in: window).waitForExistence(timeout: 5))
+        XCTAssertFalse(element("network.layout.compact", in: window).exists)
 
         inspector.click()
-        waitForExistence(false, of: element("network.rail", in: app))
-        XCTAssertEqual(inspector.value as? String, "Collapsed")
-        XCTAssertTrue(element("network.layout.wide", in: app).exists)
+        waitForExistence(false, of: element("network.rail", in: window))
+        waitForValue("Collapsed", of: inspector)
+        XCTAssertTrue(element("network.layout.wide", in: window).exists)
 
         resize(window: window, to: CGSize(width: 900, height: 620))
         XCTAssertLessThanOrEqual(abs(window.frame.width - 900), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
-        let compactLayout = element("network.layout.compact", in: app)
-        XCTAssertTrue(compactLayout.waitForExistence(timeout: 5))
-        waitForExistence(false, of: element("network.layout.wide", in: app))
-        waitForExistence(false, of: element("network.primary", in: app))
-        XCTAssertFalse(element("network.rail", in: app).exists)
-        for identifier in [
-            "network.interface",
-            "network.proxySafety",
-            "network.dependencies",
-            "network.dependency.detail",
-        ] {
-            XCTAssertTrue(
-                element(identifier, in: app).waitForExistence(timeout: 5),
-                "Compact Network layout is missing \(identifier)"
-            )
-        }
+        let compactLayout = assertCompactNetworkLayout(in: window)
+        waitForExistence(false, of: element("network.layout.wide", in: window))
+        waitForExistence(false, of: element("network.primary", in: window))
+        XCTAssertFalse(element("network.rail", in: window).exists)
         waitForEnabled(false, of: inspector)
         XCTAssertFalse(inspector.isEnabled)
-        XCTAssertTrue(element("sidebar.overview", in: app).exists)
+        XCTAssertTrue(element("sidebar.overview", in: window).exists)
 
         resize(window: window, to: CGSize(width: 1_420, height: 880))
         XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
-        XCTAssertTrue(element("network.layout.wide", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("network.layout.wide", in: window).waitForExistence(timeout: 5))
         waitForExistence(false, of: compactLayout)
-        XCTAssertFalse(element("network.rail", in: app).exists)
+        XCTAssertFalse(element("network.rail", in: window).exists)
         waitForEnabled(true, of: inspector)
-        XCTAssertEqual(inspector.value as? String, "Collapsed")
+        waitForValue("Collapsed", of: inspector)
 
         inspector.click()
-        XCTAssertTrue(element("network.rail", in: app).waitForExistence(timeout: 5))
-        XCTAssertEqual(inspector.value as? String, "Expanded")
+        XCTAssertTrue(element("network.rail", in: window).waitForExistence(timeout: 5))
+        waitForValue("Expanded", of: inspector)
     }
 
     @MainActor
@@ -622,16 +610,11 @@ final class ProductionLaunchUITests: XCTestCase {
             )
 
             if destination == "network" {
-                let compactLayout = element("network.layout.compact", in: app)
+                _ = assertCompactNetworkLayout(in: window)
                 let interface = element("network.interface", in: app)
                 let proxySafety = element("network.proxySafety", in: app)
                 let dependencies = element("network.dependencies", in: app)
                 let dependencyDetail = element("network.dependency.detail", in: app)
-                XCTAssertTrue(compactLayout.waitForExistence(timeout: 5))
-                XCTAssertTrue(interface.waitForExistence(timeout: 5))
-                XCTAssertTrue(proxySafety.waitForExistence(timeout: 5))
-                XCTAssertTrue(dependencies.waitForExistence(timeout: 5))
-                XCTAssertTrue(dependencyDetail.waitForExistence(timeout: 5))
                 attachUIState("minimum-network-compact", app: app, window: window)
                 XCTAssertFalse(element("network.layout.wide", in: app).exists)
                 XCTAssertFalse(element("network.rail", in: app).exists)
@@ -713,6 +696,35 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     private func element(_ identifier: String, in root: XCUIElement) -> XCUIElement {
         root.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    @MainActor
+    private func assertCompactNetworkLayout(
+        in root: XCUIElement,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        let compactLayout = element("network.layout.compact", in: root)
+        XCTAssertTrue(
+            compactLayout.waitForExistence(timeout: 5),
+            "Compact Network layout did not appear",
+            file: file,
+            line: line
+        )
+        for identifier in [
+            "network.interface",
+            "network.proxySafety",
+            "network.dependencies",
+            "network.dependency.detail",
+        ] {
+            XCTAssertTrue(
+                element(identifier, in: root).exists,
+                "Compact Network layout is missing \(identifier)",
+                file: file,
+                line: line
+            )
+        }
+        return compactLayout
     }
 
     @MainActor

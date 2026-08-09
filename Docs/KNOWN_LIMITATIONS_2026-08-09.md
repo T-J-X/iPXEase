@@ -14,7 +14,8 @@ must remain visible until the corresponding evidence is retained.
 - The focused Settings sidebar UI regression passed on macOS 27/arm64 after
   isolating the runner and using the embedded app topology. That focused pass
   does not close the exact 900 × 620 and 1420 × 880 Stage 2 frame-size matrix;
-  the available desktop capture is 1235 × 768.
+  those exact desktop frames were not captured and accepted in the live pass
+  (the retained control-room capture is 1235 × 768).
 - The new compact Network layout regression compiles, but its current beta UI
   runner exited before bootstrapping; no Network UI-test pass is claimed.
 - Stages 2–5 remain open and partial. The complete UI matrix, correctness and

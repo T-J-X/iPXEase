@@ -53,10 +53,12 @@ Settings `SidebarNavigationSplitView`, its one titlebar button, the optional
 `settings.sidebar` list, and a single content scroll area. The main workspace
 retained its own `SidebarNavigationSplitView` and `toolbar.inspector` control.
 
-The matrix was repeated under the host's accessible light variant with
-Increase Contrast, Reduce Transparency, and Reduce Motion enabled. The host
-was restored to its original dark appearance with those accessibility options
-off after the run. Retained local captures are:
+The matrix was manually exercised under the host's accessible light variant
+with Increase Contrast, Reduce Transparency, and Reduce Motion selected. This
+records the operator exercise and retained screenshots, not retained
+system-settings state output. The host was manually restored to its original
+dark appearance with those accessibility options off after the run. Retained
+local captures are:
 
 - `.build/ui-audit-20260809/live-control-room-20260809.png` — dark default;
 - `.build/ui-audit-20260809/live-control-room-light-20260809.png` — light;
@@ -65,11 +67,11 @@ off after the run. Retained local captures are:
 - `.build/ui-audit-20260809/live-settings-general-20260809.png` — Settings
   compact capture.
 
-The live screen capture is 1235 × 768 on this host and the compact Settings
-capture is 900 × 608. The exact 900 × 620 and 1420 × 880 desktop frames cannot
-be rendered on the available display, so those exact frame-size checks remain
-open; the UI test source still exercises the wide frame where the runner can
-set it.
+The retained live screen capture is 1235 × 768 and the compact Settings
+capture is 900 × 608. Exact 900 × 620 and 1420 × 880 desktop frames were not
+captured and accepted in this live pass, so those exact frame-size checks
+remain open; the UI test source separately exercises those sizes where the
+runner can set them.
 
 ## Automated UI status
 
@@ -135,7 +137,7 @@ pending a stable runner session.
   test verified Ready metadata, extracted boot assets, catalog reopen, and
   detached cleanup. A regression test covers an unrelated ambiguous system
   attachment.
-- A fresh clone of the synchronized `master` at commit `61170fb` passed the
+- A fresh clone of the synchronized `master` at commit `4244027` passed the
   same `DEVELOPER_DIR=... ARCHS=arm64 ./Scripts/check.sh` gate, including
   manifest validation, the serial SwiftPM matrix, Xcode project regeneration,
   arm64 Debug build, production fixture guard, and Q2 workflow smoke. This

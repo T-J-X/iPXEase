@@ -9,9 +9,11 @@ This is a development validation checkpoint, not a public release.
 - Settings tab changes, hide/show cycles, reopen persistence, and independent
   main-inspector ownership passed the retained macOS 27/arm64 focused UI test
   and a live accessibility pass.
-- The live matrix also covered the accessible light variant with Increase
-  Contrast, Reduce Transparency, and Reduce Motion enabled; the host was
-  restored to its original dark/default accessibility settings afterward.
+- The live matrix was also manually exercised in the accessible light variant
+  with Increase Contrast, Reduce Transparency, and Reduce Motion selected; the
+  host was manually restored to its original dark/default accessibility
+  settings afterward. This is operator evidence, not retained system-settings
+  state output.
 - Stale/disconnected shell evidence now drives the server action tint, status
   headline, inspector, and onboarding consistently; the compact Network view
   also refuses to retain the wide rail when the window is too small.

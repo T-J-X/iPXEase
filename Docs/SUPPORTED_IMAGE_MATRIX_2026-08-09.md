@@ -11,7 +11,7 @@ firmware path, declared entrypoint, and required network evidence are retained.
 | Debian stable, Fedora Workstation/Server, and Arch monthly x86-64 | Detection/layout recipes and fixtures exist; no exact retained-media qualification is complete | No retained PXEase Q0/Q1 entrypoint evidence | Detection only; Action Required |
 | Bazzite, CachyOS, Pop!_OS, and Nobara | Explicit derivative detection exists; no derivative inherits an upstream readiness claim | No retained PXEase Q0/Q1 entrypoint evidence | Detection only; Action Required |
 | iPXE 2.0.0 BIOS/UEFI payloads | Pinned payloads and script/configuration contracts pass local tests | No bridged VM or physical firmware-to-menu capture retained | Staged; not qualified |
-| iPXE Secure Boot chain | Provenance and signed child-payload metadata are modeled. The signing chain uses Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27; an isolated OVMF run rejected the ISO before iPXE, without proving the exact rejection cause | No firmware-compatible first stage or retained Q2-SB acceptance | Disabled / Action Required |
+| iPXE Secure Boot chain | Provenance and signed child-payload metadata are modeled. The signing chain uses Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27; an isolated OVMF run rejected the ISO before iPXE, without proving the exact rejection cause | No retained evidence proves a firmware-compatible first stage; no Q2-SB acceptance is retained | Disabled / Action Required |
 | Automated Linux or Windows profiles | Contract types and negative capability tests exist | No completed delivery contract plus VM and physical proof | Disabled |
 
 ## Qualification rules
