@@ -75,6 +75,13 @@ It is a worklist and truth boundary, not a qualification claim.
   `.build/validation/batch-iso-import-action-suite-20260809.xcresult`,
   including multi-file import, duplicate-selection de-duplication, and
   revision-ordered snapshot application.
+- The direct Xcode 27 Swift package run for the durable Stage 4 lanes passed
+  33 download/source-observation tests and 11 provider/identity tests (44
+  selected tests total) in
+  `.build/validation/stage4-download-source-focused-final-20260809.log`.
+  The initial `/usr/bin/xcrun` invocation is retained separately as an
+  arm64e-toolchain infrastructure failure; the final run used the pinned
+  Xcode Swift binary with its SDK and framework paths.
 
 ## Still open and deliberately gated
 
