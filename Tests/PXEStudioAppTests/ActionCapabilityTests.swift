@@ -140,6 +140,20 @@ struct ActionCapabilityTests {
         #expect(model.snapshot.revision == 2)
     }
 
+    @Test("drag selection keeps every ISO and ignores non-media drops")
+    func dragSelectionKeepsEveryISO() {
+        let urls = [
+            URL(fileURLWithPath: "/tmp/first.ISO"),
+            URL(fileURLWithPath: "/tmp/readme.txt"),
+            URL(fileURLWithPath: "/tmp/second.iso"),
+        ]
+
+        #expect(
+            StudioImageLibraryImportSelection.isoURLs(from: urls)
+                == [urls[0], urls[2]]
+        )
+    }
+
     @Test("expired connection evidence fails closed even when cached state says available")
     func expiredConnectionEvidenceFailsClosed() {
         let observedAt = Date(timeIntervalSince1970: 20_000)

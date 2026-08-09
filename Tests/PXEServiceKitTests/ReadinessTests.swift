@@ -54,6 +54,35 @@ struct ReadinessTests {
         #expect(classification.recommendation?.contains("disabled") == true)
     }
 
+    @Test("CachyOS detection uses its derivative recipe without inventing readiness")
+    func detectsCachyOSAsCustomDerivative() async throws {
+        let root = try readinessTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (path, contents) in [
+            ("arch/boot/x86_64/vmlinuz-linux", "kernel"),
+            ("arch/boot/x86_64/initramfs-linux.img", "initramfs"),
+        ] {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data(contents.utf8).write(to: url)
+        }
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "cachyos-desktop-linux.iso",
+            mountedAt: root
+        )
+
+        #expect(classification.family == .custom)
+        #expect(classification.displayName == "CachyOS")
+        #expect(classification.recipeID == "org.pxestudio.cachyos")
+        #expect(classification.architecture == .x86_64)
+        #expect(classification.supportedFirmware == [.bios, .uefiX64])
+        #expect(classification.recommendation?.contains("detection-only") == true)
+    }
+
     @Test("Unqualified Windows and Secure Boot claims cannot become Ready")
     func rejectsUnqualifiedBootPaths() throws {
         let fixture = try makeReadyFixture()

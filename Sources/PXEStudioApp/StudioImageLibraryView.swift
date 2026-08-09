@@ -2,6 +2,12 @@ import AppKit
 import PXECore
 import SwiftUI
 
+enum StudioImageLibraryImportSelection {
+    static func isoURLs(from urls: [URL]) -> [URL] {
+        urls.filter { $0.pathExtension.caseInsensitiveCompare("iso") == .orderedSame }
+    }
+}
+
 struct StudioImageLibraryView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var searchQuery = ""
@@ -35,11 +41,14 @@ struct StudioImageLibraryView: View {
         .background { dropBackground }
         .overlay { dropOverlay }
         .dropDestination(for: URL.self) { urls, _ in
-            guard model.canImportImage,
-                  let iso = urls.first(where: { $0.pathExtension.lowercased() == "iso" }) else {
+            let isos = StudioImageLibraryImportSelection.isoURLs(from: urls)
+            guard model.canImportImage, !isos.isEmpty else {
                 return false
             }
-            model.importImage(at: iso)
+            // Keep drag-and-drop consistent with the multi-select importer:
+            // every dropped ISO enters the ordered batch and gets progress,
+            // revision-bound retries, and per-file error reporting.
+            model.importImages(at: isos)
             return true
         } isTargeted: { isDropTargeted = $0 }
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search images")

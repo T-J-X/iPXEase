@@ -95,10 +95,35 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
 
-        if exists("arch/boot/x86_64/vmlinuz-linux", in: root)
+        let mountedLabel = mountedVolumeLabel(root)
+        let isCachyOS = lowerName.contains("cachyos")
+            || mountedLabel?.lowercased().contains("cachyos") == true
+        let archLayoutPresent = exists("arch/boot/x86_64/vmlinuz-linux", in: root)
             || exists("arch/boot/x86_64/vmlinuz-linux-cachyos", in: root)
-            || lowerName.contains("archlinux")
-            || lowerName.contains("cachyos") {
+        if isCachyOS {
+            let candidateSets = [
+                ["arch/boot/x86_64/vmlinuz-linux-cachyos", "arch/boot/x86_64/initramfs-linux-cachyos.img"],
+                ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"],
+                ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux-fallback.img"],
+            ]
+            guard let paths = firstCompletePathSet(candidateSets, in: root) else {
+                return unsupported(named: "CachyOS", reason: "CachyOS boot assets are missing.")
+            }
+            var result = linux(.custom, name: "CachyOS", filename: lowerName, info: "", paths: paths)
+            result.recommendation = "CachyOS is detection-only until its derivative payload, microcode ordering, and release-specific source are qualified."
+            return validateLinuxRecipe(
+                result,
+                mountedAt: root,
+                // A temporary extraction directory has the host volume label,
+                // not the ISO label. The family signal is already bounded by
+                // the mounted CachyOS layout and remains detection-only, so
+                // use the canonical derivative label for recipe matching.
+                volumeLabel: mountedLabel?.lowercased().contains("cachyos") == true
+                    ? mountedLabel
+                    : "CachyOS"
+            )
+        }
+        if archLayoutPresent || lowerName.contains("archlinux") {
             let candidateSets = [
                 ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"],
                 ["arch/boot/x86_64/vmlinuz-linux-cachyos", "arch/boot/x86_64/initramfs-linux-cachyos.img"],

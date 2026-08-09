@@ -42,6 +42,7 @@ public enum OperatingSystemFamily: String, Codable, Sendable, CaseIterable {
     case debian
     case fedora
     case archLinux
+    case custom
     case windows10
     case windows11
     case unknown
@@ -54,6 +55,7 @@ extension OperatingSystemFamily {
         case .debian: .debian
         case .fedora: .fedora
         case .archLinux: .archLinux
+        case .custom: .custom
         case .windows10, .windows11: .windows
         case .unknown: .unknown
         }

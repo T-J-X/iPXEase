@@ -212,6 +212,7 @@ public struct BootReadinessValidator: Sendable {
         case .debian: "Debian"
         case .fedora: "Fedora-"
         case .archLinux: "ARCH_"
+        case .custom: "CachyOS"
         case .windows10, .windows11: "Windows"
         case .unknown: "Unknown"
         }
@@ -358,7 +359,7 @@ enum BootImageScriptFactory {
                     files: files
                 )
             )
-        case .unknown:
+        case .custom, .unknown:
             return nil
         }
     }
