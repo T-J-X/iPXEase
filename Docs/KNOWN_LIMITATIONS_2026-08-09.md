@@ -109,7 +109,7 @@ must remain visible until the corresponding evidence is retained.
   19/167/369/77 test
   products (632 total), the Xcode Debug build, production fixture guard, and
   Q2 structural smoke. The exact command and retained output are in
-  `.build/validation/check-current-continuation.log`. This remains local
+  `.build/validation/check-devices-stale-fix.log`. This remains local
   build/workflow evidence rather than PXE client qualification.
 - ISO import now retries one optimistic catalog revision conflict against the
   authoritative catalog, preserving concurrent images. Repeated conflicts,

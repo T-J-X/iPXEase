@@ -8,7 +8,7 @@ This is a development validation checkpoint, not a public release.
   `git ls-remote origin refs/heads/master`. A fresh pinned Xcode 27 arm64
   `ARCHS=arm64 ./Scripts/check.sh` run passed 19/167/369/77 SwiftPM tests
   (632 total), the Debug build, production fixture guard, and Q2 workflow
-  smoke; the retained log is `.build/validation/check-current-continuation.log`.
+  smoke; the retained log is `.build/validation/check-devices-stale-fix.log`.
 - The bounded Q0 firmware/ISO rerun at this tip reached SeaBIOS/iPXE and the
   Ubuntu GRUB menu. OVMF reached its EFI shell/CD mapping but not an Ubuntu
   boot entry before timeout. The retained bundle is
@@ -48,6 +48,12 @@ This is a development validation checkpoint, not a public release.
   Release invocation remains a known Xcode 27 beta universal-lane failure.
 
 ## Included
+
+- Devices & Sessions now derives its session pill, empty state, and warning
+  tint from the age-aware evidence projection. An expired online snapshot can
+  no longer present stale client telemetry as a current mint/Observed state.
+  The focused shell-status suite passes 5/5, and the full arm64 gate is
+  retained in `.build/validation/check-devices-stale-fix.log`.
 
 - The current pinned-Xcode arm64 Release artifact was rebuilt for the local
   helper replacement. App, daemon, and HTTP server are arm64; the production

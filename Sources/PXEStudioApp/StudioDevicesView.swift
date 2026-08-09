@@ -65,11 +65,11 @@ struct StudioDevicesView: View {
                 if !model.isConfirmedOnline {
                     StudioNotice(
                         title: model.shellStatus.title,
-                        detail: model.snapshot.sessionTelemetryAvailability == .unavailable
+                        detail: model.presentedSessionTelemetryAvailability == .unavailable
                             ? (model.snapshot.sessionTelemetryMessage ?? "No authoritative client-session history is available.")
                             : "The last authoritative session observation remains available as stale history.",
                         symbol: model.shellStatus.symbol,
-                        tint: model.snapshot.connectionState == .unavailable
+                        tint: model.shellStatus == .disconnected
                             ? StudioPalette.rose
                             : StudioPalette.indigo
                     )
@@ -185,21 +185,21 @@ struct StudioDevicesView: View {
     private var sessionStatusPill: some View {
         StudioStatusPill(
             text: sessionStatusText,
-            symbol: model.snapshot.sessionTelemetryAvailability == .available
+            symbol: model.presentedSessionTelemetryAvailability == .available
                 ? "dot.radiowaves.left.and.right"
                 : "questionmark.circle",
-            color: model.snapshot.sessionTelemetryAvailability == .available
+            color: model.presentedSessionTelemetryAvailability == .available
                 ? StudioPalette.mint
                 : .secondary
         )
     }
 
     private var emptyStateDetail: String {
-        if model.snapshot.sessionTelemetryAvailability == .unavailable {
+        if model.presentedSessionTelemetryAvailability == .unavailable {
             return model.snapshot.sessionTelemetryMessage
                 ?? "Missing session evidence is not presented as a zero count."
         }
-        if model.snapshot.sessionTelemetryAvailability == .stale {
+        if model.presentedSessionTelemetryAvailability == .stale {
             return "The cached session observation is stale. Reconnect to the helper before relying on it."
         }
         if !searchQuery.isEmpty || filter != .all {
@@ -211,7 +211,7 @@ struct StudioDevicesView: View {
     }
 
     private var emptyStateTitle: String {
-        switch model.snapshot.sessionTelemetryAvailability {
+        switch model.presentedSessionTelemetryAvailability {
         case .unavailable: "Session telemetry unavailable"
         case .stale: "Session telemetry stale"
         case .available: filter == .all ? "No sessions to show" : "No matching sessions"
@@ -219,7 +219,7 @@ struct StudioDevicesView: View {
     }
 
     private var sessionStatusText: String {
-        switch model.snapshot.sessionTelemetryAvailability {
+        switch model.presentedSessionTelemetryAvailability {
         case .available: model.isConfirmedOnline ? "Observed" : "Last observed"
         case .stale: "Stale"
         case .unavailable: "Unavailable"
