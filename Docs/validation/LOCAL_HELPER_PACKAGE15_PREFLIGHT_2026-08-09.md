@@ -62,3 +62,14 @@ The direct pinned-Xcode test `supervisorUsesManagedLeasePath` passed 1/1 in
 contract and package preflight only; it is not evidence that the new package
 has been installed, that dnsmasq has opened a listener, or that a PXE client
 has booted.
+
+## Installation follow-up
+
+The package was subsequently opened in Installer and approved by the user.
+The installed receipt reports version `15`; the root-owned pair manifest at
+`/Library/Application Support/PXEase/peer-pair.plist` matches the installed
+app/helper CDHashes and identifiers above, and
+`launchctl print system/dev.pxestudio.daemon` reports the replacement daemon
+running. This closes the package-14-to-15 local replacement on this machine
+only. It does not prove SMAppService approval, signed distribution, rollback or
+uninstall acceptance, listener startup, or client boot.

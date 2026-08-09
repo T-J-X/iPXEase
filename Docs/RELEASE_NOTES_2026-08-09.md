@@ -143,7 +143,7 @@ unattended-install path remain open Stage 4/5 work. The explicit
 scope and evidence boundary are recorded in
 `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
-The administrator-authorized package-14 local helper lane is installed and
+The administrator-authorized package-15 local helper lane is installed and
 live: its exact root-owned app/helper pair is recorded, and
 `launchctl print system/dev.pxestudio.daemon` reports the expected LaunchDaemon
 running. The sandbox-safe interactive management-owner path was exercised in
@@ -152,11 +152,12 @@ preflight evidence; it is not SMAppService approval, signed/notarized
 distribution, or PXE boot proof. Details are in
 `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
 
-The current source also produced a fresh arm64 package-15 exact-pair preflight
-without replacing that installed lane. Its app/helper CDHashes and stable
-identifiers are recorded in
-`Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; the package is
-unsigned and remains uninstalled.
+The current source package-15 exact-pair artifact was then installed through
+Installer with administrator authorization. Its app/helper CDHashes and stable
+identifiers match the root-owned pair manifest, and `launchctl print` reports
+the replacement LaunchDaemon running. The package is unsigned and remains
+private preflight evidence only; no signed distribution or PXE qualification is
+claimed.
 
 The follow-up Ubuntu direct-ISO VM smoke reached the Ubuntu GRUB menu and was
 cleanly interrupted after the bounded serial window without a guest marker,

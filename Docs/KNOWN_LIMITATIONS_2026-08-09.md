@@ -39,7 +39,7 @@ must remain visible until the corresponding evidence is retained.
   open work.
 - The personal local installer/helper lane has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
-  strict postinstall checks, and uninstall refusal checks. Package 14 is now
+  strict postinstall checks, and uninstall refusal checks. Package 15 is now
   installed with authorization; its root-owned pair manifest matches the
   installed app/helper and `launchctl print system/dev.pxestudio.daemon`
   reports the expected LaunchDaemon as running. The sandbox-safe interactive
@@ -55,7 +55,7 @@ must remain visible until the corresponding evidence is retained.
 - The earlier package-7 `NSXPCConnection.resume()` launch trap and the first
   package-10 external-form authorization attempt are retained historical
   failures. The source fixes pass the focused XPC/management tests and the
-  package-14 live owner-claim check. The main app remains Offline when the
+  retained live owner-claim check. The main app remains Offline when the
   pinned dnsmasq component is absent; no server listener or PXE boot claim is
   implied.
 - Automated boot profiles remain disabled until a complete secure delivery
@@ -98,12 +98,11 @@ must remain visible until the corresponding evidence is retained.
   UTF-16 Windows build metadata. This does not close the separately listed VM,
   physical, signed-distribution, or full UI-matrix limitations.
 - A later arm64 Release rebuild at documentation checkpoint `bdcab82` also
-  passed the production-content verifier and produced a fresh package-15
+  passed the production-content verifier and produced the package-15
   replacement with the managed dnsmasq lease-path and catalog-import fixes.
-  The exact pair is recorded in
-  `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; it remains
-  uninstalled and therefore does not change the package-14 installed-lane
-  evidence or prove helper replacement/rollback.
+  The exact installed pair is recorded in
+  `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; this still
+  does not prove helper replacement/rollback beyond this single upgrade.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`
   reran the same arm64 gate successfully (19/162/364/77, 622 tests, Debug
   build, fixture guard, and Q2 workflow smoke). This confirms checkout
