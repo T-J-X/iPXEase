@@ -288,3 +288,15 @@ Debug `** BUILD SUCCEEDED **`, the production fixture guard, Q2 workflow smoke,
 and `All manifest, SwiftPM, and Xcode checks passed (validated architectures:
 arm64).` The external clone resolved to the same hash; no dirty-tree or
 source divergence was introduced. Q2 remains structural smoke only.
+
+## Final canonical gate after helper lifecycle slice
+
+The current pushed `master` checkpoint is
+`c24a564e4f6a19ffc05e05c60f55dceed309b020`. The direct Xcode 27 arm64
+`ARCHS=arm64 ./Scripts/check.sh` gate was rerun against this tree and passed:
+19, 160, 363, and 76 SwiftPM tests (618 total), arm64 Debug build,
+production-content fixture guard, Q2 workflow smoke, and the final line
+`All manifest, SwiftPM, and Xcode checks passed (validated architectures:
+arm64).` The plan/status-only follow-up commit does not turn any Q0/Q1/Q2,
+physical, unattended-install, helper-install, or signed-distribution boundary
+into a pass.

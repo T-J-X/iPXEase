@@ -65,13 +65,12 @@ must remain visible until the corresponding evidence is retained.
   generation-bound client-menu evidence remain open Stage 4/5 work. See
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
-- A fresh clone of the canonical HEAD
-  `b0db2b028d4228b8f968f29129d2718c273eed2b` passed the complete arm64
-  `Scripts/check.sh` gate, including the earlier 19/153/360/75 SwiftPM test
-  checkpoint, the Xcode
-  Debug build, production fixture guard, and Q2 structural smoke. This does
-  not close the separately listed VM, physical, signed-distribution, or full
-  UI-matrix limitations.
+- The current canonical HEAD
+  `c24a564e4f6a19ffc05e05c60f55dceed309b020` passed the complete arm64
+  `Scripts/check.sh` gate with 19/160/363/76 SwiftPM tests (618 total), the
+  Xcode Debug build, production fixture guard, and Q2 structural smoke. This
+  does not close the separately listed VM, physical, signed-distribution, or
+  full UI-matrix limitations.
 - The attempted all-method production UI rerun on this host was interrupted
   by external desktop windows and the Xcode test transport; it is retained as
   diagnostic output only. The accepted focused Settings regression remains
