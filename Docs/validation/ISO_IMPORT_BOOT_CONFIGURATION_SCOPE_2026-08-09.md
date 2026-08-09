@@ -65,6 +65,8 @@ It is a worklist and truth boundary, not a qualification claim.
   derivative` metadata label into Image Library presentation. This describes
   the detected relationship only; the image remains Custom, Action Required,
   and non-publishable until a derivative recipe and PXE evidence are complete.
+  The focused presentation regression passed in the canonical arm64 run
+  recorded at `.build/validation/check-cachyos-metadata-final-20260809.log`.
 - Boot Profiles expose immutable Active client-menu metadata separately from
   the next eligible plan. Custom iPXE is editable only as a disabled draft;
   production publication continues to reject it.
@@ -127,9 +129,9 @@ publication claim is changed by this UI path.
 
 The direct arm64 Debug build-for-testing passed in
 `.build/validation/action-required-firmware-build-20260809.log`. The current
-canonical arm64 gate passed 19/166/366/77 tests (628 total), the Debug build,
+canonical arm64 gate passed 19/167/366/77 tests (629 total), the Debug build,
 fixture guard, and Q2 structural smoke in
-`.build/validation/check-windows-metadata-final-20260809.log` (exit 0). The
+`.build/validation/check-cachyos-metadata-final-20260809.log` (exit 0). The
 Windows metadata focused suite is retained in
 `.build/validation/windows-metadata-focused-20260809.xcresult`; no publication
 qualification is implied.

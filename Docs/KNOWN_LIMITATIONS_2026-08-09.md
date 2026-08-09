@@ -88,17 +88,15 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current canonical HEAD source/test checkpoint `2f659fb` passed the
-  complete arm64 `Scripts/check.sh` gate with 19/166/366/77 test products
-  (628 total), the Xcode Debug build, production fixture guard, and Q2
+- The current canonical HEAD source/test checkpoint `b26339d` passed the
+  complete arm64 `Scripts/check.sh` gate with 19/167/366/77 test products
+  (629 total), the Xcode Debug build, production fixture guard, and Q2
   structural smoke. The retained final log is
-  `.build/validation/check-windows-metadata-final-20260809.log`.
+  `.build/validation/check-cachyos-metadata-final-20260809.log`.
   The bounded Windows-readiness target passed 11/11 in
   `.build/validation/windows-metadata-focused-20260809.xcresult`, including
   UTF-16 Windows build metadata. This does not close the separately listed VM,
   physical, signed-distribution, or full UI-matrix limitations.
-  This does not close the separately listed VM, physical, signed-distribution, or
-  full UI-matrix limitations.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`
   reran the same arm64 gate successfully (19/162/364/77, 622 tests, Debug
   build, fixture guard, and Q2 workflow smoke). This confirms checkout

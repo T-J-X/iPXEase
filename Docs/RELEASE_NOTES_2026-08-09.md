@@ -53,12 +53,12 @@ This is a development validation checkpoint, not a public release.
   installer-managed local helper is present so a stale or unpaired Debug build
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
   opens `/Applications/PXE Studio.app` for helper validation.
-- The canonical arm64 gate passes for source checkpoint `2f659fb`, including
-  the full serial SwiftPM matrix (19, 166, 366, and 77 tests; 628 total),
+- The canonical arm64 gate passes for source checkpoint `b26339d`, including
+  the full serial SwiftPM matrix (19, 167, 366, and 77 tests; 629 total),
   generated Xcode project, Debug app, production fixture guard, and Q2
   workflow smoke. The retained log is
-  `.build/validation/check-windows-metadata-final-20260809.log`; its serial
-  summaries are 19/166/366/77 (628 total). This is build and workflow-smoke
+  `.build/validation/check-cachyos-metadata-final-20260809.log`; its serial
+  summaries are 19/167/366/77 (629 total). This is build and workflow-smoke
   evidence only; VM, physical PXE, and signed-distribution gates remain open.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
