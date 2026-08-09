@@ -72,8 +72,9 @@ must remain visible until the corresponding evidence is retained.
 
 - Action Required and otherwise unpublished images now have an Image Library
   inspector action that opens an editable, disabled boot-profile draft. The
-  draft can select validated firmware modes, kernel arguments, and a custom
-  iPXE draft, but it cannot enable, publish, or change the image's digest,
+  draft can select validated firmware modes, or record draft-only BIOS/UEFI
+  intent when the image has no validated modes, plus kernel arguments and a
+  custom iPXE draft. It cannot enable, publish, or change the image's digest,
   identity, readiness, or client-qualification result. GPT/MBR edits, VMD or
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.

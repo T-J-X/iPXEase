@@ -209,3 +209,16 @@ explicit arm64 Release build and production-content verifier passed in
 `.build/validation/release-arm64-search-dock-verify-20260809.log`.
 This is layout/build evidence; the beta UI runner's interrupted follow-up is
 not counted as a live full-matrix pass.
+
+## Action Required firmware-intent drafts
+
+The Boot Profile editor now lets a disabled Action Required draft record BIOS
+or UEFI intent even when the image has no validated firmware projection. The
+editor labels this as draft-only; Ready media and every enabled profile remain
+restricted to image-validated firmware, and the publisher/readiness gates are
+unchanged. Focused ProfileMutation coverage passed 8/8, and the canonical
+arm64 gate passed 19/166/365/77 tests (627 total), Debug build, fixture guard,
+and Q2 structural smoke. The explicit arm64 Release build and production
+verifier also passed. Evidence is retained in
+`Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md` and the
+`action-required-firmware-*` logs under `.build/validation/`.

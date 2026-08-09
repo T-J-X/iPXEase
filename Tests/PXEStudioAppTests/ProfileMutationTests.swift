@@ -275,6 +275,37 @@ struct ProfileMutationTests {
         #expect(draft.kernelArguments == image.kernelArguments)
     }
 
+    @Test("Action Required drafts can record firmware intent without enabling publication")
+    func actionRequiredFirmwareDraftPolicy() {
+        let image = StudioBootImage(
+            id: UUID(uuidString: "7c000000-0000-0000-0000-000000000004")!,
+            name: "Windows review image",
+            release: "11",
+            family: .windows,
+            architecture: "x86-64",
+            sizeBytes: 4_096,
+            readiness: .actionRequired,
+            secureBoot: false,
+            supportedFirmware: [],
+            kernelArguments: [],
+            checksum: String(repeating: "e", count: 64),
+            importedAt: Date(timeIntervalSince1970: 1_800_000_004)
+        )
+
+        for mode in PXECore.FirmwareMode.allCases {
+            #expect(StudioProfileEditorPolicy.isFirmwareModeSelectable(
+                mode,
+                image: image,
+                profileEnabled: false
+            ))
+            #expect(!StudioProfileEditorPolicy.isFirmwareModeSelectable(
+                mode,
+                image: image,
+                profileEnabled: true
+            ))
+        }
+    }
+
     @Test("next client menu excludes backend-ready unqualified profiles and selects an eligible default")
     func clientMenuEligibilityProjection() {
         let windowsID = UUID(uuidString: "8A000000-0000-0000-0000-000000000001")!

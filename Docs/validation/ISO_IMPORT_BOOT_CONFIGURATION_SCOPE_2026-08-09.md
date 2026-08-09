@@ -99,6 +99,30 @@ It is a worklist and truth boundary, not a qualification claim.
   header classification and referenced-image persistence. This is advisory
   metadata only: changing a partition table, firmware policy, Secure Boot
   qualification, or publication state remains impossible through this fact.
+- Action Required drafts can now record BIOS/UEFI firmware intent even when
+  the image has no validated firmware modes. This is explicitly disabled draft
+  metadata: enabling the profile still refuses unsupported modes, and the
+  publisher continues to block the image family/readiness state. The focused
+  ProfileMutation suite passed 8/8 in
+  `.build/validation/action-required-firmware-focused-20260809.xcresult`.
+
+## Firmware-intent draft follow-up
+
+The profile editor now distinguishes operator intent from validated firmware
+support. For a non-Ready image, firmware toggles are selectable only while the
+profile remains disabled, and the editor labels the values as draft-only. A
+Ready image and every enabled profile retain the existing image-supported
+firmware restriction. No readiness, Secure Boot, partition, driver, or client
+publication claim is changed by this UI path.
+
+The direct arm64 Debug build-for-testing passed in
+`.build/validation/action-required-firmware-build-20260809.log`. The canonical
+arm64 gate passed 19/166/365/77 tests (627 total), the Debug build, fixture
+guard, and Q2 structural smoke in
+`.build/validation/check-action-required-firmware-final-20260809.log` (exit
+0). The explicit arm64 Release build and production-content verifier passed in
+`.build/validation/release-arm64-action-required-firmware-20260809.log` and
+`.build/validation/release-arm64-action-required-firmware-verify-20260809.log`.
 
 ## Still open and deliberately gated
 

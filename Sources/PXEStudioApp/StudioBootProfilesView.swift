@@ -664,6 +664,21 @@ enum StudioProfileEditorPolicy {
             ?? "Automated installation requires a supported, hash-bound configuration adapter."
     }
 
+    /// Action Required media may have no validated firmware projection yet.
+    /// Let a disabled draft record the operator's intended target modes, but
+    /// never let those draft values become an enabled/publication claim.
+    static func isFirmwareModeSelectable(
+        _ mode: PXECore.FirmwareMode,
+        image: StudioBootImage?,
+        profileEnabled: Bool
+    ) -> Bool {
+        guard let image else { return false }
+        if !profileEnabled, image.readiness != .ready {
+            return true
+        }
+        return image.supportedFirmware.contains(mode)
+    }
+
     static func applyImageSelection(
         _ image: StudioBootImage,
         to profile: inout PXECore.BootProfile
@@ -772,7 +787,19 @@ struct StudioProfileEditor: View {
                 Section("Firmware") {
                     ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
                         Toggle(firmwareLabel(mode), isOn: firmwareBinding(mode))
-                            .disabled(!(selectedImage?.supportedFirmware.contains(mode) ?? false))
+                            .disabled(!StudioProfileEditorPolicy.isFirmwareModeSelectable(
+                                mode,
+                                image: selectedImage,
+                                profileEnabled: profile.isEnabled
+                            ))
+                    }
+                    if let selectedImage, selectedImage.readiness != .ready {
+                        Label(
+                            "Firmware choices are stored as disabled draft intent only. They do not validate the image or make it publishable.",
+                            systemImage: "lock.trianglebadge.exclamationmark"
+                        )
+                        .foregroundStyle(StudioPalette.amber)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
