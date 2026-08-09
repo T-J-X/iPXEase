@@ -33,6 +33,15 @@ This is a development validation checkpoint, not a public release.
   `.build/validation/check-current-aacb4ed-20260810.log`; the Q2 result remains
   structural smoke rather than client-boot evidence.
 
+## 2026-08-10 Q0 VM readiness smoke
+
+- The bounded user-net Q0 probe reached SeaBIOS/iPXE and the Ubuntu GRUB menu
+  in the ISO smoke path. OVMF entered its EFI shell and did not find the
+  configured virtual DVD. No PXEase menu, guest marker, reboot, bridged
+  capture, or physical-client result was observed. See
+  `Docs/validation/Q0_VM_READINESS_CURRENT_2026-08-10.md` and the retained
+  evidence root recorded there.
+
 ## 2026-08-10 demoted-profile publication recovery
 
 - Boot publication retries now omit profiles whose images were demoted after
