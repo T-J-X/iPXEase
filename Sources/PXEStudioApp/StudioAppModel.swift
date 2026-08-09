@@ -867,8 +867,19 @@ final class StudioAppModel {
         }
     }
 
+    var helperLifecycleDescription: String {
+        helperRegistration.supportsAppManagedLifecycle
+            ? "Managed by PXEase"
+            : "Managed by local installer"
+    }
+
+    var helperRegistrationIsInstallerManaged: Bool {
+        !helperRegistration.supportsAppManagedLifecycle
+    }
+
     var canRegisterHelper: Bool {
-        helperStatus == .notRegistered
+        helperRegistration.supportsAppManagedLifecycle
+            && helperStatus == .notRegistered
             && !isMaintainingHelper
             && !updateState.holdsLifecycleMaintenance
     }
@@ -897,7 +908,9 @@ final class StudioAppModel {
         }
     }
     private var canChangeHelperRegistration: Bool {
-        helperStatus == .enabled && canPerformIdleMaintenance
+        helperRegistration.supportsAppManagedLifecycle
+            && helperStatus == .enabled
+            && canPerformIdleMaintenance
     }
     var canRepairHelper: Bool { canChangeHelperRegistration }
     var canUnregisterHelper: Bool { canChangeHelperRegistration }
@@ -2969,7 +2982,9 @@ final class StudioAppModel {
     func unregisterHelper() {
         guard !isMaintainingHelper else { return }
         guard canUnregisterHelper else {
-            presentedError = "Confirm the helper reports Offline and wait for all active work to finish before removing it."
+            presentedError = helperRegistration.supportsAppManagedLifecycle
+                ? "Confirm the helper reports Offline and wait for all active work to finish before removing it."
+                : "This helper is managed by the local installer. Use the installer lifecycle command to remove it."
             return
         }
         helperOperationState = .removing
@@ -2990,7 +3005,9 @@ final class StudioAppModel {
     func repairHelper() {
         guard !isMaintainingHelper else { return }
         guard canRepairHelper else {
-            presentedError = "Confirm the helper reports Offline and wait for all active work to finish before repairing it."
+            presentedError = helperRegistration.supportsAppManagedLifecycle
+                ? "Confirm the helper reports Offline and wait for all active work to finish before repairing it."
+                : "This helper is managed by the local installer. Reinstall the local package to repair it."
             return
         }
         helperOperationState = .repairing

@@ -24,6 +24,50 @@ struct HelperServiceRegistrationTests {
             .enabled,
             embeddedServiceCandidateIsPresent: true
         ) == .enabled)
+        #expect(HelperServiceRegistration.registrationDidActivate(.enabled))
+        #expect(HelperServiceRegistration.registrationDidActivate(.requiresApproval))
+        #expect(!HelperServiceRegistration.registrationDidActivate(.notRegistered))
+        #expect(!HelperServiceRegistration.registrationDidActivate(.notFound))
+        #expect(HelperServiceRegistration.projectedStatus(
+            .notFound,
+            legacyStatus: .enabled,
+            embeddedServiceCandidateIsPresent: true
+        ) == .enabled)
+        #expect(HelperServiceRegistration.projectedStatus(
+            .enabled,
+            legacyStatus: .notRegistered,
+            embeddedServiceCandidateIsPresent: true
+        ) == .notRegistered)
+    }
+
+    @Test("the legacy package plist is fixed to the installed helper path")
+    @MainActor
+    func legacyDaemonLayoutValidation() throws {
+        let fileManager = FileManager.default
+        let temporaryRoot = fileManager.temporaryDirectory
+            .appendingPathComponent("pxease-legacy-helper-registration-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: temporaryRoot) }
+
+        let plistURL = temporaryRoot.appendingPathComponent("dev.pxestudio.daemon.plist")
+        try fileManager.createDirectory(at: temporaryRoot, withIntermediateDirectories: true)
+        try writePlist([
+            "Label": "dev.pxestudio.daemon",
+            "ProgramArguments": [
+                "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            ],
+            "MachServices": ["dev.pxestudio.daemon": true],
+        ], to: plistURL)
+
+        #expect(HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+
+        var altered = try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: plistURL),
+            options: [],
+            format: nil
+        ) as! [String: Any]
+        altered["ProgramArguments"] = ["/tmp/PXEStudioDaemon"]
+        try writePlist(altered, to: plistURL)
+        #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
     }
 
     @Test("only the exact in-bundle launch daemon layout is retryable")

@@ -8,12 +8,27 @@ public enum HelperRegistrationStatus: String, Sendable {
     case notFound
 }
 
+public enum HelperServiceRegistrationError: LocalizedError, Sendable, Equatable {
+    case didNotActivate
+
+    public var errorDescription: String? {
+        "macOS did not activate the PXEase LaunchDaemon. The current app build may require notarization or Login Items approval."
+    }
+}
+
 @MainActor
 public protocol HelperServiceManaging: AnyObject {
     var status: HelperRegistrationStatus { get }
+    /// False when an administrator-approved local package owns the legacy
+    /// LaunchDaemon lifecycle instead of SMAppService.
+    var supportsAppManagedLifecycle: Bool { get }
 
     func register() throws
     func unregister() async throws
+}
+
+public extension HelperServiceManaging {
+    var supportsAppManagedLifecycle: Bool { true }
 }
 
 /// App-side ServiceManagement hook. Calling the initializer or reading status has no side effects.
@@ -21,11 +36,17 @@ public protocol HelperServiceManaging: AnyObject {
 public final class HelperServiceRegistration: HelperServiceManaging {
     private static let expectedLabel = "dev.pxestudio.daemon"
     private static let expectedBundleProgram = "Contents/Library/LaunchServices/PXEStudioDaemon"
+    private static let expectedLegacyProgram = "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon"
+    private static let legacyServiceURL = URL(
+        fileURLWithPath: "/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+    )
     private static let maximumPlistBytes = 64 * 1_024
 
     public let plistName: String
+    public var supportsAppManagedLifecycle: Bool { !legacyServiceCandidateIsPresent }
     private let service: SMAppService
     private let embeddedServiceCandidateIsPresent: Bool
+    private let legacyServiceCandidateIsPresent: Bool
 
     public init(plistName: String = "dev.pxestudio.daemon.plist") {
         self.plistName = plistName
@@ -34,26 +55,48 @@ public final class HelperServiceRegistration: HelperServiceManaging {
             bundleURL: Bundle.main.bundleURL,
             plistName: plistName
         )
+        self.legacyServiceCandidateIsPresent = Self.legacyServiceCandidateIsPresent()
     }
 
     public var status: HelperRegistrationStatus {
         Self.projectedStatus(
             service.status,
+            legacyStatus: legacyServiceCandidateIsPresent
+                ? SMAppService.statusForLegacyPlist(at: Self.legacyServiceURL)
+                : nil,
             embeddedServiceCandidateIsPresent: embeddedServiceCandidateIsPresent
         )
     }
 
     static func projectedStatus(
         _ status: SMAppService.Status,
+        legacyStatus: SMAppService.Status? = nil,
         embeddedServiceCandidateIsPresent: Bool
     ) -> HelperRegistrationStatus {
+        if let legacyStatus {
+            switch legacyStatus {
+            case .notRegistered: return .notRegistered
+            case .enabled: return .enabled
+            case .requiresApproval: return .requiresApproval
+            case .notFound: break
+            @unknown default: break
+            }
+        }
         switch status {
-        case .notRegistered: .notRegistered
-        case .enabled: .enabled
-        case .requiresApproval: .requiresApproval
+        case .notRegistered: return .notRegistered
+        case .enabled: return .enabled
+        case .requiresApproval: return .requiresApproval
         case .notFound:
-            embeddedServiceCandidateIsPresent ? .notRegistered : .notFound
-        @unknown default: .notFound
+            return embeddedServiceCandidateIsPresent ? .notRegistered : .notFound
+        @unknown default: return .notFound
+        }
+    }
+
+    static func registrationDidActivate(_ status: SMAppService.Status) -> Bool {
+        switch status {
+        case .enabled, .requiresApproval: return true
+        case .notRegistered, .notFound: return false
+        @unknown default: return false
         }
     }
 
@@ -96,6 +139,30 @@ public final class HelperServiceRegistration: HelperServiceManaging {
         return true
     }
 
+    static func legacyServiceCandidateIsPresent(
+        plistURL: URL = legacyServiceURL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        guard isRegularNonSymbolicFile(plistURL),
+              let plistData = try? Data(contentsOf: plistURL, options: .mappedIfSafe),
+              !plistData.isEmpty,
+              plistData.count <= maximumPlistBytes,
+              let plist = try? PropertyListSerialization.propertyList(
+                from: plistData,
+                options: [],
+                format: nil
+              ) as? [String: Any],
+              plist["Label"] as? String == expectedLabel,
+              let arguments = plist["ProgramArguments"] as? [String],
+              arguments == [expectedLegacyProgram],
+              let machServices = plist["MachServices"] as? [String: Any],
+              machServices[expectedLabel] as? Bool == true,
+              fileManager.isReadableFile(atPath: plistURL.path) else {
+            return false
+        }
+        return true
+    }
+
     private static func isRegularNonSymbolicFile(_ url: URL) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [
             .isRegularFileKey,
@@ -108,6 +175,9 @@ public final class HelperServiceRegistration: HelperServiceManaging {
 
     public func register() throws {
         try service.register()
+        guard Self.registrationDidActivate(service.status) else {
+            throw HelperServiceRegistrationError.didNotActivate
+        }
     }
 
     public func unregister() async throws {

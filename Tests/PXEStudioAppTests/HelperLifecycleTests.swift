@@ -135,6 +135,23 @@ struct HelperLifecycleTests {
         #expect(model.presentedError?.contains("cancelled") == true)
     }
 
+    @Test("installer-managed helpers do not expose app-owned lifecycle actions")
+    func installerManagedLifecycleIsReadOnly() {
+        let helper = HelperServiceStub(status: .enabled)
+        helper.supportsAppManagedLifecycle = false
+        let model = StudioAppModel(service: StudioServiceStub(), helperRegistration: helper)
+
+        #expect(model.helperLifecycleDescription == "Managed by local installer")
+        #expect(!model.canRegisterHelper)
+        #expect(!model.canRepairHelper)
+        #expect(!model.canUnregisterHelper)
+
+        model.unregisterHelper()
+
+        #expect(helper.calls.isEmpty)
+        #expect(model.presentedError?.contains("managed by the local installer") == true)
+    }
+
     @Test("termination waits for confirmed Stop before disconnecting")
     func cleanTermination() async {
         let service = StudioServiceStub()
@@ -231,6 +248,7 @@ struct HelperLifecycleTests {
 @MainActor
 private final class HelperServiceStub: HelperServiceManaging {
     var status: HelperRegistrationStatus
+    var supportsAppManagedLifecycle = true
     var calls: [String] = []
     var registerError: (any Error)?
 

@@ -5,6 +5,10 @@ app_path="/Applications/PXE Studio.app"
 support_root="/Library/Application Support/PXE Studio"
 local_pair_root="/Library/Application Support/PXEase"
 local_pair_path="$local_pair_root/peer-pair.plist"
+legacy_daemon_root="/Library/LaunchDaemons"
+legacy_daemon_plist="$legacy_daemon_root/dev.pxestudio.daemon.plist"
+expected_helper_identifier="dev.pxestudio.daemon"
+expected_legacy_program="$app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
 service_name="_pxestudio"
 component_receipt="dev.pxestudio.app.component"
 local_component_receipt="dev.pxestudio.local-helper.component"
@@ -196,6 +200,37 @@ if [[ "$purge" == true ]]; then
   fi
 fi
 
+if [[ -e "$legacy_daemon_root" || -L "$legacy_daemon_root" ]]; then
+  if [[ ! -d "$legacy_daemon_root" || -L "$legacy_daemon_root" ||
+        "$(/usr/bin/stat -f '%Su' "$legacy_daemon_root")" != "root" ]]; then
+    echo "Refusing to inspect an unexpected or non-root-owned launch daemon directory: $legacy_daemon_root" >&2
+    exit 65
+  fi
+fi
+if [[ -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
+  if [[ ! -f "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ||
+        "$(/usr/bin/stat -f '%Su' "$legacy_daemon_plist")" != "root" ||
+        "$(/usr/bin/stat -f '%l' "$legacy_daemon_plist")" != "1" ]]; then
+    echo "Refusing to remove an unexpected or non-root-owned local launch daemon plist." >&2
+    exit 65
+  fi
+  if (( (8#$(/usr/bin/stat -f '%Lp' "$legacy_daemon_plist") & 8#022) != 0 )); then
+    echo "Refusing to remove a writable local launch daemon plist." >&2
+    exit 65
+  fi
+  escaped_helper_identifier="${expected_helper_identifier//./\\.}"
+  if [[ "$(/usr/bin/plutil -extract Label raw -o - "$legacy_daemon_plist")" != "$expected_helper_identifier" ||
+        "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")" != "$expected_legacy_program" ||
+        "$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")" != "true" ]]; then
+    echo "Refusing to remove a local launch daemon plist with an unexpected contract." >&2
+    exit 65
+  fi
+  if /usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
+    echo "Refusing to remove a local launch daemon plist with unexpected extra arguments." >&2
+    exit 65
+  fi
+fi
+
 # Every refusal above is read-only. Mutations begin only after the complete
 # retain or purge preflight has succeeded.
 if [[ -e "$app_path" || -L "$app_path" ]]; then
@@ -205,6 +240,10 @@ fi
 if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
   /bin/rm -rf -- "$local_pair_root"
   echo "Removed: $local_pair_root"
+fi
+if [[ -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
+  /bin/rm -f -- "$legacy_daemon_plist"
+  echo "Removed: $legacy_daemon_plist"
 fi
 
 if [[ "$purge" != true ]]; then

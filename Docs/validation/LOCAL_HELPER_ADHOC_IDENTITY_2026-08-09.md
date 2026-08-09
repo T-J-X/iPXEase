@@ -55,7 +55,7 @@ open. The Installer log retained the successful postinstall and also records a
 non-fatal preinstall cleanup-trap warning from the older package script; the
 source trap is now corrected to avoid the reserved `status` variable.
 
-The current-tree registration projection now treats `.notFound` as a retryable
+The current-source registration projection now treats `.notFound` as a retryable
 `.notRegistered` state only when the exact in-bundle launch-daemon plist,
 Mach-service label, executable path, and executable file are present. This
 keeps a structurally incomplete bundle unavailable while allowing a valid
@@ -66,10 +66,10 @@ registration call is still expected to fail closed for this package. The
 focused `HelperServiceRegistrationTests` coverage and the final arm64 gate
 passed this projection.
 
-## Current-tree package preflight
+## Package-5 installation and live registration attempt
 
-The current tree (`9b1a5f39f3f7882b959e8a8d592a528f04c333cf`) also produced a
-fresh arm64 Release package before any new installation attempt:
+The pre-activation-hardening tree (`9b1a5f39f3f7882b959e8a8d592a528f04c333cf`)
+produced a fresh arm64 Release package:
 
 `/Users/terry/Documents/PXE/.build/validation/local-helper-registration-retry-20260809/PXEStudio-local-helper-0.1.0-5-20260809T121142Z.pkg`
 
@@ -79,9 +79,9 @@ The embedded app/helper identifiers are `dev.pxestudio.app` and
 `dev.pxestudio.daemon`, with CDHashes `5cb8eb007ff5acd64c2c80f86adce9969e9e73c3`
 and `87ca3a75e7ec8ac67fb59410e8324cfd262473f6`; both are ad-hoc runtime
 signatures with no Team ID. `pkgutil --check-signature` reports no package
-signature, as intended for this private lane. This package has not been
-installed or used to claim Login Items approval, launchd availability, XPC
-negotiation, or helper capability.
+signature, as intended for this private lane. The package was installed with
+administrator authorization; the live registration result and its failure
+evidence are recorded below.
 
 The matching canonical arm64 gate is retained at
 `.build/validation/check-helper-registration-20260809.log`: SwiftPM summaries
@@ -93,6 +93,30 @@ receipt is `dev.pxestudio.local-helper.component` version `5`; the protected
 pair now matches the package-5 app/helper CDHashes above. After relaunch,
 PXEase presented `Register Helper` with registration evidence `Not registered`,
 proving that the exact embedded-layout projection reaches the real product UI.
-The registration action itself has not been invoked in this record, so Login
-Items approval, launchd enablement, XPC negotiation, listener isolation, and
-helper lifecycle acceptance remain unproven.
+The registration action was then explicitly invoked by the user. PXEase stayed
+at `Register Helper` / `Not registered`; no approval sheet appeared and
+`launchctl print system/dev.pxestudio.daemon` still reported that the service
+could not be found. Unified log evidence at 13:23:49 records
+`backgroundtaskmanagementd` attempting registration, `securityd` returning
+UNIX error 2 / macOS security error `-67068`, and
+`com.apple.libxpc.SMAppService` logging `Register ... error: 1` with an
+`effectiveItemDisposition` record-not-found result for the app URL and daemon
+label. This is a failed, non-activating registration—not Login Items approval,
+launchd enablement, XPC negotiation, listener isolation, or helper lifecycle
+acceptance.
+
+The current source now throws
+`HelperServiceRegistrationError.didNotActivate` when `SMAppService.register()`
+returns without an `.enabled` or `.requiresApproval` status, so a future build
+surfaces the failure instead of silently returning to `Not registered`. The
+focused arm64 `HelperServiceRegistrationTests` suite passes 3/3 with this
+projection. The installed package-5 binary predates this source change and is
+not being used as source-level proof.
+
+The current local-installer lane also contains a root-owned legacy
+`/Library/LaunchDaemons/dev.pxestudio.daemon.plist` contract for administrator-
+approved package installs. Its postinstall/uninstall paths validate the exact
+identifier, executable, Mach service, ownership, and permissions before
+bootstrapping or removing it. No such legacy plist was present during the
+package-5 registration attempt, and no live launchd job or XPC listener was
+accepted; the lane remains a local packaging preflight only.

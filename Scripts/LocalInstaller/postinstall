@@ -4,10 +4,13 @@ set -euo pipefail
 app_path="/Applications/PXE Studio.app"
 pair_root="/Library/Application Support/PXEase"
 pair_path="$pair_root/peer-pair.plist"
+legacy_daemon_root="/Library/LaunchDaemons"
+legacy_daemon_plist="$legacy_daemon_root/dev.pxestudio.daemon.plist"
 expected_application_identifier="dev.pxestudio.app"
 expected_helper_identifier="dev.pxestudio.daemon"
 expected_http_identifier="dev.pxestudio.http"
 expected_daemon_bundle_program="Contents/Library/LaunchServices/PXEStudioDaemon"
+expected_legacy_program="$app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
 
 if (( EUID != 0 )); then
   echo "PXEase local-helper verification must run as root." >&2
@@ -28,6 +31,7 @@ refuse_untrusted_path() {
 
 refuse_untrusted_path "$app_path"
 refuse_untrusted_path "$pair_root"
+refuse_untrusted_path "$legacy_daemon_root"
 
 if [[ -n "$(/usr/bin/find -P "$app_path" ! -user root -print -quit)" ||
       -n "$(/usr/bin/find -P "$app_path" \( -perm -020 -o -perm -002 \) -print -quit)" ]]; then
@@ -88,6 +92,44 @@ if [[ "$(/usr/bin/plutil -extract BundleProgram raw -o - "$app_path/Contents/Lib
   exit 65
 fi
 
+if [[ ! -f "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ||
+      "$(/usr/bin/stat -f '%Su' "$legacy_daemon_plist")" != "root" ||
+      "$(/usr/bin/stat -f '%l' "$legacy_daemon_plist")" != "1" ]]; then
+  echo "The local legacy launch daemon plist is not a root-owned regular file." >&2
+  exit 65
+fi
+if (( (8#$(/usr/bin/stat -f '%Lp' "$legacy_daemon_plist") & 8#022) != 0 )); then
+  echo "The local legacy launch daemon plist is writable by group or other users." >&2
+  exit 65
+fi
+if [[ "$(/usr/bin/plutil -extract Label raw -o - "$legacy_daemon_plist")" != "$expected_helper_identifier" ||
+      "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")" != "$expected_legacy_program" ]]; then
+  echo "The local legacy launch daemon plist does not name PXEase's exact helper." >&2
+  exit 65
+fi
+if /usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
+  echo "The local legacy launch daemon plist contains unexpected extra arguments." >&2
+  exit 65
+fi
+escaped_helper_identifier="${expected_helper_identifier//./\\.}"
+legacy_mach_service="$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")"
+if [[ "$legacy_mach_service" != "1" && "$legacy_mach_service" != "true" ]]; then
+  echo "The local legacy launch daemon plist does not publish PXEase's exact Mach service." >&2
+  exit 65
+fi
+
+# The private arm64 lane is intentionally installed as a legacy LaunchDaemon:
+# SMAppService launch daemons require a notarized containing application, while
+# an administrator-approved /Library/LaunchDaemons package remains valid for
+# this local distribution path. Re-bootstrap the exact root-owned plist on
+# upgrades so the running job cannot retain an older app/helper pair.
+/bin/launchctl bootout system "$legacy_daemon_plist" >/dev/null 2>&1 || true
+/bin/launchctl bootstrap system "$legacy_daemon_plist"
+if ! /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
+  echo "The local legacy launch daemon did not become visible to launchd." >&2
+  exit 65
+fi
+
 extract_cdhash() { signature_details "$1" | /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'; }
 application_hash="$(extract_cdhash "$app_path")"
 helper_hash="$(extract_cdhash "$app_path/Contents/Library/LaunchServices/PXEStudioDaemon")"
@@ -99,4 +141,4 @@ fi
 
 "$app_path/Contents/Library/LaunchServices/PXEStudioDaemon" --help >/dev/null
 echo "PXEase local helper payload passed root ownership, exact pair, strict signature, and launch checks."
-echo "Registration still requires the user to approve the launch daemon through SMAppService/System Settings."
+echo "PXEase local legacy LaunchDaemon was bootstrapped through the administrator-approved package install."

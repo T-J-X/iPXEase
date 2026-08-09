@@ -56,6 +56,7 @@ require_file "$project_root/project.yml"
 require_file "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements"
 require_file "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements"
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
+require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.local.plist"
 require_file "$project_root/Scripts/verify-production-app-content.sh"
 require_file "$project_root/Scripts/Installer/preinstall"
 require_file "$project_root/Scripts/LocalInstaller/postinstall"
@@ -161,15 +162,21 @@ pair_manifest="$staging_root/peer-pair.plist"
 /bin/chmod 0444 "$pair_manifest"
 
 payload_root="$staging_root/payload"
-/bin/mkdir -p "$payload_root/Applications" "$payload_root/Library/Application Support/PXEase"
+/bin/mkdir -p "$payload_root/Applications" "$payload_root/Library/Application Support/PXEase" \
+  "$payload_root/Library/LaunchDaemons"
 /usr/bin/ditto --norsrc --noextattr "$archived_app" "$payload_root/Applications/PXE Studio.app"
 /usr/bin/ditto --norsrc --noextattr "$pair_manifest" "$payload_root/Library/Application Support/PXEase/peer-pair.plist"
+/usr/bin/ditto --norsrc --noextattr \
+  "$project_root/Resources/Helper/dev.pxestudio.daemon.local.plist" \
+  "$payload_root/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 /bin/chmod 0755 "$payload_root/Library" "$payload_root/Library/Application Support" "$payload_root/Library/Application Support/PXEase"
+/bin/chmod 0755 "$payload_root/Library/LaunchDaemons"
 # `ditto --norsrc` keeps literal Finder/resource-fork sidecars out of the
 # staging tree. pkgbuild may still serialize macOS provenance metadata as
 # AppleDouble entries in the package BOM; those entries are package metadata,
 # not executable or resource payloads.
 /bin/chmod 0444 "$payload_root/Library/Application Support/PXEase/peer-pair.plist"
+/bin/chmod 0644 "$payload_root/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 
 package_scripts="$staging_root/package-scripts"
 /bin/mkdir -p "$package_scripts"

@@ -311,12 +311,13 @@ struct StudioSettingsView: View {
         Form {
             Section("Privileged helper") {
                 LabeledContent("Status", value: model.helperStatusTitle)
+                LabeledContent("Lifecycle", value: model.helperLifecycleDescription)
                 LabeledContent("Service mode", value: model.serviceModeDescription)
                 StudioHelperApprovalControl()
                 Text("Registration and server start are separate explicit actions. Launching the GUI never opens a listener.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if model.helperStatus == .enabled {
+                if model.helperStatus == .enabled && !model.helperRegistrationIsInstallerManaged {
                     HStack {
                         Button("Repair Registration") { model.repairHelper() }
                             .disabled(!model.canRepairHelper)
@@ -327,6 +328,11 @@ struct StudioSettingsView: View {
                         .disabled(!model.canUnregisterHelper)
                         .help(model.canUnregisterHelper ? "Unregister the stopped helper" : "Stop services and wait for all active work before removal")
                     }
+                }
+                if model.helperStatus == .enabled && model.helperRegistrationIsInstallerManaged {
+                    Text("This local helper is owned by the administrator-approved package. Reinstall the package to repair it; stop the helper before using the package uninstall command.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 if let operationTitle = model.helperOperationTitle {
                     Label(

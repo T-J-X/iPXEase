@@ -14,11 +14,15 @@ struct LocalHelperPackagingTests {
     func localLaneIsExplicit() throws {
         let localBuild = try source("Scripts/build-local-helper-installer.sh")
         let localPostinstall = try source("Scripts/LocalInstaller/postinstall")
+        let localLegacyPlist = try plist("Resources/Helper/dev.pxestudio.daemon.local.plist")
         let releaseBuild = try source("Scripts/build-app.sh")
         let releaseInstaller = try source("Scripts/build-installer.sh")
         let uninstall = try source("Scripts/uninstall.sh")
 
-        for script in ["Scripts/build-local-helper-installer.sh", "Scripts/LocalInstaller/postinstall"] {
+        for script in [
+            "Scripts/build-local-helper-installer.sh",
+            "Scripts/LocalInstaller/postinstall",
+        ] {
             let result = try runZsh(arguments: ["-n", script])
             #expect(result == 0, Comment(rawValue: script))
         }
@@ -29,6 +33,8 @@ struct LocalHelperPackagingTests {
         #expect(localBuild.contains("PXEStudioDaemonLocalAdHoc.entitlements"))
         #expect(localBuild.contains("--noextattr"))
         #expect(localBuild.contains("peer-pair.plist"))
+        #expect(localBuild.contains("dev.pxestudio.daemon.local.plist"))
+        #expect(localBuild.contains("Library/LaunchDaemons"))
         #expect(localBuild.contains("dev.pxestudio.local-helper.component"))
         #expect(!releaseBuild.contains("PXEStudioLocalAdHoc"))
         #expect(!releaseBuild.contains("disable-library-validation"))
@@ -39,8 +45,17 @@ struct LocalHelperPackagingTests {
         #expect(localPostinstall.contains("Signature=adhoc"))
         #expect(localPostinstall.contains("TeamIdentifier=not set"))
         #expect(localPostinstall.contains("--help"))
+        #expect(localPostinstall.contains("launchctl bootstrap system"))
+        #expect(localPostinstall.contains("expected_legacy_program"))
+        #expect(localPostinstall.contains("escaped_helper_identifier"))
+        #expect(localLegacyPlist["Label"] as? String == "dev.pxestudio.daemon")
+        #expect((localLegacyPlist["ProgramArguments"] as? [String]) == [
+            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+        ])
         #expect(uninstall.contains("local_pair_root=\"/Library/Application Support/PXEase\""))
         #expect(uninstall.contains("local_component_receipt=\"dev.pxestudio.local-helper.component\""))
+        #expect(uninstall.contains("legacy_daemon_plist=\"$legacy_daemon_root/dev.pxestudio.daemon.plist\""))
+        #expect(uninstall.contains("Removed: $legacy_daemon_plist"))
 
         let preinstall = try source("Scripts/Installer/preinstall")
         #expect(preinstall.contains("dscl . -search /Groups GroupMembership"))

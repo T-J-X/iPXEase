@@ -35,18 +35,21 @@ must remain visible until the corresponding evidence is retained.
   open work.
 - The personal local installer/helper lane now has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
-  strict postinstall checks, and uninstall refusal checks. Package version 4
+  strict postinstall checks, and uninstall refusal checks. Package version 5
   installed successfully and its exact pair passed the root-owned postinstall
-  checks, but the installed app still reports the daemon as
-  `SMAppService` `.notFound`, so Login Items approval and launchd/XPC
-  negotiation were not established. The current app source only offers the
-  registration action after validating the exact embedded daemon layout; the
-  private ad-hoc package still cannot complete registration because macOS
-  requires a containing LaunchDaemon app to be notarized. Replacement,
-  rollback, installed-artifact rejection, and full uninstall acceptance remain
-  open. The local lane uses a deliberately separate ad-hoc library-validation
-  exception; Developer ID, notarization, Gatekeeper, and App Store
-  distribution remain deferred.
+  checks, but the user-authorized registration attempt returned
+  `SMAppService` status 3 / `.notFound`; `securityd` recorded macOS error
+  `-67068`, and no launchd service appeared. Login Items approval and launchd/
+  XPC negotiation therefore remain unproven. The current source now surfaces a
+  typed `didNotActivate` error when registration returns without activation;
+  the private ad-hoc package still cannot complete registration because macOS
+  requires a containing LaunchDaemon app to be notarized. The local package
+  lane also has a separately guarded administrator-approved legacy LaunchDaemon
+  contract, but no live job was accepted in this pass. Replacement, rollback,
+  installed-artifact rejection, full uninstall acceptance, and signed helper
+  distribution remain open. The local lane uses a deliberately separate
+  ad-hoc library-validation exception; Developer ID, notarization, Gatekeeper,
+  and App Store distribution remain deferred.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 
