@@ -4,8 +4,9 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- At the current synchronized tip `c879943dae187a9fb8ed875f3791433eee2243a4`,
-  the explicit Xcode 27 arm64 Release build passed with
+- From source tip `c879943dae187a9fb8ed875f3791433eee2243a4` (the source
+  parent of this evidence-only documentation commit), the explicit Xcode 27
+  arm64 Release build passed with
   `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`; the production-content verifier also
   passed. The retained logs are `.build/validation/release-arm64-current-pass2.log`
   and `.build/validation/production-content-release-arm64-current.log`.
