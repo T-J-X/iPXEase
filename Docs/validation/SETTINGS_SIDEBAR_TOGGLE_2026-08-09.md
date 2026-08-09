@@ -387,3 +387,33 @@ products passed 19/162/364/77 (622 total), followed by the arm64 Debug build,
 production fixture guard, and Q2 workflow smoke. The live clone log was
 `/tmp/pxease-fresh-b1dee18.pi6PsZ/fresh-check.log`; this is independent
 checkout verification, not new guest or physical PXE evidence.
+
+## Current package and Stage 4/5 follow-up
+
+The synchronized source checkpoint is `30368720801478b26178bcf370cf5ba08a023180`.
+The arm64 Release local-helper package-16 preflight was built from that exact
+tree at
+`.build/validation/local-helper-current-20260809-package16/PXEStudio-local-helper-0.1.0-16-20260809T193552Z.pkg`.
+Its visible app metadata is `PXEase`; the protected pair is
+`dev.pxestudio.app` plus `dev.pxestudio.daemon` with exact per-build CDHashes.
+The package was subsequently installed with administrator authorization. This
+is still an unsigned private helper lane: no Developer ID, notarization,
+SMAppService approval, or physical PXE qualification is claimed.
+
+The focused Stage 4/5 suites passed from the same source:
+
+- `BootPublicationTests`: 22/22, including Ubuntu/Windows qualification
+  filtering, zero-capacity empty replacement, route revocation, and atomic
+  Active-menu reads.
+- `LibrarySourceTests`: 13/13, including multiple-source ordering, recursive
+  scan reconciliation, changed/missing rows, stale bookmarks, cancellation,
+  and stale-revision rejection.
+- `CapabilityClaimPresentationTests`: 3/3.
+- `ProfileMutationTests`: 8/8.
+
+The bounded Q0 readiness rerun is retained at
+`/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vm-readiness-20260809T194258Z`.
+QEMU 11 and OVMF were present; vmnet bridging was not authorized, the user-net
+firmware probes timed out at their bounded windows, and the configured Ubuntu
+ISO path was absent so ISO smoke was skipped. This is readiness evidence only,
+not Q0/Q1/Q2 or guest-install evidence.
