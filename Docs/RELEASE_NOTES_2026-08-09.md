@@ -2,6 +2,15 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 freshness-aware inspector slice
+
+- The main right inspector now derives client count, throughput, and service
+  health from freshness-aware evidence. Expired or unavailable observations
+  render an explicit notice instead of raw green/current values. The direct
+  Xcode 27 arm64 build-for-testing and canonical arm64 gate passed; the focused
+  macOS 27 runner stalled before executing tests. See
+  `Docs/validation/STALE_INSPECTOR_PRESENTATION_2026-08-10.md`.
+
 ## 2026-08-10 local publication-recovery slice
 
 - Profile, removal, and boot-profile-order metadata mutations now create a

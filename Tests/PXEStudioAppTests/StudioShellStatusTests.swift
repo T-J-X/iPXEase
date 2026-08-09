@@ -118,6 +118,35 @@ struct StudioShellStatusTests {
         #expect(presentation.value(for: .unavailable, current: "Running") == "Unavailable")
     }
 
+    @Test("expired service health cannot render as current green evidence")
+    func expiredServiceHealthIsNoticeOnly() {
+        let service = StudioServiceState(
+            kind: .http,
+            lifecycle: .running,
+            processIdentifier: 42,
+            bindEndpoints: [],
+            observedAt: Date(timeIntervalSince1970: 100),
+            lastTransitionAt: Date(timeIntervalSince1970: 90),
+            activeGeneration: "generation-42",
+            healthEvidence: [
+                .init(
+                    kind: .processRunning,
+                    summary: "Process is running",
+                    observedAt: Date(timeIntervalSince1970: 100)
+                )
+            ],
+            observationAvailability: .available
+        )
+
+        let stale = StudioServiceHealthPresentation.resolve(service: service, availability: .stale)
+        #expect(stale.symbol == "clock.badge.exclamationmark")
+        #expect(stale.value.contains("Stale"))
+
+        let current = StudioServiceHealthPresentation.resolve(service: service, availability: .available)
+        #expect(current.symbol == "checkmark.circle.fill")
+        #expect(current.value == "Process is running")
+    }
+
     @Test("verified metrics appear only for current online evidence")
     func verifiedMetrics() {
         let online = StudioMenuBarPresentation.make(

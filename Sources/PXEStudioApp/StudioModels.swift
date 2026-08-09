@@ -470,6 +470,38 @@ struct StudioServiceState: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Converts a service observation into inspector-safe presentation. The
+/// daemon's raw lifecycle and health evidence are retained for diagnostics,
+/// but an expired/disconnected observation must never be shown as a current
+/// green service.
+struct StudioServiceHealthPresentation: Equatable, Sendable {
+    let value: String
+    let symbol: String
+
+    static func resolve(
+        service: StudioServiceState,
+        availability: StudioObservationAvailability
+    ) -> Self {
+        switch availability {
+        case .available:
+            return Self(
+                value: service.detail,
+                symbol: service.isHealthy ? "checkmark.circle.fill" : "circle"
+            )
+        case .stale:
+            return Self(
+                value: "Stale — refresh before relying on retained evidence",
+                symbol: "clock.badge.exclamationmark"
+            )
+        case .unavailable:
+            return Self(
+                value: "Unavailable — reconnect the privileged helper",
+                symbol: "questionmark.circle"
+            )
+        }
+    }
+}
+
 struct StudioThroughputPoint: Identifiable, Hashable, Sendable {
     let id = UUID()
     let date: Date

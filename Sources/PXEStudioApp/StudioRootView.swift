@@ -523,14 +523,18 @@ private struct StudioServerInspector: View {
                 Text("Live service").font(StudioTypography.groupTitle)
                 commonProperties
                 StudioPropertyRow(title: "Ready images", value: "\(model.readyImageCount)", symbol: "checkmark.seal")
-                StudioPropertyRow(title: "Active clients", value: model.snapshot.activeSessionCountText, symbol: "laptopcomputer")
-                StudioPropertyRow(title: "Throughput", value: currentThroughput, symbol: "arrow.up.arrow.down", monospaced: true)
+                StudioPropertyRow(title: "Active clients", value: model.presentedActiveSessionCountText, symbol: "laptopcomputer")
+                StudioPropertyRow(title: "Throughput", value: model.presentedCurrentThroughputText, symbol: "arrow.up.arrow.down", monospaced: true)
                 Text("Service health").font(StudioTypography.groupTitle).padding(.top, StudioSpacing.xSmall)
                 ForEach(model.snapshot.services) { service in
+                    let presentation = StudioServiceHealthPresentation.resolve(
+                        service: service,
+                        availability: model.presentedServiceAvailability(for: service)
+                    )
                     StudioPropertyRow(
                         title: service.kind.rawValue,
-                        value: service.detail,
-                        symbol: service.isHealthy ? "checkmark.circle.fill" : "circle"
+                        value: presentation.value,
+                        symbol: presentation.symbol
                     )
                 }
             }
@@ -564,10 +568,6 @@ private struct StudioServerInspector: View {
             StudioPropertyRow(title: "Interface", value: model.snapshot.interfaceLabel, symbol: "cable.connector")
             StudioPropertyRow(title: "Mode", value: "ProxyDHCP only", symbol: "shield.lefthalf.filled")
         }
-    }
-
-    private var currentThroughput: String {
-        model.snapshot.currentThroughputText
     }
 
     private var degradedEvidence: String {
