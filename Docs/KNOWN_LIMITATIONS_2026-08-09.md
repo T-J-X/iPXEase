@@ -20,6 +20,10 @@ must remain visible until the corresponding evidence is retained.
   (the retained control-room capture is 1235 × 768).
 - The new compact Network layout regression compiles, but its current beta UI
   runner exited before bootstrapping; no Network UI-test pass is claimed.
+- The wide Image Library search/dock non-intersection regression is compiled
+  and covered in the production UI-test source, but no new live UI-runner pass
+  is claimed for that assertion; the accepted Settings pass remains the live
+  titlebar evidence.
 - Stages 2–5 remain open and partial. The complete UI matrix, correctness and
   security audit, ISO-library/download workflows, and client boot/automation
   contracts have not completed their handoff gates.

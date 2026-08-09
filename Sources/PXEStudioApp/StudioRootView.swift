@@ -4,6 +4,14 @@ enum StudioWorkspaceLayoutPolicy {
     static let minimumInspectorWidthWithSidebar: CGFloat = 1_270
     static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
     static let compactDockTopReservation: CGFloat = 60
+    /// Wide pages keep their top-right controls in an overlay dock. Reserve
+    /// enough trailing space for that dock when a page exposes a top-right
+    /// search/control field, so the field never sits underneath the dock.
+    static let toolbarDockTrailingReservation: CGFloat = 420
+
+    static func pageControlTrailingReservation(inspectorFits: Bool) -> CGFloat {
+        inspectorFits ? toolbarDockTrailingReservation : 0
+    }
 
     static func inspectorFits(width: CGFloat, sidebarVisible: Bool) -> Bool {
         width >= (sidebarVisible

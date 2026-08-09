@@ -365,6 +365,21 @@ This is a local integration gate only: Q0/Q1/Q2 guest outcomes, physical PXE,
 Secure Boot, unattended-install adapters, and signed helper distribution
 remain open.
 
+## Wide content/header dock follow-up
+
+The wide Image Library header now reserves a trailing dock band instead of
+putting invisible padding on the search control itself. This preserves the
+search capsule's true accessibility/hit frame while keeping it clear of the
+overlay toolbar dock. The pure `InspectorPresentationTests` policy coverage
+passes for both compact (zero reservation) and wide (420-point reservation)
+workspaces. The production UI test source checks the non-intersection at
+1420 × 880; its build-for-testing compilation passed, but no new live UI
+runner result is claimed because the beta runner's prior follow-up was
+interrupted. The final arm64 gate and Release evidence are recorded in
+`.build/validation/check-search-dock-final-20260809.log`,
+`.build/validation/release-arm64-search-dock-20260809.log`, and
+`.build/validation/release-arm64-search-dock-verify-20260809.log`.
+
 A no-hardlink depth-one fresh clone of the synchronized `master` at exact
 `b1dee188a0315e273267a24e9a0894e202ab25a8` reran the same direct Xcode 27
 arm64 `ARCHS=arm64 ./Scripts/check.sh` command successfully. Its four test

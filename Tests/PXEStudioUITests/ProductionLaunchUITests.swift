@@ -358,6 +358,17 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertFalse(overviewHeader.frame.intersects(globalInspector.frame))
         inspector.click()
         waitForExistence(false, of: globalInspector)
+
+        let images = element("sidebar.images", in: app)
+        XCTAssertTrue(images.waitForExistence(timeout: 5))
+        images.click()
+        XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
+        let imageSearch = element("images.searchControl", in: app)
+        XCTAssertTrue(imageSearch.waitForExistence(timeout: 5))
+        XCTAssertFalse(
+            dock.frame.intersects(imageSearch.frame),
+            "The wide Image Library search control must remain outside the toolbar dock"
+        )
     }
 
     @MainActor

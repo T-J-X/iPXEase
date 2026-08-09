@@ -263,6 +263,14 @@ struct StudioImageLibraryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     imageSearchField
+
+                    Color.clear
+                        .frame(
+                            width: StudioWorkspaceLayoutPolicy.pageControlTrailingReservation(
+                                inspectorFits: model.inspectorFitsCurrentWindow
+                            )
+                        )
+                        .accessibilityHidden(true)
                 }
 
                 VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -337,6 +345,11 @@ struct StudioImageLibraryView: View {
         .overlay {
             Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         }
+        // The main toolbar dock is an overlay in wide workspaces. Keep the
+        // search control in its own trailing band instead of allowing it to
+        // expand underneath the inspector/history/server controls. The band
+        // is reserved by the wide header row so this control's hit frame stays
+        // limited to the visible capsule.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("images.searchControl")
     }

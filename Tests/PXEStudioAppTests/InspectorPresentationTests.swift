@@ -28,6 +28,17 @@ struct InspectorPresentationTests {
         #expect(StudioWorkspaceLayoutPolicy.compactDockTopReservation >= 56)
     }
 
+    @Test("wide page controls reserve a trailing toolbar dock band")
+    func widePageControlReservation() {
+        #expect(StudioWorkspaceLayoutPolicy.pageControlTrailingReservation(inspectorFits: false) == 0)
+        #expect(
+            StudioWorkspaceLayoutPolicy.pageControlTrailingReservation(inspectorFits: true)
+                == StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation
+        )
+        #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation >= 360)
+        #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation < 520)
+    }
+
     @Test("fractional geometry noise is ignored without losing inspector boundary changes")
     func geometryUpdatePolicyPreservesBoundaries() {
         #expect(!StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(

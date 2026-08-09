@@ -191,3 +191,21 @@ also checked from a fresh depth-one clone with no hardlinks. The same arm64
 gate passed 19/162/364/77 test products (622 total), the Debug build,
 production fixture guard, and Q2 workflow smoke; the clone log is retained at
 `/tmp/pxease-fresh-b1dee18.pi6PsZ/fresh-check.log` on the validation host.
+
+## Wide content/header dock reservation follow-up
+
+The Image Library header now reserves a dedicated trailing band whenever the
+workspace is wide enough to show the right toolbar dock. The search capsule
+keeps its real visible accessibility frame while the header row reserves the
+space, so expanding or focusing search cannot cover the inspector/history/
+server controls. A pure layout-policy test covers the wide and compact cases,
+and the production UI test asserts that the search control does not intersect
+the dock at 1420 × 880. The direct arm64 build-for-testing passed. The fresh
+canonical arm64 gate passed 19/165/365/77 tests (626 total), the Debug build,
+fixture guard, and Q2 structural smoke in
+`.build/validation/check-search-dock-final-20260809.log` (exit 0). The
+explicit arm64 Release build and production-content verifier passed in
+`.build/validation/release-arm64-search-dock-20260809.log` and
+`.build/validation/release-arm64-search-dock-verify-20260809.log`.
+This is layout/build evidence; the beta UI runner's interrupted follow-up is
+not counted as a live full-matrix pass.
