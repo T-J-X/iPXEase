@@ -156,3 +156,30 @@ A follow-on scripted run at `00:26:21Z` used `run-q0-vm-readiness.sh --no-vmnet 
      `./Scripts/run-q0-vm-readiness.sh --iso-smoke`.
 2. Once bridge creation succeeds, proceed with the full PHASE0 physical/VM capture
    chain and record menu/kernel/initrd/source evidence for Q0-C.
+
+## Current checkpoint refresh — `ee36633` (2026-08-09)
+
+The exact Ubuntu 24.04.4 desktop ISO was re-fetched to the configured path after
+the local copy was absent and verified against the Ubuntu-published digest:
+
+```text
+path: /Users/terry/Documents/ISOS/ubuntu-24.04.4-desktop-amd64.iso
+bytes: 6655619072
+sha256: 3a4c9877b483ab46d7c3fbe165a0db275e1ae3cfe56a5657e5a47c2f99a99d1e
+```
+
+Two bounded `--no-vmnet --iso-smoke` runs were retained for the current
+checkpoint:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vm-readiness-ubuntu244-20260809T2003Z`
+  (8-second firmware probes, 12-second ISO probes).
+- `/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vm-readiness-ubuntu244-long-20260809T2005Z`
+  (5-second firmware probes, 30-second ISO probes).
+
+The SeaBIOS ISO path reached iPXE, configured user-net `10.0.2.15`, and
+rendered the Ubuntu GRUB selector. OVMF exposed the CD filesystem as `FS0:` but
+returned `Boot0001 ... Not Found` and fell back to its EFI shell before the
+bounded timeout. These are firmware/media handoff observations only: no
+PXEase listener, PXEase menu, installer/live entrypoint, guest marker, or
+cleanup result was exercised. vmnet bridging, Q0 data-plane capture, Q1/Q2,
+and physical ASUS boot therefore remain open.
