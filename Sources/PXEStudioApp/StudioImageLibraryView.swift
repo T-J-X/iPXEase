@@ -51,7 +51,6 @@ struct StudioImageLibraryView: View {
             model.importImages(at: isos)
             return true
         } isTargeted: { isDropTargeted = $0 }
-        .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search images")
         .sheet(isPresented: Binding(
             get: { model.imageRemovalPreflight != nil },
             set: { isPresented in
@@ -253,12 +252,29 @@ struct StudioImageLibraryView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.large) {
-            StudioPageHeader(
-                title: "Image Library",
-                subtitle: "Validated operating-system media and generated boot assets.",
-                symbol: StudioDestination.images.symbol,
-                accessibilityIdentifier: "screen.images"
-            )
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: StudioSpacing.xLarge) {
+                    StudioPageHeader(
+                        title: "Image Library",
+                        subtitle: "Validated operating-system media and generated boot assets.",
+                        symbol: StudioDestination.images.symbol,
+                        accessibilityIdentifier: "screen.images"
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    imageSearchField
+                }
+
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    StudioPageHeader(
+                        title: "Image Library",
+                        subtitle: "Validated operating-system media and generated boot assets.",
+                        symbol: StudioDestination.images.symbol,
+                        accessibilityIdentifier: "screen.images"
+                    )
+                    imageSearchField
+                }
+            }
 
             if model.isImporting, model.importBatchTotal > 0 {
                 StudioCard(padding: StudioSpacing.medium) {
@@ -294,6 +310,35 @@ struct StudioImageLibraryView: View {
                 libraryControls
             }
         }
+    }
+
+    private var imageSearchField: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search images", text: $searchQuery)
+                .textFieldStyle(.plain)
+                .accessibilityIdentifier("images.search")
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear image search")
+            }
+        }
+        .padding(.horizontal, StudioSpacing.medium)
+        .frame(width: 250, height: 32)
+        .background(.thinMaterial, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("images.searchControl")
     }
 
     private var libraryControls: some View {
