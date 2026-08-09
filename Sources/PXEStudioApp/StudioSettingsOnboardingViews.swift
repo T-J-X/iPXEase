@@ -13,7 +13,7 @@ struct StudioOnboardingView: View {
     let completion: () -> Void
     let postpone: () -> Void
 
-    @AppStorage("PXEStudio.onboardingStep") private var step = 0
+    @AppStorage(PXEasePreferenceKeys.onboardingStep) private var step = 0
     @State private var isShowingImageImporter = false
     @State private var navigationDirection: NavigationDirection = .forward
     private let scrollTopID = "onboarding.scrollTop"
@@ -141,7 +141,7 @@ struct StudioOnboardingView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button(step == steps.count - 1 ? "Enter PXE Studio" : "Continue") {
+            Button(step == steps.count - 1 ? "Enter PXEase" : "Continue") {
                 if step == steps.count - 1 { completion() }
                 else { changeStep(to: step + 1) }
             }
@@ -207,7 +207,7 @@ struct StudioOnboardingView: View {
             .accessibilityHidden(true)
 
             VStack(spacing: 9) {
-                Text("Welcome to PXE Studio")
+                Text("Welcome to PXEase")
                     .font(.title.weight(.semibold))
                 Text("Turn this Mac into a safe, beautiful network boot host—without replacing your router or hiding what is happening.")
                     .font(StudioTypography.body)
@@ -360,7 +360,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("network.badge.shield.half.filled", tint: StudioPalette.cyan)
             VStack(spacing: 8) {
                 Text("Confirm router DHCP safety").font(.title.bold())
-                Text("PXE Studio uses ProxyDHCP only. Diagnostics must prove the router remains the sole address authority for the selected interface.")
+                Text("PXEase uses ProxyDHCP only. Diagnostics must prove the router remains the sole address authority for the selected interface.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -519,7 +519,7 @@ struct StudioOnboardingView: View {
                         title: "Serving evidence",
                         detail: model.snapshot.connectionState == .available
                             ? model.snapshot.phase.title
-                            : model.snapshot.shellStatusTitle,
+                            : model.shellStatus.title,
                         passed: model.isConfirmedOnline
                     )
                 }

@@ -175,7 +175,7 @@ struct StudioOperationsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
-                    Text("Requested by PXE Studio")
+                    Text("Requested by PXEase")
                     Spacer()
                     Text(operation.updatedAt.formatted(date: .abbreviated, time: .shortened))
                 }

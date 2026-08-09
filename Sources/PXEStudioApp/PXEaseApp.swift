@@ -7,23 +7,28 @@ enum StudioWindowIdentity {
 
 @main
 @MainActor
-struct PXEStudioApp: App {
+struct PXEaseApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
     @State private var model: StudioAppModel
 
     init() {
         NSWindow.allowsAutomaticWindowTabbing = false
+        PXEaseLegacyIdentity.migrateUserDefaults()
         _model = State(initialValue: StudioAppModel())
     }
 
     var body: some Scene {
-        WindowGroup("PXE Studio", id: "main") {
+        WindowGroup(StudioBrand.displayName, id: "main") {
             StudioRootView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 620)
                 .background {
                     StudioWindowTabbingDisabler()
                 }
+                .windowDismissBehavior(.enabled)
+                .windowMinimizeBehavior(.enabled)
+                .windowResizeBehavior(.enabled)
+                .windowFullScreenBehavior(.enabled)
                 .onAppear { appDelegate.model = model }
         }
         .defaultSize(width: 1_420, height: 880)
@@ -71,17 +76,15 @@ struct PXEStudioApp: App {
             }
 
             CommandGroup(after: .sidebar) {
-                Button(model.isInspectorVisibleInWorkspace ? "Hide Inspector" : "Show Inspector") {
-                    model.isInspectorPresented.toggle()
+                Button(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel") {
+                    model.toggleRightPanel()
                 }
-                .disabled(!model.canPresentInspector)
+                .disabled(!model.canPresentRightPanel)
                 .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
 
         MenuBarExtra(
-            "PXE Studio",
-            systemImage: model.isConfirmedOnline ? "dot.radiowaves.left.and.right" : "network",
             isInserted: Binding(
                 get: { model.showMenuBarItem },
                 set: { model.showMenuBarItem = $0 }
@@ -89,6 +92,10 @@ struct PXEStudioApp: App {
         ) {
             StudioMenuBarView()
                 .environment(model)
+                .onAppear { appDelegate.model = model }
+        } label: {
+            StudioMenuBarItemLabel(status: model.shellStatus)
+                .onAppear { appDelegate.model = model }
         }
         .menuBarExtraStyle(.window)
 
@@ -96,7 +103,12 @@ struct PXEStudioApp: App {
             StudioSettingsView()
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 520)
+                .windowDismissBehavior(.enabled)
+                .windowMinimizeBehavior(.disabled)
+                .windowResizeBehavior(.disabled)
+                .windowFullScreenBehavior(.disabled)
         }
+        .windowToolbarStyle(.unified(showsTitle: false))
     }
 }
 

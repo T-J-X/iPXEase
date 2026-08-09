@@ -25,7 +25,7 @@ struct StudioDownloadsSettingsView: View {
             }
 
             Section("Provider configuration") {
-                Text("Use Add Custom Source in Downloads to configure a direct HTTPS ISO. PXE Studio requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
+                Text("Use Add Custom Source in Downloads to configure a direct HTTPS ISO. PXEase requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -91,7 +91,7 @@ struct StudioUserTrustedDownloadSourceRow: View {
                 }
             }
 
-            Text("Exact size and SHA-256 are enforced. Publisher identity and authenticity are not verified by PXE Studio for this source.")
+            Text("Exact size and SHA-256 are enforced. Publisher identity and authenticity are not verified by PXEase for this source.")
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -227,7 +227,7 @@ struct StudioUserTrustedDownloadSourceEditor: View {
 
                 Section("Explicit local trust") {
                     Label(
-                        "PXE Studio will verify the downloaded bytes against the size and SHA-256 you enter. It cannot establish that those values came from the software publisher.",
+                        "PXEase will verify the downloaded bytes against the size and SHA-256 you enter. It cannot establish that those values came from the software publisher.",
                         systemImage: "exclamationmark.shield.fill"
                     )
                     .foregroundStyle(StudioPalette.amber)
@@ -461,7 +461,7 @@ struct StudioDownloadArtifactRow: View {
             Button("Download Only", action: onDownloadOnly)
                 .buttonStyle(.bordered)
                 .disabled(disabledReason != nil)
-                .help(disabledReason ?? "Verify and retain the ISO in PXE Studio's managed downloads area")
+                .help(disabledReason ?? "Verify and retain the ISO in PXEase's managed downloads area")
                 .accessibilityIdentifier("downloads.artifact.\(artifact.id).downloadOnly")
 
             Button("Download & Import", action: onDownloadAndImport)

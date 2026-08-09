@@ -26,6 +26,7 @@ struct CapabilityClaimPresentationTests {
                 family: .windows,
                 name: "Windows 11",
                 release: "26H2",
+                edition: "Enterprise LTSC",
                 architecture: .x86_64
             ),
             status: .ready,
@@ -50,17 +51,39 @@ struct CapabilityClaimPresentationTests {
             supportedFirmware: [.legacyBIOS, .uefiX64],
             secureBootPolicy: .supported
         )
+        let referencedID = UUID()
+        let referenced = BootImage(
+            id: referencedID,
+            displayName: "Unrecognised ISO",
+            sourceFilename: "cachyos-desktop-linux-260628.iso",
+            sha256: String(repeating: "c", count: 64),
+            byteCount: 1,
+            operatingSystem: OperatingSystemDescriptor(
+                family: .custom,
+                name: "Unrecognised ISO",
+                architecture: .unknown
+            ),
+            status: .actionRequired,
+            relativeISOPath: nil
+        )
 
-        let presented = ProductionStudioService().adapt(ServiceSnapshot(images: [windows, linux]))
+        let presented = ProductionStudioService().adapt(ServiceSnapshot(images: [windows, linux, referenced]))
         let presentedWindows = try #require(presented.images.first { $0.id == windowsID })
         let presentedLinux = try #require(presented.images.first { $0.id == linuxID })
+        let presentedReferenced = try #require(presented.images.first { $0.id == referencedID })
 
         #expect(presentedWindows.readiness == .actionRequired)
+        #expect(presentedWindows.sourceFilename == "windows11.iso")
+        #expect(presentedWindows.edition == "Enterprise LTSC")
+        #expect(!presentedWindows.isReferencedOnly)
         #expect(presentedWindows.note?.contains("Windows") == true)
         #expect(!presentedWindows.secureBoot)
         #expect(!presentedWindows.firmwareModes.contains("Secure Boot"))
         #expect(presentedLinux.readiness == .ready)
         #expect(!presentedLinux.secureBoot)
         #expect(!presentedLinux.firmwareModes.contains("Secure Boot"))
+        #expect(presentedReferenced.readiness == .actionRequired)
+        #expect(presentedReferenced.sourceFilename == "cachyos-desktop-linux-260628.iso")
+        #expect(presentedReferenced.isReferencedOnly)
     }
 }

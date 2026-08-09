@@ -76,7 +76,7 @@ struct BootPublicationTests {
                     )
                 ),
             ],
-            title: "PXE Studio",
+            title: "PXEase",
             defaultEntryID: recoveryID,
             timeoutMilliseconds: 13_000
         )

@@ -20,7 +20,7 @@ struct PXEHTTPServerMain {
                 maximumConnections: options.maximumConnections
             ), telemetrySink: { telemetryOutput.emit($0) })
             try await server.start()
-            print("PXE Studio HTTP server listening on \(options.host):\(options.port)")
+            print("PXEase HTTP server listening on \(options.host):\(options.port)")
             await waitForTerminationSignal()
             try await server.stop()
             await telemetryOutput.flush()

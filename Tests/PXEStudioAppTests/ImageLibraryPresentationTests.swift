@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Image Library presentation")
 struct ImageLibraryPresentationTests {
-    @Test("search covers name, release, family, and architecture")
+    @Test("search covers presented title, source, edition, release, family, and architecture")
     func searchFields() {
         let ubuntu = image(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
@@ -18,7 +18,9 @@ struct ImageLibraryPresentationTests {
             name: "Recovery Environment",
             release: "27H2",
             family: .windows,
-            architecture: "arm64"
+            architecture: "arm64",
+            sourceFilename: "Win11_Recovery_27H2.iso",
+            edition: "Enterprise LTSC"
         )
         let images = [ubuntu, windows]
 
@@ -26,7 +28,37 @@ struct ImageLibraryPresentationTests {
         #expect(results(images, search: "26.04").map(\.id) == [ubuntu.id])
         #expect(results(images, search: "WINDOWS").map(\.id) == [windows.id])
         #expect(results(images, search: "arm64").map(\.id) == [windows.id])
+        #expect(results(images, search: "Win11_Recovery").map(\.id) == [windows.id])
+        #expect(results(images, search: "enterprise ltsc").map(\.id) == [windows.id])
         #expect(results(images, search: "   ").count == 2)
+    }
+
+    @Test("unknown ISO presentation stays useful without inventing operating-system metadata")
+    func unknownISOPresentation() {
+        let referenced = image(
+            id: UUID(),
+            name: "Unrecognised ISO",
+            release: "Unknown release",
+            family: .custom,
+            architecture: "unknown",
+            readiness: .actionRequired,
+            sourceFilename: "cachyos-desktop-linux-260628.iso",
+            isReferencedOnly: true
+        )
+        let managed = image(
+            id: UUID(),
+            name: "Unverified ISO",
+            release: "Unknown release",
+            family: .custom,
+            architecture: "unknown",
+            readiness: .unsupported,
+            sourceFilename: "mystery.iso"
+        )
+
+        #expect(referenced.presentationTitle == "cachyos-desktop-linux-260628")
+        #expect(referenced.metadataSummary == "Referenced ISO · Metadata pending preparation")
+        #expect(managed.presentationTitle == "mystery")
+        #expect(managed.metadataSummary == "ISO metadata unavailable")
     }
 
     @Test("filters distinguish ready images from every attention state")
@@ -77,6 +109,28 @@ struct ImageLibraryPresentationTests {
         }
     }
 
+    @Test("name sorting follows the title shown to the user")
+    func nameSortUsesPresentationTitle() {
+        let zulu = image(
+            id: UUID(uuidString: "30000000-0000-0000-0000-000000000001")!,
+            name: "Unverified ISO",
+            release: "Unknown release",
+            family: .custom,
+            architecture: "unknown",
+            sourceFilename: "zulu-rescue.iso"
+        )
+        let alpha = image(
+            id: UUID(uuidString: "40000000-0000-0000-0000-000000000001")!,
+            name: "Unverified ISO",
+            release: "Unknown release",
+            family: .custom,
+            architecture: "unknown",
+            sourceFilename: "alpha-rescue.iso"
+        )
+
+        #expect(results([zulu, alpha], sort: .name).map(\.id) == [alpha.id, zulu.id])
+    }
+
     private func results(
         _ images: [StudioBootImage],
         search: String = "",
@@ -99,7 +153,10 @@ struct ImageLibraryPresentationTests {
         architecture: String = "x86_64",
         sizeBytes: Int64 = 4_096,
         readiness: StudioImageReadiness = .ready,
-        importedAt: Date = Date(timeIntervalSince1970: 100)
+        importedAt: Date = Date(timeIntervalSince1970: 100),
+        sourceFilename: String = "",
+        edition: String? = nil,
+        isReferencedOnly: Bool = false
     ) -> StudioBootImage {
         StudioBootImage(
             id: id,
@@ -111,7 +168,10 @@ struct ImageLibraryPresentationTests {
             readiness: readiness,
             secureBoot: false,
             checksum: String(repeating: "a", count: 64),
-            importedAt: importedAt
+            importedAt: importedAt,
+            sourceFilename: sourceFilename,
+            edition: edition,
+            isReferencedOnly: isReferencedOnly
         )
     }
 }

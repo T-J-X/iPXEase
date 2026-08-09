@@ -40,22 +40,22 @@ if (( $# == 1 )); then
   purge=true
 fi
 if (( EUID != 0 )); then
-  echo "PXE Studio uninstall must run as root." >&2
+  echo "PXEase uninstall must run as root." >&2
   exit 77
 fi
 
 if /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
   echo "The privileged helper is still registered or running." >&2
-  echo "Open PXE Studio → Settings → Security, stop services, and remove the helper first." >&2
+  echo "Open PXEase → Settings → Security, stop services, and remove the helper first." >&2
   exit 65
 fi
 if /usr/bin/pgrep -f '^/Applications/PXE Studio[.]app/' >/dev/null 2>&1; then
-  echo "A PXE Studio process is still running. Quit the app and retry." >&2
+  echo "A PXEase process is still running. Quit the app and retry." >&2
   exit 65
 fi
 if [[ -d "$support_root" ]]; then
   if /usr/bin/hdiutil info | /usr/bin/grep -F "$support_root" >/dev/null 2>&1; then
-    echo "A PXE Studio managed image is still mounted. Reinstall and run Stop/repair before uninstalling." >&2
+    echo "A PXEase managed image is still mounted. Reinstall and run Stop/repair before uninstalling." >&2
     exit 65
   fi
   for active_ledger in \
@@ -70,7 +70,7 @@ if [[ -d "$support_root" ]]; then
   share_ledger="$support_root/State/smb-shares.json"
   if [[ -f "$share_ledger" &&
         "$(/bin/cat "$share_ledger" | /usr/bin/tr -d '[:space:]')" != "[]" ]]; then
-    echo "The helper still records PXE Studio-owned SMB shares. Reinstall and run Stop/repair first." >&2
+    echo "The helper still records PXEase-owned SMB shares. Reinstall and run Stop/repair first." >&2
     exit 65
   fi
   mount_ledger_root="$support_root/State/windows-mounts"
@@ -139,7 +139,7 @@ if [[ "$purge" == true ]]; then
           "$hidden" != "1" || "$password" != "*" ||
           (-n "$group_members" && "$group_members" != "$service_name") ||
           "$(/usr/bin/id -G "$service_name" | /usr/bin/xargs)" != "$gid" ]]; then
-      echo "The existing _pxestudio identity does not match PXE Studio's locked contract and was not deleted." >&2
+      echo "The existing _pxestudio identity does not match PXEase's locked contract and was not deleted." >&2
       exit 65
     fi
     if [[ "$(/usr/bin/dscl . -search /Users UniqueID "$uid" | /usr/bin/awk '{ print $1 }')" != "$service_name" ||
@@ -177,7 +177,7 @@ fi
 
 if [[ -e "$support_root" || -L "$support_root" ]]; then
   /bin/rm -rf -- "$support_root"
-  echo "Purged PXE Studio-managed data: $support_root"
+  echo "Purged PXEase-managed data: $support_root"
 fi
 
 if [[ "$user_exists" == true ]]; then
@@ -189,4 +189,4 @@ fi
 
 /usr/sbin/pkgutil --forget "$component_receipt" >/dev/null 2>&1 || true
 
-echo "PXE Studio full uninstall completed."
+echo "PXEase full uninstall completed."

@@ -75,7 +75,7 @@ public actor TemporarySMBShareManager {
                   listed.smbName == name,
                   listed.isSMBShared,
                   listed.isReadOnly else {
-                throw ServiceError.invalidConfiguration("macOS did not create the requested read-only PXE Studio SMB share.")
+                throw ServiceError.invalidConfiguration("macOS did not create the requested read-only PXEase SMB share.")
             }
         } catch {
             do {
@@ -103,7 +103,7 @@ public actor TemporarySMBShareManager {
 
     public func removeShare(named name: String) async throws {
         guard name.hasPrefix(prefix), shares[name] != nil else {
-            throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXE Studio.")
+            throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXEase.")
         }
         try await removeKnownShare(named: name)
     }
@@ -150,7 +150,7 @@ public actor TemporarySMBShareManager {
 
     private func removeKnownShare(named name: String) async throws {
         guard let ownedShare = shares[name], isOwnedName(name) else {
-            throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXE Studio.")
+                throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXEase.")
         }
         try await removeExternalShare(named: name, expectedDirectory: ownedShare.directory)
         shares.removeValue(forKey: name)
@@ -166,7 +166,7 @@ public actor TemporarySMBShareManager {
         if let listed = try await listedShare(named: name) {
             let canonicalExpected = expectedDirectory.standardizedFileURL.resolvingSymlinksInPath()
             guard listed.directory == canonicalExpected, listed.smbName == name else {
-                throw ServiceError.invalidConfiguration("Refusing to remove an SMB record that no longer matches PXE Studio's ledger.")
+                throw ServiceError.invalidConfiguration("Refusing to remove an SMB record that no longer matches PXEase's ledger.")
             }
         } else {
             return

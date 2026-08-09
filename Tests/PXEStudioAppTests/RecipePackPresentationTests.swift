@@ -95,7 +95,7 @@ struct RecipePackPresentationTests {
             version: SemanticVersion(version)!,
             manifestSHA256: String(repeating: "a", count: 64),
             publisherID: "org.pxestudio",
-            provenance: "PXE Studio",
+            provenance: "PXEase",
             trustPolicy: .bundledApplicationSeal,
             signatureAlgorithm: .applicationBundleSeal,
             keyID: "application-bundle",

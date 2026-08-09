@@ -43,7 +43,9 @@ enum StudioImageLibraryQuery {
 
     private static func matchesSearch(_ image: StudioBootImage, query: String) -> Bool {
         guard !query.isEmpty else { return true }
-        return image.name.localizedCaseInsensitiveContains(query)
+        return image.presentationTitle.localizedCaseInsensitiveContains(query)
+            || image.sourceFilename.localizedCaseInsensitiveContains(query)
+            || (image.edition?.localizedCaseInsensitiveContains(query) ?? false)
             || image.release.localizedCaseInsensitiveContains(query)
             || image.family.rawValue.localizedCaseInsensitiveContains(query)
             || image.architecture.localizedCaseInsensitiveContains(query)
@@ -70,7 +72,7 @@ enum StudioImageLibraryQuery {
     ) -> Bool {
         switch sort {
         case .name:
-            let comparison = first.name.localizedStandardCompare(second.name)
+            let comparison = first.presentationTitle.localizedStandardCompare(second.presentationTitle)
             if comparison != .orderedSame { return comparison == .orderedAscending }
         case .newest:
             if first.importedAt != second.importedAt { return first.importedAt > second.importedAt }

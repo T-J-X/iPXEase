@@ -1,5 +1,12 @@
 import SwiftUI
 
+enum StudioBrand {
+    static let displayName = "PXEase"
+    static let githubUsername = "T-J-X"
+    static let githubProfileURL = URL(string: "https://github.com/T-J-X")!
+    static let creationYear = 2026
+}
+
 enum StudioPalette {
     enum SemanticRole: CaseIterable {
         case indigo
@@ -40,6 +47,7 @@ enum StudioPalette {
     static let rose = semanticColor(.rose)
     static let backgroundWindow = Color(red: 9.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0) // #090C14
     static let workspacePanel = Color(red: 17.0 / 255.0, green: 22.0 / 255.0, blue: 31.0 / 255.0) // #11161F
+    static let frostedNavy = Color(red: 5.0 / 255.0, green: 18.0 / 255.0, blue: 34.0 / 255.0) // #051222
     static let raisedSurface = Color(red: 32.0 / 255.0, green: 41.0 / 255.0, blue: 54.0 / 255.0) // #202936
     static let hoverSurface = Color(red: 41.0 / 255.0, green: 54.0 / 255.0, blue: 71.0 / 255.0) // #293647
     static let primaryAction = Color(nsColor: NSColor(name: nil) { appearance in
@@ -64,6 +72,16 @@ enum StudioPalette {
         )
     })
     static let graphite = Color(red: 9.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0) // #090C14
+    static let interactiveTiffanyRGB = RGB(red: 61.0 / 255.0, green: 181.0 / 255.0, blue: 1) // #3DB5FF
+    static let activeBlueRGB = RGB(red: 22.0 / 255.0, green: 114.0 / 255.0, blue: 249.0 / 255.0) // #1672F9
+    static let accessibleActiveFillRGB = RGB(red: 12.0 / 255.0, green: 102.0 / 255.0, blue: 228.0 / 255.0) // #0C66E4
+    static let brandInkRGB = RGB(red: 4.0 / 255.0, green: 11.0 / 255.0, blue: 24.0 / 255.0) // #040B18
+    static let runningActionRGB = RGB(red: 19.0 / 255.0, green: 122.0 / 255.0, blue: 74.0 / 255.0) // #137A4A
+    static let interactiveTiffany = color(interactiveTiffanyRGB)
+    static let activeBlue = color(activeBlueRGB)
+    static let accessibleActiveFill = color(accessibleActiveFillRGB)
+    static let brandInk = color(brandInkRGB)
+    static let runningAction = color(runningActionRGB)
 
     static func semanticRGB(
         _ role: SemanticRole,
@@ -131,6 +149,10 @@ enum StudioPalette {
         })
     }
 
+    private static func color(_ rgb: RGB) -> Color {
+        Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
     static func phaseColor(_ phase: StudioServerPhase) -> Color {
         switch phase {
         case .online: mint
@@ -145,6 +167,16 @@ enum StudioPalette {
         case .unavailable: rose
         case .stale: amber
         case .available: phaseColor(snapshot.phase)
+        }
+    }
+
+    static func shellStatusColor(_ status: StudioShellStatus) -> Color {
+        switch status {
+        case .online: mint
+        case .starting, .stopping: cyan
+        case .stale, .attention: amber
+        case .disconnected: rose
+        case .offline: .secondary
         }
     }
 
@@ -199,10 +231,26 @@ enum StudioRadius {
     static let control: CGFloat = 8
     static let group: CGFloat = 10
     static let elevated: CGFloat = 12
+    static let dependencyNode: CGFloat = 11
+    static let button: CGFloat = 14
+}
+
+enum StudioSidebarRowVisualState: Equatable {
+    case inactive
+    case hovered
+    case selected
+
+    var horizontalScale: CGFloat {
+        1
+    }
+
+    var verticalScale: CGFloat {
+        1
+    }
 }
 
 enum StudioTypography {
-    static let screenTitle = Font.title2.weight(.semibold)
+    static let screenTitle = Font.system(size: 36, weight: .bold, design: .default)
     static let sectionTitle = Font.headline
     static let groupTitle = Font.callout.weight(.semibold)
     static let body = Font.callout
@@ -245,6 +293,12 @@ struct StudioWorkspaceBackground: View {
                     center: .topTrailing,
                     startRadius: 8,
                     endRadius: 720
+                )
+                RadialGradient(
+                    colors: [StudioPalette.activeBlue.opacity(colorScheme == .dark ? 0.10 : 0.035), .clear],
+                    center: .bottomLeading,
+                    startRadius: 12,
+                    endRadius: 560
                 )
             }
         }
@@ -300,8 +354,8 @@ struct StudioSurfaceBackground: View {
         }
         switch surface {
         case .content: return AnyShapeStyle(Color.clear)
-        case .grouped: return AnyShapeStyle(colorScheme == .dark ? StudioPalette.workspacePanel : Color(nsColor: .controlBackgroundColor))
-        case .elevated, .inspector: return AnyShapeStyle(colorScheme == .dark ? StudioPalette.raisedSurface : Color(nsColor: .underPageBackgroundColor))
+        case .grouped: return AnyShapeStyle(.ultraThinMaterial)
+        case .elevated, .inspector: return AnyShapeStyle(.thinMaterial)
         }
     }
 
@@ -318,9 +372,57 @@ struct StudioSurfaceBackground: View {
     }
 }
 
+struct StudioFrostedNavyPanel: View {
+    var cornerRadius: CGFloat = StudioRadius.elevated
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        shape
+            .fill(
+                reduceTransparency
+                    ? AnyShapeStyle(StudioPalette.workspacePanel)
+                    : AnyShapeStyle(.thinMaterial)
+            )
+            .overlay {
+                if !reduceTransparency {
+                    shape.fill(
+                        LinearGradient(
+                            colors: colorScheme == .dark
+                                ? [
+                                    StudioPalette.frostedNavy.opacity(0.78),
+                                    StudioPalette.frostedNavy.opacity(0.62),
+                                ]
+                                : [
+                                    Color.white.opacity(0.34),
+                                    StudioPalette.interactiveTiffany.opacity(0.08),
+                                ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    Color.primary.opacity(contrast == .increased ? 0.30 : 0.13),
+                    lineWidth: contrast == .increased ? 1.5 : 1
+                )
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
+    let interactive: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
 
@@ -331,7 +433,7 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
                 .background(Color(nsColor: .controlBackgroundColor), in: shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(0.22), lineWidth: 1) }
         } else if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(tint), in: shape)
+            content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
         } else {
             content
                 .background(tint ?? .clear, in: shape)
@@ -344,14 +446,101 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
 extension View {
     func studioLiquidControl<S: InsettableShape>(
         in shape: S,
-        tint: Color? = StudioPalette.indigo.opacity(0.12)
+        tint: Color? = StudioPalette.indigo.opacity(0.12),
+        interactive: Bool = false
     ) -> some View {
-        modifier(LiquidControlModifier(shape: shape, tint: tint))
+        modifier(LiquidControlModifier(shape: shape, tint: tint, interactive: interactive))
     }
 
     func studioContentWidth(_ maximum: CGFloat = 1_180) -> some View {
         frame(maxWidth: maximum, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
+    }
+}
+
+struct StudioSidebarBrandMark: View {
+    private let buildInfo = StudioBuildInfo()
+
+    var body: some View {
+        VStack(spacing: StudioSpacing.xSmall) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 126, height: 126)
+
+            VStack(spacing: 1) {
+                Text(StudioBrand.displayName)
+                    .font(.custom("Avenir Next", size: 17, relativeTo: .headline).weight(.semibold))
+                    .tracking(0.2)
+
+                Text("Version \(buildInfo.version)")
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(StudioBrand.displayName), version \(buildInfo.version)")
+        .accessibilityIdentifier("sidebar.brand")
+    }
+}
+
+struct StudioSidebarRowBackground: View {
+    let state: StudioSidebarRowVisualState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private let shape = RoundedRectangle(
+        cornerRadius: StudioRadius.button,
+        style: .continuous
+    )
+
+    var body: some View {
+        Group {
+            switch state {
+            case .inactive:
+                Color.clear
+            case .hovered:
+                if reduceTransparency {
+                    shape
+                        .fill(StudioPalette.interactiveTiffany.opacity(0.20))
+                        .overlay {
+                            shape.strokeBorder(
+                                StudioPalette.interactiveTiffany.opacity(0.62),
+                                lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                            )
+                        }
+                } else {
+                    shape
+                        .fill(StudioPalette.interactiveTiffany.opacity(0.08))
+                        .studioLiquidControl(
+                            in: shape,
+                            tint: StudioPalette.interactiveTiffany.opacity(0.24),
+                            interactive: true
+                        )
+                }
+            case .selected:
+                shape
+                    .fill(StudioPalette.activeBlue)
+                    .overlay {
+                        shape.strokeBorder(
+                            StudioPalette.interactiveTiffany.opacity(
+                                colorSchemeContrast == .increased ? 0.90 : 0.58
+                            ),
+                            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                        )
+                    }
+            }
+        }
+        .scaleEffect(x: state.horizontalScale, y: state.verticalScale)
+        .animation(
+            reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.03),
+            value: state
+        )
+        .accessibilityHidden(true)
     }
 }
 
@@ -630,16 +819,20 @@ struct StudioPageHeader: View {
     let accessibilityIdentifier: String
 
     var body: some View {
-        HStack(spacing: StudioSpacing.medium) {
+        HStack(spacing: StudioSpacing.large) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(StudioPalette.cyan)
-                .frame(width: 34, height: 34)
-                .background(StudioPalette.cyan.opacity(0.09), in: RoundedRectangle(cornerRadius: StudioRadius.control))
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(Color.primary)
+                .frame(width: 52, height: 52)
+                .studioLiquidControl(
+                    in: RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous),
+                    tint: StudioPalette.interactiveTiffany.opacity(0.08)
+                )
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Text(title).font(StudioTypography.screenTitle)
-                Text(subtitle).font(StudioTypography.caption).foregroundStyle(.secondary)
+                Text(subtitle).font(.body).foregroundStyle(.secondary)
             }
             Spacer(minLength: StudioSpacing.medium)
         }
@@ -650,6 +843,21 @@ struct StudioPageHeader: View {
 
 struct StudioServerToggle: View {
     @Environment(StudioAppModel.self) private var model
+    var fillsWidth = false
+    var minimumWidth: CGFloat = 116
+
+    private var accent: StudioServerActionAccent {
+        .resolve(
+            phase: model.snapshot.phase,
+            isConfirmedOnline: model.isConfirmedOnline,
+            isCommandRunning: model.isServerCommandRunning
+        )
+    }
+
+    private var title: String {
+        guard model.isServerCommandRunning else { return model.serverToggleTitle }
+        return model.shouldOfferServerStop ? "Stopping…" : "Starting…"
+    }
 
     var body: some View {
         Button(action: model.toggleServer) {
@@ -659,17 +867,148 @@ struct StudioServerToggle: View {
                 } else {
                     Image(systemName: model.shouldOfferServerStop ? "stop.fill" : "play.fill")
                 }
-                Text(model.isServerCommandRunning ? (model.lastCommandLabel ?? "Working…") : model.serverToggleTitle)
+                Text(title)
                     .fontWeight(.semibold)
             }
+            .frame(minWidth: minimumWidth, maxWidth: fillsWidth ? .infinity : nil)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.regular)
-        .tint(model.shouldOfferServerStop ? StudioPalette.rose : StudioPalette.primaryAction)
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(accent.tint)
+        .foregroundStyle(accent.foreground)
         .disabled(!model.canToggleServer)
         .help(model.serverToggleHelp)
-        .accessibilityLabel(model.shouldOfferServerStop ? "Stop PXE server" : "Start PXE server")
+        .accessibilityLabel(
+            model.isServerCommandRunning
+                ? "Server command in progress"
+                : model.shouldOfferServerStop ? "Stop PXE server" : "Start PXE server"
+        )
+        .accessibilityValue(model.snapshot.phase.title)
         .accessibilityHint(model.serverToggleHelp)
+    }
+}
+
+enum StudioServerActionAccent: Equatable {
+    case idle
+    case transitioning
+    case running
+    case attention
+
+    static func resolve(
+        phase: StudioServerPhase,
+        isConfirmedOnline: Bool,
+        isCommandRunning: Bool
+    ) -> Self {
+        if isCommandRunning { return .transitioning }
+
+        return switch phase {
+        case .offline: .idle
+        case .starting, .stopping: .transitioning
+        case .online: isConfirmedOnline ? .running : .attention
+        case .degraded: .attention
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .idle: StudioPalette.activeBlue
+        case .transitioning: StudioPalette.interactiveTiffany
+        case .running: StudioPalette.runningAction
+        case .attention: StudioPalette.amber
+        }
+    }
+
+    var foreground: Color {
+        switch self {
+        case .idle, .transitioning:
+            StudioPalette.brandInk
+        case .running:
+            .white
+        case .attention:
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let match = appearance.bestMatch(from: [
+                    .accessibilityHighContrastDarkAqua,
+                    .accessibilityHighContrastAqua,
+                    .darkAqua,
+                    .aqua,
+                ])
+                let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+                let rgb = foregroundRGB(appearance: isDark ? .dark : .light)
+                return NSColor(
+                    srgbRed: CGFloat(rgb.red),
+                    green: CGFloat(rgb.green),
+                    blue: CGFloat(rgb.blue),
+                    alpha: 1
+                )
+            })
+        }
+    }
+
+    func tintRGB(
+        appearance: StudioPalette.Appearance,
+        contrast: StudioPalette.Contrast
+    ) -> StudioPalette.RGB {
+        switch self {
+        case .idle:
+            StudioPalette.activeBlueRGB
+        case .transitioning:
+            StudioPalette.interactiveTiffanyRGB
+        case .running:
+            StudioPalette.runningActionRGB
+        case .attention:
+            StudioPalette.semanticRGB(.amber, appearance: appearance, contrast: contrast)
+        }
+    }
+
+    func foregroundRGB(appearance: StudioPalette.Appearance) -> StudioPalette.RGB {
+        switch self {
+        case .idle, .transitioning:
+            StudioPalette.brandInkRGB
+        case .running:
+            StudioPalette.RGB(red: 1, green: 1, blue: 1)
+        case .attention:
+            appearance == .dark
+                ? StudioPalette.brandInkRGB
+                : StudioPalette.RGB(red: 1, green: 1, blue: 1)
+        }
+    }
+}
+
+struct StudioRunChecksButton: View {
+    @Environment(StudioAppModel.self) private var model
+    var fillsWidth = false
+    var minimumWidth: CGFloat = 112
+    var accessibilityIdentifier = "toolbar.runChecks"
+
+    var body: some View {
+        Button(action: model.runDiagnostics) {
+            HStack(spacing: StudioSpacing.small) {
+                if model.isDiagnosticsRunning {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "checkmark.shield.fill")
+                }
+
+                Text(model.isDiagnosticsRunning ? "Checking…" : "Run Checks")
+                    .fontWeight(.semibold)
+            }
+            .frame(minWidth: minimumWidth, maxWidth: fillsWidth ? .infinity : nil)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(StudioPalette.interactiveTiffany)
+        .foregroundStyle(StudioPalette.brandInk)
+        .disabled(!model.canRunDiagnostics)
+        .help(model.diagnosticsActionHelp)
+        .accessibilityLabel(
+            model.isDiagnosticsRunning ? "Running network checks" : "Run network checks"
+        )
+        .accessibilityValue(model.preflightState.title)
+        .accessibilityHint(model.diagnosticsActionHelp)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 

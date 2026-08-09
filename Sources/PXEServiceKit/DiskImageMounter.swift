@@ -270,7 +270,7 @@ public struct DiskImageMountLedger: Sendable {
             }
             let matching = attachments.filter { $0.devices.contains(normalized) }
             guard matching.count == 1, let wholeDevice = matching.first?.wholeDevice else {
-                throw ServiceError.invalidConfiguration("The mounted device no longer matches PXE Studio's ledger.")
+                throw ServiceError.invalidConfiguration("The mounted device no longer matches PXEase's ledger.")
             }
             target = wholeDevice
         } else {
@@ -338,7 +338,7 @@ public struct DiskImageMountLedger: Sendable {
             throw ServiceError.commandFailed(
                 executable: executableURL.path,
                 status: -1,
-                message: "The ledgered PXE Studio inspection device remains attached after detach."
+                message: "The ledgered PXEase inspection device remains attached after detach."
             )
         }
         if let recordedMountPoint,
@@ -833,7 +833,7 @@ public actor SystemDiskImageMounter: DiskImageMounting {
                         ? "The unsafe attachment was removed."
                         : "Cleanup could not be confirmed. \(cleanup.detail)"
                     throw ServiceError.importFailed(
-                        "The disk image mount did not satisfy PXE Studio's read-only isolation policy. "
+                        "The disk image mount did not satisfy PXEase's read-only isolation policy. "
                             + "\(cleanupDetail) \(error.localizedDescription)"
                     )
                 }
@@ -1104,7 +1104,7 @@ public actor SystemDiskImageMounter: DiskImageMounting {
         guard associations.count == 1,
               associations[0].wholeDevice == wholeDevice else {
             throw ServiceError.importFailed(
-                "The mounted device is not the exact attachment for PXE Studio's managed ISO."
+                "The mounted device is not the exact attachment for PXEase's managed ISO."
             )
         }
     }

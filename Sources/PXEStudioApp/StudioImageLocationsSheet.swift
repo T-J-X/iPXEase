@@ -115,7 +115,7 @@ struct StudioImageLocationsSheet: View {
             Button("Cancel", role: .cancel) { pendingPreparation = nil }
         } message: { candidate in
             Text(
-                "PXE Studio will make a verified managed copy of \(candidate.filename) and leave the original in \(candidate.sourceName) untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
+                "PXEase will make a verified managed copy of \(candidate.filename) and leave the original in \(candidate.sourceName) untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
             )
         }
         .alert(
@@ -244,7 +244,7 @@ struct StudioImageLocationsSheet: View {
                 .accessibilityIdentifier("images.locations.attach")
 
                 Text(
-                    "PXE Studio first verifies the selected file’s exact size and SHA-256. "
+                    "PXEase first verifies the selected file’s exact size and SHA-256. "
                     + "It stores a read-only reference without copying or deleting the file. "
                     + "A referenced-only primary remains Action Required and is not served until preparation completes. "
                     + "Preparation is available only while the exact linked ISO Folder observation remains verified and available."
@@ -311,7 +311,7 @@ struct StudioImageLocationsSheet: View {
         case .cancelled:
             preparationResultNotice(
                 title: "Preparation cancelled",
-                detail: "PXE Studio stopped waiting for this preparation. Refresh the image locations before retrying if the helper may already have committed the managed copy.",
+                detail: "PXEase stopped waiting for this preparation. Refresh the image locations before retrying if the helper may already have committed the managed copy.",
                 symbol: "stop.circle",
                 tint: StudioPalette.amber,
                 candidate: candidate
@@ -353,7 +353,7 @@ struct StudioImageLocationsSheet: View {
             Text("Create a managed boot copy")
                 .font(.body.weight(.semibold))
             Text(
-                "PXE Studio can copy the verified \(candidate.filename) into its managed library, validate its boot assets, and leave the original file untouched."
+                "PXEase can copy the verified \(candidate.filename) into its managed library, validate its boot assets, and leave the original file untouched."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -558,7 +558,7 @@ struct StudioImageLocationsSheet: View {
         let primaryDetail = remainingLocations.first(where: \.isPrimary).map {
             " PXE boot continues to use \($0.studioTitle) (\($0.availability.studioTitle))."
         } ?? ""
-        return "PXE Studio will forget \(locationName) for “\(listing.canonicalDisplayName)”. "
+        return "PXEase will forget \(locationName) for “\(listing.canonicalDisplayName)”. "
             + "The original ISO stays where it is and will not be deleted. "
             + "\(remainingLocations.count) \(remainingLocations.count == 1 ? "location remains" : "locations remain") recorded: "
             + "\(managedCopies) managed \(managedCopies == 1 ? "copy" : "copies") "
@@ -837,7 +837,7 @@ private extension PXECore.ImageLocationDisclosure {
 private extension PXECore.ImageLocationOwnership {
     var studioTitle: String {
         switch self {
-        case .managed: "PXE Studio-managed copy"
+        case .managed: "PXEase-managed copy"
         case .referenced: "User-owned referenced ISO"
         case .legacyHybrid: "Legacy combined managed and referenced location"
         }

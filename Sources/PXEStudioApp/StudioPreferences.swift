@@ -1,5 +1,39 @@
 import Foundation
 
+enum PXEasePreferenceKeys {
+    static let payload = "PXEase.preferences"
+    static let hasCompletedOnboarding = "PXEase.hasCompletedOnboarding"
+    static let onboardingStep = "PXEase.onboardingStep"
+    static let sidebarVisible = "PXEase.sidebarVisible"
+    static let inspectorPresented = "PXEase.isInspectorPresented"
+}
+
+enum PXEaseLegacyIdentity {
+    static let preferencePayload = "PXEStudio.preferences"
+    static let hasCompletedOnboarding = "PXEStudio.hasCompletedOnboarding"
+    static let onboardingStep = "PXEStudio.onboardingStep"
+    static let sidebarVisible = "PXEStudio.sidebarVisible"
+    static let inspectorPresented = "PXEStudio.isInspectorPresented"
+
+    static func migrateUserDefaults(_ defaults: UserDefaults = .standard) {
+        let pairs = [
+            (preferencePayload, PXEasePreferenceKeys.payload),
+            (hasCompletedOnboarding, PXEasePreferenceKeys.hasCompletedOnboarding),
+            (onboardingStep, PXEasePreferenceKeys.onboardingStep),
+            (sidebarVisible, PXEasePreferenceKeys.sidebarVisible),
+            (inspectorPresented, PXEasePreferenceKeys.inspectorPresented),
+        ]
+
+        for (legacyKey, currentKey) in pairs {
+            guard defaults.object(forKey: currentKey) == nil,
+                  let legacyValue = defaults.object(forKey: legacyKey) else {
+                continue
+            }
+            defaults.set(legacyValue, forKey: currentKey)
+        }
+    }
+}
+
 struct StudioPreferences: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
     static let defaultHTTPPort = 8_080
@@ -45,8 +79,9 @@ protocol StudioPreferencesStoring: AnyObject {
 
 @MainActor
 final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
-    static let payloadKey = "PXEStudio.preferences"
-    static let legacyInspectorKey = "PXEStudio.isInspectorPresented"
+    static let payloadKey = PXEasePreferenceKeys.payload
+    static let legacyPayloadKey = PXEaseLegacyIdentity.preferencePayload
+    static let legacyInspectorKey = PXEaseLegacyIdentity.inspectorPresented
 
     private let defaults: UserDefaults
     private let encoder = JSONEncoder()
@@ -57,7 +92,10 @@ final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
     }
 
     func load() -> StudioPreferences {
-        if let payload = defaults.data(forKey: Self.payloadKey),
+        PXEaseLegacyIdentity.migrateUserDefaults(defaults)
+
+        if let payload = defaults.data(forKey: Self.payloadKey)
+            ?? defaults.data(forKey: Self.legacyPayloadKey),
            let envelope = try? decoder.decode(StudioPreferencesVersionEnvelope.self, from: payload) {
             switch envelope.schemaVersion {
             case 1:
@@ -71,10 +109,10 @@ final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
             }
         }
 
-        let legacyInspector = defaults.object(forKey: Self.legacyInspectorKey) as? Bool
+        let legacyInspector = defaults.object(forKey: PXEasePreferenceKeys.inspectorPresented) as? Bool
+            ?? defaults.object(forKey: Self.legacyInspectorKey) as? Bool
         let migrated = StudioPreferences(inspectorVisible: legacyInspector ?? false)
         save(migrated)
-        defaults.removeObject(forKey: Self.legacyInspectorKey)
         return migrated
     }
 

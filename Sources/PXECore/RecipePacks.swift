@@ -486,7 +486,7 @@ public enum RecipePackError: Error, Equatable, Sendable, CustomStringConvertible
         case .digestMismatch: "The recipe-pack manifest digest does not match its canonical bytes."
         case .manifestNotCanonical: "The recipe-pack manifest is not in the canonical wire format."
         case .manifestInvalid(let reason): "The recipe-pack manifest is invalid: \(reason)"
-        case .incompatibleApplication: "The recipe pack is incompatible with this PXE Studio version."
+        case .incompatibleApplication: "The recipe pack is incompatible with this PXEase version."
         case .incompatibleRecipeAPI: "The recipe pack is incompatible with this recipe API version."
         case .untrustedKey(let keyID): "Recipe-pack signing key \(keyID) is not pinned for this publisher."
         case .signatureInvalid: "The recipe-pack signature is invalid."

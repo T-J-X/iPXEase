@@ -1,6 +1,6 @@
 # Embedded runtime components
 
-This directory is copied into `PXE Studio.app/Contents/Resources/ThirdParty` by the Xcode archive build.
+This directory is copied into the PXEase application bundle's `Contents/Resources/ThirdParty` directory by the Xcode archive build.
 
 | Payload | Pin | Origin | Integrity |
 |---|---:|---|---|
@@ -37,4 +37,4 @@ the shim's `ipxe.efi` child.
 
 ## GPL source availability
 
-License texts and reproducible download/build scripts are necessary but may not by themselves satisfy every distribution obligation. `Scripts/fetch-source-offer.sh` assembles the exact verified dnsmasq, iPXE, and wimboot sources with the matching manifest and scripts into a separately publishable zip. Developer ID builds require this artifact, and notarization refuses to proceed without it. The distributor must publish and retain it in the manner required for the release channel. Operating-system ISOs are never bundled or downloaded by PXE Studio.
+License texts and reproducible download/build scripts are necessary but may not by themselves satisfy every distribution obligation. `Scripts/fetch-source-offer.sh` assembles the exact verified dnsmasq, iPXE, and wimboot sources with the matching manifest and scripts into a separately publishable zip. Developer ID builds require this artifact, and notarization refuses to proceed without it. The distributor must publish and retain it in the manner required for the release channel. Operating-system ISOs are never bundled or downloaded by PXEase.

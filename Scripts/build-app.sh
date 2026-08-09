@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# PXE Studio is an Xcode application, not a hand-assembled SwiftPM bundle.
+# PXEase is an Xcode application, not a hand-assembled SwiftPM bundle.
 # Xcode is responsible for compiling the asset catalog, embedding Sparkle,
 # copying resources, and producing an archive with the expected macOS layout.
 

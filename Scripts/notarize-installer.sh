@@ -24,14 +24,14 @@ pxe_require_team_id "$team_id"
 if [[ -z "$package_path" ]]; then
   package_candidates=("$output_root"/PXEStudio-*.pkg(Nom))
   if (( ${#package_candidates[@]} == 0 )); then
-    echo "No signed PXE Studio installer exists under: $output_root" >&2
+    echo "No signed PXEase installer exists under: $output_root" >&2
     exit 66
   fi
   package_path="${package_candidates[1]}"
 fi
 
 if [[ ! -f "$package_path" || -L "$package_path" ]]; then
-  echo "Signed PXE Studio installer not found: $package_path" >&2
+  echo "Signed PXEase installer not found: $package_path" >&2
   exit 66
 fi
 package_path="${package_path:A}"

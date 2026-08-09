@@ -97,7 +97,7 @@ enum StudioServiceError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidImage: "The selected file is not a readable ISO image."
-        case .helperUnavailable: "PXE Studio could not reach its privileged helper."
+        case .helperUnavailable: "PXEase could not reach its privileged helper."
         case .profileUnavailable: "The selected boot profile no longer exists."
         }
     }
@@ -1646,7 +1646,10 @@ final class ProductionStudioService: StudioServiceFacade {
             kernelArguments: image.kernelArguments ?? [],
             checksum: image.sha256,
             importedAt: image.importedAt,
-            note: notes.isEmpty ? nil : notes.joined(separator: " ")
+            note: notes.isEmpty ? nil : notes.joined(separator: " "),
+            sourceFilename: image.sourceFilename,
+            edition: image.operatingSystem.edition,
+            isReferencedOnly: image.relativeISOPath == nil
         )
     }
 

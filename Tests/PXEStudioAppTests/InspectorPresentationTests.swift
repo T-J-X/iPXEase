@@ -15,6 +15,19 @@ struct InspectorPresentationTests {
         #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: false))
     }
 
+    @Test("compact workspaces reserve a dedicated toolbar dock band")
+    func compactWorkspaceDockReservation() {
+        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 0, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 900, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 900, sidebarVisible: false))
+        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_269, sidebarVisible: true))
+        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_270, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_019, sidebarVisible: false))
+        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_020, sidebarVisible: false))
+        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_420, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.compactDockTopReservation >= 56)
+    }
+
     @Test("fractional geometry noise is ignored without losing inspector boundary changes")
     func geometryUpdatePolicyPreservesBoundaries() {
         #expect(!StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
@@ -90,13 +103,21 @@ struct InspectorPresentationTests {
         for destination in [
             StudioDestination.overview,
             .downloads,
-            .network,
             .activity,
             .diagnostics,
         ] {
             model.destination = destination
             #expect(model.canPresentInspector)
         }
+
+        model.destination = .network
+        #expect(!model.canPresentInspector)
+        #expect(model.canPresentRightPanel)
+        #expect(model.isRightPanelVisibleInWorkspace)
+        model.toggleRightPanel()
+        #expect(!model.isRightPanelVisibleInWorkspace)
+        model.toggleRightPanel()
+        #expect(model.isRightPanelVisibleInWorkspace)
 
         model.destination = .images
         #expect(!model.canPresentInspector)

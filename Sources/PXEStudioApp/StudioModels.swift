@@ -36,6 +36,57 @@ enum StudioObservationAvailability: String, Sendable {
     case unavailable
 }
 
+enum StudioShellStatus: Equatable, Sendable {
+    case disconnected
+    case stale
+    case offline
+    case starting
+    case online
+    case stopping
+    case attention
+
+    static func resolve(
+        connectionState: StudioObservationAvailability,
+        phase: StudioServerPhase,
+        hasCurrentEvidence: Bool
+    ) -> Self {
+        if connectionState == .unavailable { return .disconnected }
+        if connectionState == .stale || !hasCurrentEvidence { return .stale }
+
+        return switch phase {
+        case .offline: .offline
+        case .starting: .starting
+        case .online: .online
+        case .stopping: .stopping
+        case .degraded: .attention
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .disconnected: "Disconnected"
+        case .stale: "Status stale"
+        case .offline: "Offline"
+        case .starting: "Starting"
+        case .online: "Online"
+        case .stopping: "Stopping"
+        case .attention: "Needs attention"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .disconnected: "cable.connector.slash"
+        case .stale: "clock.badge.exclamationmark"
+        case .offline: "circle"
+        case .starting: "arrow.trianglehead.2.clockwise"
+        case .online: "checkmark.circle"
+        case .stopping: "stop.circle"
+        case .attention: "exclamationmark.triangle"
+        }
+    }
+}
+
 enum StudioImageFamily: String, CaseIterable, Sendable {
     case ubuntu = "Ubuntu"
     case debian = "Debian"
@@ -87,6 +138,37 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var checksum: String
     var importedAt: Date
     var note: String?
+    var sourceFilename = ""
+    var edition: String?
+    var isReferencedOnly = false
+
+    var presentationTitle: String {
+        let genericTitles = ["unverified iso", "unrecognised iso", "unknown iso"]
+        guard genericTitles.contains(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
+              !sourceFilename.isEmpty else { return name }
+        let filenameTitle = URL(fileURLWithPath: sourceFilename)
+            .deletingPathExtension()
+            .lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return filenameTitle.isEmpty ? name : filenameTitle
+    }
+
+    var metadataSummary: String {
+        var parts: [String] = []
+        if let edition = meaningfulMetadataValue(edition) {
+            parts.append(edition)
+        }
+        if let release = meaningfulMetadataValue(release), !parts.contains(release) {
+            parts.append(release)
+        }
+        if let architecture = meaningfulMetadataValue(architecture) {
+            parts.append(architecture)
+        }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        return isReferencedOnly
+            ? "Referenced ISO · Metadata pending preparation"
+            : "ISO metadata unavailable"
+    }
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
@@ -95,6 +177,17 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var firmwareSummary: String {
         if !firmwareModes.isEmpty { return firmwareModes.joined(separator: " + ") }
         return secureBoot ? "UEFI + Secure Boot" : "Firmware not declared"
+    }
+
+    private func meaningfulMetadataValue(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.lowercased()
+        guard !trimmed.isEmpty,
+              !["unknown", "unknown release", "unspecified", "n/a"].contains(normalized) else {
+            return nil
+        }
+        return trimmed
     }
 }
 

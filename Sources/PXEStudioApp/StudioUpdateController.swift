@@ -285,7 +285,7 @@ final class StudioUpdateController: NSObject, StudioUpdating, SPUUpdaterDelegate
 
     func updater(_ updater: SPUUpdater, shouldProceedWithUpdate updateItem: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
         guard configuration.permitsUpgrade(to: updateItem.versionString) else {
-            throw admissionError("PXE Studio rejected an update whose build is not newer than the installed build.")
+            throw admissionError("PXEase rejected an update whose build is not newer than the installed build.")
         }
         guard admissionProvider?() == true else {
             throw admissionError(
@@ -392,7 +392,7 @@ final class StudioUpdateController: NSObject, StudioUpdating, SPUUpdaterDelegate
         guard let installationPreparation else {
             state = .installationDeferred(
                 version: pendingInstallation.version,
-                reason: "PXE Studio could not confirm that privileged work stopped. Keep the app open and retry."
+                reason: "PXEase could not confirm that privileged work stopped. Keep the app open and retry."
             )
             return
         }
@@ -410,7 +410,7 @@ final class StudioUpdateController: NSObject, StudioUpdating, SPUUpdaterDelegate
                 self.installationPreparationTask = nil
                 self.state = .installationDeferred(
                     version: pendingInstallation.version,
-                    reason: "Installation is paused because PXE Studio could not confirm a safe Stop: \(error.localizedDescription)"
+                    reason: "Installation is paused because PXEase could not confirm a safe Stop: \(error.localizedDescription)"
                 )
             }
         }

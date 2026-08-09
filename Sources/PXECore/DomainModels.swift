@@ -262,7 +262,7 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
     public var recipeID: String?
     public var status: BootImageStatus
     public var statusMessage: String?
-    /// Present only when PXE Studio owns a managed ISO copy. Referenced-only
+    /// Present only when PXEase owns a managed ISO copy. Referenced-only
     /// catalog records remain Action Required until an explicit preparation
     /// workflow creates bootable support assets and authority.
     public var relativeISOPath: ManagedRelativePath?

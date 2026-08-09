@@ -181,7 +181,7 @@ public enum IPXEScriptRenderer {
     public static func renderMenu(
         endpoint: HTTPServerEndpoint,
         entries: [IPXEMenuEntry],
-        title: String = "PXE Studio",
+        title: String = "PXEase",
         defaultEntryID: String? = nil,
         timeoutMilliseconds: Int = 8_000
     ) throws -> String {

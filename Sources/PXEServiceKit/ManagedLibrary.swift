@@ -2171,7 +2171,7 @@ public actor ManagedLibrary {
                 )
             }
             if exactLocation.ownership != .managed {
-                blockers.append("Only a normalized PXE Studio-managed copy can be deleted selectively.")
+                blockers.append("Only a normalized PXEase-managed copy can be deleted selectively.")
             }
             if exactLocation.isPrimary {
                 blockers.append("Select another available managed copy as primary before deleting this copy.")

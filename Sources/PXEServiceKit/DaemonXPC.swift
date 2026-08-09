@@ -1201,7 +1201,7 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
         let retry = controller.retryAfterMilliseconds
         return PXECore.ServiceErrorDTO(
             code: "busy",
-            message: "PXE Studio is busy; retry after \(retry) ms.",
+            message: "PXEase is busy; retry after \(retry) ms.",
             recoverySuggestion: "Retry this operation after \(retry) milliseconds.",
             retryAfterMilliseconds: retry
         )

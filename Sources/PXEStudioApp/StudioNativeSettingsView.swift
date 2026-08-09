@@ -8,9 +8,11 @@ struct StudioSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @AppStorage("PXEStudio.onboardingStep") private var onboardingStep = 0
+    @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
+    @AppStorage(PXEasePreferenceKeys.onboardingStep) private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var toolbarSafeAreaInset: CGFloat = 52
     @State private var isConfirmingHelperRemoval = false
     private let buildInfo = StudioBuildInfo()
 
@@ -45,7 +47,7 @@ struct StudioSettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             List(selection: $selection) {
                 Section("Application") {
                     settingsRow(.general)
@@ -65,7 +67,16 @@ struct StudioSettingsView: View {
                 }
             }
             .listStyle(.sidebar)
+            .environment(\.controlSize, .regular)
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
+            .accessibilityIdentifier("settings.sidebar")
+            .overlay(alignment: .topTrailing) {
+                if columnVisibility != .detailOnly {
+                    settingsSidebarToggle
+                        .padding(.trailing, StudioSpacing.medium)
+                        .offset(y: -toolbarSafeAreaInset + 26)
+                }
+            }
         } detail: {
             Group {
                 switch selection {
@@ -81,11 +92,32 @@ struct StudioSettingsView: View {
                 case .about: aboutSettings
                 }
             }
+            .environment(\.controlSize, .regular)
             .navigationTitle(selection.rawValue)
         }
         .navigationSplitViewStyle(.balanced)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbar(removing: .sidebarToggle)
+        .background {
+            StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)
+        }
+        .overlay(alignment: .topLeading) {
+            if columnVisibility == .detailOnly {
+                settingsSidebarToggle
+                    .frame(width: 112, alignment: .trailing)
+                    .padding(.top, StudioSpacing.small)
+                    .padding(.trailing, StudioSpacing.medium)
+                    .offset(y: -toolbarSafeAreaInset + 18)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.safeAreaInsets.top
+        } action: { inset in
+            guard inset > 0, abs(toolbarSafeAreaInset - inset) >= 0.5 else { return }
+            toolbarSafeAreaInset = inset
+        }
         .alert(
-            "PXE Studio couldn’t complete that action",
+            "PXEase couldn’t complete that action",
             isPresented: Binding(
                 get: { model.presentedError != nil },
                 set: { if !$0 { model.presentedError = nil } }
@@ -97,12 +129,42 @@ struct StudioSettingsView: View {
         }
     }
 
+    private var settingsSidebarToggle: some View {
+        Button {
+            let handled = NSApp.sendAction(
+                #selector(NSSplitViewController.toggleSidebar(_:)),
+                to: nil,
+                from: nil
+            )
+            if !handled {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
+                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                }
+            }
+        } label: {
+            Image(systemName: "sidebar.leading")
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .studioLiquidControl(
+            in: Circle(),
+            tint: StudioPalette.interactiveTiffany.opacity(0.05),
+            interactive: true
+        )
+        .help(columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        .accessibilityLabel(columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        .accessibilityIdentifier("settings.toolbar.sidebar")
+        .accessibilityValue(columnVisibility == .detailOnly ? "Collapsed" : "Expanded")
+    }
+
     private var generalSettings: some View {
         Form {
             Section("App behavior") {
-                Toggle("Show PXE Studio in the menu bar", isOn: binding(\.showMenuBarItem))
+                Toggle("Show PXEase in the menu bar", isOn: binding(\.showMenuBarItem))
                 LabeledContent("Crash diagnostics", value: "Off · not configured")
-                Text("Closing the main window keeps the menu-bar service running. Quitting PXE Studio stops all listeners and temporary shares.")
+                Text("Closing the main window keeps the menu-bar service running. Quitting PXEase stops all listeners and temporary shares.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -137,7 +199,7 @@ struct StudioSettingsView: View {
             }
             StudioLibraryOrganizationSettings()
             Section {
-                Text("Changing the managed-library location is not part of the current helper contract. PXE Studio never serves files outside this library.")
+                Text("Changing the managed-library location is not part of the current helper contract. PXEase never serves files outside this library.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -216,7 +278,7 @@ struct StudioSettingsView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Text("PXE Studio accepts only bounded declarative packs whose canonical manifest, publisher signature, compatibility range, fixtures, and support-asset hashes all verify. Activating a pack republishes boot scripts and demotes images that no longer satisfy an exact Ready recipe.")
+                Text("PXEase accepts only bounded declarative packs whose canonical manifest, publisher signature, compatibility range, fixtures, and support-asset hashes all verify. Activating a pack republishes boot scripts and demotes images that no longer satisfy an exact Ready recipe.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -339,7 +401,7 @@ struct StudioSettingsView: View {
             Button("Remove Helper", role: .destructive) { model.unregisterHelper() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("PXE Studio will unregister the stopped helper. Your managed library and imported images are retained.")
+            Text("PXEase will unregister the stopped helper. Your managed library and imported images are retained.")
         }
     }
 
@@ -386,7 +448,7 @@ struct StudioSettingsView: View {
                 LabeledContent("Increase Contrast", value: contrast == .increased ? "On" : "Off")
             }
             Section {
-                Text("PXE Studio follows macOS appearance and accessibility settings. Change them in System Settings → Appearance or Accessibility.")
+                Text("PXEase follows macOS appearance and accessibility settings. Change them in System Settings → Appearance or Accessibility.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -417,8 +479,37 @@ struct StudioSettingsView: View {
 
     private var aboutSettings: some View {
         Form {
-            Section("PXE Studio") {
-                LabeledContent("Version", value: buildInfo.versionAndBuild)
+            Section {
+                HStack(alignment: .top, spacing: StudioSpacing.large) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 78, height: 78)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                        Text(StudioBrand.displayName)
+                            .font(StudioTypography.screenTitle)
+                            .accessibilityIdentifier("settings.about.name")
+                        Text("Version \(buildInfo.versionAndBuild)")
+                            .font(StudioTypography.body)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.about.version")
+                        Link("@\(StudioBrand.githubUsername)", destination: StudioBrand.githubProfileURL)
+                            .font(StudioTypography.body)
+                            .accessibilityLabel("\(StudioBrand.githubUsername) on GitHub")
+                            .help("Open the developer profile in your default browser")
+                            .accessibilityIdentifier("settings.about.github")
+                        Text("Made in \(StudioBrand.creationYear)")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.about.made")
+                    }
+                }
+                .padding(.vertical, StudioSpacing.small)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("settings.about.identity")
+
                 LabeledContent("Release channel", value: buildInfo.releaseChannel)
                 LabeledContent("Platform", value: "Native SwiftUI for macOS")
                 Text("A safe proxyDHCP control room for validated x86 network-boot media.")
@@ -492,5 +583,70 @@ struct StudioSettingsView: View {
             guard response == .OK, let url = panel.url else { return }
             model.installRecipePack(from: url)
         }
+    }
+}
+
+private final class StudioSettingsToolbarConfigurationView: NSView {
+    private weak var observedToolbar: NSToolbar?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        configureToolbar()
+    }
+
+    override func layout() {
+        super.layout()
+        configureToolbar()
+    }
+
+    func configureToolbar() {
+        guard let toolbar = window?.toolbar else { return }
+        if observedToolbar !== toolbar {
+            observedToolbar = toolbar
+            NotificationCenter.default.removeObserver(self)
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(toolbarWillAddItem(_:)),
+                name: NSToolbar.willAddItemNotification,
+                object: toolbar
+            )
+        }
+        removeAutomaticSidebarToggle()
+    }
+
+    func removeAutomaticSidebarToggle() {
+        guard let toolbar = window?.toolbar else { return }
+        while let index = toolbar.items.firstIndex(where: {
+            $0.itemIdentifier.rawValue.contains("navigationSplitView.toggleSidebar")
+        }) {
+            toolbar.removeItem(at: index)
+        }
+    }
+
+    @objc private func toolbarWillAddItem(_ notification: Notification) {
+        guard let toolbar = notification.object as? NSToolbar,
+              toolbar === observedToolbar else { return }
+        perform(#selector(removeAutomaticSidebarToggleAfterInsertion), with: nil, afterDelay: 0)
+    }
+
+    @objc private func removeAutomaticSidebarToggleAfterInsertion() {
+        removeAutomaticSidebarToggle()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+}
+
+private struct StudioSettingsToolbarConfiguration: NSViewRepresentable {
+    let refreshToken: String
+
+    func makeNSView(context: Context) -> NSView {
+        StudioSettingsToolbarConfigurationView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        _ = refreshToken
+        (nsView as? StudioSettingsToolbarConfigurationView)?.configureToolbar()
     }
 }

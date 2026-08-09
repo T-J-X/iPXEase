@@ -28,9 +28,9 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
         case .managementAuthorizationRequired:
             "An approved management owner must be established before this machine-wide operation."
         case .managementOwnerMismatch:
-            "This local user is not the approved PXE Studio management owner."
+            "This local user is not the approved PXEase management owner."
         case .busy(let retryAfterMilliseconds):
-            "PXE Studio is busy; retry after \(max(retryAfterMilliseconds, 1)) ms."
+            "PXEase is busy; retry after \(max(retryAfterMilliseconds, 1)) ms."
         case .importFailed(let message): message
         case .catalogCorrupt(let message): "The image catalog is corrupt: \(message)"
         }
@@ -98,7 +98,7 @@ public struct ExtractedAssetIntegrityRecord: Codable, Sendable, Equatable {
 }
 
 /// Exact metadata attached only to Windows installation media whose complete
-/// source ISO digest is present in PXE Studio's bundled qualification catalog.
+/// source ISO digest is present in PXEase's bundled qualification catalog.
 /// This deliberately avoids treating filenames or a generic WIM layout as an
 /// edition, language, or build claim.
 public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
@@ -187,7 +187,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
 public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public var originalFilename: String
-    /// The filename of PXE Studio's managed ISO copy. Referenced-only images
+    /// The filename of PXEase's managed ISO copy. Referenced-only images
     /// deliberately leave this nil so no caller can mistake user-owned media
     /// for bytes beneath Library/Images.
     public var storedFilename: String?

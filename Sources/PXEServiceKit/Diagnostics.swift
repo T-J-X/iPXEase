@@ -192,7 +192,7 @@ public actor DiagnosticEngine {
                 title: "Router DHCP",
                 detail: "The selected interface name is invalid.",
                 severity: .error,
-                remediation: "Select an interface discovered by PXE Studio."
+                remediation: "Select an interface discovered by PXEase."
             )
         }
         guard FileManager.default.isExecutableFile(atPath: ipconfigURL.path) else {
@@ -327,7 +327,7 @@ public actor DiagnosticEngine {
                 title: title,
                 detail: "Required executable was not found at \(executable.path).",
                 severity: .error,
-                remediation: "Install or restore the pinned PXE Studio component."
+                remediation: "Install or restore the pinned PXEase component."
             )
         }
         do {
@@ -339,7 +339,7 @@ public actor DiagnosticEngine {
                 title: title,
                 detail: result.status == 0 && matches ? "Available and responding." : "The executable responded with an unexpected version or status.",
                 severity: result.status == 0 && matches ? .information : .error,
-                remediation: matches ? nil : "Use the pinned component shipped with PXE Studio."
+                remediation: matches ? nil : "Use the pinned component shipped with PXEase."
             )
         } catch {
             return BackendDiagnostic(id: id, title: title, detail: error.localizedDescription, severity: .error)
@@ -359,7 +359,7 @@ public actor DiagnosticEngine {
                 title: "macOS firewall",
                 detail: text.isEmpty ? "Firewall state returned no detail." : text,
                 severity: enabled ? .warning : .information,
-                remediation: enabled ? "Allow PXE Studio and its signed HTTP helper when macOS prompts." : nil
+                remediation: enabled ? "Allow PXEase and its signed HTTP helper when macOS prompts." : nil
             )
         } catch {
             return BackendDiagnostic(id: "firewall", title: "macOS firewall", detail: error.localizedDescription, severity: .warning)

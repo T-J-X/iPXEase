@@ -139,7 +139,7 @@ struct StudioOverviewView: View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             Label("Session telemetry unavailable", systemImage: "questionmark.circle")
                 .font(StudioTypography.groupTitle)
-            Text("PXE Studio does not report zero clients until the daemon has an authoritative session event pipeline.")
+            Text("PXEase does not report zero clients until the daemon has an authoritative session event pipeline.")
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -149,9 +149,9 @@ struct StudioOverviewView: View {
     private var serverSummary: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
             StudioStatusPill(
-                text: model.snapshot.shellStatusTitle,
-                symbol: model.snapshot.shellStatusSymbol,
-                color: StudioPalette.shellStatusColor(model.snapshot)
+                text: model.shellStatus.title,
+                symbol: model.shellStatus.symbol,
+                color: StudioPalette.shellStatusColor(model.shellStatus)
             )
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Text(statusHeadline).font(.title3.weight(.semibold))
@@ -204,14 +204,14 @@ struct StudioOverviewView: View {
 
     private var statusDetail: String {
         if model.snapshot.connectionState == .unavailable {
-            return "PXE Studio cannot confirm listener, work, or cleanup state. Reconnect the helper before starting services."
+            return "PXEase cannot confirm listener, work, or cleanup state. Reconnect the helper before starting services."
         }
         if model.snapshot.connectionState == .stale {
             return "Last-known values remain visible for context, but commands that require current state stay unavailable until refresh succeeds."
         }
         return switch model.snapshot.phase {
         case .offline: Self.offlineStatusDetail
-        case .starting: model.lastCommandLabel ?? "PXE Studio is checking the interface, ports, and service dependencies."
+        case .starting: model.lastCommandLabel ?? "PXEase is checking the interface, ports, and service dependencies."
         case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
         case .stopping: "Listeners and temporary shares are being closed."
         case .degraded: "Open Diagnostics for evidence and safe remediation before retrying."
@@ -279,7 +279,7 @@ struct StudioOverviewView: View {
     private var activeSessionsGroup: some View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Active clients", subtitle: model.isConfirmedOnline ? "Current network boot sessions" : model.snapshot.shellStatusTitle)
+                StudioSectionHeader("Active clients", subtitle: model.isConfirmedOnline ? "Current network boot sessions" : model.shellStatus.title)
                 if model.snapshot.sessionTelemetryAvailability == .unavailable {
                     StudioEmptyState(
                         symbol: "questionmark.circle",

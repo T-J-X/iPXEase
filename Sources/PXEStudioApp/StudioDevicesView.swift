@@ -64,11 +64,11 @@ struct StudioDevicesView: View {
 
                 if !model.isConfirmedOnline {
                     StudioNotice(
-                        title: model.snapshot.shellStatusTitle,
+                        title: model.shellStatus.title,
                         detail: model.snapshot.sessionTelemetryAvailability == .unavailable
                             ? (model.snapshot.sessionTelemetryMessage ?? "No authoritative client-session history is available.")
                             : "The last authoritative session observation remains available as stale history.",
-                        symbol: model.snapshot.shellStatusSymbol,
+                        symbol: model.shellStatus.symbol,
                         tint: model.snapshot.connectionState == .unavailable
                             ? StudioPalette.rose
                             : StudioPalette.indigo

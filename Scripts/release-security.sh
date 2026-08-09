@@ -1,6 +1,6 @@
 #!/bin/zsh
 
-# Shared fail-closed identity checks for PXE Studio release artifacts.
+# Shared fail-closed identity checks for PXEase release artifacts.
 # This file is sourced by release entrypoints and intentionally performs no
 # work by itself.
 
@@ -29,7 +29,7 @@ pxe_verify_app_identity() {
   pxe_require_team_id "$team_id" || return
   if [[ ! -d "$app_bundle" || -L "$app_bundle" ||
         ! -f "$app_bundle/Contents/Info.plist" ]]; then
-    echo "Expected a regular PXE Studio application bundle: $app_bundle" >&2
+    echo "Expected a regular PXEase application bundle: $app_bundle" >&2
     return 65
   fi
 
@@ -52,7 +52,7 @@ pxe_verify_app_identity() {
   designated_requirement="identifier \"$pxe_expected_bundle_identifier\" and anchor apple generic and certificate leaf[subject.OU] = \"$team_id\""
   if ! /usr/bin/codesign --verify --deep --strict \
     -R="$designated_requirement" "$app_bundle"; then
-    echo "Release artifact does not satisfy PXE Studio's exact designated requirement." >&2
+    echo "Release artifact does not satisfy PXEase's exact designated requirement." >&2
     return 65
   fi
   if [[ "$require_gatekeeper" == true ]]; then
@@ -76,19 +76,19 @@ pxe_verify_release_archive_structure() {
   typeset -A seen_archive_entries
 
   if [[ ! -f "$release_archive" || -L "$release_archive" ]]; then
-    echo "Expected a regular PXE Studio release archive: $release_archive" >&2
+    echo "Expected a regular PXEase release archive: $release_archive" >&2
     return 65
   fi
   if ! /usr/bin/unzip -tq "$release_archive"; then
-    echo "PXE Studio release archive failed ZIP integrity validation: $release_archive" >&2
+    echo "PXEase release archive failed ZIP integrity validation: $release_archive" >&2
     return 65
   fi
   if ! archive_listing="$(/usr/bin/unzip -Z1 "$release_archive")"; then
-    echo "PXE Studio release archive contents could not be inspected: $release_archive" >&2
+    echo "PXEase release archive contents could not be inspected: $release_archive" >&2
     return 65
   fi
   if [[ -z "$archive_listing" ]]; then
-    echo "PXE Studio release archive is empty: $release_archive" >&2
+    echo "PXEase release archive is empty: $release_archive" >&2
     return 65
   fi
 
@@ -110,7 +110,7 @@ pxe_verify_release_archive_structure() {
       "__MACOSX"|"__MACOSX/"|"__MACOSX/PXE Studio.app"|"__MACOSX/PXE Studio.app/"*)
         ;;
       *)
-        echo "Release archive contains content outside the single PXE Studio app: $archive_entry" >&2
+        echo "Release archive contains content outside the single PXEase app: $archive_entry" >&2
         return 65
         ;;
     esac
@@ -211,7 +211,7 @@ pxe_verify_package_signature() {
 
   pxe_require_team_id "$team_id" || return
   if [[ ! -f "$package_path" || -L "$package_path" ]]; then
-    echo "Expected a regular PXE Studio installer package: $package_path" >&2
+    echo "Expected a regular PXEase installer package: $package_path" >&2
     return 65
   fi
   if ! signature_details="$(/usr/sbin/pkgutil --check-signature "$package_path" 2>&1)"; then
@@ -241,7 +241,7 @@ pxe_verify_installer_scripts() {
         ! -x "$expected_preinstall" ||
         ! -f "$expected_postinstall" || -L "$expected_postinstall" ||
         ! -x "$expected_postinstall" ]]; then
-    echo "PXE Studio's expected installer script sources are missing or unsafe." >&2
+    echo "PXEase's expected installer script sources are missing or unsafe." >&2
     return 66
   fi
   if [[ ! -d "$packaged_scripts_root" || -L "$packaged_scripts_root" ||
@@ -259,12 +259,12 @@ pxe_verify_installer_scripts() {
     return 65
   fi
   if ! /usr/bin/cmp -s "$packaged_preinstall" "$expected_preinstall"; then
-    echo "Installer package preinstall script does not match PXE Studio's release source." >&2
+    echo "Installer package preinstall script does not match PXEase's release source." >&2
     return 65
   fi
   if ! /usr/bin/cmp -s "$packaged_postinstall" \
       <(/usr/bin/sed "s/__PXE_STUDIO_TEAM_ID__/$team_id/g" "$expected_postinstall"); then
-    echo "Installer package postinstall script does not match the team-pinned PXE Studio release source." >&2
+    echo "Installer package postinstall script does not match the team-pinned PXEase release source." >&2
     return 65
   fi
 }
@@ -283,7 +283,7 @@ pxe_verify_payload_bom() {
     case "$payload_entry" in
       "."|"./PXE Studio.app"|"./PXE Studio.app/"*|"./._PXE Studio.app") ;;
       *)
-        echo "Installer component contains a payload outside PXE Studio.app: $payload_entry" >&2
+        echo "Installer component contains a payload outside the PXEase application payload: $payload_entry" >&2
         return 65
         ;;
     esac
@@ -311,7 +311,7 @@ pxe_verify_installer_versions() {
         ! "$payload_build" =~ '^[1-9][0-9]*$' ||
         "$product_version" != "$payload_build" ||
         "$component_version" != "$payload_build" ]]; then
-    echo "Installer package and payload versions do not identify the same PXE Studio build." >&2
+    echo "Installer package and payload versions do not identify the same PXEase build." >&2
     return 65
   fi
 }
@@ -343,7 +343,7 @@ pxe_verify_package_contents() {
         ${#package_infos[@]} != 1 ||
         ${#package_boms[@]} != 1 ||
         ${#payload_apps[@]} != 1 )); then
-    echo "Installer package does not contain one exact distribution, component, BOM, and PXE Studio payload." >&2
+    echo "Installer package does not contain one exact distribution, component, BOM, and PXEase payload." >&2
     return 65
   fi
 
@@ -357,7 +357,7 @@ pxe_verify_package_contents() {
     'string(/*[local-name()="pkg-info"]/@identifier)' "$package_info")"
   if [[ "$product_identifier" != "$pxe_expected_installer_identifier" ||
         "$component_identifier" != "$pxe_expected_component_identifier" ]]; then
-    echo "Installer package identifiers do not match PXE Studio's release contract." >&2
+    echo "Installer package identifiers do not match PXEase's release contract." >&2
     return 65
   fi
 

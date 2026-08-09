@@ -604,7 +604,7 @@ public actor BootScriptPublisher {
         let menu = try PXECore.IPXEScriptRenderer.renderMenu(
             endpoint: endpoint,
             entries: menuEntries,
-            title: "PXE Studio",
+            title: "PXEase",
             defaultEntryID: defaultEntryID,
             timeoutMilliseconds: timeoutMilliseconds
         )

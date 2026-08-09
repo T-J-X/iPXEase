@@ -124,6 +124,29 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testSidebarSelectionKeepsRowGeometryStable() {
+        let app = productionApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let overview = element("sidebar.overview", in: app)
+        let network = element("sidebar.network", in: app)
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        XCTAssertTrue(network.waitForExistence(timeout: 5))
+
+        let overviewFrameBefore = overview.frame
+        let networkFrameBefore = network.frame
+        network.click()
+        XCTAssertTrue(element("screen.network", in: app).waitForExistence(timeout: 5))
+
+        XCTAssertEqual(overview.frame, overviewFrameBefore)
+        XCTAssertEqual(network.frame, networkFrameBefore)
+        XCTAssertEqual(network.value as? String, "Selected")
+        XCTAssertEqual(overview.value as? String, "Not selected")
+    }
+
+    @MainActor
     func testDirectOverviewDevicesTransitionRemainsStable() {
         let app = productionApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
@@ -155,7 +178,7 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertEqual(
                 app.state,
                 .runningForeground,
-                "PXE Studio terminated at transition \(iteration + 1)"
+                "PXEase terminated at transition \(iteration + 1)"
             )
         }
     }
@@ -189,6 +212,208 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testAboutShowsThePXEaseIdentityAndOwner() {
+        let app = productionApplication()
+        app.launch()
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let settings = element("sidebar.settings", in: app)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.click()
+
+        let downloadsSection = element("settings.section.Downloads", in: app)
+        XCTAssertTrue(downloadsSection.waitForExistence(timeout: 5))
+        downloadsSection.click()
+
+        let aboutSection = element("settings.section.About & Licences", in: app)
+        XCTAssertTrue(aboutSection.waitForExistence(timeout: 5))
+        aboutSection.click()
+
+        XCTAssertTrue(element("settings.about.identity", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(element("settings.about.name", in: app).value as? String, "PXEase")
+        XCTAssertTrue(element("settings.about.version", in: app).exists)
+        let profile = element("settings.about.github", in: app)
+        XCTAssertTrue(profile.exists)
+        XCTAssertEqual(profile.label, "T-J-X on GitHub")
+        XCTAssertTrue(element("settings.about.made", in: app).exists)
+    }
+
+    @MainActor
+    func testWideNetworkWorkspaceKeepsRailAndToolbarDockStable() {
+        let app = productionApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        resize(window: window, to: CGSize(width: 1_420, height: 880))
+        attachUIState("wide-network-resized", app: app, window: window)
+        XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
+        XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
+
+        let overview = element("sidebar.overview", in: app)
+        let network = element("sidebar.network", in: app)
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        XCTAssertTrue(network.waitForExistence(timeout: 5))
+        let overviewRowFrame = overview.frame
+        let networkRowFrame = network.frame
+        network.click()
+        let networkHeader = element("screen.network", in: app)
+        XCTAssertTrue(networkHeader.waitForExistence(timeout: 5))
+        assertFrame(of: overview, matches: overviewRowFrame, accuracy: 2)
+        assertFrame(of: network, matches: networkRowFrame, accuracy: 2)
+
+        let wideLayout = element("network.layout.wide", in: app)
+        let primary = element("network.primary", in: app)
+        let rail = element("network.rail", in: app)
+        XCTAssertTrue(wideLayout.waitForExistence(timeout: 5))
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("network.layout.compact", in: app).exists)
+        XCTAssertFalse(element("workspace.inspector", in: app).exists)
+        XCTAssertLessThan(primary.frame.minX, rail.frame.minX)
+        XCTAssertLessThanOrEqual(primary.frame.maxX, rail.frame.minX + 2)
+        XCTAssertLessThanOrEqual(abs(primary.frame.minY - rail.frame.minY), 4)
+        XCTAssertGreaterThan(primary.frame.width, rail.frame.width)
+
+        let dock = element("toolbar.dock", in: app)
+        let inspector = element("toolbar.inspector", in: app)
+        let history = element("toolbar.operations", in: app)
+        let server = element("toolbar.server", in: app)
+        let runChecks = element("toolbar.runChecks", in: app)
+        for control in [dock, inspector, history, server, runChecks] {
+            XCTAssertTrue(control.waitForExistence(timeout: 5))
+        }
+        waitForEnabled(true, of: inspector)
+        XCTAssertTrue(inspector.isEnabled)
+        attachUIState("wide-network-expanded", app: app, window: window)
+        XCTAssertGreaterThanOrEqual(dock.frame.minX, window.frame.midX)
+        XCTAssertLessThan(inspector.frame.maxX, history.frame.minX)
+        XCTAssertLessThan(history.frame.maxX, server.frame.minX)
+        XCTAssertLessThan(server.frame.maxX, runChecks.frame.minX)
+        XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(inspector.frame))
+        XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(history.frame))
+        XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(server.frame))
+        XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(runChecks.frame))
+        XCTAssertFalse(dock.frame.intersects(networkHeader.frame))
+        XCTAssertFalse(dock.frame.intersects(primary.frame))
+        XCTAssertFalse(dock.frame.intersects(rail.frame))
+        XCTAssertFalse(primary.frame.intersects(rail.frame))
+
+        XCTAssertTrue(["Expanded", "Presented"].contains(inspector.value as? String ?? ""))
+        inspector.click()
+        waitForExistence(false, of: rail)
+        XCTAssertFalse(rail.exists)
+        attachUIState("wide-network-collapsed", app: app, window: window)
+        XCTAssertTrue(["Collapsed", "Hidden"].contains(inspector.value as? String ?? ""))
+        XCTAssertTrue(element("network.layout.wide", in: app).exists)
+        XCTAssertFalse(element("workspace.inspector", in: app).exists)
+        XCTAssertFalse(dock.frame.intersects(networkHeader.frame))
+        XCTAssertFalse(dock.frame.intersects(element("network.primary", in: app).frame))
+
+        inspector.click()
+        let restoredRail = element("network.rail", in: app)
+        XCTAssertTrue(restoredRail.waitForExistence(timeout: 5))
+        attachUIState("wide-network-restored", app: app, window: window)
+        XCTAssertTrue(["Expanded", "Presented"].contains(inspector.value as? String ?? ""))
+        XCTAssertFalse(dock.frame.intersects(restoredRail.frame))
+        XCTAssertFalse(element("network.primary", in: app).frame.intersects(restoredRail.frame))
+
+        for roundTrip in 1...3 {
+            overview.click()
+            XCTAssertTrue(
+                element("screen.overview", in: app).waitForExistence(timeout: 3),
+                "Overview failed to settle on round trip \(roundTrip)"
+            )
+            assertFrame(of: overview, matches: overviewRowFrame, accuracy: 2)
+            assertFrame(of: network, matches: networkRowFrame, accuracy: 2)
+            network.click()
+            XCTAssertTrue(
+                element("screen.network", in: app).waitForExistence(timeout: 3),
+                "Network failed to settle on round trip \(roundTrip)"
+            )
+            assertFrame(of: overview, matches: overviewRowFrame, accuracy: 2)
+            assertFrame(of: network, matches: networkRowFrame, accuracy: 2)
+            XCTAssertTrue(element("network.layout.wide", in: app).waitForExistence(timeout: 3))
+            XCTAssertTrue(element("network.rail", in: app).exists)
+            XCTAssertFalse(element("network.layout.compact", in: app).exists)
+            XCTAssertFalse(element("workspace.inspector", in: app).exists)
+            XCTAssertEqual(app.state, .runningForeground)
+        }
+
+        overview.click()
+        let overviewHeader = element("screen.overview", in: app)
+        XCTAssertTrue(overviewHeader.waitForExistence(timeout: 5))
+        waitForEnabled(true, of: inspector)
+        if ["Expanded", "Presented"].contains(inspector.value as? String ?? "") {
+            inspector.click()
+            waitForExistence(false, of: element("workspace.inspector", in: app))
+        }
+        inspector.click()
+        let globalInspector = element("workspace.inspector", in: app)
+        XCTAssertTrue(globalInspector.waitForExistence(timeout: 5))
+        attachUIState("wide-overview-inspector", app: app, window: window)
+        XCTAssertFalse(dock.frame.intersects(overviewHeader.frame))
+        XCTAssertFalse(dock.frame.intersects(globalInspector.frame))
+        XCTAssertFalse(overviewHeader.frame.intersects(globalInspector.frame))
+        inspector.click()
+        waitForExistence(false, of: globalInspector)
+    }
+
+    @MainActor
+    func testSettingsUsesOneNativeSidebarToggleInTheNavigationPane() {
+        let app = productionApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let rightPanelToggle = element("toolbar.inspector", in: app)
+        XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
+        let mainToggleSize = rightPanelToggle.frame.size
+        let settings = element("sidebar.settings", in: app)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.click()
+        let settingsWindow = app.windows
+            .matching(identifier: "com_apple_SwiftUI_Settings_window")
+            .firstMatch
+        XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+        let generalSection = element("settings.section.General", in: app)
+        XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
+        let settingsSidebar = element("settings.sidebar", in: app)
+        XCTAssertTrue(settingsSidebar.waitForExistence(timeout: 5))
+
+        let toggleQuery = settingsSidebarToggleQuery(in: settingsWindow)
+        let settingsToggle = toggleQuery.matching(NSPredicate(format: "label == 'Hide Sidebar'")).firstMatch
+        XCTAssertTrue(settingsToggle.waitForExistence(timeout: 5))
+        attachUIState("settings-sidebar-toggle", app: app, window: settingsWindow)
+        XCTAssertEqual(toggleQuery.count, 1, "Settings must expose exactly one sidebar toggle")
+        XCTAssertEqual(settingsToggle.frame.width, mainToggleSize.width, accuracy: 8)
+        XCTAssertEqual(settingsToggle.frame.height, mainToggleSize.height, accuracy: 8)
+        XCTAssertEqual(
+            settingsSidebar.frame.maxX - settingsToggle.frame.maxX,
+            StudioSpacing.medium,
+            accuracy: 8
+        )
+        XCTAssertLessThan(settingsToggle.frame.midY, settingsSidebar.frame.minY)
+        XCTAssertLessThan(settingsToggle.frame.midX, generalSection.frame.maxX)
+        XCTAssertLessThan(settingsToggle.frame.maxY, generalSection.frame.minY)
+
+        settingsToggle.click()
+        let showSidebar = toggleQuery.matching(NSPredicate(format: "label == 'Show Sidebar'")).firstMatch
+        XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
+        waitForHittability(false, of: generalSection)
+        XCTAssertFalse(generalSection.isHittable)
+
+        showSidebar.click()
+        let restoredToggle = toggleQuery.matching(NSPredicate(format: "label == 'Hide Sidebar'")).firstMatch
+        XCTAssertTrue(restoredToggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
+        waitForHittability(true, of: generalSection)
+        XCTAssertTrue(generalSection.isHittable)
+        XCTAssertEqual(toggleQuery.count, 1, "Restoring the sidebar must not duplicate its toggle")
+    }
+
+    @MainActor
     func testMinimumWindowLayoutAcrossDestinations() throws {
         let app = productionApplication()
         app.launch()
@@ -201,6 +426,7 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertEqual(app.tabGroups.count, 0, "The main window must not expose a native tab strip")
         let inspectorButton = element("toolbar.inspector", in: app)
         XCTAssertTrue(inspectorButton.waitForExistence(timeout: 5))
+        waitForEnabled(false, of: inspectorButton)
         XCTAssertFalse(inspectorButton.isEnabled)
         XCTAssertFalse(element("workspace.inspector", in: app).exists)
 
@@ -219,7 +445,8 @@ final class ProductionLaunchUITests: XCTestCase {
             let row = element("sidebar.\(destination)", in: app)
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             row.click()
-            XCTAssertTrue(element(screen, in: app).waitForExistence(timeout: 5))
+            let pageHeader = element(screen, in: app)
+            XCTAssertTrue(pageHeader.waitForExistence(timeout: 5))
             XCTAssertFalse(element("workspace.inspector", in: app).exists)
             XCTAssertEqual(
                 app.buttons.matching(
@@ -228,6 +455,41 @@ final class ProductionLaunchUITests: XCTestCase {
                 1,
                 "The main workspace must expose one server control on \(destination)"
             )
+
+            let dock = element("toolbar.dock", in: app)
+            XCTAssertTrue(dock.waitForExistence(timeout: 5))
+            XCTAssertFalse(
+                dock.frame.intersects(pageHeader.frame),
+                "The compact toolbar dock must not intersect the \(destination) page header"
+            )
+            XCTAssertLessThanOrEqual(
+                dock.frame.maxY,
+                pageHeader.frame.minY + 2,
+                "The compact toolbar dock must occupy its own row above the \(destination) page header"
+            )
+
+            if destination == "network" {
+                let compactLayout = element("network.layout.compact", in: app)
+                let interface = element("network.interface", in: app)
+                let proxySafety = element("network.proxySafety", in: app)
+                let dependencies = element("network.dependencies", in: app)
+                let dependencyDetail = element("network.dependency.detail", in: app)
+                XCTAssertTrue(compactLayout.waitForExistence(timeout: 5))
+                XCTAssertTrue(interface.waitForExistence(timeout: 5))
+                XCTAssertTrue(proxySafety.waitForExistence(timeout: 5))
+                XCTAssertTrue(dependencies.waitForExistence(timeout: 5))
+                XCTAssertTrue(dependencyDetail.waitForExistence(timeout: 5))
+                attachUIState("minimum-network-compact", app: app, window: window)
+                XCTAssertFalse(element("network.layout.wide", in: app).exists)
+                XCTAssertFalse(element("network.rail", in: app).exists)
+                XCTAssertFalse(element("network.primary", in: app).exists)
+                XCTAssertFalse(element("workspace.inspector", in: app).exists)
+                XCTAssertFalse(element("toolbar.dock", in: app).frame.intersects(interface.frame))
+                XCTAssertFalse(element("toolbar.dock", in: app).frame.intersects(proxySafety.frame))
+                XCTAssertLessThanOrEqual(interface.frame.maxY, proxySafety.frame.minY + 2)
+                XCTAssertLessThanOrEqual(proxySafety.frame.maxY, dependencies.frame.minY + 2)
+                XCTAssertLessThanOrEqual(dependencies.frame.maxY, dependencyDetail.frame.minY + 2)
+            }
             try app.performAccessibilityAudit(for: .all)
 
             let attachment = XCTAttachment(screenshot: window.screenshot())
@@ -271,12 +533,12 @@ final class ProductionLaunchUITests: XCTestCase {
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += [
-            "-PXEStudio.hasCompletedOnboarding",
+            "-PXEase.hasCompletedOnboarding",
             hasCompletedOnboarding ? "YES" : "NO",
         ]
         if let onboardingStep {
             app.launchArguments += [
-                "-PXEStudio.onboardingStep",
+                "-PXEase.onboardingStep",
                 String(onboardingStep),
             ]
         }
@@ -289,10 +551,56 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    private func settingsSidebarToggleQuery(in root: XCUIElement) -> XCUIElementQuery {
+        root.descendants(matching: .button).matching(
+            NSPredicate(format: "label == 'Hide Sidebar' OR label == 'Show Sidebar'")
+        )
+    }
+
+    @MainActor
+    private func assertFrame(
+        of element: XCUIElement,
+        matches expected: CGRect,
+        accuracy: CGFloat,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let actual = element.frame
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: accuracy, file: file, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: accuracy, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: accuracy, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: accuracy, file: file, line: line)
+    }
+
+    @MainActor
+    private func attachUIState(
+        _ name: String,
+        app: XCUIApplication,
+        window: XCUIElement
+    ) {
+        let screenshot = XCTAttachment(screenshot: window.screenshot())
+        screenshot.name = "\(name)-screenshot"
+        screenshot.lifetime = .deleteOnSuccess
+        add(screenshot)
+
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "\(name)-hierarchy"
+        hierarchy.lifetime = .deleteOnSuccess
+        add(hierarchy)
+    }
+
+    @MainActor
     private func resize(window: XCUIElement, to size: CGSize) {
+        let presentedFrame = window.frame
+        if presentedFrame.width > size.width + 300,
+           presentedFrame.height > size.height + 300 {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.018))
+                .doubleClick()
+        }
+
         let initial = window.frame
-        if initial.width > size.width + 8 {
-            let horizontalTarget = max(0.1, min(0.99, size.width / initial.width))
+        if abs(initial.width - size.width) > 8 {
+            let horizontalTarget = max(0.1, min(2, size.width / initial.width))
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.998, dy: 0.5))
                 .press(
                     forDuration: 0.1,
@@ -303,8 +611,8 @@ final class ProductionLaunchUITests: XCTestCase {
         }
 
         let afterWidth = window.frame
-        if afterWidth.height > size.height + 8 {
-            let verticalTarget = max(0.1, min(0.99, size.height / afterWidth.height))
+        if abs(afterWidth.height - size.height) > 8 {
+            let verticalTarget = max(0.1, min(2, size.height / afterWidth.height))
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.998))
                 .press(
                     forDuration: 0.1,
@@ -313,5 +621,41 @@ final class ProductionLaunchUITests: XCTestCase {
                     )
                 )
         }
+    }
+
+    @MainActor
+    private func waitForValue(_ value: String, of element: XCUIElement) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", value),
+            object: element
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
+    }
+
+    @MainActor
+    private func waitForExistence(_ exists: Bool, of element: XCUIElement) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == %@", NSNumber(value: exists)),
+            object: element
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
+    }
+
+    @MainActor
+    private func waitForHittability(_ isHittable: Bool, of element: XCUIElement) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hittable == %@", NSNumber(value: isHittable)),
+            object: element
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
+    }
+
+    @MainActor
+    private func waitForEnabled(_ isEnabled: Bool, of element: XCUIElement) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "enabled == %@", NSNumber(value: isEnabled)),
+            object: element
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
     }
 }

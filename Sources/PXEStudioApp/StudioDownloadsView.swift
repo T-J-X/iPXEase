@@ -55,7 +55,7 @@ struct StudioDownloadsView: View {
 
                 StudioNotice(
                     title: "Verification is separate from boot readiness",
-                    detail: "PXE Studio downloads into private managed staging, checks the provider's exact size and SHA-256 metadata, and imports only verified bytes. An imported image is advertised to PXE clients only after its own recipe and readiness checks pass.",
+                    detail: "PXEase downloads into private managed staging, checks the provider's exact size and SHA-256 metadata, and imports only verified bytes. An imported image is advertised to PXE clients only after its own recipe and readiness checks pass.",
                     symbol: "checkmark.shield.fill",
                     tint: StudioPalette.mint
                 )

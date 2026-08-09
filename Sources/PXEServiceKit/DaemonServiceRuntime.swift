@@ -888,7 +888,7 @@ public actor DaemonServiceRuntime {
         return response
     }
 
-    /// Removes only previously-ledgered PXE Studio shares. It does not create managed roots.
+    /// Removes only previously-ledgered PXEase shares. It does not create managed roots.
     public func cleanUpOrphanedShares() async throws {
         let mountLedgerURL = baseRoot.appendingPathComponent("State/iso-mount.json")
         if FileManager.default.fileExists(atPath: mountLedgerURL.path) {
@@ -925,7 +925,7 @@ public actor DaemonServiceRuntime {
             do {
                 try await Self.runBounded(
                     timeout: 15,
-                    label: "PXE Studio daemon shutdown"
+                    label: "PXEase daemon shutdown"
                 ) {
                     try await coordinator.shutdown(maximumAttempts: 3)
                 }
@@ -949,7 +949,7 @@ public actor DaemonServiceRuntime {
             await recordRevisionChange()
         }
         do {
-            try await Self.runBounded(timeout: 10, label: "PXE Studio orphan cleanup") {
+            try await Self.runBounded(timeout: 10, label: "PXEase orphan cleanup") {
                 try await self.cleanUpOrphanedShares()
             }
         } catch {
@@ -1010,7 +1010,7 @@ public actor DaemonServiceRuntime {
         let binding = try interfaceResolver.resolve(interfaceName: payload.interfaceName, address: payload.address)
         guard geteuid() == 0 else {
             throw ServiceError.invalidConfiguration(
-                "The PXE Studio control daemon must run as root before it can create read-only data-plane capabilities."
+                "The PXEase control daemon must run as root before it can create read-only data-plane capabilities."
             )
         }
         let serviceIdentity = try serviceIdentityResolver.resolve()
@@ -1180,7 +1180,7 @@ public actor DaemonServiceRuntime {
                         cleanupBlocked = true
                         await recordBackendObservations(await failedCoordinator.snapshot())
                         throw ServiceError.commandFailed(
-                            executable: "PXE Studio service startup",
+                            executable: "PXEase service startup",
                             status: -1,
                             message: "Startup failed: \(startupError.localizedDescription). Cleanup failed: \(cleanupError.localizedDescription)"
                         )
@@ -1192,7 +1192,7 @@ public actor DaemonServiceRuntime {
                         owner = client
                         cleanupBlocked = true
                         throw ServiceError.commandFailed(
-                            executable: "PXE Studio service startup",
+                            executable: "PXEase service startup",
                             status: -1,
                             message: "Startup failed: \(startupError.localizedDescription). Windows cleanup failed: \(cleanupError.localizedDescription)"
                         )
@@ -1262,7 +1262,7 @@ public actor DaemonServiceRuntime {
         do {
             try await Self.runBounded(
                 timeout: max(0.25, min(gracePeriod, 30)),
-                label: "PXE Studio emergency stop"
+                label: "PXEase emergency stop"
             ) {
                 // The stable management-owner policy authorizes this path. A
                 // stale lease PID must not prevent cleanup by a relaunched app.

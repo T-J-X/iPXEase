@@ -1,6 +1,6 @@
-# PXE Studio
+# PXEase
 
-PXE Studio is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXE Studio advertises only network-boot information.
+PXEase is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXEase advertises only network-boot information.
 
 The canonical completion plan is [Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md](Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md). For a long-running completion task, begin with [Docs/GOAL_MODE_START_HERE_2026-07-29.md](Docs/GOAL_MODE_START_HERE_2026-07-29.md), then use the paste-ready [Docs/NEXT_CHAT_PROMPT_2026-07-29.md](Docs/NEXT_CHAT_PROMPT_2026-07-29.md).
 
@@ -70,7 +70,7 @@ SPARKLE_PUBLIC_ED_KEY='BASE64_ED25519_PUBLIC_KEY' \
 ./Scripts/build-app.sh
 ```
 
-The current app is published at `dist/PXE Studio.app`; every `.xcarchive` is retained under `dist/archives/`. An existing app is moved to `dist/backups/` instead of being deleted.
+The current compatibility build is published at `dist/PXE Studio.app` while the visible product name is PXEase; every `.xcarchive` is retained under `dist/archives/`. An existing app is moved to `dist/backups/` instead of being deleted.
 Signed builds fail closed unless the HTTPS appcast and 32-byte Base64 Sparkle
 Ed25519 public key are both supplied. The release process must publish build
 numbers monotonically; the app also rejects any update whose numeric build is
@@ -126,7 +126,7 @@ make appcast
 The appcast script never creates or exports a production private key. Before
 that key is used, every retained archive is digest-bound into a private,
 non-hard-linked staging file and must contain one stapled, Gatekeeper-accepted
-PXE Studio app with the exact team/designated requirement and retained identity
+PXEase app with the exact team/designated requirement and retained identity
 evidence; afterward, every top-level enclosure must have one nonempty Ed25519
 signature. Manual checks remain disabled in builds without a valid feed and
 public key; automatic checks and automatic installation remain off.
@@ -160,6 +160,6 @@ Developer ID builds run this gate automatically, and notarization refuses to pro
 
 ## Network safety
 
-Development commands never start proxyDHCP, bind privileged ports, or create SMB shares. Before any real PXE run, use an isolated test network, validate the generated dnsmasq configuration, and capture DHCP/PXE traffic. PXE Studio must never be switched to full-DHCP mode on a normal LAN.
+Development commands never start proxyDHCP, bind privileged ports, or create SMB shares. Before any real PXE run, use an isolated test network, validate the generated dnsmasq configuration, and capture DHCP/PXE traffic. PXEase must never be switched to full-DHCP mode on a normal LAN.
 
 See [Architecture](Docs/Architecture.md), [Security](Docs/Security.md), and [Development](Docs/Development.md).

@@ -58,7 +58,7 @@ public struct ImageRemovalPreflightRequest: Codable, Hashable, Sendable {
 }
 
 /// The bounded, least-privilege consequence shown before deleting one
-/// PXE Studio-owned managed ISO copy. Referenced bookmark authority is absent
+/// PXEase-owned managed ISO copy. Referenced bookmark authority is absent
 /// because every location uses the redacted disclosure contract.
 public struct ManagedCopyRemovalConsequence: Codable, Hashable, Sendable {
     public var canonicalDisplayName: String

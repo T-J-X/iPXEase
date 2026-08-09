@@ -15,7 +15,7 @@ public struct BundledRuntimeComponents: Sendable, Equatable {
 }
 
 public enum SecureBootActivationState: String, Codable, Sendable, Equatable {
-    /// The bytes and signing chain are known, but PXE Studio has not retained
+    /// The bytes and signing chain are known, but PXEase has not retained
     /// compatible firmware plus complete payload evidence for this exact chain.
     case actionRequired
     case qualified

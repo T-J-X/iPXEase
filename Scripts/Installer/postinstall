@@ -6,48 +6,48 @@ expected_bundle_identifier="dev.pxestudio.app"
 expected_team_identifier="__PXE_STUDIO_TEAM_ID__"
 
 if (( EUID != 0 )); then
-  echo "PXE Studio post-install verification must run as root." >&2
+  echo "PXEase post-install verification must run as root." >&2
   exit 77
 fi
 if [[ ! -d "$app_path" || -L "$app_path" ]]; then
-  echo "The PXE Studio application was not installed at its trusted path." >&2
+  echo "The PXEase application was not installed at its trusted path." >&2
   exit 66
 fi
 if [[ "$(/usr/bin/stat -f '%Su' "$app_path")" != "root" ]]; then
-  echo "The installed PXE Studio application is not root-owned." >&2
+  echo "The installed PXEase application is not root-owned." >&2
   exit 65
 fi
 if (( (8#$(/usr/bin/stat -f '%Lp' "$app_path") & 8#022) != 0 )); then
-  echo "The installed PXE Studio application is writable by group or other users." >&2
+  echo "The installed PXEase application is writable by group or other users." >&2
   exit 65
 fi
 unexpected_owner="$(/usr/bin/find -P "$app_path" ! -user root -print -quit)"
 if [[ -n "$unexpected_owner" ]]; then
-  echo "Installed PXE Studio content is not root-owned: $unexpected_owner" >&2
+  echo "Installed PXEase content is not root-owned: $unexpected_owner" >&2
   exit 65
 fi
 unexpected_writable="$(/usr/bin/find -P "$app_path" \
   \( -perm -020 -o -perm -002 \) -print -quit)"
 if [[ -n "$unexpected_writable" ]]; then
-  echo "Installed PXE Studio content is writable by group or other users: $unexpected_writable" >&2
+  echo "Installed PXEase content is writable by group or other users: $unexpected_writable" >&2
   exit 65
 fi
 
 if [[ ! "$expected_team_identifier" =~ '^[A-Z0-9]{10}$' ]]; then
-  echo "PXE Studio installer does not contain a valid pinned release team." >&2
+  echo "PXEase installer does not contain a valid pinned release team." >&2
   exit 65
 fi
 bundle_identifier="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - \
   "$app_path/Contents/Info.plist")"
 if [[ "$bundle_identifier" != "$expected_bundle_identifier" ]]; then
-  echo "Installed application does not have the PXE Studio bundle identifier." >&2
+  echo "Installed application does not have the PXEase bundle identifier." >&2
   exit 65
 fi
 signature_details="$(/usr/bin/codesign -dv --verbose=4 "$app_path" 2>&1)"
 if [[ "$signature_details" != *"Authority=Developer ID Application:"* ||
       "$signature_details" != *"TeamIdentifier=$expected_team_identifier"* ||
       "$signature_details" != *"Identifier=$expected_bundle_identifier"* ]]; then
-  echo "Installed application does not have PXE Studio's pinned Developer ID identity." >&2
+  echo "Installed application does not have PXEase's pinned Developer ID identity." >&2
   exit 65
 fi
 designated_requirement="identifier \"$expected_bundle_identifier\" and anchor apple generic and certificate leaf[subject.OU] = \"$expected_team_identifier\""
@@ -55,4 +55,4 @@ designated_requirement="identifier \"$expected_bundle_identifier\" and anchor ap
   -R="$designated_requirement" "$app_path"
 /usr/sbin/spctl --assess --type execute --verbose=4 "$app_path"
 
-echo "PXE Studio installation passed exact product identity, Gatekeeper, ownership, and mode verification."
+echo "PXEase installation passed exact product identity, Gatekeeper, ownership, and mode verification."

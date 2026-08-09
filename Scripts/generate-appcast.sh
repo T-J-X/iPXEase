@@ -28,7 +28,7 @@ download_url_prefix="${download_url_prefix%/}/"
 
 if [[ -z "$private_key_file" || ! -f "$private_key_file" ]]; then
   echo "Set SPARKLE_PRIVATE_KEY_FILE to the existing Sparkle Ed25519 private-key file." >&2
-  echo "PXE Studio never creates or exports a production update key automatically." >&2
+  echo "PXEase never creates or exports a production update key automatically." >&2
   exit 66
 fi
 private_key_mode="$(/usr/bin/stat -f '%Lp' "$private_key_file")"
@@ -49,7 +49,7 @@ fi
 
 release_archives=("$archive_directory"/PXEStudio-*-notarized.zip(N))
 if (( ${#release_archives[@]} == 0 )); then
-  echo "No stapled PXE Studio release archives exist in: $archive_directory" >&2
+  echo "No stapled PXEase release archives exist in: $archive_directory" >&2
   exit 66
 fi
 release_archive_hashes=()
@@ -75,7 +75,7 @@ for release_archive in "${release_archives[@]}"; do
   if [[ ! -f "$identity_evidence" ||
         "$(/usr/bin/grep -Fxc "bundle_identifier=$pxe_expected_bundle_identifier" "$identity_evidence")" != 1 ||
         "$(/usr/bin/grep -Fxc "team_identifier=$team_id" "$identity_evidence")" != 1 ]]; then
-    echo "Release archive is missing exact PXE Studio identity evidence: $identity_evidence" >&2
+    echo "Release archive is missing exact PXEase identity evidence: $identity_evidence" >&2
     exit 65
   fi
 done

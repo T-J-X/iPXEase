@@ -84,7 +84,7 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
             biosBootstrap: PXECore.ManagedRelativePath(biosBootstrap),
             uefiBootstrap: PXECore.ManagedRelativePath(uefiBootstrap),
             menuScript: PXECore.ManagedRelativePath("boot/menu.ipxe"),
-            pxeServiceName: "PXE Studio",
+            pxeServiceName: "PXEase",
             logDHCP: true,
             serviceUserName: serviceUserName,
             serviceGroupName: serviceGroupName

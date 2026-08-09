@@ -20,7 +20,7 @@ if [[ -z "$installer_identity" ]]; then
   exit 64
 fi
 if [[ ! -d "$app_bundle" ]]; then
-  echo "Stapled PXE Studio app not found: $app_bundle" >&2
+  echo "Stapled PXEase app not found: $app_bundle" >&2
   exit 66
 fi
 

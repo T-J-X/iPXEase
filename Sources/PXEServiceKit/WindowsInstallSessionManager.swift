@@ -346,7 +346,7 @@ public actor WindowsInstallSessionManager {
         guard shareName.hasPrefix("PXEStudio-"),
               shareName.utf8.count == "PXEStudio-".utf8.count + 32,
               shareName.dropFirst("PXEStudio-".count).allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
-            throw ServiceError.invalidConfiguration("The Windows session share name is not an opaque PXE Studio capability.")
+            throw ServiceError.invalidConfiguration("The Windows session share name is not an opaque PXEase capability.")
         }
         let unc = "\\\\\(serverAddress.rawValue)\\\(shareName)"
         let batch = [
@@ -357,7 +357,7 @@ public actor WindowsInstallSessionManager {
             "  net use Z: \(unc) /user:Guest \"\" /persistent:no >nul 2>&1 && goto media_ready",
             "  ping -n 2 127.0.0.1 >nul",
             ")",
-            "echo PXE Studio could not reach the read-only Windows setup share at \(unc).",
+            "echo PXEase could not reach the read-only Windows setup share at \(unc).",
             "echo Check the trusted LAN connection, then restart this boot entry.",
             "pause",
             "wpeutil reboot",

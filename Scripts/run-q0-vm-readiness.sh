@@ -183,7 +183,7 @@ Expected interpretation:
 - vmnet-bridged commands may fail outside a privileged session.
 - user-net SeaBIOS and OVMF dry-runs should still reach firmware boot stages.
 - `--iso-smoke` also checks a local ISO handoff path with `-boot d -cdrom` for SeaBIOS + OVMF.
-- successful Q0-A/B/C capture still needs an authorized full PXE Studio run against en7.
+- successful Q0-A/B/C capture still needs an authorized full PXEase run against en7.
 EOFREADME
 
 cat > "$evidence_root/next-actions.txt" <<EOF_ACTIONS

@@ -61,7 +61,7 @@ struct StudioLibrarySourcesManager: View {
             Button("Remove ISO Folder", role: .destructive, action: removePendingSource)
             Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
         } message: {
-            Text("PXE Studio removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
+            Text("PXEase removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
         }
         .onAppear(perform: refreshSourcesIfNeeded)
     }

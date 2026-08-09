@@ -1,7 +1,8 @@
 import Foundation
 
 struct StudioBuildInfo: Equatable, Sendable {
-    static let releaseChannelKey = "PXEStudioReleaseChannel"
+    static let releaseChannelKey = "PXEaseReleaseChannel"
+    static let legacyReleaseChannelKey = "PXEStudioReleaseChannel"
 
     let version: String
     let build: String
@@ -20,6 +21,8 @@ struct StudioBuildInfo: Equatable, Sendable {
         ) ?? "Unknown"
         releaseChannel = Self.nonemptyString(
             infoDictionary[Self.releaseChannelKey]
+        ) ?? Self.nonemptyString(
+            infoDictionary[Self.legacyReleaseChannelKey]
         ) ?? "Unspecified"
     }
 

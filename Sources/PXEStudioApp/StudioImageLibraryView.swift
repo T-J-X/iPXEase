@@ -494,8 +494,8 @@ struct StudioImageLibraryView: View {
             TableColumn("Image") { image in
                 Label {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(image.name).font(StudioTypography.groupTitle)
-                        Text("\(image.release) · \(image.architecture)")
+                        Text(image.presentationTitle).font(StudioTypography.groupTitle)
+                        Text(image.metadataSummary)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -710,6 +710,15 @@ private struct StudioImageCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityHidden(true)
 
+                    Text(image.family == .custom ? "ISO image" : image.family.rawValue)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.24), in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(StudioSpacing.small)
+
                     if image.secureBoot {
                         Label("Secure Boot", systemImage: "checkmark.shield.fill")
                             .font(.caption2.weight(.semibold))
@@ -721,12 +730,19 @@ private struct StudioImageCard: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(image.name).font(StudioTypography.groupTitle).lineLimit(1)
-                        Text("\(image.release) · \(image.architecture)")
+                        Text(image.presentationTitle).font(StudioTypography.groupTitle).lineLimit(1)
+                        Text(image.metadataSummary)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if !image.sourceFilename.isEmpty {
+                            Label(image.sourceFilename, systemImage: "opticaldisc")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
                     }
                     HStack {
                         StudioStatusPill(
@@ -753,9 +769,10 @@ private struct StudioImageCard: View {
                     .strokeBorder(isSelected ? StudioPalette.cyan : .clear, lineWidth: 2)
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(image.name), \(image.release), \(image.readiness.rawValue)")
+        .accessibilityLabel("\(image.presentationTitle), \(image.metadataSummary), \(image.readiness.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityHint("Select to inspect. Hold Command for multiple selection or Shift for a range.")
     }
@@ -776,8 +793,8 @@ struct StudioImageInspector: View {
                         .background(familyTint(image.family).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(image.name).font(StudioTypography.sectionTitle)
-                        Text("\(image.release) · \(image.architecture)").font(StudioTypography.caption).foregroundStyle(.secondary)
+                        Text(image.presentationTitle).font(StudioTypography.sectionTitle)
+                        Text(image.metadataSummary).font(StudioTypography.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -802,7 +819,14 @@ struct StudioImageInspector: View {
                 StudioPropertyRow(title: "Firmware", value: image.firmwareSummary)
                 StudioPropertyRow(title: "Integrity", value: image.checksum, monospaced: true)
                 StudioPropertyRow(title: "Imported", value: image.importedAt.formatted(date: .abbreviated, time: .shortened))
-                StudioPropertyRow(title: "Provenance", value: "Not reported by current service contract")
+                StudioPropertyRow(
+                    title: "Source ISO",
+                    value: image.sourceFilename.isEmpty ? "Not reported" : image.sourceFilename
+                )
+                StudioPropertyRow(
+                    title: "Source mode",
+                    value: image.isReferencedOnly ? "Referenced · user-owned" : "Managed library copy"
+                )
 
                 Divider()
                 let locationState = model.imageLocationState(for: image.id)
@@ -822,21 +846,6 @@ struct StudioImageInspector: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Manage Locations…", systemImage: "internaldrive") {
-                    model.openImageLocationManager(for: image.id)
-                }
-                .disabled(
-                    !model.canManageImageLocations
-                        || model.isImageLocationOperationRunning(image.id)
-                        || image.readiness == .importing
-                )
-                .help(model.imageLocationManagementHelp)
-                .accessibilityIdentifier("images.locations.manageInspector")
-
-                Divider()
-                Button("Remove Image", role: .destructive) { model.prepareImageRemoval(for: image.id) }
-                    .disabled(model.isImageRemovalRunning(image.id) || !model.canBeginPrivilegedOperation || image.readiness == .importing)
-                    .help(image.readiness == .importing ? "Wait for import and verification to finish" : "Remove managed media and extracted boot assets")
             }
             .padding(StudioSpacing.xLarge)
         }

@@ -171,10 +171,10 @@ struct StudioUpdateControllerTests {
     func noUpdateAbortRemainsInformational() {
         let controller = StudioUpdateController(configuration: configuration())
 
-        controller.recordNoEligibleUpdate("PXE Studio is up to date.")
+        controller.recordNoEligibleUpdate("PXEase is up to date.")
         controller.recordNoUpdateAbort("No update found.")
 
-        #expect(controller.state == .noEligibleUpdate("PXE Studio is up to date."))
+        #expect(controller.state == .noEligibleUpdate("PXEase is up to date."))
     }
 
     private func configuration(

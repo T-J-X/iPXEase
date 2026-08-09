@@ -16,7 +16,7 @@ public enum DownloadProviderError: Error, LocalizedError, Sendable, Equatable {
         case .invalidManifest(let message): message
         case .unsupportedSchema(let version): "Unsupported download-provider schema \(version)."
         case .canonicalBytesMismatch: "The download-provider manifest is not the exact canonical document."
-        case .incompatibleApplication: "The download provider is incompatible with this PXE Studio version."
+        case .incompatibleApplication: "The download provider is incompatible with this PXEase version."
         case .untrustedKey(let keyID): "The download-provider signing key is not trusted: \(keyID)."
         case .signatureInvalid: "The download-provider signature is invalid."
         case .artifactNotFound(let artifactID): "The provider artifact does not exist: \(artifactID)."
@@ -754,7 +754,7 @@ public struct UserTrustedDownloadSourceInstallRequest: Codable, Hashable, Sendab
     public static let artifactVersion = "User configured"
     public static let directSourceID = "direct-https"
     public static let manifestReleaseNotes = "Explicitly trusted local metadata. Exact byte count and SHA-256 are enforced; publisher authenticity is not asserted."
-    public static let artifactReleaseNotes = "PXE Studio will accept the ISO only after its exact size and SHA-256 match this explicitly trusted metadata."
+    public static let artifactReleaseNotes = "PXEase will accept the ISO only after its exact size and SHA-256 match this explicitly trusted metadata."
     public static let sourceDisplayName = "User-configured HTTPS source"
 
     public var sourceID: UUID

@@ -18,7 +18,7 @@ struct LibraryOrganizationTests {
 
         #expect(!model.libraryTaxonomyIsStale)
         #expect(!model.libraryTaxonomyHasUsableSnapshot)
-        #expect(model.libraryTaxonomyFailure == "PXE Studio could not reach its privileged helper.")
+        #expect(model.libraryTaxonomyFailure == "PXEase could not reach its privileged helper.")
         #expect(model.presentedError == nil)
     }
 
@@ -44,7 +44,7 @@ struct LibraryOrganizationTests {
         #expect(model.libraryTaxonomyIsStale)
         #expect(model.libraryTaxonomyHasUsableSnapshot)
         #expect(model.libraryTaxonomy.categories == [category])
-        #expect(model.libraryTaxonomyFailure == "PXE Studio could not reach its privileged helper.")
+        #expect(model.libraryTaxonomyFailure == "PXEase could not reach its privileged helper.")
         #expect(model.presentedError == nil)
     }
 
@@ -60,7 +60,7 @@ struct LibraryOrganizationTests {
 
         #expect(!model.libraryTaxonomyIsStale)
         #expect(!model.libraryTaxonomyHasUsableSnapshot)
-        #expect(model.presentedError == "PXE Studio could not reach its privileged helper.")
+        #expect(model.presentedError == "PXEase could not reach its privileged helper.")
     }
 
     @Test("bulk organization preserves selection and exposes every target outcome")

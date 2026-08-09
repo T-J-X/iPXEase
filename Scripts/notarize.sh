@@ -69,7 +69,7 @@ if [[ -z "$source_offer_archive" ]]; then
     "$project_root"/dist/source-offer/PXEStudio-${app_version}-corresponding-source-*.zip(Nom)
   )
   if (( ${#source_offer_candidates[@]} == 0 )); then
-    echo "No corresponding-source archive exists for PXE Studio $app_version." >&2
+    echo "No corresponding-source archive exists for PXEase $app_version." >&2
     echo "Run 'MARKETING_VERSION=$app_version make source-offer' before notarization." >&2
     exit 66
   fi

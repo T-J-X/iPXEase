@@ -29,4 +29,23 @@ struct StudioBuildInfoTests {
         #expect(buildInfo.releaseChannel == "Unspecified")
         #expect(buildInfo.versionAndBuild == "Unknown")
     }
+
+    @Test("legacy release metadata remains readable during the brand migration")
+    func readsLegacyReleaseChannel() {
+        let buildInfo = StudioBuildInfo(infoDictionary: [
+            StudioBuildInfo.legacyReleaseChannelKey: "Legacy Preview",
+        ])
+
+        #expect(buildInfo.releaseChannel == "Legacy Preview")
+    }
+
+    @Test("current release metadata takes precedence over the legacy key")
+    func currentReleaseChannelWins() {
+        let buildInfo = StudioBuildInfo(infoDictionary: [
+            StudioBuildInfo.releaseChannelKey: "Current Preview",
+            StudioBuildInfo.legacyReleaseChannelKey: "Legacy Preview",
+        ])
+
+        #expect(buildInfo.releaseChannel == "Current Preview")
+    }
 }

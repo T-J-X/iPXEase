@@ -122,7 +122,7 @@ public actor PXEServiceCoordinator {
                     try await http.stop()
                 } catch let cleanupError {
                     throw ServiceError.commandFailed(
-                        executable: "PXE Studio service startup",
+                        executable: "PXEase service startup",
                         status: -1,
                         message: "dnsmasq failed: \(error.localizedDescription). HTTP rollback also failed: \(cleanupError.localizedDescription)"
                     )
@@ -158,7 +158,7 @@ public actor PXEServiceCoordinator {
                 try await stopInternal(preservingFailures: startupFailureKinds, aggregateFailure: message)
             } catch let cleanupError {
                 throw ServiceError.commandFailed(
-                    executable: "PXE Studio service startup",
+                    executable: "PXEase service startup",
                     status: -1,
                     message: "Startup failed: \(startupError.localizedDescription). Cleanup failed: \(cleanupError.localizedDescription)"
                 )
@@ -207,7 +207,7 @@ public actor PXEServiceCoordinator {
             }
         }
         throw finalError ?? ServiceError.commandFailed(
-            executable: "PXE Studio service shutdown",
+            executable: "PXEase service shutdown",
             status: -1,
             message: "Cleanup did not complete."
         )
@@ -347,7 +347,7 @@ public actor PXEServiceCoordinator {
         state = .failed
         lastError = message
         beginCleanupRetryMonitor()
-        let error = ServiceError.commandFailed(executable: "PXE Studio service shutdown", status: -1, message: message)
+        let error = ServiceError.commandFailed(executable: "PXEase service shutdown", status: -1, message: message)
         completeStopWaiters(with: .failure(error))
         throw error
     }

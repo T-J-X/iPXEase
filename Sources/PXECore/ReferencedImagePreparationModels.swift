@@ -11,7 +11,7 @@ public enum ReferencedImagePreparationContractError: Error, LocalizedError, Send
 }
 
 /// Immutable authority and identity evidence for copying an already admitted,
-/// referenced-only ISO into PXE Studio's managed library.
+/// referenced-only ISO into PXEase's managed library.
 ///
 /// The source bookmark and absolute path are deliberately excluded. The app
 /// resolves its existing source authority and transfers only a read-only file

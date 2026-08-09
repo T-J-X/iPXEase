@@ -91,6 +91,8 @@ struct StudioActivityView: View {
                         ? "Image imports, service lifecycle, sessions, and diagnostics will appear here."
                         : "Clear the search or choose another severity filter."
                 )
+                .padding(.horizontal, StudioSpacing.xLarge)
+                .padding(.bottom, StudioSpacing.xLarge)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -256,7 +258,7 @@ struct StudioDiagnosticsView: View {
 
                 StudioNotice(
                     title: "Privacy by design",
-                    detail: "Reports contain interface names, local addresses, port availability, and PXE Studio logs. They never include ISO contents or unrelated files.",
+                    detail: "Reports contain interface names, local addresses, port availability, and PXEase logs. They never include ISO contents or unrelated files.",
                     symbol: "lock.doc.fill",
                     tint: StudioPalette.cyan
                 )

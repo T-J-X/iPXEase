@@ -34,13 +34,13 @@ enum StudioDestination: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .overview: "circle.grid.cross.fill"
-        case .images: "square.stack.3d.up.fill"
-        case .downloads: "arrow.down.circle.fill"
-        case .profiles: "list.bullet.rectangle.portrait.fill"
+        case .overview: "circle.grid.cross"
+        case .images: "square.stack.3d.up"
+        case .downloads: "arrow.down.circle"
+        case .profiles: "list.bullet.rectangle.portrait"
         case .devices: "laptopcomputer.and.arrow.down"
         case .network: "point.3.connected.trianglepath.dotted"
-        case .activity: "waveform.path.ecg.rectangle.fill"
+        case .activity: "waveform.path.ecg.rectangle"
         case .diagnostics: "stethoscope"
         }
     }
@@ -143,6 +143,7 @@ final class StudioAppModel {
     // Fail closed until the workspace reports its actual restored geometry. This
     // prevents a compact window from briefly presenting an overlapping inspector.
     var inspectorFitsCurrentWindow = false
+    var isNetworkDetailsPresented = true
     var isInspectorPresented: Bool {
         didSet {
             persistPreferences()
@@ -337,12 +338,19 @@ final class StudioAppModel {
     var isConfirmedOnline: Bool {
         isOnline && hasCurrentConnectionEvidence
     }
+    var shellStatus: StudioShellStatus {
+        .resolve(
+            connectionState: snapshot.connectionState,
+            phase: snapshot.phase,
+            hasCurrentEvidence: hasCurrentConnectionEvidence
+        )
+    }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
     var serverToggleHelp: String {
         if isImporting { return "Wait for the current image import to finish" }
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish" }
-        if isServerCommandRunning { return lastCommandLabel ?? "PXE Studio is completing a server command" }
+        if isServerCommandRunning { return lastCommandLabel ?? "PXEase is completing a server command" }
         if isDiagnosticsRunning { return "Wait for the current preflight diagnostics to finish" }
         if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
@@ -355,6 +363,14 @@ final class StudioAppModel {
             return "Register and approve the privileged helper before starting services"
         }
         return "Run preflight checks and start PXE services"
+    }
+    var diagnosticsActionHelp: String {
+        if isDiagnosticsRunning { return "PXEase is running read-only preflight checks" }
+        if isServerCommandRunning { return "Wait for the current server command to finish" }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
+        if !hasPrivilegedServiceAuthority { return "Reconnect and approve the privileged helper before running checks" }
+        return "Run read-only preflight checks for the selected network configuration"
     }
     var canToggleServer: Bool {
         guard !isServerCommandRunning,
@@ -395,8 +411,10 @@ final class StudioAppModel {
             return selectedProfile.map(StudioInspectorContent.profile)
         case .devices:
             return selectedSession.map(StudioInspectorContent.session)
-        case .overview, .downloads, .network, .activity, .diagnostics:
+        case .overview, .downloads, .activity, .diagnostics:
             return .server
+        case .network:
+            return nil
         }
     }
     var inspectorContentAvailable: Bool { inspectorContent != nil }
@@ -404,6 +422,24 @@ final class StudioAppModel {
         inspectorFitsCurrentWindow && inspectorContentAvailable
     }
     var isInspectorVisibleInWorkspace: Bool { isInspectorPresented && canPresentInspector }
+    var canPresentRightPanel: Bool {
+        destination == .network ? inspectorFitsCurrentWindow : canPresentInspector
+    }
+    var isRightPanelVisibleInWorkspace: Bool {
+        destination == .network
+            ? isNetworkDetailsPresented && inspectorFitsCurrentWindow
+            : isInspectorVisibleInWorkspace
+    }
+
+    func toggleRightPanel() {
+        if destination == .network {
+            guard inspectorFitsCurrentWindow else { return }
+            isNetworkDetailsPresented.toggle()
+        } else {
+            guard canPresentInspector else { return }
+            isInspectorPresented.toggle()
+        }
+    }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
 
     func imagePreparationState(for imageID: UUID) -> StudioImagePreparationState {
@@ -505,7 +541,7 @@ final class StudioAppModel {
         if !canBeginPrivilegedOperation || !hasPrivilegedServiceAuthority {
             return imageLocationManagementHelp
         }
-        return "Make a verified PXE Studio-managed copy and keep the original ISO untouched."
+        return "Make a verified PXEase-managed copy and keep the original ISO untouched."
     }
 
     func imagePreparationHelp(for imageID: UUID) -> String {
@@ -857,8 +893,8 @@ final class StudioAppModel {
         if !canPrepareForUpdate {
             return "Stop PXE services and wait for all active work before checking for updates."
         }
-        if isAuthorizingUpdateCheck { return "PXE Studio is confirming that the privileged service is idle." }
-        if updateState == .checking { return "PXE Studio is checking the configured appcast." }
+        if isAuthorizingUpdateCheck { return "PXEase is confirming that the privileged service is idle." }
+        if updateState == .checking { return "PXEase is checking the configured appcast." }
         return "Check the configured HTTPS appcast for a newer release with an Ed25519-signed archive."
     }
 
@@ -891,7 +927,7 @@ final class StudioAppModel {
             } catch {
                 outcome = .failed(error.localizedDescription)
                 invalidateUpdateAdmission()
-                presentedError = "PXE Studio could not safely begin an update check: \(error.localizedDescription)"
+                presentedError = "PXEase could not safely begin an update check: \(error.localizedDescription)"
             }
         }
     }
@@ -1265,7 +1301,7 @@ final class StudioAppModel {
         }
         guard let location = listing.locations.first(where: { $0.id == locationID }),
               canDeleteManagedCopy(location) else {
-            presentedError = "Only an available, nonprimary PXE Studio-managed copy can be deleted."
+            presentedError = "Only an available, nonprimary PXEase-managed copy can be deleted."
             return
         }
 
@@ -1347,7 +1383,7 @@ final class StudioAppModel {
             return
         }
         guard canDeleteManagedCopy(consequence.affectedLocation) else {
-            presentedError = "Only an available, nonprimary PXE Studio-managed copy can be deleted."
+            presentedError = "Only an available, nonprimary PXEase-managed copy can be deleted."
             return
         }
         guard admitPrivilegedOperation("delete a managed copy"),
@@ -2475,7 +2511,7 @@ final class StudioAppModel {
                 return "The current local user is not the approved management owner. Claim ownership as the approved user first."
             case "busy":
                 if let retry = responseError.retryAfterMilliseconds {
-                    return "PXE Studio is busy. Retry in \(max(retry, 1)) ms."
+                    return "PXEase is busy. Retry in \(max(retry, 1)) ms."
                 }
                 return responseError.message
             default:
@@ -2493,7 +2529,7 @@ final class StudioAppModel {
             case .catalogCorrupt(let message):
                 return "The catalog database is invalid: \(message)"
             case .busy(let retryAfterMilliseconds):
-                return "PXE Studio is busy. Retry in \(max(retryAfterMilliseconds, 1)) ms."
+                return "PXEase is busy. Retry in \(max(retryAfterMilliseconds, 1)) ms."
             default:
                 return serviceError.localizedDescription
             }
@@ -2625,7 +2661,7 @@ final class StudioAppModel {
                       snapshot.profiles.contains(where: {
                           $0.id == profile.id && $0.revision >= confirmed.revision
                       }) else {
-                    let message = "PXE Studio could not confirm the saved profile in the latest service revision."
+                    let message = "PXEase could not confirm the saved profile in the latest service revision."
                     outcome = .failed(message)
                     presentedError = message
                     completion?(false)
@@ -2743,7 +2779,7 @@ final class StudioAppModel {
                     id: Self.helperDiagnosticID,
                     title: "Privileged helper",
                     detail: detail,
-                    remediation: helperStatus == .requiresApproval ? "Approve PXE Studio in System Settings → General → Login Items." : nil,
+                    remediation: helperStatus == .requiresApproval ? "Approve PXEase in System Settings → General → Login Items." : nil,
                     symbol: "lock.shield",
                     status: status
                 )
@@ -3074,7 +3110,7 @@ final class StudioAppModel {
                             } else {
                                 self.snapshot.markConnectionStale(at: Date())
                                 if self.heartbeatFailureCount == 1 {
-                                    self.presentedError = "The helper heartbeat was interrupted. PXE Studio is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
+                                    self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
                                 }
                             }
                         }
@@ -3154,7 +3190,7 @@ final class StudioAppModel {
             try await confirmPrivilegedServiceStopped()
         } catch {
             snapshot.phase = .degraded
-            presentedError = "PXE Studio could not confirm that its privileged services stopped: \(error.localizedDescription). Keep the app open and retry; the service lease will otherwise fail closed."
+            presentedError = "PXEase could not confirm that its privileged services stopped: \(error.localizedDescription). Keep the app open and retry; the service lease will otherwise fail closed."
             return false
         }
         heartbeatTask?.cancel()
@@ -3231,25 +3267,25 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model else { return .terminateNow }
+        guard let model else { return .terminateCancel }
         if terminationInProgress { return .terminateLater }
 
         if model.isImporting {
             let alert = NSAlert()
             alert.messageText = "ISO import is still running"
-            alert.informativeText = "Wait for the managed copy and validation to finish before quitting PXE Studio."
+            alert.informativeText = "Wait for the managed copy and validation to finish before quitting PXEase."
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "Keep PXE Studio Open")
+            alert.addButton(withTitle: "Keep PXEase Open")
             alert.runModal()
             return .terminateCancel
         }
 
         if model.isPerformingCommand || model.isMaintainingHelper || model.isAuthorizingUpdateCheck {
             let alert = NSAlert()
-            alert.messageText = "PXE Studio is completing protected work"
+            alert.messageText = "PXEase is completing protected work"
             alert.informativeText = "Wait for the current command, helper maintenance, or update authorization to finish before quitting."
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "Keep PXE Studio Open")
+            alert.addButton(withTitle: "Keep PXEase Open")
             alert.runModal()
             return .terminateCancel
         }

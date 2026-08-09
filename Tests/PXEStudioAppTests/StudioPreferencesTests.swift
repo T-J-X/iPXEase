@@ -53,7 +53,7 @@ struct StudioPreferencesTests {
         #expect(store.load() == StudioPreferences())
     }
 
-    @Test("legacy inspector preference migrates once", arguments: [true, false])
+    @Test("legacy inspector preference migrates while retaining the legacy value", arguments: [true, false])
     func legacyMigration(inspectorVisible: Bool) {
         let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -64,8 +64,72 @@ struct StudioPreferencesTests {
         let migrated = store.load()
 
         #expect(migrated.inspectorVisible == inspectorVisible)
-        #expect(defaults.object(forKey: UserDefaultsStudioPreferencesStore.legacyInspectorKey) == nil)
+        #expect(defaults.bool(forKey: UserDefaultsStudioPreferencesStore.legacyInspectorKey) == inspectorVisible)
+        #expect(defaults.bool(forKey: PXEasePreferenceKeys.inspectorPresented) == inspectorVisible)
         #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) != nil)
+    }
+
+    @Test("all legacy shell keys copy forward and current values win")
+    func shellKeyMigration() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let legacyPayload = Data("legacy payload".utf8)
+
+        defaults.set(legacyPayload, forKey: PXEaseLegacyIdentity.preferencePayload)
+        defaults.set(true, forKey: PXEaseLegacyIdentity.hasCompletedOnboarding)
+        defaults.set(5, forKey: PXEaseLegacyIdentity.onboardingStep)
+        defaults.set(false, forKey: PXEaseLegacyIdentity.sidebarVisible)
+        defaults.set(true, forKey: PXEaseLegacyIdentity.inspectorPresented)
+        defaults.set(8, forKey: PXEasePreferenceKeys.onboardingStep)
+
+        PXEaseLegacyIdentity.migrateUserDefaults(defaults)
+
+        #expect(defaults.data(forKey: PXEasePreferenceKeys.payload) == legacyPayload)
+        #expect(defaults.bool(forKey: PXEasePreferenceKeys.hasCompletedOnboarding))
+        #expect(defaults.integer(forKey: PXEasePreferenceKeys.onboardingStep) == 8)
+        #expect(defaults.object(forKey: PXEasePreferenceKeys.sidebarVisible) as? Bool == false)
+        #expect(defaults.bool(forKey: PXEasePreferenceKeys.inspectorPresented))
+        #expect(defaults.object(forKey: PXEaseLegacyIdentity.preferencePayload) != nil)
+    }
+
+    @Test("a valid legacy payload decodes and is persisted under the current key")
+    func legacyPayloadDecodes() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(
+            payload(interface: "en6", port: 8_606, inspectorVisible: true),
+            forKey: PXEaseLegacyIdentity.preferencePayload
+        )
+
+        let migrated = UserDefaultsStudioPreferencesStore(defaults: defaults).load()
+
+        #expect(migrated.preferredInterfaceName == "en6")
+        #expect(migrated.httpPort == 8_606)
+        #expect(migrated.inspectorVisible)
+        #expect(defaults.data(forKey: PXEasePreferenceKeys.payload) != nil)
+    }
+
+    @Test("the current payload takes precedence over a different valid legacy payload")
+    func currentPayloadWins() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(
+            payload(interface: "en1", port: 8_101, inspectorVisible: false),
+            forKey: PXEaseLegacyIdentity.preferencePayload
+        )
+        defaults.set(
+            payload(interface: "en9", port: 8_909, inspectorVisible: true),
+            forKey: PXEasePreferenceKeys.payload
+        )
+
+        let loaded = UserDefaultsStudioPreferencesStore(defaults: defaults).load()
+
+        #expect(loaded.preferredInterfaceName == "en9")
+        #expect(loaded.httpPort == 8_909)
+        #expect(loaded.inspectorVisible)
     }
 
     @Test("validation trims interfaces and resets unsafe ports")
@@ -99,5 +163,13 @@ struct StudioPreferencesTests {
         #expect(migrated.preferredInterfaceName == "en9")
         #expect(migrated.httpPort == 9_090)
         #expect(migrated.inspectorVisible)
+    }
+
+    private func payload(interface: String, port: Int, inspectorVisible: Bool) -> Data {
+        Data(
+            """
+            {"schemaVersion":1,"showMenuBarItem":true,"preferredInterfaceName":"\(interface)","httpPort":\(port),"inspectorVisible":\(inspectorVisible)}
+            """.utf8
+        )
     }
 }

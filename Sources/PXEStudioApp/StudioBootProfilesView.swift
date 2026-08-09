@@ -316,7 +316,7 @@ struct StudioBootProfilesView: View {
                 }
 
                 VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    Text("PXE STUDIO")
+                    Text(StudioBrand.displayName.uppercased())
                         .font(.system(size: 17, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white)
                     Text("Select a boot environment")
@@ -531,7 +531,7 @@ private struct StudioProfileEditor: View {
                     TextField("Name", text: $profile.name)
                     Picker("Boot image", selection: $profile.imageID) {
                         ForEach(images) { image in
-                            Text("\(image.name) — \(image.release)").tag(image.id)
+                            Text("\(image.presentationTitle) — \(image.metadataSummary)").tag(image.id)
                         }
                     }
                     if let selectedImage, selectedImage.readiness != .ready {
@@ -600,7 +600,7 @@ private struct StudioProfileEditor: View {
                 } header: {
                     Text("Installation")
                 } footer: {
-                    Text("Automated options appear only when their OS-specific publication, recovery, and qualification path is available. PXE Studio never silently falls back from Automated to Manual.")
+                    Text("Automated options appear only when their OS-specific publication, recovery, and qualification path is available. PXEase never silently falls back from Automated to Manual.")
                 }
 
                 Section {

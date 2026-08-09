@@ -3,11 +3,16 @@ import SwiftUI
 enum StudioWorkspaceLayoutPolicy {
     static let minimumInspectorWidthWithSidebar: CGFloat = 1_270
     static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
+    static let compactDockTopReservation: CGFloat = 60
 
     static func inspectorFits(width: CGFloat, sidebarVisible: Bool) -> Bool {
         width >= (sidebarVisible
             ? minimumInspectorWidthWithSidebar
             : minimumInspectorWidthWithoutSidebar)
+    }
+
+    static func reservesTopDockBand(width: CGFloat, sidebarVisible: Bool) -> Bool {
+        width <= 0 || !inspectorFits(width: width, sidebarVisible: sidebarVisible)
     }
 
     static func shouldRecordGeometryUpdate(
@@ -25,8 +30,8 @@ enum StudioWorkspaceLayoutPolicy {
 
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
-    @AppStorage("PXEStudio.hasCompletedOnboarding") private var hasCompletedOnboarding = false
-    @AppStorage("PXEStudio.sidebarVisible") private var sidebarVisible = true
+    @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
+    @AppStorage(PXEasePreferenceKeys.sidebarVisible) private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var workspaceWidth: CGFloat = 0
 
@@ -45,13 +50,28 @@ struct StudioRootView: View {
 
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 StudioSidebar(selection: $model.destination)
-                    .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 252)
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 252, max: 260)
             } detail: {
                 destinationView
+                    .padding(
+                        .top,
+                        StudioWorkspaceLayoutPolicy.reservesTopDockBand(
+                            width: workspaceWidth,
+                            sidebarVisible: sidebarVisible
+                        )
+                            ? StudioWorkspaceLayoutPolicy.compactDockTopReservation
+                            : 0
+                    )
                     .background(Color.clear)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .overlay(alignment: .topTrailing) {
+                        StudioToolbarDock()
+                            .padding(.top, StudioSpacing.small)
+                            .padding(.trailing, StudioSpacing.xLarge)
+                    }
             }
             .navigationSplitViewStyle(.balanced)
+            .toolbar(removing: .sidebarToggle)
             .inspector(isPresented: inspectorPresentation) {
                 if let inspectorContent = model.inspectorContent {
                     StudioInspectorView(content: inspectorContent)
@@ -59,41 +79,7 @@ struct StudioRootView: View {
                 }
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .secondaryAction) {
-                Button {
-                    model.isShowingOperations = true
-                } label: {
-                    Label(
-                        model.activeOperations.isEmpty
-                            ? "Operations"
-                            : "Operations (\(model.activeOperations.count))",
-                        systemImage: model.activeOperations.isEmpty
-                            ? "clock.arrow.circlepath"
-                            : "clock.badge.exclamationmark"
-                    )
-                }
-                .help("Show active work, items requiring attention, and recent outcomes")
-                .accessibilityIdentifier("toolbar.operations")
-
-                Button {
-                    model.isInspectorPresented.toggle()
-                } label: {
-                    Label(
-                        model.isInspectorVisibleInWorkspace ? "Hide Inspector" : "Show Inspector",
-                        systemImage: "sidebar.trailing"
-                    )
-                }
-                .disabled(!model.canPresentInspector)
-                .help(inspectorHelp)
-                .accessibilityIdentifier("toolbar.inspector")
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                StudioServerToggle()
-                    .accessibilityIdentifier("toolbar.server")
-            }
-        }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .fileImporter(
             isPresented: $model.isShowingImporter,
             allowedContentTypes: [.pxeISOImage],
@@ -101,7 +87,7 @@ struct StudioRootView: View {
             onCompletion: model.handleImportResult
         )
         .alert(
-            "PXE Studio couldn’t complete that action",
+            "PXEase couldn’t complete that action",
             isPresented: Binding(
                 get: { model.presentedError != nil },
                 set: { if !$0 { model.presentedError = nil } }
@@ -155,18 +141,6 @@ struct StudioRootView: View {
         }
     }
 
-    private var inspectorHelp: String {
-        if !StudioWorkspaceLayoutPolicy.inspectorFits(
-            width: workspaceWidth,
-            sidebarVisible: sidebarVisible
-        ) {
-            return "Widen the window to show the inspector"
-        }
-        return model.isInspectorVisibleInWorkspace
-            ? "Hide Inspector (⌥⌘I)"
-            : "Show Inspector (⌥⌘I)"
-    }
-
     private func updateInspectorFit() {
         let fits = StudioWorkspaceLayoutPolicy.inspectorFits(
             width: workspaceWidth,
@@ -191,12 +165,93 @@ struct StudioRootView: View {
     }
 }
 
+private struct StudioToolbarDock: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Button {
+                model.toggleRightPanel()
+            } label: {
+                Image(systemName: "sidebar.trailing")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .studioLiquidControl(
+                in: Circle(),
+                tint: StudioPalette.interactiveTiffany.opacity(0.05),
+                interactive: true
+            )
+            .disabled(!model.canPresentRightPanel)
+            .help(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel")
+            .accessibilityLabel(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel")
+            .accessibilityIdentifier("toolbar.inspector")
+            .accessibilityValue(model.isRightPanelVisibleInWorkspace ? "Expanded" : "Collapsed")
+
+            Button {
+                model.isShowingOperations = true
+            } label: {
+                Image(
+                    systemName: model.activeOperations.isEmpty
+                        ? "clock.arrow.circlepath"
+                        : "clock.badge.exclamationmark"
+                )
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .studioLiquidControl(
+                in: Circle(),
+                tint: StudioPalette.interactiveTiffany.opacity(0.05),
+                interactive: true
+            )
+            .help("Show active work and recent history (⇧⌘0)")
+            .accessibilityLabel(
+                model.activeOperations.isEmpty
+                    ? "History"
+                    : "History, \(model.activeOperations.count) active"
+            )
+            .accessibilityIdentifier("toolbar.operations")
+
+            StudioServerToggle(minimumWidth: 142)
+                .accessibilityIdentifier("toolbar.server")
+
+            if model.destination == .network {
+                StudioRunChecksButton(minimumWidth: 142)
+            }
+        }
+        .padding(6)
+        .studioLiquidControl(
+            in: Capsule(),
+            tint: Color.white.opacity(0.025)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("toolbar.dock")
+    }
+}
+
 private struct StudioSidebar: View {
     @Environment(StudioAppModel.self) private var model
     @Binding var selection: StudioDestination
+    @State private var hoveredDestination: StudioDestination?
+    @State private var isSettingsHovered = false
 
     var body: some View {
-        List(selection: $selection) {
+        List {
+            StudioSidebarBrandMark()
+                .frame(maxWidth: .infinity)
+                .padding(.top, StudioSpacing.xSmall)
+                .padding(.bottom, StudioSpacing.small)
+                .listRowInsets(.init())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("PXEase")
+                .accessibilityIdentifier("sidebar.brand")
+
             Section("Prepare") {
                 sidebarRow(.overview)
                 sidebarRow(.images, badge: model.snapshot.images.count)
@@ -215,13 +270,15 @@ private struct StudioSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .tint(StudioPalette.activeBlue)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: StudioSpacing.small) {
                 Divider()
                 HStack(spacing: StudioSpacing.small) {
                     StudioLiveDot(isLive: model.isConfirmedOnline)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(model.snapshot.shellStatusTitle).font(StudioTypography.status)
+                        Text(model.shellStatus.title).font(StudioTypography.status)
                         Text("\(model.snapshot.serverAddress) · \(model.snapshot.selectedInterface)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
@@ -234,41 +291,85 @@ private struct StudioSidebar: View {
                 SettingsLink {
                     Label("Settings", systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, StudioSpacing.medium)
+                        .padding(.vertical, StudioSpacing.small)
+                        .foregroundStyle(
+                            isSettingsHovered ? StudioPalette.interactiveTiffany : Color.primary
+                        )
+                        .background {
+                            StudioSidebarRowBackground(
+                                state: isSettingsHovered ? .hovered : .inactive
+                            )
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous))
                 }
                 .accessibilityIdentifier("sidebar.settings")
                 .buttonStyle(.plain)
                 .font(.callout)
-                .help("Open PXE Studio Settings")
+                .help("Open PXEase Settings")
+                .onHover { isSettingsHovered = $0 }
             }
             .padding(.horizontal, StudioSpacing.medium)
             .padding(.bottom, StudioSpacing.small)
-            .background(.bar)
+            .background(.ultraThinMaterial)
         }
-        .navigationTitle("PXE Studio")
+        .navigationTitle(StudioBrand.displayName)
     }
 
     private func sidebarRow(_ destination: StudioDestination, badge: Int? = nil) -> some View {
-        Label {
-            HStack {
-                Text(destination.title)
-                Spacer()
-                if let badge, badge > 0 {
-                    Text("\(badge)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
+        let isSelected = selection == destination
+        let isHovered = hoveredDestination == destination
+        let visualState: StudioSidebarRowVisualState = isSelected
+            ? .selected
+            : isHovered ? .hovered : .inactive
+
+        return Button {
+            selection = destination
+        } label: {
+            Label {
+                HStack {
+                    Text(destination.title)
+                    Spacer()
+                    if let badge, badge > 0 {
+                        Text("\(badge)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(isSelected ? Color.white.opacity(0.15) : Color.secondary.opacity(0.12), in: Capsule())
+                    }
                 }
+            } icon: {
+                Image(systemName: destination.symbol)
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 14, weight: .regular))
+                    .frame(width: 18)
             }
-        } icon: {
-            Image(systemName: destination.symbol).symbolRenderingMode(.hierarchical)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(
+                isSelected
+                    ? Color.white
+                    : isHovered ? StudioPalette.interactiveTiffany : Color.primary
+            )
+            .padding(.horizontal, StudioSpacing.medium)
+            .padding(.vertical, 7)
+            .background {
+                StudioSidebarRowBackground(state: visualState)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous))
         }
-        .tag(destination)
+        .buttonStyle(.plain)
+        .listRowInsets(.init(top: 2, leading: StudioSpacing.small, bottom: 2, trailing: StudioSpacing.small))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
         .help(destination.title)
         .accessibilityLabel(destination.title + (badge.map { ", \($0) items" } ?? ""))
+        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("sidebar.\(destination.id)")
+        .onHover { isHovering in
+            hoveredDestination = isHovering ? destination : nil
+        }
     }
 
     private var activeDownloadCount: Int {
@@ -288,7 +389,8 @@ struct StudioInspectorView: View {
 
     var body: some View {
         ZStack {
-            Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
+            StudioFrostedNavyPanel(cornerRadius: 0)
+                .ignoresSafeArea()
             Group {
                 switch content {
                 case .server:
@@ -328,7 +430,7 @@ private struct StudioServerInspector: View {
                 Divider()
                 phaseContent
                 Divider()
-                Text("PXE Studio uses ProxyDHCP only. Your router remains the sole DHCP address authority.")
+                Text("PXEase uses ProxyDHCP only. Your router remains the sole DHCP address authority.")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -339,15 +441,15 @@ private struct StudioServerInspector: View {
 
     private var inspectorHeader: some View {
         HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: model.snapshot.shellStatusSymbol)
+            Image(systemName: model.shellStatus.symbol)
                 .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(StudioPalette.shellStatusColor(model.snapshot))
+                .foregroundStyle(StudioPalette.shellStatusColor(model.shellStatus))
                 .frame(width: 38, height: 38)
-                .background(StudioPalette.shellStatusColor(model.snapshot).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
+                .background(StudioPalette.shellStatusColor(model.shellStatus).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Server").font(StudioTypography.sectionTitle)
-                Text(model.snapshot.shellStatusTitle).font(StudioTypography.status)
+                Text(model.shellStatus.title).font(StudioTypography.status)
                 Text(model.serviceModeDescription).font(.caption2).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -427,7 +529,7 @@ private struct StudioServerInspector: View {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 Text("Stopping safely").font(StudioTypography.groupTitle)
                 ProgressView().controlSize(.small)
-                Text("PXE Studio is closing listeners and temporary shares. Keep the app open until Offline is confirmed.")
+                Text("PXEase is closing listeners and temporary shares. Keep the app open until Offline is confirmed.")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
             }
@@ -450,83 +552,5 @@ private struct StudioServerInspector: View {
         if let diagnostic = blockers.first { return diagnostic.detail }
         if let service = unhealthyServices.first { return "\(service.kind.rawValue): \(service.detail)" }
         return model.presentedError ?? "The helper reported a degraded state without service-level evidence. Run Diagnostics before retrying."
-    }
-}
-
-struct StudioMenuBarView: View {
-    @Environment(StudioAppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-            HStack(spacing: StudioSpacing.medium) {
-                Image(systemName: model.snapshot.shellStatusSymbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(StudioPalette.shellStatusColor(model.snapshot))
-                    .frame(width: 36, height: 36)
-                    .background(StudioPalette.shellStatusColor(model.snapshot).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("PXE Studio").font(.headline)
-                    Text(model.isConfirmedOnline ? "Live on \(model.snapshot.serverAddress)" : model.snapshot.shellStatusTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                StudioLiveDot(isLive: model.isConfirmedOnline)
-            }
-
-            if model.isConfirmedOnline {
-                HStack {
-                    menuMetric("Clients", model.snapshot.activeSessionCountText)
-                    Divider().frame(height: 28)
-                    menuMetric("Active work", model.activeWorkCountText)
-                    Divider().frame(height: 28)
-                    menuMetric("Images", "\(model.readyImageCount)")
-                }
-            }
-
-            StudioServerToggle().frame(maxWidth: .infinity)
-
-            if model.snapshot.phase == .degraded {
-                Button("Open Diagnostics", systemImage: "stethoscope") {
-                    model.destination = .diagnostics
-                    openMainWindow()
-                }
-            }
-
-            Button("Operations", systemImage: "clock.arrow.circlepath") {
-                model.isShowingOperations = true
-                openMainWindow()
-            }
-
-            Divider()
-
-            HStack {
-                Button("Open PXE Studio") { openMainWindow() }.buttonStyle(.borderless)
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.borderless)
-            }
-        }
-        .padding(StudioSpacing.large)
-        .frame(width: 320)
-    }
-
-    private func openMainWindow() {
-        if let window = NSApp.windows.first(where: { $0.identifier == StudioWindowIdentity.main }) {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: "main")
-        }
-        NSApp.activate()
-    }
-
-    private func menuMetric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.headline.monospacedDigit())
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
