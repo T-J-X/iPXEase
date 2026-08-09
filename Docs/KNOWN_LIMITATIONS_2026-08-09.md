@@ -95,18 +95,20 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current synchronized source/test checkpoint `0d4ccec` contains the
-  metadata/docs tip; its source parent `648a95d` passed the
-  complete arm64 `Scripts/check.sh` gate with 19/167/367/77 test products
-  (630 total), the Xcode Debug build, production fixture guard, and Q2
-  structural smoke. The exact command, hash, and non-privileged emulator
-  interpretation are recorded in
-  `.build/validation/check-windows11-648a95d.log`.
+- The current synchronized source/test checkpoint `8b80a1b` passed the
+  complete arm64 `Scripts/check.sh` gate with 19/167/369/77 test products
+  (632 total), the Xcode Debug build, production fixture guard, and Q2
+  structural smoke. The exact command and retained output are in
+  `.build/validation/check-import-rebase.log`.
+- ISO import now retries one optimistic catalog revision conflict against the
+  authoritative catalog, preserving concurrent images. Repeated conflicts,
+  duplicate content, and capacity failures remain fail-closed; durable
+  recovery after a post-metadata publication failure is still open.
   The bounded Windows-readiness target passed 11/11 in
   `.build/validation/windows-metadata-focused-20260809.xcresult`, including
   UTF-16 Windows build metadata. This does not close the separately listed VM,
   physical, signed-distribution, or full UI-matrix limitations.
-- The explicit arm64-only Release rebuild at documentation checkpoint
+- The explicit arm64-only Release rebuild at retained package checkpoint
   `d66bda4` passed the production-content verifier; the app, embedded daemon,
   and embedded HTTP server are all arm64. The exact command and log are
   recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`. Package 16

@@ -1,7 +1,7 @@
 # Current arm64 canonical gate — 2026-08-09
 
 This is the verification record for the synchronized checkpoint
-`02d32c9224186680176e236bb65d96d4616aa64f`. It is a local source/build gate,
+`8b80a1b`. It is a local source/build gate,
 not PXE client qualification.
 
 ## Canonical source gate
@@ -13,10 +13,10 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
   ARCHS=arm64 ./Scripts/check.sh
 ```
 
-Retained log: `.build/validation/check-current-02d32c9.log` (local, ignored).
+Retained log: `.build/validation/check-import-rebase.log` (local, ignored).
 
-Result: exit 0. The serial SwiftPM products passed 19 + 167 + 367 + 77 =
-630 tests. The same run completed the generated Xcode arm64 Debug build,
+Result: exit 0. The serial SwiftPM products passed 19 + 167 + 369 + 77 =
+632 tests. The same run completed the generated Xcode arm64 Debug build,
 production-artifact fixture guard, and Q2 workflow structural smoke. The Q2
 result validates only the required workflow files and paths; it does not prove
 Windows Setup, Secure Boot, a client menu, or a physical boot.

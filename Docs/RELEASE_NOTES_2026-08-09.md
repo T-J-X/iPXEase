@@ -4,13 +4,12 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Checkpoint `0d4ccec` is clean and matches
+- Checkpoint `8b80a1b` is clean and matches
   `origin/master`.
 - The pinned Xcode 27 arm64 `Scripts/check.sh` gate for source checkpoint
-  `648a95d` passed 19/167/367/77
-  SwiftPM tests (630 total), the Debug build, production fixture guard, and
-  Q2 structural smoke. The exact retained log is
-  `.build/validation/check-windows11-648a95d.log`.
+  `8b80a1b` passed 19/167/369/77 SwiftPM tests (632 total), the Debug build,
+  production fixture guard, and Q2 structural smoke. The exact retained log
+  is `.build/validation/check-import-rebase.log`.
 - A no-hardlink fresh clone detached at the exact synchronized checkpoint
   repeated the same gate successfully: 19/167/367/77 SwiftPM tests (630
   total), arm64 Debug build, production fixture guard, and Q2 structural
@@ -21,7 +20,8 @@ This is a development validation checkpoint, not a public release.
   include PXEase listeners, a PXEase menu, an installer marker, a reboot, or a
   physical client, so it remains readiness evidence rather than Q0/Q1/Q2
   qualification.
-- At the current documentation checkpoint `d66bda4`, the explicit arm64-only
+- The explicit arm64-only Release artifact at the retained package checkpoint
+  `d66bda4`
   Xcode 27 Release build passed with the production-content verifier. The app,
   embedded daemon, and embedded HTTP server are all arm64. The exact command
   and log are recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`;
@@ -48,6 +48,13 @@ This is a development validation checkpoint, not a public release.
   the hint changes presentation only and never unlocks readiness or publication.
   The focused Xcode 27 arm64 readiness run passed 12/12 in
   `.build/validation/readiness-windows11.log`.
+
+- ISO imports now perform one bounded authoritative rebase when a concurrent
+  catalog mutation advances the revision during the copy/inspection window.
+  The rebase preserves the competing image, rechecks publication capacity, and
+  rejects repeated conflicts or concurrent duplicate content. The Xcode 27
+  arm64 durable-operation suite passed 16/16, including the forced concurrent
+  revision regression; the canonical arm64 gate is recorded above.
 
 - The follow-up mounted-media parser also accepts keyed `CurrentBuildNumber`,
   `BuildLabEx`, and dotted NT build forms, records the detected build in the
