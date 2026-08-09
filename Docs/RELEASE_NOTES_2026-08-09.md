@@ -4,8 +4,10 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Checkpoint `8b80a1b` is clean and matches
-  `origin/master`.
+- Source checkpoint `8b80a1b` is clean and passed the source/build gate;
+  later documentation-only commits have advanced the synchronized tip while
+  preserving that source result. `git rev-parse HEAD` and `origin/master` are
+  authoritative for the current docs tip.
 - The pinned Xcode 27 arm64 `Scripts/check.sh` gate for source checkpoint
   `8b80a1b` passed 19/167/369/77 SwiftPM tests (632 total), the Debug build,
   production fixture guard, and Q2 structural smoke. The exact retained log

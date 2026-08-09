@@ -1,12 +1,15 @@
 # Fresh-clone arm64 gate — 2026-08-09
 
-This record verifies that the synchronized release checkpoint can be checked
-from an isolated checkout. It is build and workflow-smoke evidence only; it is
-not guest, physical-PXE, Secure Boot, or signed-distribution evidence.
+This record verifies that the source checkpoint preceding the later
+documentation-only tip can be checked from an isolated checkout. It is build
+and workflow-smoke evidence only; it is not guest, physical-PXE, Secure Boot,
+or signed-distribution evidence.
 
 ## Exact checkout and command
 
-- Source checkpoint: `89831b6c41a6a3d5e56f8cc8b80fc7d8d3497977`
+- Source checkpoint: `89831b6c41a6a3d5e56f8cc8b80fc7d8d3497977` (parent of the
+  current source checkpoint; later source changes are covered by the
+  canonical gate at `8b80a1b`.)
 - Checkout: a temporary no-hardlink clone of `/Users/terry/Documents/PXE`,
   detached at the exact checkpoint above.
 - Toolchain: `/Applications/Xcode-27-beta-3.app/Contents/Developer`

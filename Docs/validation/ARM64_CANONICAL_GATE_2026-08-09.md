@@ -1,8 +1,8 @@
 # Current arm64 canonical gate — 2026-08-09
 
 This is the verification record for the synchronized checkpoint
-`8b80a1b`. It is a local source/build gate,
-not PXE client qualification.
+`8b80a1b` (the source checkpoint behind later documentation-only commits). It
+is a local source/build gate, not PXE client qualification.
 
 ## Canonical source gate
 

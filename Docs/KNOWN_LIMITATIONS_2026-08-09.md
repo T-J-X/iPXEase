@@ -95,10 +95,11 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current synchronized source/test checkpoint `8b80a1b` passed the
-  complete arm64 `Scripts/check.sh` gate with 19/167/369/77 test products
-  (632 total), the Xcode Debug build, production fixture guard, and Q2
-  structural smoke. The exact command and retained output are in
+- The current source/test checkpoint `8b80a1b` (with later documentation-only
+  commits on top) passed the complete arm64 `Scripts/check.sh` gate with
+  19/167/369/77 test
+  products (632 total), the Xcode Debug build, production fixture guard, and
+  Q2 structural smoke. The exact command and retained output are in
   `.build/validation/check-import-rebase.log`.
 - ISO import now retries one optimistic catalog revision conflict against the
   authoritative catalog, preserving concurrent images. Repeated conflicts,
