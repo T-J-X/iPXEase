@@ -243,3 +243,11 @@ desktop, and subsequent direct Xcode invocations were terminated by the host
 test transport (signal 143). No new PXEase crash report was produced. The
 retained focused Settings pass above remains the product UI evidence; exact
 frame-size and full appearance/accessibility matrix claims remain open.
+
+The canonical `master` HEAD was then re-cloned at
+`b0db2b028d4228b8f968f29129d2718c273eed2b` and rerun independently. Its log is
+`.build/validation/fresh-clone-final-b0db-20260809/check.log` in the validation
+clone. That run passed the same 19, 153, 360, and 75 SwiftPM test products,
+the arm64 Xcode build and production fixture guard, Q2 structural smoke, and
+ended with `All manifest, SwiftPM, and Xcode checks passed (validated
+architectures: arm64).`
