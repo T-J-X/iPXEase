@@ -116,8 +116,24 @@ public struct BundledISOClassifier: ISOClassifying {
             .compactMap { readSmallText($0, in: root) }
             .joined(separator: "\n")
             let build = windowsBuild(in: productText)
+            // A number of current Microsoft images ship a deliberately small
+            // idwbinfo.txt containing only build-channel flags.  When that
+            // happens there is no trustworthy mounted-text signal to
+            // distinguish the family, but the original filename is still a
+            // useful bounded presentation hint.  Keep an explicit Windows 10
+            // token authoritative and never let this hint change readiness or
+            // publication policy (both remain independently gated).
+            let filenameSignalsWindows11 = lowerName.range(
+                of: #"(?i)(?:windows|win)[ _.-]?11(?:\b|[_-])"#,
+                options: .regularExpression
+            ) != nil
+            let productSignalsWindows10 = productText.range(
+                of: #"(?i)windows\s*10"#,
+                options: .regularExpression
+            ) != nil
             let isWindows11 = build >= 22_000
                 || productText.range(of: #"(?i)windows\s*11"#, options: .regularExpression) != nil
+                || (build == 0 && !productSignalsWindows10 && filenameSignalsWindows11)
             return ISOClassification(
                 family: isWindows11 ? .windows11 : .windows10,
                 displayName: isWindows11 ? "Windows 11" : "Windows 10",

@@ -87,6 +87,33 @@ struct ReadinessTests {
         #expect(classification.recommendation?.contains("disabled") == true)
     }
 
+    @Test("mounted Windows media uses an explicit Windows 11 filename hint when build metadata is absent")
+    func usesBoundedWindows11FilenameHint() async throws {
+        let root = try readinessTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (path, contents) in [
+            ("sources/boot.wim", "wim"),
+            ("boot/bcd", "bcd"),
+            ("sources/idwbinfo.txt", "[BUILDINFO]\r\nBuildArch=amd64\r\nBuildType=fre\r\n")
+        ] {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data(contents.utf8).write(to: url)
+        }
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "en-us_windows_11_consumer_editions_25h2.iso",
+            mountedAt: root
+        )
+
+        #expect(classification.family == .windows11)
+        #expect(classification.displayName == "Windows 11")
+        #expect(classification.recommendation?.contains("disabled") == true)
+    }
+
     @Test("CachyOS detection uses its derivative recipe without inventing readiness")
     func detectsCachyOSAsCustomDerivative() async throws {
         let root = try readinessTemporaryDirectory()
