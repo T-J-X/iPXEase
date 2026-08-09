@@ -329,3 +329,11 @@ pure Windows menu projection gate remains retained separately.
 This is a local integration gate only: Q0/Q1/Q2 guest outcomes, physical PXE,
 Secure Boot, unattended-install adapters, and signed helper distribution
 remain open.
+
+A no-hardlink depth-one fresh clone of the synchronized `master` at exact
+`b1dee188a0315e273267a24e9a0894e202ab25a8` reran the same direct Xcode 27
+arm64 `ARCHS=arm64 ./Scripts/check.sh` command successfully. Its four test
+products passed 19/162/364/77 (622 total), followed by the arm64 Debug build,
+production fixture guard, and Q2 workflow smoke. The live clone log was
+`/tmp/pxease-fresh-b1dee18.pi6PsZ/fresh-check.log`; this is independent
+checkout verification, not new guest or physical PXE evidence.

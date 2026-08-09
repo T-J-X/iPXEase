@@ -73,6 +73,11 @@ must remain visible until the corresponding evidence is retained.
   retained final log is `.build/validation/check-cachyos-batch-import-20260809.log`.
   This does not close the separately listed VM, physical, signed-distribution, or
   full UI-matrix limitations.
+- A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`
+  reran the same arm64 gate successfully (19/162/364/77, 622 tests, Debug
+  build, fixture guard, and Q2 workflow smoke). This confirms checkout
+  reproducibility only; it is not guest, physical-PXE, or signed-distribution
+  evidence.
 - The attempted all-method production UI rerun on this host was interrupted
   by external desktop windows and the Xcode test transport; it is retained as
   diagnostic output only. The accepted focused Settings regression remains

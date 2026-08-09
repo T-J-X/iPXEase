@@ -164,3 +164,9 @@ that every ISO in a drag selection enters the existing ordered batch importer;
 the focused logs are retained in the Settings ledger. This updates local
 evidence only; Q0/Q1/Q2 guest outcomes, physical PXE, Secure Boot,
 unattended-install adapters, and signed helper distribution remain open.
+
+The exact synchronized tip `b1dee188a0315e273267a24e9a0894e202ab25a8` was
+also checked from a fresh depth-one clone with no hardlinks. The same arm64
+gate passed 19/162/364/77 test products (622 total), the Debug build,
+production fixture guard, and Q2 workflow smoke; the clone log is retained at
+`/tmp/pxease-fresh-b1dee18.pi6PsZ/fresh-check.log` on the validation host.

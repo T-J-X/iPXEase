@@ -127,3 +127,9 @@ are documentation-only evidence follow-ups.
 The plan therefore tracks the implemented local backend and its explicit
 boundaries without converting fixture, user-net, or workflow-scaffold results
 into client-boot qualification.
+
+The synchronized `master` was also verified from a no-hardlink depth-one fresh
+clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`: the direct arm64
+gate passed 19/162/364/77 tests (622 total), the Debug build, production
+fixture guard, and Q2 workflow smoke. This confirms checkout reproducibility;
+it does not close the external Stage 5/6/7 gates listed above.
