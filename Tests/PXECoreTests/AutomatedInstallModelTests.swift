@@ -77,10 +77,13 @@ struct AutomatedInstallModelTests {
             .first(where: { $0.mode == .automated })?.adapters.isEmpty == true)
     }
 
-    @Test("client publication distinguishes local Windows readiness from retained Q2 qualification")
+    @Test("client publication distinguishes local readiness from retained boot qualification")
     func clientPublicationQualification() {
-        #expect(BootClientPublicationPolicy.blockReason(for: .ubuntu) == nil)
+        #expect(BootClientPublicationPolicy.blockReason(for: .ubuntu) == .ubuntuQ0Q1EvidenceRequired)
         #expect(BootClientPublicationPolicy.blockReason(for: .windows) == .windowsQ2EvidenceRequired)
+        #expect(
+            BootClientPublicationPolicy.blockReason(for: .ubuntu)?.serviceMessage.contains("Q0/Q1") == true
+        )
         #expect(
             BootClientPublicationPolicy.blockReason(for: .windows)?.serviceMessage.contains("Q2") == true
         )

@@ -12,7 +12,6 @@ struct StudioSettingsView: View {
     @AppStorage(PXEasePreferenceKeys.onboardingStep) private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var toolbarSafeAreaInset: CGFloat = 52
     @State private var isConfirmingHelperRemoval = false
     private let buildInfo = StudioBuildInfo()
 
@@ -70,13 +69,6 @@ struct StudioSettingsView: View {
             .environment(\.controlSize, .regular)
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
             .accessibilityIdentifier("settings.sidebar")
-            .overlay(alignment: .topTrailing) {
-                if columnVisibility != .detailOnly {
-                    settingsSidebarToggle
-                        .padding(.trailing, StudioSpacing.medium)
-                        .offset(y: -toolbarSafeAreaInset + 26)
-                }
-            }
         } detail: {
             Group {
                 switch selection {
@@ -98,23 +90,13 @@ struct StudioSettingsView: View {
         .navigationSplitViewStyle(.balanced)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar(removing: .sidebarToggle)
-        .background {
-            StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)
-        }
-        .overlay(alignment: .topLeading) {
-            if columnVisibility == .detailOnly {
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
                 settingsSidebarToggle
-                    .frame(width: 112, alignment: .trailing)
-                    .padding(.top, StudioSpacing.small)
-                    .padding(.trailing, StudioSpacing.medium)
-                    .offset(y: -toolbarSafeAreaInset + 18)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.safeAreaInsets.top
-        } action: { inset in
-            guard inset > 0, abs(toolbarSafeAreaInset - inset) >= 0.5 else { return }
-            toolbarSafeAreaInset = inset
+        .background {
+            StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)
         }
         .alert(
             "PXEase couldn’t complete that action",

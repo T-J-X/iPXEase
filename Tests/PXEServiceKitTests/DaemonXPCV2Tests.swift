@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v18 contract")
+@Suite("Daemon XPC v19 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -1676,15 +1676,15 @@ struct DaemonXPCV2Tests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let payload = DaemonXPCRequestPayload.snapshot(.init())
 
-        #expect(BackendCapabilities.protocolVersion == 18)
+        #expect(BackendCapabilities.protocolVersion == 19)
 
         let priorVersion = DaemonXPCRequest(
-            protocolVersion: 17,
+            protocolVersion: 18,
             issuedAt: now,
             deadline: now.addingTimeInterval(10),
             payload: payload
         )
-        #expect(throws: DaemonXPCContractError.unsupportedVersion(17)) {
+        #expect(throws: DaemonXPCContractError.unsupportedVersion(18)) {
             try priorVersion.validate(at: now)
         }
 

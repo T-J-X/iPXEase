@@ -17,8 +17,9 @@ qualification and does not close Stage 5.
   snapshot-capacity planning, and immutable generation construction. A blocked
   configured default promotes the first eligible entry. A Windows-only desired
   menu activates an empty generation rather than preserving a stale route.
-- The app/helper control plane is protocol v18 so a current app cannot
-  negotiate successfully with a protocol-v17 helper that predates the policy.
+- This Windows checkpoint introduced protocol v18 so its app could not negotiate
+  with a protocol-v17 helper. The current protocol is v19, which additionally
+  requires the Ubuntu Q0/Q1 policy.
 - Lower-level Windows wimboot and generated-session asset sealing remains
   covered directly; there is no production publication bypass for tests.
 
@@ -35,7 +36,8 @@ separately selected passing regressions:
 - Windows publication assets seal wimboot and session scripts directly;
 - the Core policy distinguishes Windows local readiness from Q2
   qualification; and
-- protocol-v17 requests fail the current protocol-v18 XPC contract.
+- protocol-v17 requests failed that protocol-v18 XPC contract. Current protocol
+  regression evidence is retained with the Ubuntu v19 checkpoint.
 
 The direct arm64 Xcode `build-for-testing` retry exited 0, and
 `.build/validation/stage5-client-menu-xcode-build-final.log` ends with
@@ -57,8 +59,9 @@ structural workflow validation, not Q2 client-boot evidence.
 - The policy has no retained-evidence input that can advance Windows from
   blocked to qualified. That transition requires a separately reviewed,
   evidence-bound design after Q2 exists.
-- Ubuntu is locally Ready but has no equivalent Q0/Q1-bound production policy
-  in this slice. Its end-to-end qualification remains Action Required.
+- Ubuntu was locally Ready without an equivalent Q0/Q1-bound production policy
+  in this historical slice. Protocol v19 now blocks it pending retained Q0/Q1;
+  end-to-end qualification remains Action Required.
 - Studio presents the next eligible plan rather than IDs from the currently
   Active immutable generation. A publication I/O failure after metadata commit
   can leave the prior Active generation authoritative until retry or stop.

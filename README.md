@@ -45,13 +45,21 @@ current beta toolchain it may fall back explicitly to this Mac's `arm64` slice:
 make check
 ```
 
-For a local UI run:
+For a local UI run that always rebuilds and opens the current arm64 Debug
+product with the pinned Xcode 27 binary:
 
 ```sh
-swift run PXEStudio
+./Scripts/launch-latest-debug.command
 ```
 
-This uses the production service composition. Merely launching the app does not start PXE listeners, but use the normal Start controls only on the controlled test network described below. The distributable bundle must be produced by Xcode so the asset catalog, Sparkle, helper executables, launch-daemon property list, runtime components, and notices are embedded correctly.
+The launcher uses a stable `.build/xcode-latest-debug` product path, writes its
+latest build log under `.build/validation`, and opens a new instance of that
+exact app. This uses the production service composition. Merely launching the
+app does not start PXE listeners, but use the normal Start controls only on the
+controlled test network described below. The distributable bundle must be
+produced by Xcode so the asset catalog, Sparkle, helper executables,
+launch-daemon property list, runtime components, and notices are embedded
+correctly.
 
 ## Application archives
 

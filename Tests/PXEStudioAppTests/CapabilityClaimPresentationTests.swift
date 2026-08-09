@@ -12,7 +12,7 @@ struct CapabilityClaimPresentationTests {
         #expect(StudioOverviewView.offlineStatusDetail.localizedCaseInsensitiveContains("readiness evidence"))
     }
 
-    @Test("Windows is demoted and Secure Boot metadata is never presented as verified")
+    @Test("unqualified Ubuntu and Windows are demoted and Secure Boot metadata is never presented as verified")
     func suppressesUnqualifiedClaims() throws {
         let windowsID = UUID()
         let linuxID = UUID()
@@ -79,7 +79,8 @@ struct CapabilityClaimPresentationTests {
         #expect(presentedWindows.note?.contains("Windows") == true)
         #expect(!presentedWindows.secureBoot)
         #expect(!presentedWindows.firmwareModes.contains("Secure Boot"))
-        #expect(presentedLinux.readiness == .ready)
+        #expect(presentedLinux.readiness == .actionRequired)
+        #expect(presentedLinux.note?.contains("Q0/Q1") == true)
         #expect(!presentedLinux.secureBoot)
         #expect(!presentedLinux.firmwareModes.contains("Secure Boot"))
         #expect(presentedReferenced.readiness == .actionRequired)

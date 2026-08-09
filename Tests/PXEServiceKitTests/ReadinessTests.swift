@@ -145,26 +145,22 @@ struct ReadinessTests {
         #expect(result.message == "Boot readiness validation was interrupted.")
     }
 
-    @Test("stale extracted assets are suppressed from generated menus")
-    func suppressesStaleAssets() async throws {
+    @Test("stale extracted assets fail fresh readiness")
+    func suppressesStaleAssets() throws {
         let fixture = try makeReadyFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let kernel = fixture.root.appendingPathComponent("Assets/\(fixture.image.id.uuidString)/casper/vmlinuz")
         try Data("changed-kernel".utf8).write(to: kernel)
 
-        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
-            catalog: ImageCatalog(images: [fixture.image]),
-            serverAddress: "192.0.2.1",
-            httpPort: 8080
+        let result = BootReadinessValidator().assess(
+            image: fixture.image,
+            libraryRoot: fixture.root,
+            endpoint: try HTTPServerEndpoint(address: IPv4Address("192.0.2.1"), port: 8080),
+            requireRecordedIntegrity: true
         )
-        let imageScript = publication.generationURL
-            .appendingPathComponent("Images/\(fixture.image.id.uuidString).ipxe")
-        #expect(!FileManager.default.fileExists(atPath: imageScript.path))
-        let menu = try String(
-            contentsOf: publication.generationURL.appendingPathComponent("menu.ipxe"),
-            encoding: .utf8
-        )
-        #expect(!menu.contains(fixture.image.id.uuidString.lowercased()))
+
+        #expect(!result.isReady)
+        #expect(result.message?.contains("stale") == true)
     }
 
     @Test("legacy optimistic Ready records are demoted on catalog load")

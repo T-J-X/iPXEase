@@ -247,10 +247,11 @@ struct ProfileMutationTests {
         #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: manual) == nil)
     }
 
-    @Test("next client menu excludes backend-ready Windows profiles and selects an eligible default")
+    @Test("next client menu excludes backend-ready unqualified profiles and selects an eligible default")
     func clientMenuEligibilityProjection() {
         let windowsID = UUID(uuidString: "8A000000-0000-0000-0000-000000000001")!
-        let linuxID = UUID(uuidString: "8A000000-0000-0000-0000-000000000002")!
+        let ubuntuID = UUID(uuidString: "8A000000-0000-0000-0000-000000000002")!
+        let eligibleID = UUID(uuidString: "8A000000-0000-0000-0000-000000000005")!
         let windowsProfile = StudioBootProfile(
             id: UUID(uuidString: "8A000000-0000-0000-0000-000000000003")!,
             name: "Windows candidate",
@@ -263,17 +264,29 @@ struct ProfileMutationTests {
             sortOrder: 0,
             allowedFirmware: [.uefiX64]
         )
-        let linuxProfile = StudioBootProfile(
+        let ubuntuProfile = StudioBootProfile(
             id: UUID(uuidString: "8A000000-0000-0000-0000-000000000004")!,
             name: "Ubuntu installer",
             subtitle: "Ubuntu 24.04.4",
-            imageID: linuxID,
+            imageID: ubuntuID,
             isEnabled: true,
             isDefault: false,
             timeoutSeconds: 9,
             firmware: "legacyBIOS + uefiX64",
             sortOrder: 1,
             allowedFirmware: [.legacyBIOS, .uefiX64]
+        )
+        let eligibleProfile = StudioBootProfile(
+            id: UUID(uuidString: "8A000000-0000-0000-0000-000000000006")!,
+            name: "Qualified expert image",
+            subtitle: "Reviewed custom path",
+            imageID: eligibleID,
+            isEnabled: true,
+            isDefault: false,
+            timeoutSeconds: 7,
+            firmware: "uefiX64",
+            sortOrder: 2,
+            allowedFirmware: [.uefiX64]
         )
         let images = [
             StudioBootImage(
@@ -290,7 +303,7 @@ struct ProfileMutationTests {
                 importedAt: Date(timeIntervalSince1970: 1_800_000_000)
             ),
             StudioBootImage(
-                id: linuxID,
+                id: ubuntuID,
                 name: "Ubuntu 24.04.4",
                 release: "24.04.4",
                 family: .ubuntu,
@@ -302,25 +315,42 @@ struct ProfileMutationTests {
                 checksum: String(repeating: "b", count: 64),
                 importedAt: Date(timeIntervalSince1970: 1_800_000_001)
             ),
+            StudioBootImage(
+                id: eligibleID,
+                name: "Qualified expert image",
+                release: "Reviewed",
+                family: .custom,
+                architecture: "x86-64",
+                sizeBytes: 1_048_576,
+                readiness: .ready,
+                secureBoot: false,
+                supportedFirmware: [.uefiX64],
+                checksum: String(repeating: "c", count: 64),
+                importedAt: Date(timeIntervalSince1970: 1_800_000_002)
+            ),
         ]
 
         let projection = StudioBootMenuPresentation.projection(
-            profiles: [linuxProfile, windowsProfile],
+            profiles: [eligibleProfile, ubuntuProfile, windowsProfile],
             images: images
         )
         let entries = projection.entries
 
-        #expect(entries.map(\.profile.id) == [linuxProfile.id])
+        #expect(entries.map(\.profile.id) == [eligibleProfile.id])
         #expect(entries.first?.isDefault == true)
-        #expect(entries.first?.profile.timeoutSeconds == 9)
-        #expect(projection.effectiveDefaultProfileID == linuxProfile.id)
+        #expect(entries.first?.profile.timeoutSeconds == 7)
+        #expect(projection.effectiveDefaultProfileID == eligibleProfile.id)
         #expect(images.first?.readiness == .ready)
         #expect(StudioBootMenuPresentation.publicationUnavailableReason(
             for: windowsProfile,
             images: images
         )?.contains("Q2") == true)
         #expect(StudioBootMenuPresentation.publicationUnavailableReason(
-            for: linuxProfile,
+            for: ubuntuProfile,
+            images: images
+        )?.contains("Q0/Q1") == true)
+        #expect(StudioBootMenuPresentation.publicationUnavailableReason(
+            for: eligibleProfile,
             images: images
         ) == nil)
     }

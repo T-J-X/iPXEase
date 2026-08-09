@@ -2,11 +2,15 @@
 
 ## Scope
 
-The Settings titlebar control now owns only the `StudioSettingsView`\'s
+The Settings titlebar control is now a custom SwiftUI `ToolbarItem` in the
+native navigation placement and owns only the `StudioSettingsView`'s
 `NavigationSplitView` visibility binding. It no longer sends a global
-`NSSplitViewController.toggleSidebar(_:)` responder-chain action. The focused
-UI test covers all Settings sections, repeated hide/show cycles, reopening the
-Settings window, and independence from the main workspace inspector toggle.
+`NSSplitViewController.toggleSidebar(_:)` responder-chain action or draws a
+negative-offset overlay into the window titlebar. AppKit therefore owns
+traffic-light clearance and hit delivery while the local binding owns only the
+Settings split view. The focused UI test covers all Settings sections,
+repeated hide/show cycles, reopening the Settings window, and independence
+from the main workspace inspector toggle.
 
 ## Build evidence
 
@@ -38,11 +42,15 @@ a mock view:
 5. The main workspace `toolbar.inspector` control independently changed only
    `workspace.inspector` between `Show Right Panel` / `Collapsed` and
    `Hide Right Panel` / `Expanded`; the main navigation sidebar was unchanged.
+6. The rebuilt stable product at
+   `.build/xcode-latest-debug/Build/Products/Debug/PXE Studio.app` placed the
+   collapsed toolbar control beyond the traffic-light cluster and delivered
+   both live clicks. The retained collapsed capture is
+   `.build/validation/settings-native-toolbar-collapsed-20260809.jpeg`.
 
-The direct manual interactions are the accepted evidence. A bulk automation
-loop that attempted to exercise every tab in one accessibility transaction
-was not used as evidence because its cached element indices were unreliable
-during animation.
+The direct manual interactions and the final focused automated run below are
+the accepted evidence. Element indices were reacquired after every animation;
+no cached accessibility index is treated as proof across a state transition.
 
 The follow-up live matrix exercised Application, General, Storage, Appearance,
 Boot service, Network, Downloads, Recipe Packs, Security, Support, Updates,
@@ -102,26 +110,38 @@ The corresponding
 automated regression pass; the earlier failures remain recorded as runner
 diagnostics, not as the final test result.
 
-The current combined tree also compiled the new Network layout regression in
-`.build/validation/current-ui-build-for-testing`. Its focused runner and a
-current-tree rerun of the Settings test both exited before bootstrapping with
-Xcode's `Early unexpected exit` / `signal kill` error, so neither current-tree
-rerun is claimed as a pass. The retained Settings pass above remains the
-accepted regression evidence; the new Network test remains compiled coverage
-pending a stable runner session.
+The final current-tree direct Xcode 27 arm64 run is retained as
+`.build/validation/settings-toolbar-native-final-20260809.xcresult` with its
+matching `.log`. It passed 1 test with 0 failures or skips in 234.581 seconds
+and ends with `** TEST SUCCEEDED **`. It exercised every Settings destination,
+asserted one `settings.toolbar.sidebar` control after every tab change, clicked
+Hide and Show on every destination, closed and reopened Settings, repeated the
+round trip, enforced a 96-point titlebar traffic-light exclusion band, and
+proved that the main sidebar and right inspector remained independent.
+
+Two immediately preceding current-tree attempts are retained as diagnostics,
+not passes. Both reached the product and failed only on overlay-era geometry
+assertions (a 36-point outer accessibility height and a 12-point relationship
+to the sidebar content frame). A native toolbar item correctly reports the
+toolbar row as its outer accessibility frame and is not laid out inside the
+sidebar content frame; the final test asserts the visible-control width,
+bounded native-toolbar height, exclusion band, singleton state, and functional
+round trips instead.
 
 ## Repository gates and stage audit
 
 - The focused Release lifecycle suite passed after its two stale assertions
   were updated to the current PXEase product wording.
-- The full `ARCHS=arm64 ./Scripts/check.sh` gate now passes. The repository
+- The full direct-Xcode-27 `ARCHS=arm64 ./Scripts/check.sh` gate now passes. The repository
   script runs SwiftPM's full test matrix with `--no-parallel` because the
   toolchain's default Swift Testing scheduler overlapped timing-sensitive
   daemon/service fixtures even when SwiftPM reported parallel execution
   disabled. All four package test products passed; the retained log reports
-  passing summaries of 18, 150, 350, and 74 tests. The gate then regenerated
+  passing summaries of 18, 151, 351, and 75 tests. The gate then regenerated
   the Xcode project, built the arm64 Debug product, checked the production
-  fixture, and completed the Q2 compatibility-workflow smoke validation.
+  fixture, and completed the Q2 compatibility-workflow smoke validation. The
+  retained final log is
+  `.build/validation/check-arm64-ubuntu-q0q1-final.log`.
 - The explicit arm64 Release artifact check also passes for the app,
   `PXEStudioDaemon`, and `PXEHTTPServer`. The unqualified Release invocation
   remains unsupported on this Xcode beta because it selects x86_64 against

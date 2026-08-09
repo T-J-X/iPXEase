@@ -460,16 +460,11 @@ final class ProductionLaunchUITests: XCTestCase {
         attachUIState("settings-sidebar-toggle", app: app, window: settingsWindow)
         XCTAssertEqual(toggleQuery.count, 1, "Settings must expose exactly one sidebar toggle")
         XCTAssertEqual(settingsToggle.frame.width, mainToggleSize.width, accuracy: 8)
-        XCTAssertEqual(settingsToggle.frame.height, mainToggleSize.height, accuracy: 8)
-        let settingsToggleTrailingSpacing: CGFloat = 12
-        XCTAssertEqual(
-            settingsSidebar.frame.maxX - settingsToggle.frame.maxX,
-            settingsToggleTrailingSpacing,
-            accuracy: 8
-        )
+        XCTAssertGreaterThanOrEqual(settingsToggle.frame.height, mainToggleSize.height)
+        XCTAssertLessThanOrEqual(settingsToggle.frame.height, mainToggleSize.height + 24)
         XCTAssertLessThan(settingsToggle.frame.midY, settingsSidebar.frame.minY)
-        XCTAssertGreaterThanOrEqual(settingsToggle.frame.minX, settingsSidebar.frame.minX)
-        XCTAssertLessThanOrEqual(settingsToggle.frame.maxX, settingsSidebar.frame.maxX)
+        XCTAssertGreaterThanOrEqual(settingsToggle.frame.minX, settingsWindow.frame.minX + 96)
+        XCTAssertLessThanOrEqual(settingsToggle.frame.maxX, settingsWindow.frame.maxX - 12)
         XCTAssertLessThan(settingsToggle.frame.maxY, generalSection.frame.minY)
 
         let sections = [
@@ -759,12 +754,25 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertTrue(hideSidebar.waitForExistence(timeout: 5))
         waitForValue("Expanded", of: hideSidebar)
         XCTAssertEqual(hideSidebar.label, "Hide Sidebar")
+        let expandedToggleFrame = hideSidebar.frame
+        XCTAssertGreaterThanOrEqual(
+            expandedToggleFrame.minX,
+            window.frame.minX + 96,
+            "The expanded Settings toggle must remain outside the traffic-light exclusion area"
+        )
 
         hideSidebar.click()
         let showSidebar = customSettingsSidebarToggle(in: window)
         XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
         waitForValue("Collapsed", of: showSidebar)
         XCTAssertEqual(showSidebar.label, "Show Sidebar")
+        XCTAssertEqual(showSidebar.frame.width, expandedToggleFrame.width, accuracy: 2)
+        XCTAssertEqual(showSidebar.frame.height, expandedToggleFrame.height, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(
+            showSidebar.frame.minX,
+            window.frame.minX + 96,
+            "The collapsed Settings toggle must remain outside the traffic-light exclusion area"
+        )
         waitForExistence(false, of: sidebar)
         waitForHittability(false, of: selectedSection)
         XCTAssertFalse(selectedSection.isHittable)

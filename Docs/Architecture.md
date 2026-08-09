@@ -6,10 +6,10 @@ PXEase separates the signed user interface from privileged and network-facing wo
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
-3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v18.
+3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v19.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
-6. The exact Windows qualification-candidate workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Production client publication blocks every Windows family image until retained Q2 evidence supports an explicit qualification policy; the lower-level workflow remains testable without advertising it to clients.
+6. Ubuntu and Windows local readiness remain distinct from client qualification. Production client publication blocks Ubuntu pending retained Q0/Q1 evidence and Windows pending retained Q2 evidence. The lower-level exact Windows qualification-candidate workflow remains testable without advertising it to clients.
 
 The managed library is the only filesystem tree exposed to clients. The daemon is intended to be the single writer for service configuration and catalog state.
 
@@ -74,7 +74,7 @@ migrated schema-11 receipts remain verify-only.
 An attached referenced-primary image can then be explicitly **Prepared for
 PXE**. The app reopens the exact current source observation and sends only its
 read-only descriptor plus pathless identity evidence over the dedicated
-method introduced in protocol v16 and retained in the current v18 contract.
+method introduced in protocol v16 and retained in the current v19 contract.
 The helper rebinds the descriptor to the persisted source
 folder, relative path, selected-file bookmark, observation fingerprint,
 canonical digest, byte count, source revision, catalog revision, and referenced
@@ -112,14 +112,14 @@ distribution version is gated on actually reaching its installer/live
 environment.
 
 Client qualification is a separate product policy from local media readiness.
-The current policy blocks Windows before session preparation, capacity
-planning, and immutable generation construction. If a configured Windows
-default is blocked, the first eligible profile becomes the next preferred
-default; a Windows-only desired menu publishes an empty immutable generation
-so routes from the previous generation are revoked. The Studio projection also
-checks the image family directly, so an erroneously Ready cached snapshot cannot
-preview a Windows entry. Protocol v18 prevents a new app from negotiating with
-an older helper that does not enforce this policy.
+The current policy blocks Ubuntu pending Q0/Q1 and Windows pending Q2 before
+session preparation, capacity planning, and immutable generation construction.
+If a configured default is blocked, the first eligible profile becomes the next
+preferred default; a blocked-only desired menu publishes an empty immutable
+generation so routes from the previous generation are revoked. The Studio
+projection checks the image family directly, so an erroneously Ready cached
+snapshot cannot preview either unqualified family. Protocol v19 prevents a new
+app from negotiating with an older helper that does not enforce the Ubuntu gate.
 
 ## Lifecycle
 

@@ -42,7 +42,7 @@ struct BootPublicationTests {
             port: 8080
         )
 
-        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+        let publication = try await fixture.publisher().publish(
             catalog: ImageCatalog(revision: 9, images: [ubuntu, recovery]),
             profiles: [installProfile, hiddenProfile, recoveryProfile],
             serverAddress: endpoint.address.rawValue,
@@ -154,7 +154,7 @@ struct BootPublicationTests {
             allowedFirmware: [.uefiX64],
             kernelArguments: ["ip=dhcp", "boot=casper"]
         )
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let stable = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
             profiles: [stableProfile],
@@ -205,7 +205,7 @@ struct BootPublicationTests {
             customScript: "#!ipxe\nexit"
         )
 
-        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+        let publication = try await fixture.publisher().publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
             profiles: [disabled, enabled],
             serverAddress: "192.0.2.62",
@@ -221,11 +221,16 @@ struct BootPublicationTests {
         try assertSealedGeneration(publication)
     }
 
-    @Test("demoted Windows-only publication activates an empty replacement at zero snapshot capacity")
+    @Test("unqualified Ubuntu and demoted Windows activate an empty replacement at zero snapshot capacity")
     func clientQualificationFiltersProfiles() async throws {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let linux = try fixture.makeReadyImage(name: "Eligible Ubuntu")
+        let eligible = try fixture.makeReadyImage(name: "Eligible publication fixture")
+        var ubuntu = try fixture.makeReadyImage(name: "Ubuntu candidate")
+        ubuntu.classification.family = .ubuntu
+        ubuntu.classification.displayName = "Ubuntu 24.04.4 candidate"
+        ubuntu.classification.version = "24.04.4"
+        ubuntu.classification.recipeID = "org.pxestudio.ubuntu.lts"
         var windows = try fixture.makeReadyImage(name: "Windows candidate")
         windows.classification.family = .windows11
         windows.classification.displayName = "Windows 11 LTSC candidate"
@@ -238,19 +243,27 @@ struct BootPublicationTests {
             allowedFirmware: [.uefiX64],
             kernelArguments: windows.classification.kernelArguments ?? []
         )
-        let linuxProfile = PXECore.BootProfile(
-            name: "Ubuntu installer",
-            imageID: linux.id,
+        let ubuntuProfile = PXECore.BootProfile(
+            name: "Ubuntu candidate",
+            imageID: ubuntu.id,
             sortOrder: 1,
             timeoutSeconds: 9,
             allowedFirmware: [.legacyBIOS, .uefiX64],
-            kernelArguments: linux.classification.kernelArguments ?? []
+            kernelArguments: ubuntu.classification.kernelArguments ?? []
         )
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let eligibleProfile = PXECore.BootProfile(
+            name: "Eligible fixture",
+            imageID: eligible.id,
+            sortOrder: 2,
+            timeoutSeconds: 9,
+            allowedFirmware: [.legacyBIOS, .uefiX64],
+            kernelArguments: eligible.classification.kernelArguments ?? []
+        )
+        let publisher = fixture.publisher()
 
         let mixed = try await publisher.publish(
-            catalog: ImageCatalog(revision: 1, images: [windows, linux]),
-            profiles: [windowsProfile, linuxProfile],
+            catalog: ImageCatalog(revision: 1, images: [windows, ubuntu, eligible]),
+            profiles: [windowsProfile, ubuntuProfile, eligibleProfile],
             serverAddress: "192.0.2.64",
             httpPort: 8080,
             minimumFreeSpaceReserve: 0
@@ -263,11 +276,12 @@ struct BootPublicationTests {
             contentsOf: mixed.generationURL.appendingPathComponent("menu.ipxe"),
             encoding: .utf8
         )
-        let linuxEntryID = "profile-\(linuxProfile.id.uuidString.lowercased())"
-        #expect(mixedManifest.profileIDs == [linuxProfile.id])
-        #expect(mixedManifest.imageIDs == [linux.id])
-        #expect(mixedMenu.contains("--default \(linuxEntryID)"))
+        let eligibleEntryID = "profile-\(eligibleProfile.id.uuidString.lowercased())"
+        #expect(mixedManifest.profileIDs == [eligibleProfile.id])
+        #expect(mixedManifest.imageIDs == [eligible.id])
+        #expect(mixedMenu.contains("--default \(eligibleEntryID)"))
         #expect(!mixedMenu.contains(windowsProfile.id.uuidString.lowercased()))
+        #expect(!mixedMenu.contains(ubuntuProfile.id.uuidString.lowercased()))
         #expect(!FileManager.default.fileExists(atPath: mixed.generationURL.appendingPathComponent(
             "Profiles/\(windowsProfile.id.uuidString).ipxe"
         ).path))
@@ -276,11 +290,12 @@ struct BootPublicationTests {
         let constrainedPublisher = BootScriptPublisher(
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
-            availableCapacity: { _ in 0 }
+            availableCapacity: { _ in 0 },
+            recipeManifest: PublicationFixture.recipeManifest
         )
         let empty = try await constrainedPublisher.publish(
-            catalog: ImageCatalog(revision: 2, images: [windows]),
-            profiles: [windowsProfile],
+            catalog: ImageCatalog(revision: 2, images: [windows, ubuntu]),
+            profiles: [windowsProfile, ubuntuProfile],
             serverAddress: "192.0.2.64",
             httpPort: 8080,
             minimumFreeSpaceReserve: 0
@@ -296,10 +311,11 @@ struct BootPublicationTests {
         #expect(emptyManifest.profileIDs == [])
         #expect(emptyManifest.imageIDs.isEmpty)
         #expect(!emptyMenu.contains(windowsProfile.id.uuidString.lowercased()))
+        #expect(!emptyMenu.contains(ubuntuProfile.id.uuidString.lowercased()))
         #expect(empty.previousGenerationID == mixed.generationID)
         #expect(throws: ServiceError.self) {
             try HTTPAssetRouter(contentRoot: fixture.root).route(
-                uri: "/boot/profile/\(linuxProfile.id.uuidString).ipxe"
+                uri: "/boot/profile/\(eligibleProfile.id.uuidString).ipxe"
             )
         }
         try assertSealedGeneration(empty)
@@ -331,7 +347,7 @@ struct BootPublicationTests {
                 )
             )
         )
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
 
         await #expect(throws: ServiceError.self) {
             _ = try await publisher.publish(
@@ -356,7 +372,7 @@ struct BootPublicationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let firstImage = try fixture.makeReadyImage(name: "First")
         let secondImage = try fixture.makeReadyImage(name: "Second")
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
 
         let first = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [firstImage, secondImage]),
@@ -443,7 +459,7 @@ struct BootPublicationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let firstImage = try fixture.makeReadyImage(name: "Concurrent first")
         let secondImage = try fixture.makeReadyImage(name: "Concurrent second")
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         _ = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [firstImage]),
             serverAddress: "192.0.2.11",
@@ -483,7 +499,7 @@ struct BootPublicationTests {
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             let stableImage = try fixture.makeReadyImage(name: "Stable")
             let replacementImage = try fixture.makeReadyImage(name: "Replacement")
-            let stablePublisher = BootScriptPublisher(libraryRoot: fixture.root)
+            let stablePublisher = fixture.publisher()
             let stable = try await stablePublisher.publish(
                 catalog: ImageCatalog(revision: 1, images: [stableImage]),
                 serverAddress: "192.0.2.20",
@@ -496,7 +512,8 @@ struct BootPublicationTests {
                 libraryRoot: fixture.root,
                 faultInjector: { point, _ in
                     if point == faultPoint { throw InjectedPublicationFailure() }
-                }
+                },
+                recipeManifest: PublicationFixture.recipeManifest
             )
 
             await #expect(throws: InjectedPublicationFailure.self) {
@@ -529,7 +546,7 @@ struct BootPublicationTests {
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             let stableImage = try fixture.makeReadyImage(name: "Stable-\(index)")
             let candidateImage = try fixture.makeReadyImage(name: "Candidate-\(index)")
-            let stable = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+            let stable = try await fixture.publisher().publish(
                 catalog: ImageCatalog(revision: 1, images: [stableImage]),
                 serverAddress: "192.0.2.30",
                 httpPort: 8080
@@ -565,7 +582,8 @@ struct BootPublicationTests {
                     default:
                         break
                     }
-                }
+                },
+                recipeManifest: PublicationFixture.recipeManifest
             )
 
             await #expect(throws: ServiceError.self) {
@@ -585,7 +603,7 @@ struct BootPublicationTests {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let image = try fixture.makeReadyImage(name: "Runtime")
-        let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+        let publication = try await fixture.publisher().publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
             serverAddress: "192.0.2.35",
             httpPort: 8080
@@ -610,7 +628,7 @@ struct BootPublicationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let firstImage = try fixture.makeReadyImage(name: "First")
         let secondImage = try fixture.makeReadyImage(name: "Second")
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let first = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [firstImage]),
             serverAddress: "192.0.2.40",
@@ -641,7 +659,7 @@ struct BootPublicationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let firstImage = try fixture.makeReadyImage(name: "Retained")
         let secondImage = try fixture.makeReadyImage(name: "Active")
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let first = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [firstImage]),
             serverAddress: "192.0.2.41",
@@ -704,7 +722,8 @@ struct BootPublicationTests {
         let publisher = BootScriptPublisher(
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
-            forceSnapshotCopyFallback: true
+            forceSnapshotCopyFallback: true,
+            recipeManifest: PublicationFixture.recipeManifest
         )
         let publication = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
@@ -737,7 +756,7 @@ struct BootPublicationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let image = try fixture.makeReadyImage(name: "Allowlist")
         try Data("secret".utf8).write(to: fixture.assetURL(for: image.id, name: "secret.txt"))
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
 
         await #expect(throws: ServiceError.self) {
             try await publisher.publish(
@@ -758,7 +777,7 @@ struct BootPublicationTests {
             var image = try fixture.makeReadyImage(name: "Duplicate-Path")
             let duplicateIntegrity = try #require(image.extractedAssetIntegrity?.first)
             image.extractedAssetIntegrity?.append(duplicateIntegrity)
-            let publication = try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+            let publication = try await fixture.publisher().publish(
                 catalog: ImageCatalog(images: [image]),
                 serverAddress: "192.0.2.48",
                 httpPort: 8080
@@ -778,7 +797,7 @@ struct BootPublicationTests {
             var duplicate = ready
             duplicate.state = .actionRequired
             await #expect(throws: ServiceError.self) {
-                try await BootScriptPublisher(libraryRoot: fixture.root).publish(
+                try await fixture.publisher().publish(
                     catalog: ImageCatalog(images: [ready, duplicate]),
                     serverAddress: "192.0.2.48",
                     httpPort: 8080
@@ -794,7 +813,7 @@ struct BootPublicationTests {
         let image = try fixture.makeReadyImage(name: "Replay")
         let catalog = ImageCatalog(revision: 7, images: [image])
         let operationID = UUID()
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let first = try await publisher.publish(
             catalog: catalog,
             serverAddress: "192.0.2.44",
@@ -807,7 +826,8 @@ struct BootPublicationTests {
         let lowCapacityPublisher = BootScriptPublisher(
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
-            availableCapacity: { _ in 0 }
+            availableCapacity: { _ in 0 },
+            recipeManifest: PublicationFixture.recipeManifest
         )
         let replay = try await lowCapacityPublisher.publish(
             catalog: catalog,
@@ -840,7 +860,7 @@ struct BootPublicationTests {
     func coldStartProbe() async throws {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let emptyPublication = try await publisher.validatedActivePublication()
         #expect(emptyPublication == nil)
         #expect(!FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("Boot").path))
@@ -865,7 +885,7 @@ struct BootPublicationTests {
     func legacyGenerationAccessMigration() async throws {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let firstImage = try fixture.makeReadyImage(name: "Legacy first")
         let secondImage = try fixture.makeReadyImage(name: "Legacy second")
         let first = try await publisher.publish(
@@ -902,7 +922,7 @@ struct BootPublicationTests {
     func publicationLockACL() async throws {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let image = try fixture.makeReadyImage(name: "Lock ACL")
         _ = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
@@ -921,7 +941,7 @@ struct BootPublicationTests {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let image = try fixture.makeReadyImage(name: "Cache")
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         _ = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
             serverAddress: "192.0.2.46",
@@ -992,7 +1012,7 @@ struct BootPublicationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let legacyImage = try fixture.makeReadyImage(name: "Legacy")
         let currentImage = try fixture.makeReadyImage(name: "Current")
-        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+        let publisher = fixture.publisher()
         let legacy = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [legacyImage]),
             serverAddress: "192.0.2.47",
@@ -1071,12 +1091,47 @@ private func makeGenerationLegacyWorldReadable(_ root: URL) throws {
 }
 
 private final class PublicationFixture: @unchecked Sendable {
+    static let recipeID = "org.pxease.tests.publication-fixture"
+    static let recipeManifest = PXECore.BootRecipeManifest(recipes: [
+        PXECore.BootRecipe(
+            id: recipeID,
+            displayName: "Publication mechanics fixture",
+            family: .debian,
+            architectures: [.x86_64],
+            supportedFirmware: [.legacyBIOS, .uefiX64],
+            secureBootPolicy: .unsupported,
+            validatedReleasePatterns: ["13.0"],
+            strategy: .linuxKernel,
+            detection: .init(
+                volumeLabelPatterns: ["*debian*"],
+                requiredPathPatterns: ["casper/vmlinuz", "casper/initrd"]
+            ),
+            assets: [
+                .init(role: "kernel", kind: .kernel, candidatePaths: ["casper/vmlinuz"]),
+                .init(role: "initrd", kind: .initrd, candidatePaths: ["casper/initrd"]),
+            ],
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            readinessTier: .ready,
+            installationSourceStrategy: .generationHTTPISO,
+            sourceArgumentName: "url",
+            fixtureIDs: ["publication-mechanics-only"],
+            notes: "Test-only recipe for publication mechanics; it is not product qualification evidence."
+        ),
+    ])
+
     let root: URL
 
     init() throws {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PXEPublicationTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    func publisher() -> BootScriptPublisher {
+        BootScriptPublisher(
+            libraryRoot: root,
+            recipeManifest: Self.recipeManifest
+        )
     }
 
     func makeReadyImage(name: String) throws -> ManagedBootImage {
@@ -1097,19 +1152,19 @@ private final class PublicationFixture: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: initrd.path)
         return ManagedBootImage(
             id: imageID,
-            originalFilename: "ubuntu-24.04.4-\(name).iso",
+            originalFilename: "publication-fixture-\(name).iso",
             storedFilename: "\(imageID.uuidString).iso",
             byteCount: Int64(isoData.count),
             sha256: publicationDigest(isoData),
             importedAt: Date(),
             classification: ISOClassification(
-                family: .ubuntu,
+                family: .debian,
                 displayName: name,
-                version: "24.04.4",
+                version: "13.0",
                 architecture: .x86_64,
                 supportedFirmware: [.bios, .uefiX64],
                 requiredRelativePaths: ["casper/vmlinuz", "casper/initrd"],
-                recipeID: "org.pxestudio.ubuntu.lts",
+                recipeID: Self.recipeID,
                 kernelArguments: ["ip=dhcp", "boot=casper"]
             ),
             state: .ready,

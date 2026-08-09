@@ -556,8 +556,8 @@ func FedoraTreeGate() async throws {
     #expect(classification.recommendation?.contains("extracted install tree") == true)
 }
 
-@Test("published Ubuntu scripts reference only routable managed assets")
-func publishedUbuntuRoutes() async throws {
+@Test("backend-ready Ubuntu remains absent until Q0/Q1 evidence is retained")
+func unqualifiedUbuntuIsNotPublished() async throws {
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let imageID = UUID()
@@ -609,24 +609,19 @@ func publishedUbuntuRoutes() async throws {
         httpPort: 8080
     )
 
-    let scriptURL = publication.generationURL
-        .appendingPathComponent("Images/\(imageID.uuidString).ipxe")
-    let script = try String(contentsOf: scriptURL, encoding: .utf8)
-    #expect(script.contains("boot=casper"))
-    #expect(script.contains("url=http://192.168.50.2:8080/assets/\(imageID.uuidString)/source.iso"))
+    let manifest = try JSONDecoder().decode(
+        BootGenerationManifest.self,
+        from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+    )
+    #expect(manifest.imageIDs.isEmpty)
+    #expect(manifest.profileIDs == nil)
     let router = try HTTPAssetRouter(contentRoot: root)
-    let payloadRoot = publication.generationURL
-        .appendingPathComponent("Payloads/\(imageID.uuidString)", isDirectory: true)
-    let publishedISO = payloadRoot.appendingPathComponent("source.iso")
-    let publishedKernel = payloadRoot.appendingPathComponent("assets/casper/vmlinuz")
-    let publishedInitrd = payloadRoot.appendingPathComponent("assets/casper/initrd")
-    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/source.iso") == .file(publishedISO))
-    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/vmlinuz") == .file(publishedKernel))
-    #expect(try router.route(uri: "/assets/\(imageID.uuidString)/casper/initrd") == .file(publishedInitrd))
-    #expect(try Data(contentsOf: publishedISO) == Data(contentsOf: iso))
-    #expect(try Data(contentsOf: publishedKernel) == Data(contentsOf: kernel))
-    #expect(try Data(contentsOf: publishedInitrd) == Data(contentsOf: initrd))
-    #expect(try router.route(uri: "/boot/image/\(imageID.uuidString).ipxe") == .file(scriptURL))
+    #expect(throws: ServiceError.self) {
+        try router.route(uri: "/boot/image/\(imageID.uuidString).ipxe")
+    }
+    #expect(throws: ServiceError.self) {
+        try router.route(uri: "/assets/\(imageID.uuidString)/source.iso")
+    }
 }
 
 @Test("bundled Secure Boot shim stages only its signed sibling as ipxe.efi")

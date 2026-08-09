@@ -118,10 +118,13 @@ public enum BootInstallPublicationPolicy {
 /// distinction explicit prevents a locally validated image from becoming a
 /// production client-menu claim.
 public enum BootClientPublicationBlockReason: String, Codable, Hashable, Sendable {
+    case ubuntuQ0Q1EvidenceRequired
     case windowsQ2EvidenceRequired
 
     public var serviceMessage: String {
         switch self {
+        case .ubuntuQ0Q1EvidenceRequired:
+            "Ubuntu client publication remains unavailable until the firmware-to-iPXE menu path and declared installer or live entrypoint have retained Q0/Q1 evidence."
         case .windowsQ2EvidenceRequired:
             "Windows client publication remains unavailable until the complete wimboot, WinPE, and session-scoped install-source path has retained Q2 evidence."
         }
@@ -133,9 +136,11 @@ public enum BootClientPublicationPolicy {
         for family: OperatingSystemFamily
     ) -> BootClientPublicationBlockReason? {
         switch family {
+        case .ubuntu:
+            .ubuntuQ0Q1EvidenceRequired
         case .windows:
             .windowsQ2EvidenceRequired
-        case .ubuntu, .debian, .fedora, .archLinux, .custom, .unknown:
+        case .debian, .fedora, .archLinux, .custom, .unknown:
             nil
         }
     }

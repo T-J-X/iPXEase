@@ -11,8 +11,10 @@ must remain visible until the corresponding evidence is retained.
 - The Q2 workflow currently validates its manifests and required paths
   structurally; Windows WinPE/Setup and Secure Boot tracks have not completed
   end to end.
-- The focused Settings sidebar UI regression passed on macOS 27/arm64 after
-  isolating the runner and using the embedded app topology. That focused pass
+- The final native-toolbar Settings sidebar UI regression passed on macOS
+  27/arm64: all ten tabs, repeated hide/show, close/reopen, traffic-light
+  clearance, singleton state, and main-panel isolation completed in the actual
+  Debug product. That focused pass
   does not close the exact 900 × 620 and 1420 × 880 Stage 2 frame-size matrix;
   those exact desktop frames were not captured and accepted in the live pass
   (the retained control-room capture is 1235 × 768).
@@ -21,10 +23,10 @@ must remain visible until the corresponding evidence is retained.
 - Stages 2–5 remain open and partial. The complete UI matrix, correctness and
   security audit, ISO-library/download workflows, and client boot/automation
   contracts have not completed their handoff gates.
-- Production client publication now blocks Windows-family images until Q2 and
-  can atomically replace a demoted Windows-only menu with an empty generation.
-  Ubuntu 24.04.4 remains locally Ready and is not yet protected by an equivalent
-  retained-Q0/Q1 policy input, so Stage 5 qualification remains open.
+- Production client publication now blocks Ubuntu until Q0/Q1 and Windows until
+  Q2, and can atomically replace a blocked-only menu with an empty generation.
+  No retained evidence record can advance either family yet, so Stage 5
+  qualification remains open and neither family is advertised.
 - Boot Profiles shows the next eligible publication plan, not generation-bound
   evidence of the currently Active menu. A successful replacement revokes old
   routes, but a post-metadata infrastructure or I/O publication failure can

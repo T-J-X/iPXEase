@@ -37,9 +37,9 @@ physical-network acceptance matrix.
 
 ## Boundary
 
-This audit is manual Computer Use evidence. The current beta UI runner still
-has the separately recorded pre-bootstrap `Early unexpected exit` / `signal
-kill` failure for the current combined tree, so it is not counted as a new
-automated UI-test pass. Exact 900 × 620 and 1420 × 880 captures, the full
-appearance/accessibility matrix, helper-backed service operation, and physical
-PXE evidence remain open.
+This audit remains manual Computer Use evidence. A later current-tree native
+toolbar regression did complete on the beta runner and is recorded separately
+in `SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md`; it does not retroactively turn this
+operator walk-through into automation evidence. Exact 900 × 620 and 1420 × 880
+captures, the full appearance/accessibility matrix, helper-backed service
+operation, and physical PXE evidence remain open.
