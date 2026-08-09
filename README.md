@@ -18,6 +18,13 @@ It is not yet a release-qualified PXE appliance. The ordinary app composition al
 
 The remaining completion work is evidence- and workflow-heavy: finish the user-facing referenced/hybrid image-location control plane, close the native UI selection/accessibility/performance gates, prove the declared Linux and Windows entrypoints in VM and physical hardware, qualify the complete Secure Boot chain, run soak/recovery coverage, and complete the personal ad-hoc install/helper/replacement/rollback/removal lane. Developer ID and notarization are deferred optional public-distribution work. No complete Windows installation, physical PXE run, Secure Boot hardware run, or release qualification is claimed by this repository.
 
+Current qualification records:
+
+- [Supported-image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-09.md)
+- [Known limitations](Docs/KNOWN_LIMITATIONS_2026-08-09.md)
+- [Release notes](Docs/RELEASE_NOTES_2026-08-09.md)
+- [Latest validation ledger](Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md)
+
 ## Requirements
 
 - macOS 26 or newer

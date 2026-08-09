@@ -98,6 +98,11 @@ code-signing/test-host setup.
   test verified Ready metadata, extracted boot assets, catalog reopen, and
   detached cleanup. A regression test covers an unrelated ambiguous system
   attachment.
+- A fresh clone of the synchronized `master` at commit `61170fb` passed the
+  same `DEVELOPER_DIR=... ARCHS=arm64 ./Scripts/check.sh` gate, including
+  manifest validation, the serial SwiftPM matrix, Xcode project regeneration,
+  arm64 Debug build, production fixture guard, and Q2 workflow smoke. This
+  verifies the pushed tree independently of the original working copy.
 - Current Q0/Q1/Q2 and physical evidence remains incomplete. A retained Q0
   workflow reached SeaBIOS/iPXE and OVMF/EFI plus Ubuntu ISO smoke under
   user-network emulation, but vmnet bridge setup failed with a privilege
@@ -107,5 +112,4 @@ code-signing/test-host setup.
   structurally only; no Windows track was executed end-to-end.
 - Local UI/build and package-level work for Stages 1–5 is covered above, but
   Stages 6–8 remain open: no retained PXEase VM PXE boot, physical client
-  evidence, signed distribution run, or fresh-clone release audit was
-  performed in this checkpoint.
+  evidence, or signed distribution run was performed in this checkpoint.

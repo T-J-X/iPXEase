@@ -26,6 +26,12 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 
 ## Important limitations
 
+The current validation checkpoint has no accepted physical packet capture or
+PXEase bridged-VM data-plane boot: host BPF and vmnet privileges prevented those
+external gates. User-network firmware/ISO smoke and package tests are retained
+as simulation or local evidence only. Readiness and automated-mode safeguards
+therefore remain unchanged; see the [known limitations](KNOWN_LIMITATIONS_2026-08-09.md).
+
 Native XPC signing requirements are the primary peer-authentication boundary. The secondary PID-to-`SecCode` validation is deliberately not treated as sufficient on its own because PIDs can be reused. The signed release still needs adversarial connection and process-lifetime testing.
 
 Code-signing validation authenticates the PXE Studio executable, not the intent

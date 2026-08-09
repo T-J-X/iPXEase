@@ -616,6 +616,13 @@ final class ProductionLaunchUITests: XCTestCase {
         onboardingStep: Int? = 0
     ) -> XCUIApplication {
         let app = XCUIApplication()
+        // Exercise the embedded app topology. Xcode 27 beta otherwise puts
+        // linker-signed intermediate frameworks ahead of the copies signed
+        // inside the app, which can stall dyld before the UI test launches.
+        app.launchEnvironment["DYLD_FRAMEWORK_PATH"] = ""
+        app.launchEnvironment["DYLD_LIBRARY_PATH"] = ""
+        app.launchEnvironment["__XPC_DYLD_FRAMEWORK_PATH"] = ""
+        app.launchEnvironment["__XPC_DYLD_LIBRARY_PATH"] = ""
         app.launchArguments += [
             "-PXEase.hasCompletedOnboarding",
             hasCompletedOnboarding ? "YES" : "NO",

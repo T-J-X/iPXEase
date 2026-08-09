@@ -286,10 +286,9 @@ echo "Building and testing with Swift Package Manager"
 cd "$project_root"
 run_swift package resolve
 run_swift build
-# Swift Testing suites can still overlap under the toolchain's default
-# scheduler even when SwiftPM reports parallel execution disabled. Keep the
-# repository gate deterministic; the individual suites already cover the full
-# package test matrix.
+# SwiftPM schedules test products serially by default, while Swift Testing can
+# still schedule tests within each product concurrently. Pass the option
+# explicitly to the test runner to keep timing-sensitive fixture tests serial.
 run_swift test --no-parallel
 
 echo "Generating the Xcode project and building requested architectures: $architectures"

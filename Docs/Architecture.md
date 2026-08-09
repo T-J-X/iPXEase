@@ -19,6 +19,11 @@ The service engine, production XPC client, helper registration, and authenticate
 
 The daemon's no-argument launch mode constructs a stateful `DaemonServiceRuntime`, reconciles orphaned mounts, child processes, and shares, and routes the versioned authenticated XPC control plane into the managed library and `PXEServiceCoordinator`. Construction remains inert: listeners start only after an authenticated explicit start request. The daemon journals bounded service events, persists and rehydrates observed client sessions, and projects real HTTP/TFTP transfer telemetry with explicit unavailable, stale, and discontinuity states. The daemon's explicit `--preflight` mode validates an engineering configuration without starting listeners.
 
+The 2026-08-09 validation checkpoint proves this composition and its arm64 local
+build gates, but not a bridged VM or physical PXEase boot. See the current
+[supported-image matrix](SUPPORTED_IMAGE_MATRIX_2026-08-09.md) for the boundary
+between local media evidence and qualified PXE entrypoints.
+
 ## Boot flow
 
 The target production flow is:
