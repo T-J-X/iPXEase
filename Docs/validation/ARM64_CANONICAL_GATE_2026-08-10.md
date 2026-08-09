@@ -25,6 +25,14 @@ passed 1/1 in `.build/validation/demoted-profile-swift-focused-20260810-pass2.lo
 The focused macOS 27 runner for the freshness presentation tests stalled before
 executing tests; that interrupted result is not counted as a pass.
 
+The explicit arm64 Release build and production-content verifier also passed:
+`.build/validation/release-final-20260810.log` and
+`.build/validation/release-final-20260810-content.log`. The app, embedded
+daemon, and HTTP server were all arm64. The bounded local XPC peer-identity
+suite passed 3/3 in `.build/validation/xpc-peer-identity-final-20260810.log`.
+These are local artifact/preflight results only; no helper replacement,
+SMAppService approval, notarization, or signed distribution is claimed.
+
 The Q2 result is structural workflow smoke only. Q0/Q1/Q2 client evidence,
 physical ASUS PXE, unattended installation, Secure Boot, helper replacement or
 rollback, and signed distribution remain open.

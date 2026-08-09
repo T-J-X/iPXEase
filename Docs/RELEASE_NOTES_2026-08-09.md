@@ -7,7 +7,9 @@ This is a development validation checkpoint, not a public release.
 - Source tip `4c9a7bb` passed the pinned Xcode 27 arm64 canonical gate:
   20/168/369/79 SwiftPM products (636 tests), generated arm64 Debug build,
   production-content fixture guard, and Q2 workflow structural smoke. The
-  focused demoted-profile publication regression passed 1/1. See
+  focused demoted-profile publication regression passed 1/1. The explicit
+  arm64 Release app/daemon/http build and bounded XPC peer-identity suite also
+  passed. See
   `Docs/validation/ARM64_CANONICAL_GATE_2026-08-10.md`.
 
 ## 2026-08-10 demoted-profile publication recovery
