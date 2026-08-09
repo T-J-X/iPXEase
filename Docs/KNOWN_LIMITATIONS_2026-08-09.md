@@ -103,12 +103,13 @@ must remain visible until the corresponding evidence is retained.
   `.build/validation/windows-metadata-focused-20260809.xcresult`, including
   UTF-16 Windows build metadata. This does not close the separately listed VM,
   physical, signed-distribution, or full UI-matrix limitations.
-- A later arm64 Release rebuild at documentation checkpoint `bdcab82` also
-  passed the production-content verifier and produced the package-15
-  replacement with the managed dnsmasq lease-path and catalog-import fixes.
-  The exact installed pair is recorded in
-  `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; this still
-  does not prove helper replacement/rollback beyond this single upgrade.
+- The explicit arm64-only Release rebuild at documentation checkpoint
+  `d66bda4` passed the production-content verifier; the app, embedded daemon,
+  and embedded HTTP server are all arm64. The exact command and log are
+  recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`. Package 16
+  is the installed local helper lane described above; this still does not
+  prove signed distribution, helper replacement/rollback beyond this package,
+  or physical PXE qualification.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`
   reran the same arm64 gate successfully (19/162/364/77, 622 tests, Debug
   build, fixture guard, and Q2 workflow smoke). This confirms checkout

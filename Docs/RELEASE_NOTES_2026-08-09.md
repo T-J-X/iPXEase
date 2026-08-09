@@ -15,6 +15,11 @@ This is a development validation checkpoint, not a public release.
   include PXEase listeners, a PXEase menu, an installer marker, a reboot, or a
   physical client, so it remains readiness evidence rather than Q0/Q1/Q2
   qualification.
+- At the current documentation checkpoint `d66bda4`, the explicit arm64-only
+  Xcode 27 Release build passed with the production-content verifier. The app,
+  embedded daemon, and embedded HTTP server are all arm64. The exact command
+  and log are recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`;
+  this remains local ad-hoc build evidence, not signed distribution.
 
 ## Included
 
