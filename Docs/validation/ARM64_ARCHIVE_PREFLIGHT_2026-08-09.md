@@ -83,3 +83,16 @@ Fresh arm64 Swift regressions at the same checkpoint passed serially:
 These are local regression results only. They do not advance the retained
 Q0/Q1/Q2, physical PXE, administrator-approved helper replacement/rollback, or
 signed-distribution evidence.
+
+## Current source checkpoint release build — `330c2e7`
+
+After the verified older Ubuntu provider update, the direct Xcode 27 arm64
+Release build was rerun with `ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`. It completed
+with `** BUILD SUCCEEDED **` and the production-content guard passed. The
+complete log is
+`.build/validation/release-arm64-330c2e7.log`; the product is under
+`.build/xcode-release-arm64-330c2e7/Build/Products/Release/`.
+
+This remains an unsigned local preflight. It does not alter the separate
+Developer-ID, helper replacement, notarization, Q0/Q1/Q2, physical, or
+unattended-install boundaries above.
