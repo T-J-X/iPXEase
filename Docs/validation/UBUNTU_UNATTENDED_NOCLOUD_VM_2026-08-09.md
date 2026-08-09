@@ -73,6 +73,14 @@ firmware/media readiness evidence only; it contains no PXEase ProxyDHCP/TFTP
 menu delivery, packet capture, guest installer marker, reboot, or qualification
 verdict.
 
+A separate default-probe run also attempted the vmnet-bridged `en7` path. QEMU
+reported `cannot create vmnet interface: general failure (possibly not enough
+privileges)` and exited 1; the user-network SeaBIOS/OVMF dry-runs then stopped
+at their bounded timeouts. The retained bridge-attempt bundle is
+`/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vmnet-attempt-final/`.
+This confirms the current host privilege boundary and does not count as a
+bridged PXE run.
+
 ## Shipping disposition
 
 Ubuntu automated publication remains disabled. The production menu continues
