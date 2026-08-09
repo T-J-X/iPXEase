@@ -1,0 +1,30 @@
+# Current arm64 canonical gate — 2026-08-10
+
+This record is for synchronized source tip
+`4c9a7bb3e1e5e7a9e0f490974dcc19f994aef17e`. It is local source/build
+evidence, not PXE client qualification.
+
+Command:
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
+  ARCHS=arm64 ./Scripts/check.sh
+```
+
+Retained log: `.build/validation/check-menu-freshness-cleanup-20260810.log`
+(local, ignored).
+
+Result: exit 0. The serial SwiftPM products passed 20 + 168 + 369 + 79 =
+636 tests. The same run completed the generated Xcode arm64 Debug build,
+production-content fixture guard, and Q2 workflow structural smoke. Direct
+Xcode 27 arm64 build-for-testing also passed in
+`.build/validation/menu-freshness-build-20260810.log`.
+
+Focused publication coverage for the demoted-profile route-revocation slice
+passed 1/1 in `.build/validation/demoted-profile-swift-focused-20260810-pass2.log`.
+The focused macOS 27 runner for the freshness presentation tests stalled before
+executing tests; that interrupted result is not counted as a pass.
+
+The Q2 result is structural workflow smoke only. Q0/Q1/Q2 client evidence,
+physical ASUS PXE, unattended installation, Secure Boot, helper replacement or
+rollback, and signed distribution remain open.
