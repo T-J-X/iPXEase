@@ -5,13 +5,24 @@ This is a development validation checkpoint, not a public release.
 ## 2026-08-10 synchronized arm64 gate
 
 - Source checkout `0c69de1` passed a fresh pinned Xcode 27 arm64 canonical
-  gate (the current documentation tip is `1434893`):
+  gate (the current documentation tip is `8e8203e`):
   20/168/369/79 SwiftPM products (636 tests), generated arm64 Debug build,
   production-content fixture guard, and Q2 workflow structural smoke. The
   focused demoted-profile publication regression passed 1/1. The explicit
   arm64 Release app/daemon/http build and bounded XPC peer-identity suite also
   passed. See
   `Docs/validation/ARM64_CANONICAL_GATE_2026-08-10.md`.
+
+## 2026-08-10 local helper package 19 preflight
+
+- The pinned Xcode 27 arm64 local-helper builder archived the synchronized
+  source tip `8e8203e`, produced an unsigned package, and verified the exact
+  ad-hoc app/helper pair (`dev.pxestudio.app` and `dev.pxestudio.daemon`) with
+  per-build CDHashes and a passing daemon `--help` preflight. The package is
+  not signed, installed, or SMAppService-approved; package 16 remains the
+  installed local lane. See
+  `Docs/validation/LOCAL_HELPER_PACKAGE19_PREFLIGHT_2026-08-10.md` and
+  `.build/validation/local-helper-current-20260810.log`.
 
 ## 2026-08-10 demoted-profile publication recovery
 

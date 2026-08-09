@@ -2,8 +2,9 @@
 
 The validated source checkout is
 `0c69de1521db491a282f1bea402f24241a1f4c29`. The current documentation tip
-`14348931a602aa90abc2d42165ffbd51d372f08b` contains only the evidence update
-below. It is local source/build evidence, not PXE client qualification.
+`8e8203e2eb0e8d309b546cee06f1504caaef166f` contains the synchronized source
+and evidence updates. It is local source/build evidence, not PXE client
+qualification.
 
 Command:
 
