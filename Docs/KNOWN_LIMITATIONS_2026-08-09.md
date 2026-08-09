@@ -57,10 +57,11 @@ must remain visible until the corresponding evidence is retained.
   Developer ID, notarization, Gatekeeper, and App Store distribution remain
   deferred. See
   `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
-- A fresh arm64 package-17 preflight was built from the current source with
-  stable `dev.pxestudio.app` and `dev.pxestudio.daemon` identifiers and exact
-  per-build CDHashes. It was not installed; package 16 remains the installed
-  lane. See `Docs/validation/LOCAL_HELPER_PACKAGE17_PREFLIGHT_2026-08-09.md`.
+- A fresh arm64 package-18 preflight was built from the synchronized source
+  with stable `dev.pxestudio.app` and `dev.pxestudio.daemon` identifiers and
+  exact per-build CDHashes. It was not installed; package 16 remains the
+  installed lane. See
+  `Docs/validation/LOCAL_HELPER_PACKAGE18_PREFLIGHT_2026-08-09.md`.
 - The earlier package-7 `NSXPCConnection.resume()` launch trap and the first
   package-10 external-form authorization attempt are retained historical
   failures. The source fixes pass the focused XPC/management tests and the

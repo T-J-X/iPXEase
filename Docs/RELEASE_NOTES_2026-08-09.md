@@ -2,6 +2,18 @@
 
 This is a development validation checkpoint, not a public release.
 
+## Latest local helper preflight
+
+- Package 18 was rebuilt from synchronized source tip `bc271d7` with the
+  pinned Xcode 27 arm64 lane. Archive, production-content guard, exact stable
+  app/helper identifiers, per-build CDHash pair manifest, strict signature,
+  helper `--help`, and package creation passed. The package was not installed;
+  package 16 remains the installed lane. Details and the retained output are
+  in `Docs/validation/LOCAL_HELPER_PACKAGE18_PREFLIGHT_2026-08-09.md` and
+  `.build/validation/local-helper-package18-20260809.log`. This remains local
+  preflight evidence only; no helper replacement, SMAppService approval,
+  signed distribution, or physical PXE qualification is claimed.
+
 ## Current synchronized verification
 
 - The default `Scripts/build-app.sh` archive path was exercised without an
