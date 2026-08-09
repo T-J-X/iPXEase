@@ -65,3 +65,25 @@ states that apps containing LaunchDaemons must be notarized, so the subsequent
 registration call is still expected to fail closed for this package. The
 focused `HelperServiceRegistrationTests` coverage and the final arm64 gate
 passed this projection.
+
+## Current-tree package preflight
+
+The current tree (`9b1a5f39f3f7882b959e8a8d592a528f04c333cf`) also produced a
+fresh arm64 Release package before any new installation attempt:
+
+`/Users/terry/Documents/PXE/.build/validation/local-helper-registration-retry-20260809/PXEStudio-local-helper-0.1.0-5-20260809T121142Z.pkg`
+
+Its SHA-256 is
+`0bf18e7808b63fb34ece6e44aa9dfa1d977eda2310d4d1dd64977ae0a0aa01d3`.
+The embedded app/helper identifiers are `dev.pxestudio.app` and
+`dev.pxestudio.daemon`, with CDHashes `5cb8eb007ff5acd64c2c80f86adce9969e9e73c3`
+and `87ca3a75e7ec8ac67fb59410e8324cfd262473f6`; both are ad-hoc runtime
+signatures with no Team ID. `pkgutil --check-signature` reports no package
+signature, as intended for this private lane. This package has not been
+installed or used to claim Login Items approval, launchd availability, XPC
+negotiation, or helper capability.
+
+The matching canonical arm64 gate is retained at
+`.build/validation/check-helper-registration-20260809.log`: SwiftPM summaries
+are 19, 152, 358, and 75 tests; the arm64 Debug build, production fixture guard,
+and structural Q2 workflow smoke all passed.
