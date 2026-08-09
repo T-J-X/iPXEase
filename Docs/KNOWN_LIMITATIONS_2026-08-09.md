@@ -39,13 +39,16 @@ must remain visible until the corresponding evidence is retained.
   open work.
 - The personal local installer/helper lane has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
-  strict postinstall checks, and uninstall refusal checks. Package 15 is now
+  strict postinstall checks, and uninstall refusal checks. Package 16 is now
   installed with authorization; its root-owned pair manifest matches the
-  installed app/helper and `launchctl print system/dev.pxestudio.daemon`
-  reports the expected LaunchDaemon as running. The sandbox-safe interactive
-  management-owner path was live-tested and reports Established. This proves
-  the administrator-approved local lane on this machine only. It does not
-  prove SMAppService approval, notarized distribution, XPC listener isolation,
+  installed app/helper (`dev.pxestudio.app`, CDHash
+  `90639e6ec069cc43b0f5697d8c6d114ac1d7e036`; `dev.pxestudio.daemon`, CDHash
+  `ee04545f6d4094a483ba9a9638212deb5fe5044a`) and
+  `launchctl print system/dev.pxestudio.daemon` reports the expected
+  LaunchDaemon as running. The sandbox-safe interactive management-owner path
+  was live-tested and reports Established. This proves the
+  administrator-approved local lane on this machine only. It does not prove
+  SMAppService approval, notarized distribution, XPC listener isolation,
   replacement/rollback beyond this package update, installed-artifact
   rejection, full uninstall acceptance, or signed helper distribution. The
   local lane uses a deliberately separate ad-hoc library-validation exception;
