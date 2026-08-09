@@ -46,7 +46,7 @@ This is a development validation checkpoint, not a public release.
 - The canonical arm64 gate passes for this source checkpoint, including the
   full serial SwiftPM matrix (19, 157, 362, and 75 tests), generated Xcode
   project, Debug app, production fixture guard, and Q2 workflow smoke. The
-  retained log is `.build/validation/check-iso-folder-ux-20260809.log`.
+  retained log is `.build/validation/check-native-batch-settings-20260809.log`.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
 - ISO source-folder handling now accepts multiple new folders in one picker
