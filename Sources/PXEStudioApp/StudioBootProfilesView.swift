@@ -328,6 +328,78 @@ struct StudioBootProfilesView: View {
     }
 
     private func bootMenuPreview(_ projection: StudioBootMenuProjection) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+            activeClientMenuCard
+            nextEligiblePlanCard(projection)
+        }
+    }
+
+    private var activeClientMenuCard: some View {
+        let presentation = StudioActiveBootMenuPresentation.resolve(model.snapshot.activeBootMenu)
+        return StudioCard {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ACTIVE CLIENT MENU")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .tracking(1.1)
+                            .foregroundStyle(presentation.state == .active ? StudioPalette.mint : StudioPalette.amber)
+                        Text(presentation.title).font(StudioTypography.groupTitle)
+                    }
+                    Spacer()
+                    Image(systemName: presentation.state == .active ? "antenna.radiowaves.left.and.right" : "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+
+                Text(presentation.detail)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if presentation.entries.isEmpty {
+                    Text(presentation.state == .none ? "No entries are currently advertised." : "No immutable entries are available to display.")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(StudioPalette.amber)
+                        .padding(.vertical, StudioSpacing.small)
+                } else {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                        ForEach(presentation.entries, id: \.id) { entry in
+                            let isDefault = entry.id == presentation.defaultEntryID
+                            HStack(spacing: StudioSpacing.small) {
+                                Image(systemName: isDefault ? "chevron.right" : "circle.fill")
+                                    .font(.system(size: isDefault ? 10 : 4, weight: .bold))
+                                Text(entry.title)
+                                    .font(.system(size: 11, weight: isDefault ? .bold : .regular, design: .monospaced))
+                                Spacer()
+                                Text(entry.allowedFirmware.map(\.rawValue).joined(separator: ", "))
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(isDefault ? StudioPalette.mint : .white.opacity(0.76))
+                            .padding(.horizontal, StudioSpacing.small)
+                            .padding(.vertical, 6)
+                            .background(isDefault ? StudioPalette.mint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+
+                if presentation.desiredMatchesActive == false {
+                    Label(
+                        "Desired settings differ from this on-wire generation. Publish again before treating the menu as current.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityIdentifier("profiles.activeClientMenu")
+        .accessibilityElement(children: .contain)
+    }
+
+    private func nextEligiblePlanCard(_ projection: StudioBootMenuProjection) -> some View {
         let entries = projection.entries
         let timeout = entries.first(where: \.isDefault)?.profile.timeoutSeconds ?? 8
         return StudioCard {
@@ -594,6 +666,8 @@ private struct StudioProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var profile: PXECore.BootProfile
     @State private var argumentsText: String
+    @State private var customScriptDraftEnabled: Bool
+    @State private var customScriptText: String
     @State private var isSaving = false
     @State private var persistenceError: String?
     let images: [StudioBootImage]
@@ -606,6 +680,8 @@ private struct StudioProfileEditor: View {
     ) {
         _profile = State(initialValue: profile)
         _argumentsText = State(initialValue: profile.kernelArguments.joined(separator: "\n"))
+        _customScriptDraftEnabled = State(initialValue: profile.customScript != nil)
+        _customScriptText = State(initialValue: profile.customScript ?? "")
         self.images = images
         self.onSave = onSave
     }
@@ -619,6 +695,8 @@ private struct StudioProfileEditor: View {
             && selectedImage != nil
             && (!profile.isEnabled || selectedImage?.readiness == .ready)
             && !profile.allowedFirmware.isEmpty
+            && (!customScriptDraftEnabled || !profile.isEnabled)
+            && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && installModeCanPersist
     }
 
@@ -732,14 +810,28 @@ private struct StudioProfileEditor: View {
                     Text("One typed argument per line. Empty lines are ignored; the helper validates and renders the final iPXE script.")
                 }
 
-                if profile.customScript != nil {
-                    Section {
+                Section {
+                    Toggle("Use custom iPXE script (draft)", isOn: Binding(
+                        get: { customScriptDraftEnabled },
+                        set: { enabled in
+                            customScriptDraftEnabled = enabled
+                            if enabled { profile.isEnabled = false }
+                        }
+                    ))
+                    if customScriptDraftEnabled {
+                        TextEditor(text: $customScriptText)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(minHeight: 150)
                         Label(
-                            "Custom iPXE scripts are not enabled in the production publisher. Saving removes the legacy script and keeps the typed profile fields.",
-                            systemImage: "exclamationmark.triangle.fill"
+                            "Stored as an explicit disabled draft. The production publisher rejects custom scripts until their escaping, asset binding, and Q2 qualification path are complete.",
+                            systemImage: "lock.trianglebadge.exclamationmark"
                         )
                         .foregroundStyle(StudioPalette.amber)
                     }
+                } header: {
+                    Text("Custom boot")
+                } footer: {
+                    Text("Custom boot is visible and editable for experimentation, but it cannot be enabled or advertised by the current fail-closed client publisher.")
                 }
 
                 if let persistenceError {
@@ -763,7 +855,10 @@ private struct StudioProfileEditor: View {
                             .split(whereSeparator: \.isNewline)
                             .map { String($0).trimmingCharacters(in: .whitespaces) }
                             .filter { !$0.isEmpty }
-                        profile.customScript = nil
+                        let trimmedCustomScript = customScriptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        profile.customScript = customScriptDraftEnabled && !trimmedCustomScript.isEmpty
+                            ? trimmedCustomScript
+                            : nil
                         if profile.installMode == .manual {
                             profile.automatedInstall = nil
                         }

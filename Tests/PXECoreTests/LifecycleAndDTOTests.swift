@@ -139,6 +139,23 @@ struct ServiceDTOTests {
                 observedAt: Date(timeIntervalSince1970: 10)
             ),
             activeTransferCount: .available(value: 2, observedAt: Date(timeIntervalSince1970: 10)),
+            activeBootMenu: BootMenuPublicationSnapshot(
+                state: .active,
+                generationID: UUID(uuidString: "CCCCCCCC-1111-2222-3333-DDDDDDDDDDDD"),
+                catalogRevision: 9,
+                entries: [BootMenuPublicationEntry(
+                    id: "profile-1",
+                    profileID: UUID(uuidString: "EEEEEEEE-1111-2222-3333-FFFFFFFFFFFF"),
+                    imageID: UUID(uuidString: "11111111-AAAA-BBBB-CCCC-222222222222"),
+                    title: "Install",
+                    allowedFirmware: [.uefiX64],
+                    scriptPath: "boot/profile/eeeeeeee-1111-2222-3333-ffffffffffff.ipxe"
+                )],
+                defaultEntryID: "profile-1",
+                timeoutMilliseconds: 8_000,
+                desiredMatchesActive: true,
+                observedAt: Date(timeIntervalSince1970: 10)
+            ),
             updatedAt: Date(timeIntervalSince1970: 10)
         )
         let request = StartServerRequest(
@@ -153,6 +170,15 @@ struct ServiceDTOTests {
         let decoder = JSONDecoder()
         #expect(try decoder.decode(ServiceSnapshot.self, from: encoder.encode(snapshot)) == snapshot)
         #expect(try decoder.decode(StartServerRequest.self, from: encoder.encode(request)) == request)
+    }
+
+    @Test("legacy schema-v2 snapshots remain decodable without Active-menu metadata")
+    func legacySnapshotWithoutActiveMenuMetadata() throws {
+        let legacy = Data(#"{"schemaVersion":2,"revision":4,"state":"stopped","images":[],"profiles":[],"services":[],"updatedAt":0}"#.utf8)
+        let snapshot = try JSONDecoder().decode(ServiceSnapshot.self, from: legacy)
+        #expect(snapshot.schemaVersion == 2)
+        #expect(snapshot.activeBootMenu == nil)
+        #expect(snapshot.sessions.availability == .unavailable)
     }
 
     @Test("Protocol compatibility is major-version based")

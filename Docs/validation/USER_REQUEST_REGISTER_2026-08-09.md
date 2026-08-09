@@ -37,7 +37,18 @@ working or qualified.
    Retained schema-v2 generations remain readable without reconstructing a menu
    from mutable state. The publication suite and arm64 gate passed for this
    slice.
-9. A direct Ubuntu 24.04.4 ISO QEMU smoke reached the GRUB “Try or Install
+9. Mounted ISO inspection now trusts Windows build metadata rather than the
+   filename, so a Windows 10-named file with build 26100 is classified as
+   Windows 11. CachyOS/Arch detection accepts the common Cachy kernel and
+   initramfs names and keeps BIOS/UEFI metadata visible.
+10. Batch imports show a determinate app-level progress bar and current
+    filename while the helper performs each durable revision-bound import.
+    The existing multi-file importer remains cancellable and retains successful
+    files when a later file fails.
+11. Boot Profiles now show the immutable Active client menu separately from
+    the mutable “Next eligible plan”. Custom iPXE is an explicit disabled draft
+    option; the production publisher still rejects custom scripts fail-closed.
+12. A direct Ubuntu 24.04.4 ISO QEMU smoke reached the GRUB “Try or Install
    Ubuntu” menu and was stopped cleanly after the bounded serial window. The
    earlier isolated NoCloud run fetched its seed files but produced no install
    marker or reboot. Both are transport/firmware evidence only.
@@ -54,10 +65,9 @@ working or qualified.
    reboot, and cleanup evidence are not complete. The VM result does not unlock
    it.
 4. Secure Boot remains separately gated; static ISO metadata is not acceptance.
-5. The daemon now reports the Active generation ID, but a complete
-   generation-bound Active-menu DTO and Studio “currently advertised” view are
-   still required; the new manifest is the safe foundation, not the finished
-   UI projection.
+5. The Active-menu DTO and Studio separation are now implemented for schema-v3
+   generations. Retained schema-v2 generations intentionally report unavailable
+   menu metadata rather than inferring a live menu from mutable profiles.
 6. A local helper package can be installed and the management owner can be
    established with administrator approval. This is private ad-hoc preflight,
    not Developer ID signing, notarization, SMAppService acceptance, or
@@ -68,3 +78,10 @@ working or qualified.
    fresh post-package live start is still separate evidence.
 8. No Q0/Q1/Q2 PXEase data-plane boot, physical ASUS boot, Windows WinPE/Setup
    acceptance, or signed distribution is claimed.
+9. A generative model is not bundled into the trust path. The referenced
+   Whisper model is speech recognition, not ISO metadata extraction; the
+   referenced Gemma variants are roughly 1–4B-parameter MLX models with
+   multi-gigabyte weights. Deterministic mounted-media inspection remains the
+   authoritative classifier. An optional, offline “metadata assistant” may be
+   added later only as a review suggestion whose output cannot change family,
+   firmware, readiness, or publication policy.

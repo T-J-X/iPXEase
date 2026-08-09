@@ -283,6 +283,51 @@ struct StudioBootProfile: Identifiable, Hashable, Sendable {
     var updatedAt: Date = Date()
 }
 
+/// Presentation-only copy of the immutable Active client menu. It never
+/// derives entries from the mutable profile list.
+struct StudioActiveBootMenuPresentation: Hashable, Sendable {
+    let state: PXECore.BootMenuPublicationState
+    let title: String
+    let detail: String
+    let entries: [PXECore.BootMenuPublicationEntry]
+    let defaultEntryID: String?
+    let desiredMatchesActive: Bool?
+
+    static func resolve(_ snapshot: PXECore.BootMenuPublicationSnapshot?) -> Self {
+        guard let snapshot else {
+            return Self(
+                state: .unavailable,
+                title: "Active client menu unavailable",
+                detail: "The helper has not reported an immutable Active generation.",
+                entries: [],
+                defaultEntryID: nil,
+                desiredMatchesActive: nil
+            )
+        }
+        let detail: String
+        switch snapshot.state {
+        case .active:
+            if snapshot.desiredMatchesActive == false {
+                detail = "The Active generation differs from the current desired catalog; retry publication before treating it as current."
+            } else {
+                detail = "\(snapshot.entries.count) immutable entr\(snapshot.entries.count == 1 ? "y" : "ies") currently published."
+            }
+        case .none:
+            detail = "No immutable Active generation is published."
+        case .unavailable:
+            detail = snapshot.reason ?? "The Active menu metadata is unavailable."
+        }
+        return Self(
+            state: snapshot.state,
+            title: snapshot.state == .active ? "Active client menu" : "Active client menu unavailable",
+            detail: detail,
+            entries: snapshot.entries,
+            defaultEntryID: snapshot.defaultEntryID,
+            desiredMatchesActive: snapshot.desiredMatchesActive
+        )
+    }
+}
+
 enum StudioSessionStage: String, Sendable {
     case discovering = "Discovering"
     case chainloading = "Chainloading iPXE"
@@ -477,6 +522,7 @@ struct StudioSnapshot: Sendable {
     var interfaceLabel: String
     var images: [StudioBootImage]
     var profiles: [StudioBootProfile]
+    var activeBootMenu: PXECore.BootMenuPublicationSnapshot? = nil
     var sessions: [StudioClientSession]
     var services: [StudioServiceState]
     var throughput: [StudioThroughputPoint]
@@ -563,6 +609,11 @@ struct StudioSnapshot: Sendable {
         throughputTelemetryAvailability = .unavailable
         activeTransferTelemetryAvailability = .unavailable
         authoritativeActiveWorkCount = nil
+        activeBootMenu = .init(
+            state: .unavailable,
+            observedAt: date,
+            reason: reason
+        )
         connectionChangedAt = date
         for index in services.indices {
             services[index].lifecycle = .unavailable

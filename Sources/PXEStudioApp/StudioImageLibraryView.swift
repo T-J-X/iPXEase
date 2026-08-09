@@ -251,6 +251,36 @@ struct StudioImageLibraryView: View {
                 accessibilityIdentifier: "screen.images"
             )
 
+            if model.isImporting, model.importBatchTotal > 0 {
+                StudioCard(padding: StudioSpacing.medium) {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        HStack {
+                            Label("Importing ISO batch", systemImage: "arrow.down.doc")
+                                .font(StudioTypography.caption.weight(.semibold))
+                            Spacer()
+                            Text("\(min(model.importBatchCompleted, model.importBatchTotal))/\(model.importBatchTotal)")
+                                .font(StudioTypography.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        ProgressView(
+                            value: Double(min(model.importBatchCompleted, model.importBatchTotal)),
+                            total: Double(model.importBatchTotal)
+                        )
+                        .tint(StudioPalette.cyan)
+                        .accessibilityLabel("ISO batch import progress")
+                        .accessibilityValue("\(min(model.importBatchCompleted, model.importBatchTotal)) of \(model.importBatchTotal)")
+                        if let filename = model.importBatchCurrentFilename {
+                            Text(filename)
+                                .font(StudioTypography.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("images.import.progress")
+            }
+
             if !model.snapshot.images.isEmpty {
                 libraryControls
             }
@@ -265,6 +295,7 @@ struct StudioImageLibraryView: View {
                 Spacer(minLength: StudioSpacing.small)
                 layoutPicker
                 organizeButton
+                removeSelectedButton
                 manageLocationsButton
                 manageSourcesButton
                 importButton
@@ -344,6 +375,8 @@ struct StudioImageLibraryView: View {
                 .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
             }
 
+            removeSelectedButton
+
             if let selected = model.selectedImage {
                 Button("Image Locations…", systemImage: "internaldrive") {
                     model.openImageLocationManager(for: selected.id)
@@ -375,6 +408,22 @@ struct StudioImageLibraryView: View {
             )
             .help(model.imageLocationManagementHelp)
             .accessibilityIdentifier("images.locations.manage")
+        }
+    }
+
+    @ViewBuilder
+    private var removeSelectedButton: some View {
+        if let selected = model.selectedImage {
+            Button("Remove Image", systemImage: "trash", role: .destructive) {
+                model.prepareImageRemoval(for: selected.id)
+            }
+            .disabled(
+                model.isImageRemovalRunning(selected.id)
+                    || !model.canBeginPrivilegedOperation
+                    || selected.readiness == .importing
+            )
+            .help("Review and remove this image from the library")
+            .accessibilityIdentifier("images.removeSelected")
         }
     }
 

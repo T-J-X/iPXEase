@@ -160,6 +160,12 @@ final class StudioAppModel {
         }
     }
     var isImporting: Bool { operations.isActive(.imageImport) }
+    /// UI-only batch progress for a multi-selection import. The daemon still
+    /// owns per-file durable progress; these values make the app's batch
+    /// boundary visible without pretending the files are imported atomically.
+    var importBatchTotal = 0
+    var importBatchCompleted = 0
+    var importBatchCurrentFilename: String?
     var isPreparingReferencedImage: Bool {
         operations.hasActiveOperation(in: .imagePreparation)
     }
@@ -1059,6 +1065,9 @@ final class StudioAppModel {
               admitPrivilegedServiceAuthority("import an image"),
               let operationID = beginOperation(.imageImport, label: "Importing image…") else { return }
         destination = .images
+        importBatchTotal = uniqueURLs.count
+        importBatchCompleted = 0
+        importBatchCurrentFilename = nil
 
         importTask = Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -1066,11 +1075,18 @@ final class StudioAppModel {
             var importedCount = 0
             defer {
                 importTask = nil
+                importBatchTotal = 0
+                importBatchCompleted = 0
+                importBatchCurrentFilename = nil
                 finishOperation(.imageImport, id: operationID, outcome: outcome)
             }
             do {
                 for url in uniqueURLs {
                     try Task.checkCancellation()
+                    importBatchCurrentFilename = url.lastPathComponent
+                    defer {
+                        importBatchCompleted += 1
+                    }
                     let hasScopedAccess = url.startAccessingSecurityScopedResource()
                     defer {
                         if hasScopedAccess { url.stopAccessingSecurityScopedResource() }

@@ -188,6 +188,7 @@
 		DC8595594C8127FCF23D13BF /* PXEServiceKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; };
 		DD8AC3FBB7695DF009159E6A /* StudioDownloadComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E3BCC1AB35B7471B02952D1 /* StudioDownloadComponents.swift */; };
 		DE0BB4D32FCB14A5C3BA7DB6 /* ImageLocationRuntimeAuthorizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70892D0921CAB8AF9FFAFB18 /* ImageLocationRuntimeAuthorizationTests.swift */; };
+		DEB2A96A14B2C82094DD5211 /* ActiveMenuPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 590B22F6EEA34EDBB361043C /* ActiveMenuPresentationTests.swift */; };
 		DF10997F06758C34C33F355C /* ServiceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D39D1C5D43365392D6B8A /* ServiceModels.swift */; };
 		DF81926C7CD2874502730159 /* ManagementModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F774519AF8CC8B40AB800A /* ManagementModels.swift */; };
 		E127E3B3D23ECD45B92D1448 /* PXEServiceKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; };
@@ -468,6 +469,7 @@
 		54882B2BA5CABFDF7E9C6D4A /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		54F69B694549E1720C73537E /* ServiceEventJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceEventJournal.swift; sourceTree = "<group>"; };
 		554B5DEB6B2387AC6B41ED8B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		590B22F6EEA34EDBB361043C /* ActiveMenuPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveMenuPresentationTests.swift; sourceTree = "<group>"; };
 		599E1B8A123A9C9AA296D5BF /* StudioISOFoldersSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioISOFoldersSheet.swift; sourceTree = "<group>"; };
 		5A6E6D365CFF936CE641C5E5 /* LibrarySourceModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySourceModelTests.swift; sourceTree = "<group>"; };
 		60E1F22FAD958164BC351F1D /* PXEServiceKitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PXEServiceKitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -807,6 +809,7 @@
 			isa = PBXGroup;
 			children = (
 				C316F33D1F2CC0E4FCD404FF /* ActionCapabilityTests.swift */,
+				590B22F6EEA34EDBB361043C /* ActiveMenuPresentationTests.swift */,
 				240392FABE032075A14DD1B8 /* CapabilityClaimPresentationTests.swift */,
 				70078B925769ED3E48889AAD /* DownloadPresentationTests.swift */,
 				924A2C1076E44C1A8D3F1CC3 /* HealthTelemetryPresentationTests.swift */,
@@ -1507,6 +1510,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BEC7FBB2D6D9DBD6C9B18426 /* ActionCapabilityTests.swift in Sources */,
+				DEB2A96A14B2C82094DD5211 /* ActiveMenuPresentationTests.swift in Sources */,
 				6B31F1DFE041DF829CB3D45A /* CapabilityClaimPresentationTests.swift in Sources */,
 				97DB4659231830524CC35B78 /* DownloadPresentationTests.swift in Sources */,
 				A50E331A44CCF06D77FA5A8D /* HealthTelemetryPresentationTests.swift in Sources */,

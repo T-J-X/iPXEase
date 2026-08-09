@@ -2842,6 +2842,23 @@ public actor DaemonServiceRuntime {
             profiles = []
         }
         let images = try catalog.images.map(mapImage)
+        let activeBootMenu: PXECore.BootMenuPublicationSnapshot
+        let menuPublisher = publisher ?? BootScriptPublisher(
+            libraryRoot: baseRoot.appendingPathComponent("Library", isDirectory: true)
+        )
+        do {
+            activeBootMenu = try await menuPublisher.activeMenuPublicationSnapshot(
+                catalog: catalog,
+                profiles: profiles,
+                observedAt: observedAt
+            )
+        } catch {
+            activeBootMenu = PXECore.BootMenuPublicationSnapshot(
+                state: .unavailable,
+                observedAt: observedAt,
+                reason: String(error.localizedDescription.prefix(512))
+            )
+        }
         return PXECore.ServiceSnapshot(
             instanceID: instanceID,
             revision: revision &+ catalog.revision,
@@ -2855,6 +2872,7 @@ public actor DaemonServiceRuntime {
             diagnostics: diagnosticReports,
             throughput: throughputTelemetry(observedAt: observedAt),
             activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
+            activeBootMenu: activeBootMenu,
             statusMessage: combinedStatusMessage(backendError: backend?.lastError),
             updatedAt: observedAt
         )

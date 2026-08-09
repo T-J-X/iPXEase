@@ -6,6 +6,27 @@ import Testing
 
 @Suite("Exact Windows install orchestration", .serialized)
 struct WindowsInstallTests {
+    @Test("mounted Windows metadata wins over a misleading Windows 10 filename")
+    func mountedBuildMetadataClassifiesWindows11() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sources = root.appendingPathComponent("sources", isDirectory: true)
+        let boot = root.appendingPathComponent("boot", isDirectory: true)
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: boot, withIntermediateDirectories: true)
+        try Data("boot image".utf8).write(to: sources.appendingPathComponent("boot.wim"))
+        try Data("bcd".utf8).write(to: boot.appendingPathComponent("bcd"))
+        try Data("BuildNumber = 26100\nBuildLab = 26100.1.amd64fre.ge_release".utf8)
+            .write(to: sources.appendingPathComponent("product.ini"))
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "Windows10_22H2.iso",
+            mountedAt: root
+        )
+        #expect(classification.family == .windows11)
+        #expect(classification.displayName == "Windows 11")
+    }
+
     @Test("the bundled LTSC qualification is byte-exact and records WIM metadata")
     func exactQualificationCatalog() throws {
         let qualification = try #require(WindowsMediaQualificationCatalog.match(

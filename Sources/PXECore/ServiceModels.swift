@@ -332,8 +332,79 @@ public struct ThroughputSnapshot: Codable, Hashable, Sendable {
     }
 }
 
+public enum BootMenuPublicationState: String, Codable, CaseIterable, Hashable, Sendable {
+    case active
+    case none
+    case unavailable
+}
+
+/// Immutable menu metadata read from the on-disk Active generation. This is
+/// intentionally separate from `ServiceSnapshot.profiles`, which represents
+/// mutable desired configuration and may diverge after a failed republish.
+public struct BootMenuPublicationEntry: Codable, Hashable, Sendable {
+    public var id: String
+    public var profileID: UUID?
+    public var imageID: UUID?
+    public var title: String
+    public var allowedFirmware: [FirmwareMode]
+    public var scriptPath: String
+
+    public init(
+        id: String,
+        profileID: UUID? = nil,
+        imageID: UUID? = nil,
+        title: String,
+        allowedFirmware: [FirmwareMode],
+        scriptPath: String
+    ) {
+        self.id = id
+        self.profileID = profileID
+        self.imageID = imageID
+        self.title = title
+        self.allowedFirmware = allowedFirmware
+        self.scriptPath = scriptPath
+    }
+}
+
+public struct BootMenuPublicationSnapshot: Codable, Hashable, Sendable {
+    public var state: BootMenuPublicationState
+    public var generationID: UUID?
+    public var catalogRevision: UInt64?
+    public var entries: [BootMenuPublicationEntry]
+    public var defaultEntryID: String?
+    public var timeoutMilliseconds: Int?
+    /// Nil means no Active generation exists or the observation could not
+    /// compare against a desired catalog. A false value is an explicit
+    /// desired-vs-Active mismatch and must not be presented as live truth.
+    public var desiredMatchesActive: Bool?
+    public var observedAt: Date
+    public var reason: String?
+
+    public init(
+        state: BootMenuPublicationState,
+        generationID: UUID? = nil,
+        catalogRevision: UInt64? = nil,
+        entries: [BootMenuPublicationEntry] = [],
+        defaultEntryID: String? = nil,
+        timeoutMilliseconds: Int? = nil,
+        desiredMatchesActive: Bool? = nil,
+        observedAt: Date = Date(),
+        reason: String? = nil
+    ) {
+        self.state = state
+        self.generationID = generationID
+        self.catalogRevision = catalogRevision
+        self.entries = entries
+        self.defaultEntryID = defaultEntryID
+        self.timeoutMilliseconds = timeoutMilliseconds
+        self.desiredMatchesActive = desiredMatchesActive
+        self.observedAt = observedAt
+        self.reason = reason
+    }
+}
+
 public struct ServiceSnapshot: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public var schemaVersion: Int
     /// Identifies one daemon process lifetime so clients can distinguish a
@@ -351,6 +422,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
     public var diagnostics: [DiagnosticReport]
     public var throughput: TelemetryValue<ThroughputSnapshot>
     public var activeTransferCount: TelemetryValue<Int>
+    public var activeBootMenu: BootMenuPublicationSnapshot?
     public var statusMessage: String?
     public var updatedAt: Date
     public var staleAfter: TimeInterval
@@ -369,6 +441,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         diagnostics: [DiagnosticReport] = [],
         throughput: TelemetryValue<ThroughputSnapshot>? = nil,
         activeTransferCount: TelemetryValue<Int>? = nil,
+        activeBootMenu: BootMenuPublicationSnapshot? = nil,
         statusMessage: String? = nil,
         updatedAt: Date = Date(),
         staleAfter: TimeInterval = 15
@@ -395,6 +468,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
             observedAt: updatedAt,
             reason: "Authoritative active-transfer telemetry is not implemented."
         )
+        self.activeBootMenu = activeBootMenu
         self.statusMessage = statusMessage
         self.updatedAt = updatedAt
         self.staleAfter = max(staleAfter, 1)
@@ -402,7 +476,8 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, instanceID, revision, state, configuration, images, profiles, services, sessions
-        case importJobs, diagnostics, throughput, activeTransferCount, statusMessage, updatedAt, staleAfter
+        case importJobs, diagnostics, throughput, activeTransferCount, activeBootMenu
+        case statusMessage, updatedAt, staleAfter
     }
 
     public init(from decoder: any Decoder) throws {
@@ -417,7 +492,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         images = try values.decodeIfPresent([BootImage].self, forKey: .images) ?? []
         profiles = try values.decodeIfPresent([BootProfile].self, forKey: .profiles) ?? []
         services = try values.decodeIfPresent([ServiceComponentSnapshot].self, forKey: .services) ?? []
-        if schemaVersion >= Self.currentSchemaVersion {
+        if schemaVersion >= 2 {
             sessions = try values.decodeIfPresent(TelemetryValue<[ClientSession]>.self, forKey: .sessions)
                 ?? .unavailable(
                     observedAt: decodedUpdatedAt,
@@ -431,7 +506,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         }
         importJobs = try values.decodeIfPresent([ImportJob].self, forKey: .importJobs) ?? []
         diagnostics = try values.decodeIfPresent([DiagnosticReport].self, forKey: .diagnostics) ?? []
-        if schemaVersion >= Self.currentSchemaVersion {
+        if schemaVersion >= 2 {
             throughput = try values.decodeIfPresent(TelemetryValue<ThroughputSnapshot>.self, forKey: .throughput)
                 ?? .unavailable(
                     observedAt: decodedUpdatedAt,
@@ -452,6 +527,9 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
                 reason: "Legacy snapshots do not carry authoritative active-transfer availability."
             )
         }
+        activeBootMenu = schemaVersion >= Self.currentSchemaVersion
+            ? try values.decodeIfPresent(BootMenuPublicationSnapshot.self, forKey: .activeBootMenu)
+            : nil
         statusMessage = try values.decodeIfPresent(String.self, forKey: .statusMessage)
         updatedAt = decodedUpdatedAt
         staleAfter = max(try values.decodeIfPresent(TimeInterval.self, forKey: .staleAfter) ?? 15, 1)
@@ -472,6 +550,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
         try values.encode(diagnostics, forKey: .diagnostics)
         try values.encode(throughput, forKey: .throughput)
         try values.encode(activeTransferCount, forKey: .activeTransferCount)
+        try values.encodeIfPresent(activeBootMenu, forKey: .activeBootMenu)
         try values.encodeIfPresent(statusMessage, forKey: .statusMessage)
         try values.encode(updatedAt, forKey: .updatedAt)
         try values.encode(staleAfter, forKey: .staleAfter)

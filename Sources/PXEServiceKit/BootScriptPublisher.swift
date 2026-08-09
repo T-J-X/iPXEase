@@ -203,6 +203,72 @@ public actor BootScriptPublisher {
         )
     }
 
+    /// Reads the immutable Active menu without hashing its payload assets.
+    /// The publication lock pins one complete manifest while the caller
+    /// compares its catalog input digest with the current desired state.
+    public func activeMenuPublicationSnapshot(
+        catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile],
+        observedAt: Date = Date()
+    ) throws -> PXECore.BootMenuPublicationSnapshot {
+        let activePointerURL = libraryRoot
+            .appendingPathComponent(BootPublicationStore.bootDirectoryName, isDirectory: true)
+            .appendingPathComponent(BootPublicationStore.activePointerName)
+        guard FileManager.default.fileExists(atPath: activePointerURL.path) else {
+            return PXECore.BootMenuPublicationSnapshot(
+                state: .none,
+                observedAt: observedAt
+            )
+        }
+        let store = try publicationStore()
+        try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        let pointers = try store.pointerState()
+        guard let activeID = pointers.active else {
+            return PXECore.BootMenuPublicationSnapshot(
+                state: .none,
+                observedAt: observedAt
+            )
+        }
+        let active = try store.snapshot(for: activeID)
+        try validateManifestRoutes(active.manifest)
+        guard active.manifest.schemaVersion == BootGenerationManifest.currentSchemaVersion,
+              let menuEntries = active.manifest.menuEntries,
+              let timeoutMilliseconds = active.manifest.menuTimeoutMilliseconds else {
+            return PXECore.BootMenuPublicationSnapshot(
+                state: .unavailable,
+                generationID: active.manifest.generationID,
+                catalogRevision: active.manifest.catalogRevision,
+                observedAt: observedAt,
+                reason: "The Active generation predates immutable client-menu metadata."
+            )
+        }
+
+        let desiredProfiles: [PXECore.BootProfile]? = active.manifest.profileIDs == nil ? nil : profiles
+        let desiredDigest = try publicationInputDigest(catalog: catalog, profiles: desiredProfiles)
+        let entries = menuEntries.map {
+            PXECore.BootMenuPublicationEntry(
+                id: $0.id,
+                profileID: $0.profileID,
+                imageID: $0.imageID,
+                title: $0.title,
+                allowedFirmware: $0.allowedFirmware,
+                scriptPath: $0.scriptPath.rawValue
+            )
+        }
+        return PXECore.BootMenuPublicationSnapshot(
+            state: .active,
+            generationID: active.manifest.generationID,
+            catalogRevision: active.manifest.catalogRevision,
+            entries: entries,
+            defaultEntryID: active.manifest.menuDefaultEntryID,
+            timeoutMilliseconds: timeoutMilliseconds,
+            desiredMatchesActive: desiredDigest == active.manifest.catalogSHA256,
+            observedAt: observedAt
+        )
+    }
+
     /// Builds and validates one complete immutable generation before atomically
     /// changing the only pointer used by boot and asset routes.
     @discardableResult

@@ -30,8 +30,20 @@ public struct BundledISOClassifier: ISOClassifying {
         guard let root else { return classificationFromFilename(lowerName) }
 
         if exists("sources/boot.wim", in: root), exists("boot/bcd", in: root) {
-            let productText = readSmallText("sources/product.ini", in: root) ?? ""
-            let isWindows11 = lowerName.contains("windows 11") || lowerName.contains("win11") || windowsBuild(in: productText) >= 22_000
+            // Never use the filename to decide Windows 10 versus 11 once the
+            // media is mounted. Vendors routinely rename Windows 11 media
+            // with a Windows 10-era filename. Prefer the immutable build
+            // metadata shipped in the media; filename fallback is retained
+            // only for the no-mount/unverified path above.
+            let productText = [
+                "sources/product.ini",
+                "sources/idwbinfo.txt",
+                "autorun.inf",
+            ]
+            .compactMap { readSmallText($0, in: root) }
+            .joined(separator: "\n")
+            let isWindows11 = windowsBuild(in: productText) >= 22_000
+                || productText.range(of: #"(?i)windows\s*11"#, options: .regularExpression) != nil
             return ISOClassification(
                 family: isWindows11 ? .windows11 : .windows10,
                 displayName: isWindows11 ? "Windows 11" : "Windows 10",
@@ -83,9 +95,18 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
 
-        if exists("arch/boot/x86_64/vmlinuz-linux", in: root) || lowerName.contains("archlinux") {
-            let paths = ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"]
-            guard allExist(paths, in: root) else { return unsupported(named: "Arch Linux", reason: "Arch boot assets are missing.") }
+        if exists("arch/boot/x86_64/vmlinuz-linux", in: root)
+            || exists("arch/boot/x86_64/vmlinuz-linux-cachyos", in: root)
+            || lowerName.contains("archlinux")
+            || lowerName.contains("cachyos") {
+            let candidateSets = [
+                ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"],
+                ["arch/boot/x86_64/vmlinuz-linux-cachyos", "arch/boot/x86_64/initramfs-linux-cachyos.img"],
+                ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux-fallback.img"],
+            ]
+            guard let paths = firstCompletePathSet(candidateSets, in: root) else {
+                return unsupported(named: "Arch Linux", reason: "Arch boot assets are missing.")
+            }
             var result = linux(.archLinux, name: "Arch Linux", filename: lowerName, info: "", paths: paths)
             result.recommendation = "Arch requires its complete archiso payload tree; this importer currently extracts only bootstrap assets."
             return validateLinuxRecipe(
@@ -257,11 +278,19 @@ public struct BundledISOClassifier: ISOClassifying {
     }
 
     private func windowsBuild(in text: String) -> Int {
-        let expression = try? NSRegularExpression(pattern: #"(?i)(?:build|buildnumber)\s*=\s*(\d{4,6})"#)
+        let patterns = [
+            #"(?i)\b(?:build(?:number|\s+number)?|buildlab)\s*[:=]\s*(\d{4,6})\b"#,
+            #"\b10\.0\.(\d{4,6})(?:\.\d+)?\b"#,
+        ]
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = expression?.firstMatch(in: text, range: range),
-              let swiftRange = Range(match.range(at: 1), in: text) else { return 0 }
-        return Int(text[swiftRange]) ?? 0
+        for pattern in patterns {
+            guard let expression = try? NSRegularExpression(pattern: pattern),
+                  let match = expression.firstMatch(in: text, range: range),
+                  let swiftRange = Range(match.range(at: 1), in: text),
+                  let build = Int(text[swiftRange]) else { continue }
+            return build
+        }
+        return 0
     }
 
     private func firstVersion(in text: String) -> String? {

@@ -1533,6 +1533,7 @@ final class ProductionStudioService: StudioServiceFacade {
                     updatedAt: profile.updatedAt
                 )
             },
+            activeBootMenu: backend.activeBootMenu,
             sessions: sessions,
             services: StudioServiceKind.allCases.map { kind in
                 guard let component = componentByKind[coreKind(kind)] else {

@@ -71,9 +71,15 @@ This is a development validation checkpoint, not a public release.
   and timeout metadata. Retained schema-v2 generations remain readable as
   legacy metadata without reconstructing a menu from mutable catalog state.
   Publication validation rejects unsafe, duplicated, missing, or mismatched
-  menu routes. Evidence is recorded in
-  `Docs/validation/ACTIVE_MENU_MANIFEST_2026-08-09.md`; this is a Stage 5
-  foundation, not an Active-menu XPC/UI projection or Q0/Q1/Q2 qualification.
+  menu routes. The daemon now exposes a generation-bound Active/None/Unavailable
+  menu observation and Studio renders it separately from the mutable Next plan.
+  Evidence is recorded in `Docs/validation/ACTIVE_MENU_MANIFEST_2026-08-09.md`;
+  this is a Stage 5 foundation, not Q0/Q1/Q2 qualification.
+- The final metadata/import canonical gate passed arm64 with 19/160/363/76
+  serial SwiftPM suites (618 total), the production fixture guard, and Q2
+  workflow smoke. The unqualified Release lane still fails on the Xcode 27
+  beta's x86_64/arm64 Swift compatibility-library mismatch; the explicit
+  arm64-only Release build passes.
 - The catalog mutation lane now prevents background reconciliation from
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the

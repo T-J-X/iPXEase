@@ -149,6 +149,16 @@ struct BootPublicationTests {
         #expect(throws: ServiceError.self) {
             try router.route(uri: "/boot/profile/\(recoveryProfile.id.uuidString)%2f..%2fmenu.ipxe")
         }
+        let activeMenu = try await fixture.publisher().activeMenuPublicationSnapshot(
+            catalog: ImageCatalog(revision: 9, images: [ubuntu, recovery]),
+            profiles: [installProfile, hiddenProfile, recoveryProfile],
+            observedAt: Date(timeIntervalSince1970: 10)
+        )
+        #expect(activeMenu.state == .active)
+        #expect(activeMenu.generationID == publication.generationID)
+        #expect(activeMenu.desiredMatchesActive == true)
+        #expect(activeMenu.entries.map(\.id) == [recoveryID, installID])
+        #expect(activeMenu.defaultEntryID == recoveryID)
         try assertSealedGeneration(publication)
 
         // Retained schema-v2 generations remain readable, but deliberately do
@@ -156,6 +166,14 @@ struct BootPublicationTests {
         try rewriteAsSchemaV2Generation(publication.generationURL)
         let retained = try await fixture.publisher().validatedActivePublication()
         #expect(retained?.generationID == publication.generationID)
+        let legacyMenu = try await fixture.publisher().activeMenuPublicationSnapshot(
+            catalog: ImageCatalog(revision: 9, images: [ubuntu, recovery]),
+            profiles: [installProfile, hiddenProfile, recoveryProfile],
+            observedAt: Date(timeIntervalSince1970: 11)
+        )
+        #expect(legacyMenu.state == .unavailable)
+        #expect(legacyMenu.entries.isEmpty)
+        #expect(legacyMenu.reason?.contains("predates") == true)
     }
 
     @Test("invalid profile policy never replaces the active generation")

@@ -1,9 +1,9 @@
 # Immutable active-menu manifest foundation — 2026-08-09
 
 This is a narrow Stage 5 correctness slice. It binds the menu that is rendered
-into an immutable boot generation to metadata in that same generation. It does
-not claim client-boot qualification and does not yet expose a generation-bound
-menu DTO through XPC or Studio.
+into an immutable boot generation to metadata in that same generation and
+exposes that metadata as a generation-bound snapshot observation. It does not
+claim client-boot qualification.
 
 ## Implemented
 
@@ -19,6 +19,13 @@ menu DTO through XPC or Studio.
 - Retained schema-v2 generations remain readable. Their absent menu metadata is
   treated as legacy/unavailable; the implementation never reconstructs a live
   menu from mutable catalog state.
+- The daemon snapshot carries an explicit Active/None/Unavailable menu state,
+  desired-versus-Active match, generation ID, immutable entries, firmware
+  policy, default and timeout. A lightweight locked read validates route
+  parity without rehashing multi-gigabyte ISO payloads.
+- Studio displays that immutable Active menu separately from its mutable “Next
+  eligible plan”; a mismatch or legacy/unavailable observation is shown as
+  such and never filled in from desired profiles.
 
 ## Evidence
 
@@ -32,13 +39,22 @@ menu DTO through XPC or Studio.
   of 19, 157, 362, and 75 tests, an arm64 Debug build, production fixture
   guard, and Q2 workflow smoke. The Q2 result is structural workflow smoke,
   not Q2 client-boot evidence.
+- `.build/validation/metadata-active-import-focused-20260809.log` — focused
+  Active-menu presentation, Windows metadata, import-cancellation and shell
+  truth tests passed.
+- `.build/validation/check-metadata-active-import-20260809.log` — the current
+  canonical arm64 gate exited 0 with serial SwiftPM summaries of 19, 160, 363,
+  and 76 tests (618 total), the production fixture guard, and Q2 workflow
+  smoke.
+- `.build/validation/check-metadata-active-import-final-20260809.log` — the
+  final post-import-progress/remove-control canonical arm64 gate also exited 0
+  with the same 19/160/363/76 (618 total) serial summaries, arm64 Debug build,
+  production fixture guard, and Q2 workflow smoke.
 
 ## Explicit boundary
 
-This metadata is generation-local and is not yet the complete truth surface
-requested for the product: the daemon snapshot still needs a locked,
-generation-bound Active-menu observation and the Studio UI needs separate
-“currently advertised” versus “next eligible plan” projections. Ubuntu and
-Windows remain blocked by the existing Q0/Q1 and Q2 policies. No physical PXE,
-bridged PXEase data-plane, Secure Boot, unattended-install, or signed-helper
-qualification is claimed.
+This metadata is generation-local and is now the complete local observation
+slice, but it is not client-boot qualification. Ubuntu and Windows remain
+blocked by the existing Q0/Q1 and Q2 policies. No physical PXE, bridged PXEase
+data-plane, Secure Boot, unattended-install, or signed-helper qualification is
+claimed.

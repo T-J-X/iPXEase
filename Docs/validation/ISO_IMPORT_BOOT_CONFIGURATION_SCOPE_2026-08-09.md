@@ -36,6 +36,9 @@ It is a worklist and truth boundary, not a qualification claim.
   closing and explain that closing cannot undo an already committed change.
 - Publish only the immutable, currently eligible client menu. A configured
   profile or a locally Ready image is not proof that the profile is on-wire.
+- Optional metadata assistance must be advisory only. Mounted-media facts,
+  exact digest/size, recipe binding, and readiness remain authoritative; an
+  LLM must never relabel an image or unlock firmware/publication claims.
 
 ## Implemented in this checkpoint
 
@@ -46,6 +49,15 @@ It is a worklist and truth boundary, not a qualification claim.
   sequentially against the helper's latest catalog revision, de-duplicates
   repeated selections, remains cancellable, and reports partial failures while
   retaining completed imports.
+- Batch import now exposes a determinate progress bar and current filename in
+  Image Library while those sequential, revision-bound commits run.
+- Windows mounted inspection reads shipped build metadata from product.ini,
+  idwbinfo.txt, and autorun.inf instead of trusting an ISO filename. CachyOS
+  kernel/initramfs naming variants are recognized without changing the
+  fail-closed recipe policy.
+- Boot Profiles expose immutable Active client-menu metadata separately from
+  the next eligible plan. Custom iPXE is editable only as a disabled draft;
+  production publication continues to reject it.
 - The folder sheet now says that changes save automatically, uses an OK action,
   warns when a source operation is still running, and keeps the existing stable
   accessibility identifier.
@@ -68,7 +80,8 @@ It is a worklist and truth boundary, not a qualification claim.
 
 The requested GPT/MBR presentation, Windows VMD/storage-driver injection,
 complete unattended-install pipeline, Q0/Q1/Q2 client qualification, physical
-PXE boot, Secure Boot acceptance, and generation-bound active-menu projection
-require additional product code and retained evidence. Until those gates are
-closed, PXEase must keep such media/profile paths Action Required and must not
-claim that a folder scan or static ISO inspection proves a working installer.
+PXE boot, Secure Boot acceptance, and full client qualification require
+additional product code and retained evidence. Until those gates are closed,
+PXEase must keep such media/profile paths Action Required and must not claim
+that a folder scan, static ISO inspection, or optional metadata assistant proves
+a working installer.
