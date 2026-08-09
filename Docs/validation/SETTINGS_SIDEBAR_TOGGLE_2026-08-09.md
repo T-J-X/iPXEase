@@ -132,7 +132,8 @@ round trips instead.
 
 - The focused Release lifecycle suite passed after its two stale assertions
   were updated to the current PXEase product wording.
-- The full direct-Xcode-27 `ARCHS=arm64 ./Scripts/check.sh` gate now passes. The repository
+- The full direct-Xcode-27 `ARCHS=arm64 ./Scripts/check.sh` gate passed for the
+  original integration. The repository
   script runs SwiftPM's full test matrix with `--no-parallel` because the
   toolchain's default Swift Testing scheduler overlapped timing-sensitive
   daemon/service fixtures even when SwiftPM reported parallel execution
@@ -140,7 +141,7 @@ round trips instead.
   passing summaries of 18, 151, 351, and 75 tests. The gate then regenerated
   the Xcode project, built the arm64 Debug product, checked the production
   fixture, and completed the Q2 compatibility-workflow smoke validation. The
-  retained final log is
+  earlier retained log is
   `.build/validation/check-arm64-ubuntu-q0q1-final.log`.
 - The explicit arm64 Release artifact check also passes for the app,
   `PXEStudioDaemon`, and `PXEHTTPServer`. The unqualified Release invocation
@@ -182,3 +183,17 @@ round trips instead.
   the client boot and automation contracts.
   Stages 6–8 also remain open: no retained PXEase VM PXE boot, physical client
   evidence, or signed distribution run was performed in this checkpoint.
+
+### Local helper follow-up (working-tree verification)
+
+After the fresh-clone checkpoint, the private local-helper lane was rebuilt and
+verified in the current working tree. The focused direct-Xcode-27 arm64 run
+passed 9/9 tests across `XPCPeerIdentityTests`, `ServiceIdentityTests`, and
+`LocalHelperPackagingTests`; its retained result is
+`.build/validation/identity-final-focused-20260809-v2/Logs/Test/Test-PXE Studio-2026.08.09_13-02-28-+0100.xcresult`.
+The canonical arm64 gate also passed with SwiftPM summaries of 19, 151, 356,
+and 75 tests, an arm64 Debug `** BUILD SUCCEEDED **`, the production fixture
+guard, and Q2 workflow smoke; the retained log is
+`.build/validation/check-final-local-helper-20260809.log`. This gate covers the
+local-helper commit currently at `8a4667a`; a future fresh-clone run should
+still be repeated if this checkpoint is amended.
