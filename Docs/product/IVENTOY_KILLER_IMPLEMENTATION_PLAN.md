@@ -112,8 +112,8 @@ authority.
 
 The original branch ledger above is retained as historical provenance. The
 PXEase integration has since completed the locally verifiable portions of the
-plan through the current `master` checkpoint `c607fc0`, which adds pure
-client-menu coverage to the passing source gate.
+plan through the current `master` checkpoint `bc2f3f3` (documentation-only
+follow-up to source/test checkpoint `c607fc0`).
 
 | Area | Current local status | Evidence / boundary |
 |---|---|---|

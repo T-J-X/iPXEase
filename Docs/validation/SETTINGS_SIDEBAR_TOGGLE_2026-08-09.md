@@ -315,7 +315,8 @@ gates.
 
 ## Latest iVentoy-plan alignment gate
 
-The current synchronized `master` checkpoint is `c607fc0`. Its direct Xcode 27
+The current synchronized `master` checkpoint is `bc2f3f3` (documentation-only
+follow-up to source/test checkpoint `c607fc0`). Its direct Xcode 27
 arm64 `ARCHS=arm64 ./Scripts/check.sh` gate passed 19, 161, 363, and 77 test
 products (620 total), the arm64 Debug build, production-content fixture guard,
 and Q2 workflow smoke. The exact retained log is

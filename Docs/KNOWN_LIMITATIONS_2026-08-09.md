@@ -66,7 +66,8 @@ must remain visible until the corresponding evidence is retained.
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - The current canonical HEAD
-  `c607fc0` passed the complete arm64 `Scripts/check.sh` gate with
+  `bc2f3f3` (source/test gate at `c607fc0`, followed only by documentation)
+  passed the complete arm64 `Scripts/check.sh` gate with
   19/161/363/77 test products (620 total), the
   Xcode Debug build, production fixture guard, and Q2 structural smoke. The
   retained final log is `.build/validation/check-pure-menu-policy-20260809.log`.
