@@ -14,16 +14,17 @@ The user is currently using the app privately and will host it on GitHub. App St
 
 - Workspace: `/Users/terry/Documents/PXE`
 - Branch: `master`
-- Current HEAD and `origin/master`: `2071a25b090a6e319f130c73c604a2b341740b44`
-- Last committed slice: `2071a25 Keep passive library failures inline`
+- Current HEAD and `origin/master`: `a85f9539491f02a20cacfdfc866157c2d7770aea`
+- Last committed slice: `a85f953 Record current arm64 release build`
 - Previous important commits:
+  - `330c2e7 Add verified older Ubuntu download artifact`
   - `62585d2 Fix macOS 27 navigation stability`
   - `c9eaf63 Fix macOS 27 hybrid ISO inspection`
   - `bed2e69 Harden disk image mounting and validation`
   - `42eb444 Prepare referenced images for PXE`
-- Current working tree: approximately 75 tracked files changed, 2,136 insertions, 640 deletions, plus new brand/menu/test files and an intentional `PXEStudioApp.swift` → `PXEaseApp.swift` rename.
+- Current working tree: clean at the checkpoint above; the reviewed integration and the older Ubuntu provider slice are committed and pushed. New edits must still preserve user work and be checkpointed semantically.
 - Do not reset, checkout, clean, or overwrite the working tree. Existing changes belong to the user.
-- Before editing, capture `git status --short`, `git diff --check`, `git diff --stat`, and a patch backup outside the repo or under `.build/validation/`.
+- Before editing, capture `git status --short`, `git diff --check`, and `git diff --stat`; if a new dirty integration appears, keep a patch backup outside the repo or under `.build/validation/`.
 
 ## 3. Immediate blocker — fix this first
 
@@ -33,12 +34,24 @@ Relevant file:
 
 - `Sources/PXEStudioApp/StudioNativeSettingsView.swift`
 
-Current design:
+Historical design at handoff creation:
 
 - `NavigationSplitView(columnVisibility: $columnVisibility)` owns the Settings sidebar.
 - The visible control is `settings.toolbar.sidebar`.
 - The automatic SwiftUI `navigationSplitView.toggleSidebar` toolbar item is removed by `StudioSettingsToolbarConfigurationView` to prevent the small centered duplicate that reappeared after changing Settings tabs.
-- The visible button currently calls `NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: nil)` and falls back to mutating `columnVisibility` only when `sendAction` returns false.
+- The visible button used an ambiguous `NSApp.sendAction` responder-chain call and a binding fallback.
+
+Current checkpoint status:
+
+- The responder-chain action has been replaced by the Settings-local
+  `StudioSettingsSidebarAction` bridge, which captures the Settings window's
+  actual `NSSplitViewController` and calls its native animated toggle. The
+  binding remains only as a bounded fallback when the controller is not yet
+  attached.
+- The retained focused arm64 Debug result
+  `.build/validation/settings-isolated-focused-pass5.xcresult` proves one
+  Settings control, hide/show, tab churn, and reopen behavior. The later host
+  runner stall is not counted as a product pass.
 
 Likely failure mode:
 
@@ -88,9 +101,10 @@ Do not restart visual ideation. Refine only when evidence finds a defect.
 - First setup may add one or more ISO folders, but folder management must also exist later in Settings and the normal Image Library UI. Setup must not be the only path.
 - Downloads must support current and older ISO sources plus configurable/direct links, with trust and metadata kept truthful.
 
-## 5. Work already present in the uncommitted tree
+## 5. Work already present in the current checkpoint
 
-The next task must audit and preserve these changes rather than reimplementing them:
+The next task must audit and preserve these integrated changes rather than
+reimplementing them:
 
 - PXEase product rename across product code, bundle strings, installer/build scripts, preferences migration, menu copy, and tests.
 - New `Sources/PXEStudioApp/PXEaseApp.swift` and `StudioMenuBarView.swift`.
@@ -110,6 +124,12 @@ The next task must audit and preserve these changes rather than reimplementing t
 Do not assume every dirty change is correct merely because it exists. Review it as one integration, fix only verified defects, then commit coherent slices.
 
 ## 6. Eight-stage completion plan
+
+Stage 1 is checkpointed at the current commit: the Settings control uses the
+scoped native bridge, the focused arm64 Debug evidence is retained, the
+canonical arm64 gate has passed, and the tree is clean. The remaining items
+below are the continuing Stage 2–8 audit, not an assertion that the project is
+complete.
 
 ### Stage 1 — Stabilize and checkpoint the current tree
 
