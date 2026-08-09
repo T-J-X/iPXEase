@@ -4,6 +4,14 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
+- The default `Scripts/build-app.sh` archive path was exercised without an
+  `ARCHS` override. Its universal attempt reproduced the pinned Xcode 27
+  x86_64 compatibility-library link failure, then the new bounded fallback
+  retried arm64 with `ONLY_ACTIVE_ARCH=YES`; the archive, production-content
+  guard, and arm64 app/daemon/http checks passed. The retained log is
+  `.build/validation/build-app-default-fallback.log`. This improves the local
+  archive path only; it does not claim a universal archive or signed
+  distribution.
 - From source tip `c879943dae187a9fb8ed875f3791433eee2243a4` (the source
   parent of this evidence-only documentation commit), the explicit Xcode 27
   arm64 Release build passed with

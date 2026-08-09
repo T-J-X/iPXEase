@@ -74,6 +74,17 @@ struct ReleaseToolingTests {
         #expect(releaseSecurity.contains(#""$payload_build" =~ '^[1-9][0-9]*$'"#))
     }
 
+    @Test("archive tooling preserves universal builds and falls back to arm64")
+    func releaseArchiveArchitectureFallback() throws {
+        let buildApp = try scriptSource("Scripts/build-app.sh")
+
+        #expect(buildApp.contains("if ! archive_app; then"))
+        #expect(buildApp.contains("Universal archive failed; retrying the supported arm64 archive lane."))
+        #expect(buildApp.contains("build_settings[1]=\"ARCHS=$architectures\""))
+        #expect(buildApp.contains("build_settings[2]=\"ONLY_ACTIVE_ARCH=YES\""))
+        #expect(buildApp.contains("Refusing to remove an unexpected archive path"))
+    }
+
     @Test("signed app builds reject a missing update channel before building")
     func signedBuildRequiresUpdateSecurityMaterial() throws {
         let script = repositoryRoot.appendingPathComponent("Scripts/build-app.sh")

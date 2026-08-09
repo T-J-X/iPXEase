@@ -87,7 +87,12 @@ xcodegen generate --spec project.yml
 open PXEStudio.xcodeproj
 ```
 
-`Scripts/build-app.sh` is the canonical archive path. It defaults to an unsigned `arm64 x86_64` local build; set `SIGN_IDENTITY` and optionally `TEAM_ID` for Developer ID signing. It retains timestamped archives and preserves the previous app as a backup.
+`Scripts/build-app.sh` is the canonical archive path. It attempts an unsigned
+`arm64 x86_64` local build first and falls back to an explicit arm64 archive
+when the selected Xcode toolchain cannot link its universal Swift
+compatibility libraries. Set `SIGN_IDENTITY` and optionally `TEAM_ID` for
+Developer ID signing. It retains timestamped archives and preserves the
+previous app as a backup.
 
 For the private no-team helper lane, use `Scripts/build-local-helper-installer.sh`.
 It is intentionally separate from the Developer ID scripts, builds arm64 only,

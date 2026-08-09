@@ -42,6 +42,13 @@ It is a worklist and truth boundary, not a qualification claim.
 
 ## Implemented in this checkpoint
 
+- The canonical local archive script now keeps its universal-first behavior
+  when supported and retries a failed universal Xcode 27 beta archive as an
+  explicit arm64 build inside its private staging root. The real default path
+  was exercised successfully; `.build/validation/build-app-default-fallback.log`
+  records the universal failure, arm64 retry, archive success, and production
+  fixture guard. This is local packaging evidence, not a signed or notarized
+  distribution claim.
 - The current synchronized arm64 Release lane completed with explicit
   `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`, and the production-content verifier
   passed for the resulting app. The retained logs are

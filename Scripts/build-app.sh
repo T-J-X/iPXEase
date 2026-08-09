@@ -247,15 +247,36 @@ else
   )
 fi
 
-env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
-  "$xcodebuild_bin" archive \
-  -project "$project_root/PXEStudio.xcodeproj" \
-  -scheme "PXE Studio" \
-  -configuration "$configuration" \
-  -archivePath "$temporary_archive" \
-  -derivedDataPath "$derived_data" \
-  SKIP_INSTALL=NO \
-  "${build_settings[@]}"
+archive_app() {
+  env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
+    "$xcodebuild_bin" archive \
+    -project "$project_root/PXEStudio.xcodeproj" \
+    -scheme "PXE Studio" \
+    -configuration "$configuration" \
+    -archivePath "$temporary_archive" \
+    -derivedDataPath "$derived_data" \
+    SKIP_INSTALL=NO \
+    "${build_settings[@]}"
+}
+
+if ! archive_app; then
+  # Xcode 27 beta can select arm64-only Swift compatibility libraries while
+  # resolving a universal archive. Preserve the universal lane when it works,
+  # but make the supported Apple-silicon fallback explicit and reproducible.
+  if [[ "$architectures" == *arm64* && "$architectures" == *x86_64* ]]; then
+    echo "Universal archive failed; retrying the supported arm64 archive lane." >&2
+    case "$temporary_archive" in
+      "$staging_root"/*) /bin/rm -rf -- "$temporary_archive" ;;
+      *) echo "Refusing to remove an unexpected archive path: $temporary_archive" >&2; exit 65 ;;
+    esac
+    architectures="arm64"
+    build_settings[1]="ARCHS=$architectures"
+    build_settings[2]="ONLY_ACTIVE_ARCH=YES"
+    archive_app
+  else
+    exit 65
+  fi
+fi
 
 archived_app="$temporary_archive/Products/Applications/PXE Studio.app"
 require_file "$archived_app/Contents/MacOS/PXE Studio"

@@ -126,6 +126,10 @@ must remain visible until the corresponding evidence is retained.
   is the installed local helper lane described above; this still does not
   prove signed distribution, helper replacement/rollback beyond this package,
   or physical PXE qualification.
+- The default `Scripts/build-app.sh` archive path now retries arm64 after the
+  known Xcode 27 beta universal compatibility-library failure. The retained
+  successful fallback is local arm64 packaging evidence; universal output,
+  Developer-ID signing, notarization, and helper replacement remain open.
 - A no-hardlink fresh clone at exact `89831b6c41a6a3d5e56f8cc8b80fc7d8d3497977`
   reran the same arm64 gate successfully (19/167/369/77, 632 tests, Debug
   build, fixture guard, and Q2 workflow smoke). The retained result is
