@@ -87,4 +87,44 @@ struct CapabilityClaimPresentationTests {
         #expect(presentedReferenced.sourceFilename == "cachyos-desktop-linux-260628.iso")
         #expect(presentedReferenced.isReferencedOnly)
     }
+
+    @Test("pure client-menu projection blocks a Ready Windows snapshot")
+    func pureMenuProjectionBlocksReadyWindows() {
+        let imageID = UUID()
+        let profileID = UUID()
+        let windows = StudioBootImage(
+            id: imageID,
+            name: "Windows 11",
+            release: "26H2",
+            family: .windows,
+            architecture: "x86_64",
+            sizeBytes: 1,
+            readiness: .ready,
+            secureBoot: false,
+            firmwareModes: ["UEFI"],
+            supportedFirmware: [.uefiX64],
+            checksum: String(repeating: "a", count: 64),
+            importedAt: Date(),
+            sourceFilename: "windows11.iso"
+        )
+        let profile = StudioBootProfile(
+            id: profileID,
+            name: "Windows 11",
+            subtitle: "26H2",
+            imageID: imageID,
+            isEnabled: true,
+            isDefault: true,
+            timeoutSeconds: 8,
+            firmware: "uefiX64"
+        )
+
+        let projection = StudioBootMenuPresentation.projection(
+            profiles: [profile],
+            images: [windows]
+        )
+
+        #expect(projection.entries.isEmpty)
+        #expect(projection.effectiveDefaultProfileID == nil)
+        #expect(projection.unavailableReason(for: profileID)?.contains("Q2") == true)
+    }
 }
