@@ -1,10 +1,9 @@
 # Current arm64 canonical gate — 2026-08-10
 
 The validated source checkout is
-`0c69de1521db491a282f1bea402f24241a1f4c29`. The current documentation tip
-`8e8203e2eb0e8d309b546cee06f1504caaef166f` contains the synchronized source
-and evidence updates. It is local source/build evidence, not PXE client
-qualification.
+`0c69de1521db491a282f1bea402f24241a1f4c29`. Subsequent synchronized commits
+only add dated evidence and documentation; this is local source/build
+evidence, not PXE client qualification.
 
 Command:
 

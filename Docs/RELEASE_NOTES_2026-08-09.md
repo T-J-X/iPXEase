@@ -5,7 +5,7 @@ This is a development validation checkpoint, not a public release.
 ## 2026-08-10 synchronized arm64 gate
 
 - Source checkout `0c69de1` passed a fresh pinned Xcode 27 arm64 canonical
-  gate (the current documentation tip is `8e8203e`):
+  gate:
   20/168/369/79 SwiftPM products (636 tests), generated arm64 Debug build,
   production-content fixture guard, and Q2 workflow structural smoke. The
   focused demoted-profile publication regression passed 1/1. The explicit
