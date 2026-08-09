@@ -66,7 +66,8 @@ must remain visible until the corresponding evidence is retained.
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - The current canonical HEAD
-  `a7c213b` passed the complete arm64 `Scripts/check.sh` gate with
+  `aacd631` (source gate at `a7c213b`, followed only by documentation) passed
+  the complete arm64 `Scripts/check.sh` gate with
   19/160/363/77 SwiftPM tests (619 total), the
   Xcode Debug build, production fixture guard, and Q2 structural smoke. The
   retained final log is `.build/validation/check-iventoy-plan-final-20260809.log`.
