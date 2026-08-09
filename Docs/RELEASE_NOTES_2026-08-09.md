@@ -125,12 +125,12 @@ This is a development validation checkpoint, not a public release.
   executable, module, XPC, and support-root names remain stable so installed
   helper registration and existing user data are not broken by a cosmetic
   rename.
-- The canonical arm64 gate passes for source checkpoint `b26339d`, including
-  the full serial SwiftPM matrix (19, 167, 366, and 77 tests; 629 total),
+- The canonical arm64 gate passes for source checkpoint `b1cf2e9`, including
+  the full serial SwiftPM matrix (19, 167, 369, and 77 tests; 632 total),
   generated Xcode project, Debug app, production fixture guard, and Q2
   workflow smoke. The retained log is
-  `.build/validation/check-cachyos-metadata-final-20260809.log`; its serial
-  summaries are 19/167/366/77 (629 total). This is build and workflow-smoke
+  `.build/validation/check-dnsmasq-lease-parent.log`; its serial summaries are
+  19/167/369/77 (632 total). This is build and workflow-smoke
   evidence only; VM, physical PXE, and signed-distribution gates remain open.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
