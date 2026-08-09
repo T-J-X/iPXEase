@@ -5,11 +5,10 @@ This is a development validation checkpoint, not a public release.
 ## Current synchronized verification
 
 - Current synchronized tip is verified by `git rev-parse HEAD` and
-  `git ls-remote origin refs/heads/master`. The pinned Xcode 27 arm64 source gate at
-  checkpoint `26f59c667dbcd1ebc61b4a7305f1d2462575e6a6` passed 19/167/369/77 SwiftPM
-  tests (632 total), the Debug build, production fixture guard, and Q2
-  workflow smoke; the retained log is
-  `.build/validation/check-q0-probe-final.log`.
+  `git ls-remote origin refs/heads/master`. A fresh pinned Xcode 27 arm64
+  `ARCHS=arm64 ./Scripts/check.sh` run passed 19/167/369/77 SwiftPM tests
+  (632 total), the Debug build, production fixture guard, and Q2 workflow
+  smoke; the retained log is `.build/validation/check-current-continuation.log`.
 - The bounded Q0 firmware/ISO rerun at this tip reached SeaBIOS/iPXE and the
   Ubuntu GRUB menu. OVMF reached its EFI shell/CD mapping but not an Ubuntu
   boot entry before timeout. The retained bundle is

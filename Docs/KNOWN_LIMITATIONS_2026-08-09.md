@@ -104,13 +104,12 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current source/test checkpoint `26f59c6` (with later documentation-only
-  commits on the synchronized branch) passed the complete arm64
+- A fresh current-branch `ARCHS=arm64 ./Scripts/check.sh` run passed the complete arm64
   `Scripts/check.sh` gate with
   19/167/369/77 test
   products (632 total), the Xcode Debug build, production fixture guard, and
   Q2 structural smoke. The exact command and retained output are in
-  `.build/validation/check-q0-probe-final.log`. This remains local
+  `.build/validation/check-current-continuation.log`. This remains local
   build/workflow evidence rather than PXE client qualification.
 - ISO import now retries one optimistic catalog revision conflict against the
   authoritative catalog, preserving concurrent images. Repeated conflicts,
