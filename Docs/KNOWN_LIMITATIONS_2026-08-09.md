@@ -75,6 +75,10 @@ must remain visible until the corresponding evidence is retained.
   11 media as Windows 10. This remains presentation/classification metadata;
   it does not qualify the media for publication.
 
+- CachyOS is shown as an Arch-based derivative for operator clarity, but it
+  remains a Custom/Action Required detection-only image. Its displayed BIOS or
+  UEFI values are draft intent or inspected metadata, not a publication claim.
+
 - Action Required and otherwise unpublished images now have an Image Library
   inspector action that opens an editable, disabled boot-profile draft. The
   draft can select validated firmware modes, or record draft-only BIOS/UEFI

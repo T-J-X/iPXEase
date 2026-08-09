@@ -2963,6 +2963,14 @@ public actor DaemonServiceRuntime {
         if let layout = image.classification.partitionLayout {
             metadata["partition.layout"] = layout.displayName
         }
+        if image.classification.recipeID == "org.pxestudio.cachyos" {
+            // CachyOS is a detected Arch derivative, not a qualified Arch
+            // publication. Keep the relationship visible as bounded
+            // presentation metadata while preserving the custom family and
+            // detection-only readiness policy.
+            metadata["os.baseFamily"] = "Arch Linux"
+            metadata["os.derivative"] = "CachyOS"
+        }
         let windowsEdition = image.classification.windowsMedia?.editions
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: ", ")

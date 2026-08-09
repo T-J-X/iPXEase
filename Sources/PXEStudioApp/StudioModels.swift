@@ -224,6 +224,10 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
            let language = meaningfulMetadataValue(metadata["windows.language"]) {
             parts.append(language)
         }
+        if family == .custom,
+           let baseFamily = meaningfulMetadataValue(metadata["os.baseFamily"]) {
+            parts.append("\(baseFamily) base")
+        }
         if !parts.isEmpty { return parts.joined(separator: " · ") }
         return isReferencedOnly
             ? "Referenced ISO · Metadata pending preparation"

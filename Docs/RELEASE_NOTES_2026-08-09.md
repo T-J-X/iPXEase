@@ -10,6 +10,10 @@ This is a development validation checkpoint, not a public release.
   arm64 readiness run passed 11/11; publication and readiness gates remain
   unchanged.
 
+- CachyOS rows now show their detected Arch Linux base and CachyOS derivative
+  relationship without relabeling them as qualified Arch media or enabling
+  publication.
+
 - Settings now owns one native sidebar toggle through a local bridge to its
   actual `NSSplitViewController`; it no longer routes through the global
   responder chain. The control is a custom native navigation `ToolbarItem`, so

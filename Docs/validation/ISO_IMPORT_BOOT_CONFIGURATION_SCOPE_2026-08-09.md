@@ -61,6 +61,10 @@ It is a worklist and truth boundary, not a qualification claim.
   `.build/validation/windows-metadata-focused-20260809.xcresult` and its log.
   This corrects the Windows 11-versus-10 presentation fallback only; it does
   not unlock Windows readiness, driver injection, or client publication.
+- CachyOS detections now carry a visible `Arch Linux base` / `CachyOS
+  derivative` metadata label into Image Library presentation. This describes
+  the detected relationship only; the image remains Custom, Action Required,
+  and non-publishable until a derivative recipe and PXE evidence are complete.
 - Boot Profiles expose immutable Active client-menu metadata separately from
   the next eligible plan. Custom iPXE is editable only as a disabled draft;
   production publication continues to reject it.

@@ -77,6 +77,25 @@ struct ImageLibraryPresentationTests {
         #expect(image.readiness == .actionRequired)
     }
 
+    @Test("CachyOS presents its Arch base without becoming an Arch readiness claim")
+    func derivativeBaseMetadata() {
+        let image = image(
+            id: UUID(),
+            name: "CachyOS",
+            family: .custom,
+            readiness: .actionRequired,
+            metadata: [
+                "os.baseFamily": "Arch Linux",
+                "os.derivative": "CachyOS",
+            ]
+        )
+
+        #expect(image.metadataSummary.contains("Arch Linux base"))
+        #expect(image.metadata["os.derivative"] == "CachyOS")
+        #expect(image.readiness == .actionRequired)
+        #expect(image.supportedFirmware.isEmpty)
+    }
+
     @Test("filters distinguish ready images from every attention state")
     func filters() {
         let ready = image(id: UUID(), name: "Ready", readiness: .ready)
