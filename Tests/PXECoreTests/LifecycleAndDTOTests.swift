@@ -120,6 +120,38 @@ struct ServiceLifecycleTests {
 
 @Suite("Versioned service DTOs")
 struct ServiceDTOTests {
+    @Test("Boot image metadata round-trips and legacy payloads default safely")
+    func bootImageMetadataCompatibility() throws {
+        let image = BootImage(
+            displayName: "Windows 11 LTSC",
+            sourceFilename: "windows.iso",
+            sha256: String(repeating: "a", count: 64),
+            byteCount: 10,
+            operatingSystem: OperatingSystemDescriptor(
+                family: .windows,
+                name: "Windows 11",
+                release: "24H2",
+                edition: "Enterprise LTSC",
+                architecture: .x86_64
+            ),
+            status: .actionRequired,
+            relativeISOPath: nil,
+            metadata: [
+                "windows.build": "26100",
+                "windows.language": "en-US"
+            ]
+        )
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let encoded = try encoder.encode(image)
+        #expect(try decoder.decode(BootImage.self, from: encoded) == image)
+
+        var legacyObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObject.removeValue(forKey: "metadata")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+        #expect(try decoder.decode(BootImage.self, from: legacyData).metadata.isEmpty)
+    }
+
     @Test("Snapshots and commands round-trip through a bounded Codable wire shape")
     func codableRoundTrip() throws {
         let configuration = try ServerConfiguration(

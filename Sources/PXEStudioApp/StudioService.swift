@@ -1655,6 +1655,7 @@ final class ProductionStudioService: StudioServiceFacade {
             note: notes.isEmpty ? nil : notes.joined(separator: " "),
             sourceFilename: image.sourceFilename,
             edition: image.operatingSystem.edition,
+            metadata: image.metadata,
             isReferencedOnly: image.relativeISOPath == nil
         )
     }

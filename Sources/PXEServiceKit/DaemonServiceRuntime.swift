@@ -2948,6 +2948,21 @@ public actor DaemonServiceRuntime {
                 sha256: integrity?.sha256
             )
         }
+        let metadata: [String: String] = image.classification.windowsMedia.map { media in
+            var values: [String: String] = [
+                "windows.build": String(media.build),
+                "windows.servicingBuild": String(media.servicingBuild),
+                "windows.language": media.language,
+                "windows.bootIndex": String(media.bootIndex)
+            ]
+            if !media.editions.isEmpty {
+                values["windows.editions"] = media.editions.joined(separator: ", ")
+            }
+            return values
+        } ?? [:]
+        let windowsEdition = image.classification.windowsMedia?.editions
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: ", ")
         return PXECore.BootImage(
             id: image.id,
             displayName: image.classification.displayName,
@@ -2960,7 +2975,8 @@ public actor DaemonServiceRuntime {
                 family: family,
                 name: image.classification.displayName,
                 release: image.classification.version,
-                edition: image.classification.family == .windows11 ? "Windows 11" : image.classification.family == .windows10 ? "Windows 10" : nil,
+                edition: windowsEdition
+                    ?? (image.classification.family == .windows11 ? "Windows 11" : image.classification.family == .windows10 ? "Windows 10" : nil),
                 architecture: architecture
             ),
             recipeID: image.classification.recipeID,
@@ -2972,7 +2988,8 @@ public actor DaemonServiceRuntime {
             assets: assets,
             supportedFirmware: firmware,
             kernelArguments: image.classification.kernelArguments,
-            secureBootPolicy: .unsupported
+            secureBootPolicy: .unsupported,
+            metadata: metadata
         )
     }
 

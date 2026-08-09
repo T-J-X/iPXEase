@@ -82,6 +82,16 @@ It is a worklist and truth boundary, not a qualification claim.
   The initial `/usr/bin/xcrun` invocation is retained separately as an
   arm64e-toolchain infrastructure failure; the final run used the pinned
   Xcode Swift binary with its SDK and framework paths.
+- Exact mounted Windows inspection facts now travel through the service DTO
+  into Image Library presentation metadata. Windows rows and the inspector
+  can show the validated build, servicing build, language, and editions, and
+  those values participate in search; this prevents a filename such as
+  `Windows 10` from being the only visible identity when inspected media is
+  Windows 11. The bounded Codable compatibility test passed in
+  `PXECoreTests/ServiceDTOTests` (7 tests), and the Image Library presentation
+  suite passed 5 tests in the direct arm64 Xcode run. This remains presentation
+  metadata only: it does not unlock readiness, firmware, Secure Boot, driver
+  injection, or client-publication policy.
 
 ## Still open and deliberately gated
 

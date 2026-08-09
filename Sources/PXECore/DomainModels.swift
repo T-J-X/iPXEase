@@ -305,6 +305,10 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
     public var supportedFirmware: [FirmwareMode]
     public var kernelArguments: [String]?
     public var secureBootPolicy: SecureBootPolicy
+    /// Bounded, authoritative metadata extracted from the inspected media.
+    /// This is presentation metadata only; readiness and publication policy
+    /// remain represented by `status` and `statusMessage`.
+    public var metadata: [String: String]
 
     public init(
         id: UUID = UUID(),
@@ -322,7 +326,8 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         assets: [BootAsset] = [],
         supportedFirmware: [FirmwareMode] = [],
         kernelArguments: [String]? = nil,
-        secureBootPolicy: SecureBootPolicy = .unsupported
+        secureBootPolicy: SecureBootPolicy = .unsupported,
+        metadata: [String: String] = [:]
     ) {
         self.id = id
         self.displayName = displayName
@@ -340,6 +345,55 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         self.supportedFirmware = supportedFirmware
         self.kernelArguments = kernelArguments
         self.secureBootPolicy = secureBootPolicy
+        self.metadata = metadata
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, displayName, sourceFilename, sha256, byteCount, importedAt, updatedAt
+        case operatingSystem, recipeID, status, statusMessage, relativeISOPath, assets
+        case supportedFirmware, kernelArguments, secureBootPolicy, metadata
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        displayName = try values.decode(String.self, forKey: .displayName)
+        sourceFilename = try values.decode(String.self, forKey: .sourceFilename)
+        sha256 = try values.decode(String.self, forKey: .sha256)
+        byteCount = try values.decode(Int64.self, forKey: .byteCount)
+        importedAt = try values.decode(Date.self, forKey: .importedAt)
+        updatedAt = try values.decode(Date.self, forKey: .updatedAt)
+        operatingSystem = try values.decode(OperatingSystemDescriptor.self, forKey: .operatingSystem)
+        recipeID = try values.decodeIfPresent(String.self, forKey: .recipeID)
+        status = try values.decode(BootImageStatus.self, forKey: .status)
+        statusMessage = try values.decodeIfPresent(String.self, forKey: .statusMessage)
+        relativeISOPath = try values.decodeIfPresent(ManagedRelativePath.self, forKey: .relativeISOPath)
+        assets = try values.decodeIfPresent([BootAsset].self, forKey: .assets) ?? []
+        supportedFirmware = try values.decodeIfPresent([FirmwareMode].self, forKey: .supportedFirmware) ?? []
+        kernelArguments = try values.decodeIfPresent([String].self, forKey: .kernelArguments)
+        secureBootPolicy = try values.decodeIfPresent(SecureBootPolicy.self, forKey: .secureBootPolicy) ?? .unsupported
+        metadata = try values.decodeIfPresent([String: String].self, forKey: .metadata) ?? [:]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(displayName, forKey: .displayName)
+        try values.encode(sourceFilename, forKey: .sourceFilename)
+        try values.encode(sha256, forKey: .sha256)
+        try values.encode(byteCount, forKey: .byteCount)
+        try values.encode(importedAt, forKey: .importedAt)
+        try values.encode(updatedAt, forKey: .updatedAt)
+        try values.encode(operatingSystem, forKey: .operatingSystem)
+        try values.encodeIfPresent(recipeID, forKey: .recipeID)
+        try values.encode(status, forKey: .status)
+        try values.encodeIfPresent(statusMessage, forKey: .statusMessage)
+        try values.encodeIfPresent(relativeISOPath, forKey: .relativeISOPath)
+        try values.encode(assets, forKey: .assets)
+        try values.encode(supportedFirmware, forKey: .supportedFirmware)
+        try values.encodeIfPresent(kernelArguments, forKey: .kernelArguments)
+        try values.encode(secureBootPolicy, forKey: .secureBootPolicy)
+        try values.encode(metadata, forKey: .metadata)
     }
 }
 

@@ -49,7 +49,8 @@ enum StudioImageLibraryQuery {
             || image.release.localizedCaseInsensitiveContains(query)
             || image.family.rawValue.localizedCaseInsensitiveContains(query)
             || image.architecture.localizedCaseInsensitiveContains(query)
-    }
+            || image.metadata.values.contains(where: { $0.localizedCaseInsensitiveContains(query) })
+        }
 
     private static func matchesFilter(
         _ image: StudioBootImage,

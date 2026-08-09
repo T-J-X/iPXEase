@@ -191,6 +191,7 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var note: String?
     var sourceFilename = ""
     var edition: String?
+    var metadata: [String: String] = [:]
     var isReferencedOnly = false
 
     var presentationTitle: String {
@@ -214,6 +215,14 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
         }
         if let architecture = meaningfulMetadataValue(architecture) {
             parts.append(architecture)
+        }
+        if family == .windows,
+           let build = meaningfulMetadataValue(metadata["windows.build"]) {
+            parts.append("Build \(build)")
+        }
+        if family == .windows,
+           let language = meaningfulMetadataValue(metadata["windows.language"]) {
+            parts.append(language)
         }
         if !parts.isEmpty { return parts.joined(separator: " · ") }
         return isReferencedOnly

@@ -20,7 +20,8 @@ struct ImageLibraryPresentationTests {
             family: .windows,
             architecture: "arm64",
             sourceFilename: "Win11_Recovery_27H2.iso",
-            edition: "Enterprise LTSC"
+            edition: "Enterprise LTSC",
+            metadata: ["windows.build": "26100.1742", "windows.language": "en-US"]
         )
         let images = [ubuntu, windows]
 
@@ -30,6 +31,7 @@ struct ImageLibraryPresentationTests {
         #expect(results(images, search: "arm64").map(\.id) == [windows.id])
         #expect(results(images, search: "Win11_Recovery").map(\.id) == [windows.id])
         #expect(results(images, search: "enterprise ltsc").map(\.id) == [windows.id])
+        #expect(results(images, search: "26100.1742").map(\.id) == [windows.id])
         #expect(results(images, search: "   ").count == 2)
     }
 
@@ -156,6 +158,7 @@ struct ImageLibraryPresentationTests {
         importedAt: Date = Date(timeIntervalSince1970: 100),
         sourceFilename: String = "",
         edition: String? = nil,
+        metadata: [String: String] = [:],
         isReferencedOnly: Bool = false
     ) -> StudioBootImage {
         StudioBootImage(
@@ -171,6 +174,7 @@ struct ImageLibraryPresentationTests {
             importedAt: importedAt,
             sourceFilename: sourceFilename,
             edition: edition,
+            metadata: metadata,
             isReferencedOnly: isReferencedOnly
         )
     }

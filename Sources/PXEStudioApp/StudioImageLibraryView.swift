@@ -866,6 +866,20 @@ struct StudioImageInspector: View {
                 StudioPropertyRow(title: "Operating system", value: image.family.rawValue)
                 StudioPropertyRow(title: "Size", value: image.formattedSize)
                 StudioPropertyRow(title: "Firmware", value: image.firmwareSummary)
+                if image.family == .windows {
+                    if let build = image.metadata["windows.build"] {
+                        StudioPropertyRow(title: "Windows build", value: build)
+                    }
+                    if let servicingBuild = image.metadata["windows.servicingBuild"], servicingBuild != "0" {
+                        StudioPropertyRow(title: "Servicing build", value: servicingBuild)
+                    }
+                    if let language = image.metadata["windows.language"] {
+                        StudioPropertyRow(title: "Language", value: language)
+                    }
+                    if let editions = image.metadata["windows.editions"] {
+                        StudioPropertyRow(title: "Editions", value: editions)
+                    }
+                }
                 StudioPropertyRow(title: "Integrity", value: image.checksum, monospaced: true)
                 StudioPropertyRow(title: "Imported", value: image.importedAt.formatted(date: .abbreviated, time: .shortened))
                 StudioPropertyRow(
