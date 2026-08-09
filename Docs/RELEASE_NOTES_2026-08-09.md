@@ -24,6 +24,15 @@ This is a development validation checkpoint, not a public release.
   `Docs/validation/LOCAL_HELPER_PACKAGE19_PREFLIGHT_2026-08-10.md` and
   `.build/validation/local-helper-current-20260810.log`.
 
+## 2026-08-10 current-tip canonical gate
+
+- The synchronized checkout `aacb4ed` passed the pinned Xcode 27 arm64
+  `Scripts/check.sh` run: 20/168/369/79 SwiftPM products (636 tests), arm64
+  Debug build, production-content fixture guard, and Q2 structural workflow
+  smoke. The retained log is
+  `.build/validation/check-current-aacb4ed-20260810.log`; the Q2 result remains
+  structural smoke rather than client-boot evidence.
+
 ## 2026-08-10 demoted-profile publication recovery
 
 - Boot publication retries now omit profiles whose images were demoted after

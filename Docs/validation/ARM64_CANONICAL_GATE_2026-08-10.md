@@ -1,8 +1,7 @@
 # Current arm64 canonical gate — 2026-08-10
 
-The validated source checkout is
-`0c69de1521db491a282f1bea402f24241a1f4c29`. Subsequent synchronized commits
-only add dated evidence and documentation; this is local source/build
+The synchronized source checkout used for this run was
+`aacb4ed3ba6e69156d5fe9adfd7e2d4d16ec29d8`. This is local source/build
 evidence, not PXE client qualification.
 
 Command:
@@ -12,7 +11,7 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
   ARCHS=arm64 ./Scripts/check.sh
 ```
 
-Retained log: `.build/validation/check-current-0c69de1-20260810.log`
+Retained log: `.build/validation/check-current-aacb4ed-20260810.log`
 (local, ignored).
 
 Result: exit 0. The serial SwiftPM products passed 20 + 168 + 369 + 79 =
