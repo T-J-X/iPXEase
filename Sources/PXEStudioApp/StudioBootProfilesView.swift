@@ -642,6 +642,22 @@ private struct StudioProfileEditorContext: Identifiable {
 }
 
 enum StudioProfileEditorPolicy {
+    static func draft(
+        for image: StudioBootImage,
+        sortOrder: Int
+    ) -> PXECore.BootProfile {
+        PXECore.BootProfile(
+            name: "\(image.presentationTitle) draft",
+            imageID: image.id,
+            isEnabled: false,
+            isDefault: false,
+            sortOrder: sortOrder,
+            timeoutSeconds: 8,
+            allowedFirmware: image.supportedFirmware,
+            kernelArguments: image.kernelArguments
+        )
+    }
+
     static func automationUnavailableReason(for profile: StudioBootProfile) -> String? {
         guard profile.installMode == .automated else { return nil }
         return profile.automatedInstall?.adapter.availabilityHelp
@@ -662,7 +678,7 @@ enum StudioProfileEditorPolicy {
     }
 }
 
-private struct StudioProfileEditor: View {
+struct StudioProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var profile: PXECore.BootProfile
     @State private var argumentsText: String

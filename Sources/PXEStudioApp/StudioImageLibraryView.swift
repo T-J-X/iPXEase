@@ -883,6 +883,7 @@ private struct StudioImageCard: View {
 
 struct StudioImageInspector: View {
     @Environment(StudioAppModel.self) private var model
+    @State private var isShowingProfileDraft = false
     let image: StudioBootImage
 
     var body: some View {
@@ -906,6 +907,23 @@ struct StudioImageInspector: View {
                     symbol: image.readiness.symbol,
                     color: StudioPalette.readinessColor(image.readiness)
                 )
+
+                if image.readiness != .ready {
+                    StudioNotice(
+                        title: "Review before publishing",
+                        detail: "You can edit a disabled boot-profile draft for this image. PXEase keeps the ISO identity and readiness result authoritative; enabling or advertising it still requires the image and client-qualification gates to pass.",
+                        symbol: "pencil.and.list.clipboard",
+                        tint: StudioPalette.amber
+                    )
+
+                    Button("Edit disabled boot draft…", systemImage: "pencil") {
+                        isShowingProfileDraft = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(StudioPalette.primaryAction)
+                    .disabled(!model.canEditProfiles || model.isAnyProfileOperationRunning)
+                    .accessibilityIdentifier("images.profileDraft")
+                }
 
                 if let note = image.note {
                     StudioNotice(
@@ -965,6 +983,17 @@ struct StudioImageInspector: View {
                 }
             }
             .padding(StudioSpacing.xLarge)
+        }
+        .sheet(isPresented: $isShowingProfileDraft) {
+            StudioProfileEditor(
+                profile: StudioProfileEditorPolicy.draft(
+                    for: image,
+                    sortOrder: model.snapshot.profiles.count
+                ),
+                images: model.snapshot.images
+            ) { profile, completion in
+                model.saveProfile(profile, completion: completion)
+            }
         }
     }
 }

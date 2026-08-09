@@ -247,6 +247,34 @@ struct ProfileMutationTests {
         #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: manual) == nil)
     }
 
+    @Test("action-required images create editable disabled boot drafts")
+    func actionRequiredImageCreatesDisabledDraft() {
+        let image = StudioBootImage(
+            id: UUID(uuidString: "7c000000-0000-0000-0000-000000000003")!,
+            name: "CachyOS review image",
+            release: "rolling",
+            family: .arch,
+            architecture: "x86-64",
+            sizeBytes: 2_048,
+            readiness: .actionRequired,
+            secureBoot: false,
+            supportedFirmware: [.legacyBIOS, .uefiX64],
+            kernelArguments: ["archisobasedir=arch", "ip=dhcp"],
+            checksum: String(repeating: "d", count: 64),
+            importedAt: Date(timeIntervalSince1970: 1_800_000_003),
+            note: "Detection-only derivative"
+        )
+
+        let draft = StudioProfileEditorPolicy.draft(for: image, sortOrder: 4)
+
+        #expect(draft.imageID == image.id)
+        #expect(draft.isEnabled == false)
+        #expect(draft.isDefault == false)
+        #expect(draft.sortOrder == 4)
+        #expect(draft.allowedFirmware == image.supportedFirmware)
+        #expect(draft.kernelArguments == image.kernelArguments)
+    }
+
     @Test("next client menu excludes backend-ready unqualified profiles and selects an eligible default")
     func clientMenuEligibilityProjection() {
         let windowsID = UUID(uuidString: "8A000000-0000-0000-0000-000000000001")!
