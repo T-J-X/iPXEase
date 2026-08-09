@@ -345,6 +345,41 @@ final class StudioAppModel {
             hasCurrentEvidence: hasCurrentConnectionEvidence
         )
     }
+    var serviceEvidencePresentation: StudioServiceEvidencePresentation {
+        StudioServiceEvidencePresentation(shellStatus: shellStatus)
+    }
+    var presentedSessionTelemetryAvailability: StudioObservationAvailability {
+        serviceEvidencePresentation.availability(for: snapshot.sessionTelemetryAvailability)
+    }
+    var presentedThroughputTelemetryAvailability: StudioObservationAvailability {
+        serviceEvidencePresentation.availability(for: snapshot.throughputTelemetryAvailability)
+    }
+    var presentedActiveTransferTelemetryAvailability: StudioObservationAvailability {
+        serviceEvidencePresentation.availability(for: snapshot.activeTransferTelemetryAvailability)
+    }
+    func presentedServiceAvailability(
+        for service: StudioServiceState?
+    ) -> StudioObservationAvailability {
+        serviceEvidencePresentation.availability(
+            for: service?.observationAvailability ?? .unavailable
+        )
+    }
+    var presentedActiveSessionCountText: String {
+        serviceEvidencePresentation.value(
+            for: snapshot.sessionTelemetryAvailability,
+            current: snapshot.activeSessionCountText
+        )
+    }
+    var presentedCurrentThroughputText: String {
+        serviceEvidencePresentation.value(
+            for: snapshot.throughputTelemetryAvailability,
+            current: snapshot.currentThroughputText
+        )
+    }
+    var presentedActiveWorkCount: Int? {
+        guard presentedActiveTransferTelemetryAvailability == .available else { return nil }
+        return activeWorkCount
+    }
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
     var serverToggleHelp: String {

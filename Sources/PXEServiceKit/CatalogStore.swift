@@ -149,11 +149,12 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// immutable command receipts for exact replay after a daemon restart. Schema
 /// 12 admits an explicitly selected verified observation as a referenced-only,
 /// Action Required canonical image while binding that intent and its prior
-/// evidence into the same durable command namespace.
+/// evidence into the same durable command namespace. Schema 13 adds a stable,
+/// user-controlled order for watched ISO source folders.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 12
+    static let databaseSchemaVersion: Int32 = 13
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -169,7 +170,7 @@ public actor CatalogStore {
         id, name, enabled, bookmark, bookmark_sha256, folder_display_hint, recursive,
         include_patterns, exclude_patterns, created_at, updated_at, last_scan_attempted_at,
         last_scan_succeeded_at, availability, error_code, error_message,
-        volume_identifier_hint, bookmark_is_stale, revision
+        volume_identifier_hint, bookmark_is_stale, revision, sort_order
         """
     private static let discoveredImageProjection = """
         observation.id, observation.source_id, observation.relative_path,
@@ -186,6 +187,12 @@ public actor CatalogStore {
         LEFT JOIN source_observation_identity AS identity
           ON identity.observation_id = observation.id
         """
+
+    private struct LibrarySourceOrderRecord {
+        let id: UUID
+        let sortOrder: Int64?
+        let revision: UInt64
+    }
 
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -1990,6 +1997,7 @@ public actor CatalogStore {
 
             let priorBookmarkDigest = try librarySourceBookmarkDigest(source.id, in: database)
             let currentRevision = try librarySourceRevision(source.id, in: database)
+            let priorOrder = try librarySourceOrderRecords(in: database)
             let storedRevision: UInt64
             if let currentRevision {
                 guard currentRevision == source.revision else {
@@ -2008,13 +2016,26 @@ public actor CatalogStore {
                 storedRevision = 1
             }
 
+            var orderedSourceIDs = priorOrder.map(\.id)
+            let priorPosition = orderedSourceIDs.firstIndex(of: source.id)
+            orderedSourceIDs.removeAll { $0 == source.id }
+            let requestedPosition: Int
+            if let sortOrder = source.sortOrder {
+                requestedPosition = Int(min(sortOrder, Int64(orderedSourceIDs.count)))
+            } else if let priorPosition {
+                requestedPosition = min(priorPosition, orderedSourceIDs.count)
+            } else {
+                requestedPosition = orderedSourceIDs.count
+            }
+            orderedSourceIDs.insert(source.id, at: requestedPosition)
+
             let sql = """
                 INSERT INTO library_source(
                     id, name, enabled, bookmark, bookmark_sha256, folder_display_hint, recursive,
                     include_patterns, exclude_patterns, created_at, updated_at, last_scan_attempted_at,
                     last_scan_succeeded_at, availability, error_code, error_message,
-                    volume_identifier_hint, bookmark_is_stale, revision
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    volume_identifier_hint, bookmark_is_stale, revision, sort_order
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     enabled = excluded.enabled,
@@ -2032,7 +2053,8 @@ public actor CatalogStore {
                     error_message = excluded.error_message,
                     volume_identifier_hint = excluded.volume_identifier_hint,
                     bookmark_is_stale = excluded.bookmark_is_stale,
-                    revision = excluded.revision
+                    revision = excluded.revision,
+                    sort_order = excluded.sort_order
                 """
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -2058,6 +2080,7 @@ public actor CatalogStore {
                   bind(source.volumeIdentifierHint, at: 17, to: statement) == SQLITE_OK,
                   sqlite3_bind_int(statement, 18, source.bookmarkIsStale ? 1 : 0) == SQLITE_OK,
                   sqlite3_bind_int64(statement, 19, Int64(storedRevision)) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 20, Int64(requestedPosition)) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a library source", operation: .write)
             }
@@ -2070,6 +2093,13 @@ public actor CatalogStore {
                     database: database
                 )
             }
+            try persistLibrarySourceOrder(
+                orderedSourceIDs,
+                priorOrder: priorOrder,
+                movedSourceID: source.id,
+                changedAt: source.updatedAt,
+                in: database
+            )
             try execute("COMMIT", on: database, operation: .write)
             committed = true
         }

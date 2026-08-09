@@ -52,6 +52,19 @@ struct StudioShellStatusTests {
         initial.phase = .online
         initial.generatedAt = observedAt
         initial.staleAfter = 15
+        initial.sessionTelemetryAvailability = .available
+        initial.throughputTelemetryAvailability = .available
+        initial.activeTransferTelemetryAvailability = .available
+        initial.throughput = [StudioThroughputPoint(
+            date: observedAt,
+            megabytesPerSecond: 12.5
+        )]
+        initial.authoritativeActiveWorkCount = 3
+        if let httpIndex = initial.services.firstIndex(where: { $0.kind == .http }) {
+            initial.services[httpIndex].lifecycle = .running
+            initial.services[httpIndex].activeGeneration = "generation-42"
+            initial.services[httpIndex].observationAvailability = .available
+        }
         service.initialSnapshot = initial
         let model = StudioAppModel(
             service: service,
@@ -63,14 +76,46 @@ struct StudioShellStatusTests {
         #expect(model.shellStatus == .stale)
         #expect(model.shellStatus.title == "Status stale")
         #expect(!model.isConfirmedOnline)
+        #expect(model.serviceEvidencePresentation.connectionAvailability == .stale)
+        #expect(model.presentedSessionTelemetryAvailability == .stale)
+        #expect(model.presentedThroughputTelemetryAvailability == .stale)
+        #expect(model.presentedActiveTransferTelemetryAvailability == .stale)
+        #expect(model.serviceEvidencePresentation.availability(for: .available) == .stale)
+        #expect(model.presentedServiceAvailability(
+            for: model.snapshot.services.first(where: { $0.kind == .http })
+        ) == .stale)
+        #expect(model.presentedActiveSessionCountText == "Stale")
+        #expect(model.presentedCurrentThroughputText == "Stale")
+        #expect(model.presentedActiveWorkCount == nil)
         #expect(model.shouldOfferServerStop)
         #expect(model.serverToggleTitle == "Stop Server")
         #expect(model.canToggleServer)
 
         model.snapshot.connectionState = .unavailable
         #expect(model.shellStatus == .disconnected)
+        #expect(model.serviceEvidencePresentation.connectionAvailability == .unavailable)
+        #expect(model.presentedSessionTelemetryAvailability == .unavailable)
+        #expect(model.presentedThroughputTelemetryAvailability == .unavailable)
+        #expect(model.presentedActiveTransferTelemetryAvailability == .unavailable)
+        #expect(model.presentedServiceAvailability(
+            for: model.snapshot.services.first(where: { $0.kind == .http })
+        ) == .unavailable)
+        #expect(model.presentedActiveSessionCountText == "Unavailable")
+        #expect(model.presentedCurrentThroughputText == "Unavailable")
         #expect(model.shouldOfferServerStop)
         #expect(model.canToggleServer)
+    }
+
+    @Test("current connection evidence preserves each observation's own availability")
+    func currentEvidencePreservesObservationAvailability() {
+        let presentation = StudioServiceEvidencePresentation(shellStatus: .online)
+
+        #expect(presentation.availability(for: .available) == .available)
+        #expect(presentation.availability(for: .stale) == .stale)
+        #expect(presentation.availability(for: .unavailable) == .unavailable)
+        #expect(presentation.value(for: .available, current: "Running") == "Running")
+        #expect(presentation.value(for: .stale, current: "Running") == "Stale")
+        #expect(presentation.value(for: .unavailable, current: "Running") == "Unavailable")
     }
 
     @Test("verified metrics appear only for current online evidence")

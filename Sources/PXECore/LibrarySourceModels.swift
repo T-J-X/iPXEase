@@ -67,6 +67,10 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
     public var errorMessage: String?
     public var volumeIdentifierHint: String?
     public var bookmarkIsStale: Bool
+    /// The zero-based user-visible position requested for this source. A nil
+    /// value keeps an existing source in place and appends a new source, which
+    /// preserves compatibility with payloads produced before ordering existed.
+    public var sortOrder: Int64?
     public var revision: UInt64
 
     public init(
@@ -88,6 +92,7 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         errorMessage: String? = nil,
         volumeIdentifierHint: String? = nil,
         bookmarkIsStale: Bool = false,
+        sortOrder: Int64? = nil,
         revision: UInt64 = 1
     ) {
         self.id = id
@@ -108,6 +113,7 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         self.errorMessage = errorMessage
         self.volumeIdentifierHint = volumeIdentifierHint
         self.bookmarkIsStale = bookmarkIsStale
+        self.sortOrder = sortOrder
         self.revision = revision
     }
 
@@ -138,6 +144,9 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
                 maximumBytes: 512,
                 required: false
             )
+        }
+        if let sortOrder, sortOrder < 0 {
+            throw LibrarySourceContractError.invalid("The source sort order is invalid.")
         }
         guard (1...UInt64(Int64.max)).contains(revision) else {
             throw LibrarySourceContractError.invalid("The source revision is invalid.")

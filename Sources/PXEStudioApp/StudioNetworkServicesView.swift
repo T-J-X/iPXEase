@@ -509,42 +509,127 @@ struct StudioNetworkServicesView: View {
         let proxy = dependency(for: serviceByKind[.proxyDHCP], name: "ProxyDHCP", symbol: StudioServiceKind.proxyDHCP.symbol, impact: "Clients do not learn that PXEase exists.")
         let tftp = dependency(for: serviceByKind[.tftp], name: "TFTP", symbol: StudioServiceKind.tftp.symbol, impact: "Firmware cannot chainload iPXE.")
         let httpState = serviceByKind[.http]
-        let scriptObserved = httpState?.isHealthy == true && httpState?.activeGeneration != nil
-        let ipxe = ServiceDependency(
+        let ipxe = scriptDependency(for: httpState)
+        let http = dependency(for: httpState, name: "HTTP", symbol: StudioServiceKind.http.symbol, impact: "Clients cannot download boot assets.")
+        let smb = dependency(for: serviceByKind[.smb], name: "Windows SMB", symbol: StudioServiceKind.smb.symbol, impact: "Interactive Windows source access is unavailable.")
+        return [proxy, tftp, ipxe, http, smb, clientDependency]
+    }
+
+    private func scriptDependency(for httpState: StudioServiceState?) -> ServiceDependency {
+        let availability = model.presentedServiceAvailability(for: httpState)
+        let scriptObserved = availability == .available
+            && httpState?.isHealthy == true
+            && httpState?.activeGeneration != nil
+
+        let presentation: (status: String, symbol: String, tint: Color, evidence: String)
+        switch availability {
+        case .stale:
+            presentation = (
+                "Stale",
+                "clock.badge.exclamationmark",
+                StudioPalette.amber,
+                "The retained publication-generation observation is stale. Refresh before relying on it."
+            )
+        case .unavailable:
+            presentation = (
+                "Unavailable",
+                "questionmark.circle",
+                .secondary,
+                "Current publication-generation evidence is unavailable."
+            )
+        case .available:
+            presentation = scriptObserved
+                ? (
+                    "Generation observed",
+                    "checkmark.circle.fill",
+                    StudioPalette.mint,
+                    "HTTP is running with an explicitly reported active publication generation."
+                )
+                : (
+                    "Not observed",
+                    "questionmark.circle",
+                    .secondary,
+                    "Process health alone does not prove that a complete iPXE generation is active."
+                )
+        }
+
+        return ServiceDependency(
             id: "ipxe",
             name: "iPXE script",
             symbol: "terminal",
             endpoint: "Delivered through HTTP",
-            status: scriptObserved ? "Generation observed" : "Not observed",
-            statusSymbol: scriptObserved ? "checkmark.circle.fill" : "questionmark.circle",
-            tint: scriptObserved ? StudioPalette.mint : Color.secondary,
-            evidence: scriptObserved
-                ? "HTTP is running with an explicitly reported active publication generation."
-                : "Process health alone does not prove that a complete iPXE generation is active.",
-            metadata: httpState?.activeGeneration.map { "Generation \($0)" },
+            status: presentation.status,
+            statusSymbol: presentation.symbol,
+            tint: presentation.tint,
+            evidence: presentation.evidence,
+            metadata: availability == .available
+                ? httpState?.activeGeneration.map { "Generation \($0)" }
+                : nil,
             lastCheck: httpState?.observedAt?.formatted(date: .omitted, time: .standard) ?? "Unavailable",
             impact: scriptObserved ? nil : "Clients may not receive a complete validated boot menu."
         )
-        let http = dependency(for: httpState, name: "HTTP", symbol: StudioServiceKind.http.symbol, impact: "Clients cannot download boot assets.")
-        let smb = dependency(for: serviceByKind[.smb], name: "Windows SMB", symbol: StudioServiceKind.smb.symbol, impact: "Interactive Windows source access is unavailable.")
-        let clientCount = model.snapshot.activeSessionCount
-        let client = ServiceDependency(
+    }
+
+    private var clientDependency: ServiceDependency {
+        let availability = model.presentedSessionTelemetryAvailability
+        let clientCount = availability == .available ? model.snapshot.activeSessionCount : nil
+
+        let presentation: (status: String, symbol: String, tint: Color, evidence: String, impact: String?)
+        switch availability {
+        case .stale:
+            presentation = (
+                "Stale",
+                "clock.badge.exclamationmark",
+                StudioPalette.amber,
+                "The retained client-session observation is stale. Refresh before relying on it.",
+                "Current client activity cannot be confirmed."
+            )
+        case .unavailable:
+            presentation = (
+                "Unavailable",
+                "questionmark.circle",
+                .secondary,
+                model.snapshot.sessionTelemetryMessage
+                    ?? "Client-session telemetry is not available from the daemon.",
+                "Current client activity cannot be confirmed."
+            )
+        case .available:
+            if let clientCount {
+                presentation = (
+                    clientCount > 0 ? "\(clientCount) active" : "None observed",
+                    clientCount > 0 ? "dot.radiowaves.left.and.right" : "circle",
+                    clientCount > 0 ? StudioPalette.mint : .secondary,
+                    clientCount > 0
+                        ? "The authoritative session snapshot reports active clients."
+                        : "The authoritative session snapshot reports no active clients.",
+                    nil
+                )
+            } else {
+                presentation = (
+                    "Unavailable",
+                    "questionmark.circle",
+                    .secondary,
+                    "Client-session telemetry is not available from the daemon.",
+                    "Current client activity cannot be confirmed."
+                )
+            }
+        }
+
+        return ServiceDependency(
             id: "client",
             name: "Client",
             symbol: "laptopcomputer",
             endpoint: "Same layer-2 wired network",
-            status: clientCount.map { $0 > 0 ? "\($0) active" : "None observed" } ?? "Unavailable",
-            statusSymbol: clientCount.map { $0 > 0 ? "dot.radiowaves.left.and.right" : "circle" } ?? "questionmark.circle",
-            tint: clientCount.map { $0 > 0 ? StudioPalette.mint : Color.secondary } ?? Color.secondary,
-            evidence: clientCount.map { $0 > 0 ? "The authoritative session snapshot reports active clients." : "The authoritative session snapshot reports no active clients." }
-                ?? "Client-session telemetry is not available from the daemon.",
+            status: presentation.status,
+            statusSymbol: presentation.symbol,
+            tint: presentation.tint,
+            evidence: presentation.evidence,
             metadata: nil,
-            lastCheck: model.snapshot.sessionTelemetryAvailability == .available
-                ? model.snapshot.generatedAt.formatted(date: .omitted, time: .standard)
-                : "Unavailable",
-            impact: nil
+            lastCheck: availability == .unavailable
+                ? "Unavailable"
+                : model.snapshot.generatedAt.formatted(date: .omitted, time: .standard),
+            impact: presentation.impact
         )
-        return [proxy, tftp, ipxe, http, smb, client]
     }
 
     private func dependency(
@@ -553,13 +638,16 @@ struct StudioNetworkServicesView: View {
         symbol: String,
         impact: String
     ) -> ServiceDependency {
-        let presentation = servicePresentation(state)
-        let metadata: String? = state.map { service in
+        let availability = model.presentedServiceAvailability(for: state)
+        let presentation = servicePresentation(state, availability: availability)
+        let metadata: String? = availability == .available ? state.map { service in
             let pid = service.processIdentifier.map { "PID \($0)" } ?? "PID —"
             let generation = service.activeGeneration.map { "generation \($0)" } ?? "generation unavailable"
             let transition = service.lastTransitionAt.map { "transition \($0.formatted(date: .omitted, time: .standard))" }
             return [pid, generation, transition].compactMap { $0 }.joined(separator: " · ")
-        }
+        } : nil
+        let isCurrentHealthy = availability == .available && state?.isHealthy == true
+        let isCurrentStopped = availability == .available && state?.lifecycle == .stopped
         return ServiceDependency(
             id: name,
             name: name,
@@ -568,16 +656,19 @@ struct StudioNetworkServicesView: View {
             status: presentation.status,
             statusSymbol: presentation.symbol,
             tint: presentation.tint,
-            evidence: state?.detail ?? "Not reported by the current service snapshot.",
+            evidence: serviceEvidenceDetail(state, availability: availability),
             metadata: metadata,
             lastCheck: state?.observedAt?.formatted(date: .omitted, time: .standard) ?? "Unavailable",
-            impact: state?.isHealthy == true || state?.lifecycle == .stopped ? nil : impact
+            impact: isCurrentHealthy || isCurrentStopped ? nil : impact
         )
     }
 
-    private func servicePresentation(_ state: StudioServiceState?) -> (status: String, symbol: String, tint: Color) {
+    private func servicePresentation(
+        _ state: StudioServiceState?,
+        availability: StudioObservationAvailability
+    ) -> (status: String, symbol: String, tint: Color) {
         guard let state else { return ("Unavailable", "questionmark.circle", .secondary) }
-        switch state.observationAvailability {
+        switch availability {
         case .stale: return ("Stale", "clock.badge.exclamationmark", StudioPalette.amber)
         case .unavailable: return ("Unavailable", "questionmark.circle", .secondary)
         case .available:
@@ -589,6 +680,21 @@ struct StudioNetworkServicesView: View {
             case .stopped: return ("Stopped", "circle", .secondary)
             case .unavailable: return ("Unavailable", "questionmark.circle", .secondary)
             }
+        }
+    }
+
+    private func serviceEvidenceDetail(
+        _ state: StudioServiceState?,
+        availability: StudioObservationAvailability
+    ) -> String {
+        guard let state else { return "Not reported by the current service snapshot." }
+        switch availability {
+        case .available:
+            return state.detail
+        case .stale:
+            return "Stale — last observed \(state.observedAt?.formatted(date: .omitted, time: .standard) ?? "at an unknown time")"
+        case .unavailable:
+            return state.lastError ?? "Current service evidence is unavailable."
         }
     }
 

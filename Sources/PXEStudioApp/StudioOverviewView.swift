@@ -45,17 +45,25 @@ struct StudioOverviewView: View {
                     )
                     StudioMetricCard(
                         title: "Active clients",
-                        value: model.snapshot.activeSessionCountText,
+                        value: model.presentedActiveSessionCountText,
                         detail: sessionMetricDetail,
                         symbol: "laptopcomputer.and.arrow.down",
-                        tint: StudioPalette.cyan
+                        tint: evidenceTint(
+                            model.presentedSessionTelemetryAvailability,
+                            current: StudioPalette.cyan
+                        )
                     )
                     StudioMetricCard(
-                        title: "Current throughput",
+                        title: model.presentedThroughputTelemetryAvailability == .available
+                            ? "Current throughput"
+                            : "Throughput",
                         value: currentThroughput,
                         detail: activeWorkDetail,
                         symbol: "arrow.up.arrow.down.circle.fill",
-                        tint: StudioPalette.mint
+                        tint: evidenceTint(
+                            model.presentedThroughputTelemetryAvailability,
+                            current: StudioPalette.mint
+                        )
                     )
                     StudioMetricCard(
                         title: "Managed storage",
@@ -86,11 +94,11 @@ struct StudioOverviewView: View {
     }
 
     private var currentThroughput: String {
-        model.snapshot.currentThroughputText
+        model.presentedCurrentThroughputText
     }
 
     private var sessionMetricDetail: String {
-        switch model.snapshot.sessionTelemetryAvailability {
+        switch model.presentedSessionTelemetryAvailability {
         case .available: return model.isConfirmedOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
         case .stale: return "Last session observation is stale"
         case .unavailable: return "Client-session evidence unavailable"
@@ -98,10 +106,28 @@ struct StudioOverviewView: View {
     }
 
     private var activeWorkDetail: String {
-        guard let activeWorkCount = model.activeWorkCount else {
+        switch model.presentedActiveTransferTelemetryAvailability {
+        case .stale:
+            return "Last active-work observation is stale"
+        case .unavailable:
             return model.snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
+        case .available:
+            guard let activeWorkCount = model.presentedActiveWorkCount else {
+                return model.snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
+            }
+            return activeWorkCount == 1 ? "1 active operation" : "\(activeWorkCount) active operations"
         }
-        return activeWorkCount == 1 ? "1 active operation" : "\(activeWorkCount) active operations"
+    }
+
+    private func evidenceTint(
+        _ availability: StudioObservationAvailability,
+        current: Color
+    ) -> Color {
+        switch availability {
+        case .available: current
+        case .stale: StudioPalette.amber
+        case .unavailable: .secondary
+        }
     }
 
     private var operationalStatus: some View {
@@ -110,7 +136,7 @@ struct StudioOverviewView: View {
                 HStack(spacing: StudioSpacing.xLarge) {
                     serverSummary
                     Spacer(minLength: StudioSpacing.large)
-                    if model.isConfirmedOnline, model.snapshot.sessionTelemetryAvailability == .available {
+                    if model.isConfirmedOnline, model.presentedSessionTelemetryAvailability == .available {
                         StudioNetworkConstellation(sessions: model.snapshot.activeSessions)
                             .frame(width: 260, height: 128)
                     } else if model.isConfirmedOnline {
@@ -123,7 +149,7 @@ struct StudioOverviewView: View {
                 VStack(alignment: .leading, spacing: StudioSpacing.large) {
                     serverSummary
                     Divider()
-                    if model.isConfirmedOnline, model.snapshot.sessionTelemetryAvailability == .available {
+                    if model.isConfirmedOnline, model.presentedSessionTelemetryAvailability == .available {
                         StudioNetworkConstellation(sessions: model.snapshot.activeSessions).frame(height: 128)
                     } else if model.isConfirmedOnline {
                         unavailableSessionSummary
@@ -136,10 +162,16 @@ struct StudioOverviewView: View {
     }
 
     private var unavailableSessionSummary: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            Label("Session telemetry unavailable", systemImage: "questionmark.circle")
+        let isStale = model.presentedSessionTelemetryAvailability == .stale
+        return VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            Label(
+                isStale ? "Session telemetry stale" : "Session telemetry unavailable",
+                systemImage: isStale ? "clock.badge.exclamationmark" : "questionmark.circle"
+            )
                 .font(StudioTypography.groupTitle)
-            Text("PXEase does not report zero clients until the daemon has an authoritative session event pipeline.")
+            Text(isStale
+                ? "Refresh the service state before relying on retained client-session evidence."
+                : "PXEase does not report zero clients until the daemon has an authoritative session event pipeline.")
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -215,10 +247,10 @@ struct StudioOverviewView: View {
     private var throughputGroup: some View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Network throughput", subtitle: "Last three minutes · HTTP boot assets")
-                if model.snapshot.throughputTelemetryAvailability != .unavailable,
+                StudioSectionHeader("Network throughput", subtitle: throughputSubtitle)
+                if model.presentedThroughputTelemetryAvailability != .unavailable,
                    !model.snapshot.throughput.isEmpty {
-                    if model.snapshot.throughputTelemetryAvailability == .stale {
+                    if model.presentedThroughputTelemetryAvailability == .stale {
                         Label("Last rate observation is stale", systemImage: "clock.badge.exclamationmark")
                             .font(StudioTypography.caption)
                             .foregroundStyle(StudioPalette.amber)
@@ -258,10 +290,13 @@ struct StudioOverviewView: View {
                     }
                     .frame(height: 130)
                     .accessibilityLabel("Network throughput chart")
-                    .accessibilityValue(currentThroughput)
+                    .accessibilityValue(
+                        model.presentedThroughputTelemetryAvailability == .stale
+                            ? "Stale retained transfer-rate history"
+                            : currentThroughput
+                    )
                 } else {
-                    Text(model.snapshot.throughputTelemetryMessage
-                        ?? "No authoritative transfer-rate observation is available.")
+                    Text(throughputUnavailableDetail)
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 130, alignment: .center)
@@ -270,11 +305,29 @@ struct StudioOverviewView: View {
         }
     }
 
+    private var throughputSubtitle: String {
+        switch model.presentedThroughputTelemetryAvailability {
+        case .available: "Last three minutes · HTTP boot assets"
+        case .stale: "Retained HTTP boot-asset history"
+        case .unavailable: "Current transfer-rate evidence unavailable"
+        }
+    }
+
+    private var throughputUnavailableDetail: String {
+        switch model.presentedThroughputTelemetryAvailability {
+        case .available, .unavailable:
+            model.snapshot.throughputTelemetryMessage
+                ?? "No authoritative transfer-rate observation is available."
+        case .stale:
+            "The last transfer-rate observation is stale. Refresh before relying on it."
+        }
+    }
+
     private var activeSessionsGroup: some View {
         StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioSectionHeader("Active clients", subtitle: model.isConfirmedOnline ? "Current network boot sessions" : model.shellStatus.title)
-                if model.snapshot.sessionTelemetryAvailability == .unavailable {
+                if model.presentedSessionTelemetryAvailability == .unavailable {
                     StudioEmptyState(
                         symbol: "questionmark.circle",
                         title: "Session telemetry unavailable",
@@ -282,7 +335,7 @@ struct StudioOverviewView: View {
                             ?? "No authoritative client-session observation is available."
                     )
                     .frame(minHeight: 130)
-                } else if model.snapshot.sessionTelemetryAvailability == .stale {
+                } else if model.presentedSessionTelemetryAvailability == .stale {
                     StudioEmptyState(
                         symbol: "clock.badge.exclamationmark",
                         title: "Session telemetry is stale",
@@ -333,12 +386,12 @@ struct StudioOverviewView: View {
                     model.destination = .devices
                 }
                 let completed = model.snapshot.sessions.filter { $0.stage == .complete || $0.stage == .failed }
-                if model.snapshot.sessionTelemetryAvailability == .unavailable {
+                if model.presentedSessionTelemetryAvailability == .unavailable {
                     Text(model.snapshot.sessionTelemetryMessage
                         ?? "No authoritative client-session history is available.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
-                } else if model.snapshot.sessionTelemetryAvailability == .stale {
+                } else if model.presentedSessionTelemetryAvailability == .stale {
                     Text("Boot history is stale. Reconnect to the helper before relying on cached session evidence.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)

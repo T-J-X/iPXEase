@@ -16,10 +16,15 @@ This is a development validation checkpoint, not a public release.
   state output.
 - Stale/disconnected shell evidence now drives the server action tint, status
   headline, inspector, and onboarding consistently; the compact Network view
-  also refuses to retain the wide rail when the window is too small.
+  also refuses to retain the wide rail when the window is too small. Retained
+  session, throughput, and service-dependency observations are now presented
+  as stale or unavailable instead of appearing current.
 - macOS 27 disk-image association parsing now ignores unrelated ambiguous
   attachments while remaining fail-closed for ambiguity affecting the exact
   requested ISO. A regression test covers that distinction.
+- Watched ISO source folders now retain an explicit user-controlled order in
+  catalog schema 13, while legacy payloads continue to append or preserve
+  their existing position.
 - The canonical arm64 gate passes from the pushed tree, including the full
   serial SwiftPM matrix, generated Xcode project, Debug app, production
   fixture guard, and Q2 workflow smoke.

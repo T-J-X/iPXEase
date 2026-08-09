@@ -87,6 +87,44 @@ enum StudioShellStatus: Equatable, Sendable {
     }
 }
 
+struct StudioServiceEvidencePresentation: Equatable, Sendable {
+    let shellStatus: StudioShellStatus
+
+    var connectionAvailability: StudioObservationAvailability {
+        switch shellStatus {
+        case .disconnected: .unavailable
+        case .stale: .stale
+        case .offline, .starting, .online, .stopping, .attention: .available
+        }
+    }
+
+    func availability(
+        for observationAvailability: StudioObservationAvailability
+    ) -> StudioObservationAvailability {
+        switch connectionAvailability {
+        case .unavailable:
+            .unavailable
+        case .stale:
+            observationAvailability == .unavailable ? .unavailable : .stale
+        case .available:
+            observationAvailability
+        }
+    }
+
+    func value(
+        for observationAvailability: StudioObservationAvailability,
+        current: @autoclosure () -> String,
+        stale: String = "Stale",
+        unavailable: String = "Unavailable"
+    ) -> String {
+        switch availability(for: observationAvailability) {
+        case .available: current()
+        case .stale: stale
+        case .unavailable: unavailable
+        }
+    }
+}
+
 enum StudioImageFamily: String, CaseIterable, Sendable {
     case ubuntu = "Ubuntu"
     case debian = "Debian"
@@ -621,6 +659,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
     var errorMessage: String?
     var volumeIdentifierHint: String?
     var bookmarkIsStale: Bool
+    var sortOrder: Int64?
     var revision: UInt64
 
     var isHealthy: Bool {
@@ -646,6 +685,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         errorMessage = source.errorMessage
         volumeIdentifierHint = source.volumeIdentifierHint
         bookmarkIsStale = source.bookmarkIsStale
+        sortOrder = source.sortOrder
         revision = source.revision
     }
 
@@ -668,6 +708,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         errorMessage: String? = nil,
         volumeIdentifierHint: String? = nil,
         bookmarkIsStale: Bool = false,
+        sortOrder: Int64? = nil,
         revision: UInt64 = 1
     ) {
         self.id = id
@@ -688,6 +729,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         self.errorMessage = errorMessage
         self.volumeIdentifierHint = volumeIdentifierHint
         self.bookmarkIsStale = bookmarkIsStale
+        self.sortOrder = sortOrder
         self.revision = revision
     }
 
@@ -711,6 +753,7 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
             errorMessage: errorMessage,
             volumeIdentifierHint: volumeIdentifierHint,
             bookmarkIsStale: bookmarkIsStale,
+            sortOrder: sortOrder,
             revision: revision
         )
     }
