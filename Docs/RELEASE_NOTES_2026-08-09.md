@@ -61,6 +61,11 @@ This is a development validation checkpoint, not a public release.
   revision, remains cancellable, and reports partial failures without
   discarding completed imports. The focused app suite passed 6/6, including
   this batch-import regression.
+- Live service snapshots now carry the exact immutable boot-generation ID from
+  startup and after every successful republish, so component health no longer
+  reports a missing generation after an on-disk Active swap. This is recorded
+  in `Docs/validation/ACTIVE_GENERATION_HEALTH_2026-08-09.md`; it remains
+  observation evidence, not Q0/Q1/Q2 client-boot qualification.
 - The catalog mutation lane now prevents background reconciliation from
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the

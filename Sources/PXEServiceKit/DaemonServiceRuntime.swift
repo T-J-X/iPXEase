@@ -1093,7 +1093,7 @@ public actor DaemonServiceRuntime {
                 "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
             )
         }
-        _ = try await Self.publishOperation(
+        let initialPublication = try await Self.publishOperation(
             publisher: publisher,
             catalog: catalog,
             profiles: try await library.catalogMetadataSnapshot().profiles,
@@ -1167,7 +1167,8 @@ public actor DaemonServiceRuntime {
                 ] + serviceIdentity.httpPrivilegeDropArguments,
                 ownershipLedgerURL: stateRoot.appendingPathComponent("http-process.json")
             ),
-            ownerPID: client.processIdentifier
+            ownerPID: client.processIdentifier,
+            activeGeneration: initialPublication.generationID.uuidString.lowercased()
         )
         await recordStateTransition(.starting)
         let lease = try await coordinator.start(startConfiguration)
@@ -1539,7 +1540,7 @@ public actor DaemonServiceRuntime {
         _ = await recordServiceEvent(.snapshotChanged(revision: revision &+ receipt.revision))
         if Self.catalogMutationRequiresPublication(mutation),
            let context = try await publicationContext(for: library) {
-            _ = try await Self.publishOperation(
+            let publication = try await Self.publishOperation(
                 publisher: context.publisher,
                 catalog: try await library.catalogSnapshot(),
                 profiles: try await library.catalogMetadataSnapshot().profiles,
@@ -1548,6 +1549,7 @@ public actor DaemonServiceRuntime {
                 httpPort: context.httpPort,
                 libraryRoot: library.root
             )
+            await coordinator?.updateActiveGeneration(publication.generationID)
         }
         return receipt
     }
@@ -1806,7 +1808,7 @@ public actor DaemonServiceRuntime {
                 .appendingPathComponent("wimboot"),
             windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) })
         )
-        _ = try await Self.publishOperation(
+        let publication = try await Self.publishOperation(
             publisher: replacement,
             catalog: try await library.catalogSnapshot(),
             profiles: try await library.catalogMetadataSnapshot().profiles,
@@ -1816,6 +1818,7 @@ public actor DaemonServiceRuntime {
             libraryRoot: library.root
         )
         publisher = replacement
+        await coordinator?.updateActiveGeneration(publication.generationID)
     }
 
     private nonisolated static func isClientWritableCatalogMutation(
@@ -2057,7 +2060,7 @@ public actor DaemonServiceRuntime {
         let libraryRoot = library.root
         let remaining = try await library.reconcileOperations(publish: { catalog, record in
             let profiles = try await library.catalogMetadataSnapshot().profiles
-            return try await Self.publishOperation(
+            let publication = try await Self.publishOperation(
                 publisher: context.publisher,
                 catalog: catalog,
                 profiles: profiles,
@@ -2066,6 +2069,8 @@ public actor DaemonServiceRuntime {
                 httpPort: context.httpPort,
                 libraryRoot: libraryRoot
             )
+            await self.coordinator?.updateActiveGeneration(publication.generationID)
+            return publication
         })
         return remaining
     }

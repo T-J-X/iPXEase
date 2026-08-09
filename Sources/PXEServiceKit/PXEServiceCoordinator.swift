@@ -228,6 +228,18 @@ public actor PXEServiceCoordinator {
         )
     }
 
+    /// Updates the immutable generation currently served by the running
+    /// data-plane. Publication is atomic, so every component reports the same
+    /// generation ID rather than retaining the value from the initial start.
+    /// This is observation-only: it does not start, stop, or reconfigure any
+    /// supervised process.
+    public func updateActiveGeneration(_ generationID: UUID?) {
+        activeGeneration = generationID?.uuidString.lowercased()
+        for kind in ServiceComponentKind.allCases {
+            components[kind]?.activeGeneration = activeGeneration
+        }
+    }
+
     private func beginExpiryMonitor() {
         expiryTask?.cancel()
         expiryTask = Task { [weak self] in

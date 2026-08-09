@@ -51,13 +51,22 @@ func singleChildFailureEvidence() async throws {
         tftpRoot: tftpRoot
     )
 
+    let initialGeneration = UUID()
     _ = try await coordinator.start(BackendStartConfiguration(
         proxyDHCP: proxy,
         httpProcess: ChildProcessConfiguration(executableURL: executable, arguments: []),
-        ownerPID: 42
+        ownerPID: 42,
+        activeGeneration: initialGeneration.uuidString.lowercased()
     ))
 
     let running = await coordinator.snapshot()
+    #expect(running.activeGeneration == initialGeneration.uuidString.lowercased())
+    #expect(running.services.allSatisfy { $0.activeGeneration == initialGeneration.uuidString.lowercased() })
+    let replacementGeneration = UUID()
+    await coordinator.updateActiveGeneration(replacementGeneration)
+    let republished = await coordinator.snapshot()
+    #expect(republished.activeGeneration == replacementGeneration.uuidString.lowercased())
+    #expect(republished.services.allSatisfy { $0.activeGeneration == replacementGeneration.uuidString.lowercased() })
     let httpPID = try #require(running.services.first(where: { $0.kind == .http })?.processIdentifier)
     #expect(running.services.first(where: { $0.kind == .proxyDHCP })?.lifecycle == .running)
     #expect(running.services.first(where: { $0.kind == .tftp })?.lifecycle == .running)
