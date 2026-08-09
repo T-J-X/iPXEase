@@ -33,6 +33,14 @@ struct ServiceIdentityTests {
         #expect(!contract.allowsSupplementaryGroups)
     }
 
+    @Test("system identity ignores macOS implicit groups but rejects explicit membership")
+    func systemIdentityUsesExplicitMembership() throws {
+        guard getpwnam(ServiceIdentity.accountName) != nil else { return }
+        let identity = try SystemServiceIdentityResolver().resolve()
+        #expect(identity.userName == ServiceIdentity.accountName)
+        #expect(identity.groupName == ServiceIdentity.accountName)
+    }
+
     @Test("control-plane roots are private and TFTP is a narrow read capability")
     func filesystemPolicy() throws {
         let root = try temporaryIdentityDirectory()

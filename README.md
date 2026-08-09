@@ -73,11 +73,20 @@ The archive script targets `arm64 x86_64` by default on a compatible toolchain,
 but the current Xcode 27 beta selects arm64-only Swift compatibility libraries
 for this project. Universal Release is therefore not claimed by this checkpoint.
 
-This unsigned arm64 archive is useful for local UI/build validation only. The
-current XPC peer policy still expects an Apple team identity, so it must not be
-described as helper-capable. The personal R0 work will add and prove a bounded
-ad-hoc app/helper identity contract plus explicit administrator-approved
-installation before publishing a GitHub/manual/Homebrew artifact.
+This unsigned arm64 archive is useful for local UI/build validation only. For
+the private no-team helper lane, use the separate exact-pair builder:
+
+```sh
+OUTPUT_ROOT="$PWD/dist/local-helper" \
+DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
+./Scripts/build-local-helper-installer.sh
+```
+
+That path produces an arm64 ad-hoc app, a per-build root-owned pairing
+manifest, and an unsigned local package. It does not provide Gatekeeper,
+notarization, or public-distribution trust. Installation and helper approval
+remain explicit steps; the PXE data plane still starts only from the Start
+action.
 
 Create a Developer ID archive:
 

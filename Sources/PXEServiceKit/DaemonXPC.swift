@@ -806,28 +806,21 @@ public struct XPCClientCodeSigningValidator: Sendable {
     }
 
     public static func siblingApplicationRequirement(bundleIdentifier: String = "dev.pxestudio.app") throws -> String {
-        try siblingRequirement(bundleIdentifier: bundleIdentifier)
+        guard bundleIdentifier == XPCPeerIdentityContract.applicationIdentifier else {
+            throw ServiceError.invalidConfiguration("The helper requested an unexpected application identity.")
+        }
+        return try XPCPeerIdentityContract.resolvedApplicationRequirement()
+    }
+
+    public static func siblingHelperRequirement(bundleIdentifier: String = "dev.pxestudio.daemon") throws -> String {
+        guard bundleIdentifier == XPCPeerIdentityContract.helperIdentifier else {
+            throw ServiceError.invalidConfiguration("The application requested an unexpected helper identity.")
+        }
+        return try XPCPeerIdentityContract.resolvedHelperRequirement()
     }
 
     public static func siblingRequirement(bundleIdentifier: String) throws -> String {
-        var code: SecCode?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else {
-            throw ServiceError.invalidConfiguration("The helper's signing identity is unavailable.")
-        }
-        var staticCode: SecStaticCode?
-        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else {
-            throw ServiceError.invalidConfiguration("The helper's static signing identity is unavailable.")
-        }
-        var information: CFDictionary?
-        guard SecCodeCopySigningInformation(staticCode, [], &information) == errSecSuccess,
-              let dictionary = information as? [CFString: Any],
-              let teamIdentifier = dictionary[kSecCodeInfoTeamIdentifier] as? String,
-              !teamIdentifier.isEmpty else {
-            throw ServiceError.invalidConfiguration("The helper is not signed with a team identity.")
-        }
-        let safeIdentifier = bundleIdentifier.replacingOccurrences(of: "\"", with: "")
-        let safeTeam = teamIdentifier.replacingOccurrences(of: "\"", with: "")
-        return "identifier \"\(safeIdentifier)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(safeTeam)\""
+        try XPCPeerIdentityContract.currentDeveloperRequirement(peerIdentifier: bundleIdentifier)
     }
 
     public func validate(_ connection: NSXPCConnection) -> Bool {
@@ -1392,25 +1385,42 @@ final class XPCReplyBox: @unchecked Sendable {
 
 public final class ServiceXPCClient: @unchecked Sendable {
     public let machServiceName: String
+    public let identityResolutionError: String?
     private let connection: NSXPCConnection
 
     public init(
-        machServiceName: String = PXEDaemonXPCListener.defaultMachServiceName,
-        helperRequirement: String? = nil
+        machServiceName: String = PXEDaemonXPCListener.defaultMachServiceName
     ) {
         self.machServiceName = machServiceName
+        let requirement: String
+        do {
+            requirement = try XPCClientCodeSigningValidator.siblingHelperRequirement()
+            identityResolutionError = nil
+        } catch {
+            identityResolutionError = "The privileged helper identity could not be established: \(error.localizedDescription)"
+            requirement = XPCPeerIdentityContract.impossibleRequirement(
+                peerIdentifier: XPCPeerIdentityContract.helperIdentifier
+            )
+        }
         connection = NSXPCConnection(machServiceName: machServiceName, options: .privileged)
-        let requirement = helperRequirement
-            ?? (try? XPCClientCodeSigningValidator.siblingRequirement(bundleIdentifier: "dev.pxestudio.daemon"))
-            ?? "identifier \"dev.pxestudio.daemon\" and anchor apple generic and certificate leaf[subject.OU] = \"UNCONFIGURED\""
         connection.setCodeSigningRequirement(requirement)
         connection.remoteObjectInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
     }
 
-    public func resume() { connection.resume() }
+    public func resume() {
+        // A failed identity resolution must never even resume the NSXPC
+        // connection. The impossible requirement remains a defense-in-depth
+        // guard for callers that race construction, but it is not a launch
+        // path for an unpaired helper.
+        guard identityResolutionError == nil else { return }
+        connection.resume()
+    }
     public func invalidate() { connection.invalidate() }
 
     public func negotiateVersion(_ version: Int = BackendCapabilities.protocolVersion) async throws -> Int {
+        if let identityResolutionError {
+            throw ServiceError.invalidConfiguration(identityResolutionError)
+        }
         let negotiated: Int = try await withCheckedThrowingContinuation { continuation in
             let gate = XPCContinuationGate(continuation)
             guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in

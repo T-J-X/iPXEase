@@ -89,6 +89,12 @@ open PXEStudio.xcodeproj
 
 `Scripts/build-app.sh` is the canonical archive path. It defaults to an unsigned `arm64 x86_64` local build; set `SIGN_IDENTITY` and optionally `TEAM_ID` for Developer ID signing. It retains timestamped archives and preserves the previous app as a backup.
 
+For the private no-team helper lane, use `Scripts/build-local-helper-installer.sh`.
+It is intentionally separate from the Developer ID scripts, builds arm64 only,
+pins the exact app/helper CDHashes in a root-owned pairing manifest, and emits
+an unsigned package with installation-time ownership checks that still requires explicit administrator installation and
+`SMAppService` approval.
+
 `Scripts/notarize.sh` accepts only a valid Developer ID Application build. It retains the submitted zip so the exact notarization input can be audited.
 
 ## Reproducing boot components

@@ -1,0 +1,102 @@
+#!/bin/zsh
+set -euo pipefail
+
+app_path="/Applications/PXE Studio.app"
+pair_root="/Library/Application Support/PXEase"
+pair_path="$pair_root/peer-pair.plist"
+expected_application_identifier="dev.pxestudio.app"
+expected_helper_identifier="dev.pxestudio.daemon"
+expected_http_identifier="dev.pxestudio.http"
+expected_daemon_bundle_program="Contents/Library/LaunchServices/PXEStudioDaemon"
+
+if (( EUID != 0 )); then
+  echo "PXEase local-helper verification must run as root." >&2
+  exit 77
+fi
+
+refuse_untrusted_path() {
+  local path="$1"
+  if [[ ! -d "$path" || -L "$path" || "$(/usr/bin/stat -f '%Su' "$path")" != "root" ]]; then
+    echo "The installed path is not a root-owned directory: $path" >&2
+    exit 65
+  fi
+  if (( (8#$(/usr/bin/stat -f '%Lp' "$path") & 8#022) != 0 )); then
+    echo "The installed path is writable by group or other users: $path" >&2
+    exit 65
+  fi
+}
+
+refuse_untrusted_path "$app_path"
+refuse_untrusted_path "$pair_root"
+
+if [[ -n "$(/usr/bin/find -P "$app_path" ! -user root -print -quit)" ||
+      -n "$(/usr/bin/find -P "$app_path" \( -perm -020 -o -perm -002 \) -print -quit)" ]]; then
+  echo "Installed PXEase content is not root-owned and sealed against group/other writes." >&2
+  exit 65
+fi
+
+if [[ ! -f "$pair_path" || -L "$pair_path" || "$(/usr/bin/stat -f '%Su' "$pair_path")" != "root" ]]; then
+  echo "The local helper pairing manifest is not a root-owned regular file." >&2
+  exit 65
+fi
+if (( (8#$(/usr/bin/stat -f '%Lp' "$pair_path") & 8#022) != 0 )); then
+  echo "The local helper pairing manifest is writable by group or other users." >&2
+  exit 65
+fi
+if [[ "$(/usr/bin/stat -f '%l' "$pair_path")" != "1" ]]; then
+  echo "The local helper pairing manifest has unexpected hard links." >&2
+  exit 65
+fi
+
+if [[ "$(/usr/bin/plutil -extract schemaVersion raw -o - "$pair_path")" != "1" ||
+      "$(/usr/bin/plutil -extract applicationIdentifier raw -o - "$pair_path")" != "$expected_application_identifier" ||
+      "$(/usr/bin/plutil -extract helperIdentifier raw -o - "$pair_path")" != "$expected_helper_identifier" ]]; then
+  echo "The local helper pairing manifest does not name the expected product." >&2
+  exit 65
+fi
+
+signature_details() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1; }
+
+verify_local_signature() {
+  local path="$1"
+  local identifier="$2"
+  local details
+  details="$(signature_details "$path")"
+  if ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Identifier=$identifier" ||
+     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Signature=adhoc" ||
+     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "runtime" ||
+     /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "linker-signed" ||
+     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "TeamIdentifier=not set"; then
+    echo "The local artifact does not have the required sealed ad-hoc identity: $path" >&2
+    echo "$details" >&2
+    exit 65
+  fi
+  /usr/bin/codesign --verify --strict "$path"
+}
+
+verify_local_signature "$app_path" "$expected_application_identifier"
+verify_local_signature "$app_path/Contents/Library/LaunchServices/PXEStudioDaemon" "$expected_helper_identifier"
+verify_local_signature "$app_path/Contents/Library/LaunchServices/PXEHTTPServer" "$expected_http_identifier"
+/usr/bin/codesign --verify --deep --strict "$app_path"
+
+if [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_path/Contents/Info.plist")" != "$expected_application_identifier" ]]; then
+  echo "The installed app bundle identifier is not PXEase's fixed identity." >&2
+  exit 65
+fi
+if [[ "$(/usr/bin/plutil -extract BundleProgram raw -o - "$app_path/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist")" != "$expected_daemon_bundle_program" ]]; then
+  echo "The installed launch daemon does not use PXEase's bundled program path." >&2
+  exit 65
+fi
+
+extract_cdhash() { signature_details "$1" | /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'; }
+application_hash="$(extract_cdhash "$app_path")"
+helper_hash="$(extract_cdhash "$app_path/Contents/Library/LaunchServices/PXEStudioDaemon")"
+if [[ "$(/usr/bin/plutil -extract applicationCDHash raw -o - "$pair_path")" != "$application_hash" ||
+      "$(/usr/bin/plutil -extract helperCDHash raw -o - "$pair_path")" != "$helper_hash" ]]; then
+  echo "The installed app/helper pair does not match its protected manifest." >&2
+  exit 65
+fi
+
+"$app_path/Contents/Library/LaunchServices/PXEStudioDaemon" --help >/dev/null
+echo "PXEase local helper payload passed root ownership, exact pair, strict signature, and launch checks."
+echo "Registration still requires the user to approve the launch daemon through SMAppService/System Settings."

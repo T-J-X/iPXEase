@@ -1,0 +1,197 @@
+#!/bin/zsh
+set -euo pipefail
+
+# Private arm64 local-helper lane. Developer ID signing and notarization must
+# never silently fall back to this exact-pair ad-hoc path.
+project_root="${0:A:h:h}"
+output_root="${OUTPUT_ROOT:-$project_root/dist/local-helper}"
+configuration="${CONFIGURATION:-Release}"
+marketing_version="${MARKETING_VERSION:-0.1.0}"
+build_number="${BUILD_NUMBER:-1}"
+timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
+toolchain_root="${DEVELOPER_DIR:-/Applications/Xcode-27-beta-3.app/Contents/Developer}"
+xcodebuild_bin="$toolchain_root/usr/bin/xcodebuild"
+lipo_bin="$toolchain_root/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo"
+[[ -x "$xcodebuild_bin" ]] || xcodebuild_bin="xcodebuild"
+[[ -x "$lipo_bin" ]] || lipo_bin="/usr/bin/lipo"
+
+require_command() {
+  local command_name="$1"
+  if [[ "$command_name" == /* ]]; then
+    [[ -x "$command_name" ]] || { echo "Required command not found: $command_name" >&2; exit 69; }
+  else
+    command -v "$command_name" >/dev/null 2>&1 || { echo "Required command not found: $command_name" >&2; exit 69; }
+  fi
+}
+require_file() { [[ -f "$1" ]] || { echo "Required build input is missing: $1" >&2; exit 66; }; }
+verify_architecture() {
+  "$lipo_bin" -verify_arch arm64 "$1" >/dev/null 2>&1 || {
+    echo "The local-helper lane requires an arm64 payload: $1" >&2
+    /usr/bin/file "$1" >&2 || true
+    exit 65
+  }
+}
+signature_details() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1; }
+extract_cdhash() { signature_details "$1" | /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'; }
+verify_local_signature() {
+  local path="$1" identifier="$2" details
+  details="$(signature_details "$path")"
+  if ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Identifier=$identifier" ||
+     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Signature=adhoc" ||
+     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "runtime" ||
+     /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "linker-signed" ||
+     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "TeamIdentifier=not set"; then
+    echo "Unexpected local identity for $path" >&2
+    echo "$details" >&2
+    exit 65
+  fi
+  /usr/bin/codesign --verify --strict "$path"
+}
+
+require_command xcodegen
+require_command "$xcodebuild_bin"
+require_command codesign
+require_command pkgbuild
+require_file "$project_root/project.yml"
+require_file "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements"
+require_file "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements"
+require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
+require_file "$project_root/Scripts/verify-production-app-content.sh"
+require_file "$project_root/Scripts/Installer/preinstall"
+require_file "$project_root/Scripts/LocalInstaller/postinstall"
+
+for forbidden in SIGN_IDENTITY TEAM_ID INSTALLER_SIGN_IDENTITY; do
+  [[ -z "${(P)forbidden:-}" ]] || { echo "$forbidden is not accepted by the local-helper lane." >&2; exit 64; }
+done
+[[ "$build_number" =~ '^[1-9][0-9]*$' ]] || { echo "BUILD_NUMBER must be a positive integer." >&2; exit 64; }
+
+/bin/mkdir -p "$output_root/archives" "$output_root/backups"
+requested_staging_root="${STAGING_ROOT:-}"
+if [[ -n "$requested_staging_root" ]]; then
+  case "$requested_staging_root" in
+    "$output_root"/.local-helper-build.*) staging_root="$requested_staging_root";;
+    *) echo "STAGING_ROOT must be a private child of OUTPUT_ROOT with the .local-helper-build. prefix." >&2; exit 64;;
+  esac
+  /bin/mkdir -p "$staging_root"
+else
+  staging_root="$(/usr/bin/mktemp -d "$output_root/.local-helper-build.XXXXXX")"
+fi
+cleanup() {
+  case "$staging_root" in
+    "$output_root"/.local-helper-build.*) /bin/rm -rf -- "$staging_root";;
+    *) echo "Refusing to remove unexpected staging path: $staging_root" >&2;;
+  esac
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+temporary_archive="$staging_root/PXEStudio.xcarchive"
+derived_data="$staging_root/DerivedData"
+archived_app="$temporary_archive/Products/Applications/PXE Studio.app"
+cd "$project_root"
+env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
+  xcodegen generate --spec "$project_root/project.yml"
+env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
+  "$xcodebuild_bin" archive \
+  -project "$project_root/PXEStudio.xcodeproj" -scheme "PXE Studio" \
+  -configuration "$configuration" -archivePath "$temporary_archive" \
+  -derivedDataPath "$derived_data" SKIP_INSTALL=NO ARCHS=arm64 \
+  ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=26.0 \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=
+
+for artifact in \
+  "$archived_app/Contents/MacOS/PXE Studio" \
+  "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" \
+  "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"; do
+  require_file "$artifact"
+  verify_architecture "$artifact"
+done
+require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+"$project_root/Scripts/verify-production-app-content.sh" "$archived_app"
+/usr/bin/ditto --noextattr "$project_root/THIRD_PARTY_NOTICES.md" \
+  "$archived_app/Contents/Resources/ThirdParty/THIRD_PARTY_NOTICES.md"
+
+# This exception is local-only. Fixed rpaths, root ownership, and the exact
+# per-build pair manifest keep the framework graph inside the sealed app;
+# Developer ID entitlements and release scripts never receive this exception.
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier dev.pxestudio.daemon \
+  --entitlements "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements" \
+  "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier dev.pxestudio.http \
+  --entitlements "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements" \
+  "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier dev.pxestudio.dnsmasq \
+  "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+
+signed_dnsmasq_sha="$(/usr/bin/shasum -a 256 "$archived_app/Contents/Resources/ThirdParty/dnsmasq" | /usr/bin/awk '{print $1}')"
+/usr/bin/plutil -replace components.dnsmasq.binarySHA256 -string "$signed_dnsmasq_sha" \
+  "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier dev.pxestudio.app \
+  --entitlements "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements" \
+  "$archived_app"
+
+/usr/bin/codesign --verify --deep --strict "$archived_app"
+verify_local_signature "$archived_app" dev.pxestudio.app
+verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" dev.pxestudio.daemon
+verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer" dev.pxestudio.http
+"$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" --help >/dev/null
+
+application_cdhash="$(extract_cdhash "$archived_app")"
+helper_cdhash="$(extract_cdhash "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon")"
+[[ "$application_cdhash" =~ '^[0-9a-f]{40}$' && "$helper_cdhash" =~ '^[0-9a-f]{40}$' ]] || {
+  echo "The local pair did not produce exact arm64 CDHashes." >&2
+  exit 65
+}
+
+pair_manifest="$staging_root/peer-pair.plist"
+/usr/bin/plutil -create xml1 "$pair_manifest"
+/usr/bin/plutil -insert schemaVersion -integer 1 "$pair_manifest"
+/usr/bin/plutil -insert applicationIdentifier -string dev.pxestudio.app "$pair_manifest"
+/usr/bin/plutil -insert applicationCDHash -string "$application_cdhash" "$pair_manifest"
+/usr/bin/plutil -insert helperIdentifier -string dev.pxestudio.daemon "$pair_manifest"
+/usr/bin/plutil -insert helperCDHash -string "$helper_cdhash" "$pair_manifest"
+/bin/chmod 0444 "$pair_manifest"
+
+payload_root="$staging_root/payload"
+/bin/mkdir -p "$payload_root/Applications" "$payload_root/Library/Application Support/PXEase"
+/usr/bin/ditto --norsrc --noextattr "$archived_app" "$payload_root/Applications/PXE Studio.app"
+/usr/bin/ditto --norsrc --noextattr "$pair_manifest" "$payload_root/Library/Application Support/PXEase/peer-pair.plist"
+/bin/chmod 0755 "$payload_root/Library" "$payload_root/Library/Application Support" "$payload_root/Library/Application Support/PXEase"
+# `ditto --norsrc` keeps literal Finder/resource-fork sidecars out of the
+# staging tree. pkgbuild may still serialize macOS provenance metadata as
+# AppleDouble entries in the package BOM; those entries are package metadata,
+# not executable or resource payloads.
+/bin/chmod 0444 "$payload_root/Library/Application Support/PXEase/peer-pair.plist"
+
+package_scripts="$staging_root/package-scripts"
+/bin/mkdir -p "$package_scripts"
+/usr/bin/ditto "$project_root/Scripts/Installer/preinstall" "$package_scripts/preinstall"
+/usr/bin/ditto "$project_root/Scripts/LocalInstaller/postinstall" "$package_scripts/postinstall"
+/bin/chmod 0755 "$package_scripts/preinstall" "$package_scripts/postinstall"
+package_path="$output_root/PXEStudio-local-helper-${marketing_version}-${build_number}-${timestamp}.pkg"
+/usr/bin/pkgbuild --root "$payload_root" --install-location / --ownership recommended \
+  --identifier dev.pxestudio.local-helper.component --version "$build_number" \
+  --filter '(^|/)[.]_.*$' --filter '(^|/)[.]DS_Store$' \
+  --filter '(^|/)(CVS|[.]svn)(/|$)' \
+  --scripts "$package_scripts" "$package_path"
+
+published_app="$output_root/PXE Studio.app"
+if [[ -e "$published_app" || -L "$published_app" ]]; then
+  /bin/mv "$published_app" "$output_root/backups/PXE Studio-${timestamp}.app"
+fi
+/usr/bin/ditto --norsrc --noextattr "$archived_app" "$published_app"
+/usr/bin/ditto --norsrc --noextattr "$pair_manifest" "$output_root/peer-pair.plist"
+
+echo "Local app preflight: $published_app"
+echo "Local package (unsigned; admin approval required): $package_path"
+echo "Application CDHash: $application_cdhash"
+echo "Helper CDHash: $helper_cdhash"
+echo "No Developer ID, notarization, Gatekeeper, or physical PXE qualification is claimed."

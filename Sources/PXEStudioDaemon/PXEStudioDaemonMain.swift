@@ -22,8 +22,7 @@ struct PXEStudioDaemonMain {
             if arguments.isEmpty {
                 let runtime = DaemonServiceRuntime()
                 try await runtime.cleanUpOrphanedShares()
-                let requirement = (try? XPCClientCodeSigningValidator.siblingApplicationRequirement())
-                    ?? "identifier \"dev.pxestudio.app\" and anchor apple generic and certificate leaf[subject.OU] = \"UNCONFIGURED\""
+                let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
                 let listener = PXEDaemonXPCListener(
                     clientRequirement: requirement,
                     handler: { request, client in

@@ -21,6 +21,7 @@
 		0E65D66C2D403A0A3A004781 /* ImageLocationModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68DDCFFDCA95BF7036E1BDC0 /* ImageLocationModelTests.swift */; };
 		105E82671D9BF3607831CC70 /* ServiceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 357EE1D5D530BDD09B54FF2C /* ServiceModels.swift */; };
 		115A4EF846EC60395B6D81AD /* CapabilityClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE3A7E9192BE13DEBDF15555 /* CapabilityClaimTests.swift */; };
+		1211B188116F70DA07334075 /* LocalHelperPackagingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1145A9EC9B33E022758FE00A /* LocalHelperPackagingTests.swift */; };
 		17BC6C6354ECBA0A699D7C1E /* StudioNetworkServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A7F8F924D67BB2A94DA5A27 /* StudioNetworkServicesView.swift */; };
 		19878C508985AF0D482F6B6F /* ServiceEventModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D44187B9976163343FAA099 /* ServiceEventModels.swift */; };
 		19993A2E078AAC6F45D67AFC /* RecipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA524B2B68731E6663143022 /* RecipeTests.swift */; };
@@ -66,6 +67,7 @@
 		543A56F1BB5E6DFEE84822D3 /* ProductionCompositionIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA608272E180174B5A80261F /* ProductionCompositionIntegrationTests.swift */; };
 		588927C1AB440532867F6337 /* CapabilityClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B26420AC40A687B538AFA84 /* CapabilityClaimTests.swift */; };
 		588F7AD2C915CA5890CD3125 /* ManagedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43C8039A3F21DE02F6DFD507 /* ManagedLibrary.swift */; };
+		5A6FBF096E3D7C0093458B13 /* XPCPeerIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */; };
 		5B75CA673FDB9C9493C6F686 /* IPv4InterfaceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7F880B5D4BB9138520D588C /* IPv4InterfaceResolver.swift */; };
 		5BFC3DEA0C4ED7FCF423E957 /* AutomatedInstallModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D63C9D4112D8A8075EBA5C /* AutomatedInstallModelTests.swift */; };
 		5C855BB986B14ECF423CDAF9 /* ImagePreparationPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7963FBF7A48F168FBA8DAF29 /* ImagePreparationPresentationTests.swift */; };
@@ -107,6 +109,7 @@
 		82B8B06BB9302BB39B9B92F6 /* InspectorPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AFC412700471F4FDC535953 /* InspectorPresentationTests.swift */; };
 		889556BF89668E361E256DE6 /* StudioPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86583F6E9C763DAB4624FFBA /* StudioPreferences.swift */; };
 		8896E65E5361AE8D26597875 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		88E22145C1A34CF87C0A9D4F /* XPCPeerIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2620786B6552C2302C6EF53 /* XPCPeerIdentityTests.swift */; };
 		8974C0119B9D1822B95690B3 /* SourceObservationRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA05282FE47378DB6EDA71AB /* SourceObservationRuntimeTests.swift */; };
 		8AE19744FBC288E5A0B2D85D /* DownloadTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C5C7B99B0CECD808DADD5DE /* DownloadTransportTests.swift */; };
 		8B3E5DD48D642EB95A66E0EE /* StudioOperationState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB62D8EFB85BFE995FC3EA58 /* StudioOperationState.swift */; };
@@ -416,6 +419,7 @@
 		0D6B74B1065DE0F99D8417A8 /* DaemonXPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonXPC.swift; sourceTree = "<group>"; };
 		0DE340583513CAEBBD3A4E25 /* DiskImageMounter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageMounter.swift; sourceTree = "<group>"; };
 		1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = PXEServiceKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		1145A9EC9B33E022758FE00A /* LocalHelperPackagingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalHelperPackagingTests.swift; sourceTree = "<group>"; };
 		1395D0D266E1182AE611EC40 /* ImageLocationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLocationModels.swift; sourceTree = "<group>"; };
 		152C045000789BB212FFA325 /* DomainModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomainModels.swift; sourceTree = "<group>"; };
 		15ADBC8F6B1CF88D231E7C13 /* StudioImageLocationsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioImageLocationsSheet.swift; sourceTree = "<group>"; };
@@ -430,6 +434,7 @@
 		282CF5358411AB2FCAC1B017 /* SystemPowerEventTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemPowerEventTests.swift; sourceTree = "<group>"; };
 		28CD85CD94F97B6E07B0EAD3 /* PXEStudioApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PXEStudioApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2C02FBF05D0B94F17743ACAB /* WindowsInstallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsInstallTests.swift; sourceTree = "<group>"; };
+		2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPCPeerIdentity.swift; sourceTree = "<group>"; };
 		2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNetworkInterface.swift; sourceTree = "<group>"; };
 		2FE893E1CA16A799860E5E76 /* ReadOnlyISODescriptorVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadOnlyISODescriptorVerifier.swift; sourceTree = "<group>"; };
 		33344F4B061AC1968A1509F1 /* StudioLoadableStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioLoadableStateTests.swift; sourceTree = "<group>"; };
@@ -558,6 +563,7 @@
 		D15F6E4ED1E3BFEBD7F6E160 /* ImportCancellationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportCancellationTests.swift; sourceTree = "<group>"; };
 		D182C064481B3651DAE6F22C /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		D1D63C9D4112D8A8075EBA5C /* AutomatedInstallModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomatedInstallModelTests.swift; sourceTree = "<group>"; };
+		D2620786B6552C2302C6EF53 /* XPCPeerIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPCPeerIdentityTests.swift; sourceTree = "<group>"; };
 		D4AEFD64374FE4543988869A /* StudioBuildInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioBuildInfo.swift; sourceTree = "<group>"; };
 		D614DB96375DC1B243F50089 /* ProductionCompositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductionCompositionTests.swift; sourceTree = "<group>"; };
 		D7047BAB821BD20D6D7A9D62 /* StudioPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioPreferencesTests.swift; sourceTree = "<group>"; };
@@ -685,6 +691,7 @@
 				70892D0921CAB8AF9FFAFB18 /* ImageLocationRuntimeAuthorizationTests.swift */,
 				8BDA7BC9B354B958DD727871 /* ImageLocationXPCTests.swift */,
 				077DA91843D000D480C06B28 /* LibrarySourceTests.swift */,
+				1145A9EC9B33E022758FE00A /* LocalHelperPackagingTests.swift */,
 				8DBE45FCA4B9E86BDD6C013A /* ManagementAuthorizationTests.swift */,
 				38607449F03FC1ADBF5BBD7C /* OperationJournalTests.swift */,
 				4B25AA00FAF622CBC4F0E2C1 /* ReadinessTests.swift */,
@@ -699,6 +706,7 @@
 				C90319EA6C4859AD1370F55A /* SourceObservationXPCTests.swift */,
 				05A2EC80F753FE84AB0A2AC3 /* UserTrustedDownloadSourceTests.swift */,
 				2C02FBF05D0B94F17743ACAB /* WindowsInstallTests.swift */,
+				D2620786B6552C2302C6EF53 /* XPCPeerIdentityTests.swift */,
 			);
 			path = PXEServiceKitTests;
 			sourceTree = "<group>";
@@ -943,6 +951,7 @@
 				4CEBB881236C13883B9BB0AE /* TemporarySMBShareManager.swift */,
 				52853C9EA5E1CAD3194C1500 /* WindowsInstallSessionManager.swift */,
 				F97BA7E0DCF3BC79ECB1EC92 /* WindowsMediaQualification.swift */,
+				2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */,
 				A7196A0DC47D9F7805268A99 /* XPCWorkAdmission.swift */,
 			);
 			path = PXEServiceKit;
@@ -1318,7 +1327,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nhelper_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchServices\"\ndaemon_plist_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\nmkdir -p \"$helper_dir\" \"$daemon_plist_dir\"\nditto \"$BUILT_PRODUCTS_DIR/PXEStudioDaemon\" \"$helper_dir/PXEStudioDaemon\"\nditto \"$BUILT_PRODUCTS_DIR/PXEHTTPServer\" \"$helper_dir/PXEHTTPServer\"\nditto \"$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist\" \"$daemon_plist_dir/dev.pxestudio.daemon.plist\"\nif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEStudioDaemon\"\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEHTTPServer\"\nfi\n";
+			shellScript = "set -eu\nhelper_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchServices\"\ndaemon_plist_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\nmkdir -p \"$helper_dir\" \"$daemon_plist_dir\"\nditto \"$BUILT_PRODUCTS_DIR/PXEStudioDaemon\" \"$helper_dir/PXEStudioDaemon\"\nditto \"$BUILT_PRODUCTS_DIR/PXEHTTPServer\" \"$helper_dir/PXEHTTPServer\"\nditto \"$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist\" \"$daemon_plist_dir/dev.pxestudio.daemon.plist\"\nif [ \"${CODE_SIGN_IDENTITY:-}\" = \"-\" ]; then\n  # Xcode gives standalone ad-hoc tool products a generated\n  # identifier. Re-sign the embedded tools with their declared\n  # product identifiers so the local CDHash pairing contract can\n  # bind a stable role without weakening the exact per-build hash.\n  /usr/bin/codesign --force --sign - --identifier dev.pxestudio.daemon \"$helper_dir/PXEStudioDaemon\"\n  /usr/bin/codesign --force --sign - --identifier dev.pxestudio.http \"$helper_dir/PXEHTTPServer\"\nelif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEStudioDaemon\"\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEHTTPServer\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1340,6 +1349,7 @@
 				DE0BB4D32FCB14A5C3BA7DB6 /* ImageLocationRuntimeAuthorizationTests.swift in Sources */,
 				4174DDB94BED258ED85C2EF9 /* ImageLocationXPCTests.swift in Sources */,
 				20189BFF982935620EE0B12A /* LibrarySourceTests.swift in Sources */,
+				1211B188116F70DA07334075 /* LocalHelperPackagingTests.swift in Sources */,
 				5257F0973BB2D06D5DE50021 /* ManagementAuthorizationTests.swift in Sources */,
 				62F8770E2568E28E7AD04E0B /* OperationJournalTests.swift in Sources */,
 				6DC75B7C6D035FD2C0FED9F8 /* ReadOnlyISODescriptorVerifierTests.swift in Sources */,
@@ -1354,6 +1364,7 @@
 				D45D0606F0BED5368348B991 /* SourceObservationXPCTests.swift in Sources */,
 				6B6F1DF33EA1401770645DF1 /* UserTrustedDownloadSourceTests.swift in Sources */,
 				C10042A57C4FA0F3A14709B4 /* WindowsInstallTests.swift in Sources */,
+				88E22145C1A34CF87C0A9D4F /* XPCPeerIdentityTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1410,6 +1421,7 @@
 				F04C93B95005BBA428F820F0 /* TemporarySMBShareManager.swift in Sources */,
 				DABCD6FD48B1D066BFFD2670 /* WindowsInstallSessionManager.swift in Sources */,
 				C17B4FA7E971BA9188EC9C54 /* WindowsMediaQualification.swift in Sources */,
+				5A6FBF096E3D7C0093458B13 /* XPCPeerIdentity.swift in Sources */,
 				222E95FD8E14A7A0987CFA7A /* XPCWorkAdmission.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

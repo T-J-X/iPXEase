@@ -3,8 +3,11 @@ set -euo pipefail
 
 app_path="/Applications/PXE Studio.app"
 support_root="/Library/Application Support/PXE Studio"
+local_pair_root="/Library/Application Support/PXEase"
+local_pair_path="$local_pair_root/peer-pair.plist"
 service_name="_pxestudio"
 component_receipt="dev.pxestudio.app.component"
+local_component_receipt="dev.pxestudio.local-helper.component"
 purge=false
 
 usage() {
@@ -89,6 +92,35 @@ if [[ -e "$app_path" || -L "$app_path" ]]; then
   fi
 fi
 
+if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
+  local_pair_root_mode="$(/usr/bin/stat -f '%Lp' "$local_pair_root")"
+  if [[ ! -d "$local_pair_root" || -L "$local_pair_root" ||
+        "$(/usr/bin/stat -f '%Su' "$local_pair_root")" != "root" ]]; then
+    echo "Refusing to remove an unexpected or non-root-owned local helper pair path: $local_pair_root" >&2
+    exit 65
+  fi
+  if (( (8#$local_pair_root_mode & 8#022) != 0 )); then
+    echo "Refusing to remove a writable local helper pair path: $local_pair_root" >&2
+    exit 65
+  fi
+  local_pair_mode="$(/usr/bin/stat -f '%Lp' "$local_pair_path")"
+  if [[ ! -f "$local_pair_path" || -L "$local_pair_path" ||
+        "$(/usr/bin/stat -f '%Su' "$local_pair_path")" != "root" ||
+        "$(/usr/bin/stat -f '%l' "$local_pair_path")" != "1" ]]; then
+    echo "Refusing to remove an unexpected local helper pairing manifest." >&2
+    exit 65
+  fi
+  if (( (8#$local_pair_mode & 8#022) != 0 )); then
+    echo "Refusing to remove a writable local helper pairing manifest." >&2
+    exit 65
+  fi
+  unexpected_pair_content="$(/usr/bin/find -P "$local_pair_root" -mindepth 1 -maxdepth 1 ! -name peer-pair.plist -print -quit)"
+  if [[ -n "$unexpected_pair_content" ]]; then
+    echo "Refusing to remove unexpected content beside the local helper pairing manifest." >&2
+    exit 65
+  fi
+fi
+
 user_exists=false
 group_exists=false
 if [[ "$purge" == true ]]; then
@@ -134,16 +166,18 @@ if [[ "$purge" == true ]]; then
     hidden="$(/usr/bin/dscl . -read "/Users/$service_name" IsHidden | /usr/bin/awk -F ': ' '{ print $2 }')"
     password="$(/usr/bin/dscl . -read "/Users/$service_name" Password | /usr/bin/awk -F ': ' '{ print $2 }')"
     group_members="$(/usr/bin/dscl . -read "/Groups/$service_name" GroupMembership 2>/dev/null | /usr/bin/awk -F ': ' '{ print $2 }')"
+    explicit_groups="$(/usr/bin/dscl . -search /Groups GroupMembership "$service_name" 2>/dev/null |
+      /usr/bin/awk -v service="$service_name" '$1 != service { print $1; exit }')"
     if [[ "$uid" != "$gid" || "$user_gid" != "$gid" ||
           "$home" != "/var/empty" || "$shell" != "/usr/bin/false" ||
           "$hidden" != "1" || "$password" != "*" ||
           (-n "$group_members" && "$group_members" != "$service_name") ||
-          "$(/usr/bin/id -G "$service_name" | /usr/bin/xargs)" != "$gid" ]]; then
+          -n "$explicit_groups" ]]; then
       echo "The existing _pxestudio identity does not match PXEase's locked contract and was not deleted." >&2
       exit 65
     fi
-    if [[ "$(/usr/bin/dscl . -search /Users UniqueID "$uid" | /usr/bin/awk '{ print $1 }')" != "$service_name" ||
-          "$(/usr/bin/dscl . -search /Groups PrimaryGroupID "$gid" | /usr/bin/awk '{ print $1 }')" != "$service_name" ]]; then
+    if [[ "$(/usr/bin/dscl . -search /Users UniqueID "$uid" | /usr/bin/awk '$2 == "UniqueID" { print $1 }')" != "$service_name" ||
+          "$(/usr/bin/dscl . -search /Groups PrimaryGroupID "$gid" | /usr/bin/awk '$2 == "PrimaryGroupID" { print $1 }')" != "$service_name" ]]; then
       echo "The _pxestudio numeric identity is not unique and was not deleted." >&2
       exit 65
     fi
@@ -168,9 +202,14 @@ if [[ -e "$app_path" || -L "$app_path" ]]; then
   /bin/rm -rf -- "$app_path"
   echo "Removed: $app_path"
 fi
+if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
+  /bin/rm -rf -- "$local_pair_root"
+  echo "Removed: $local_pair_root"
+fi
 
 if [[ "$purge" != true ]]; then
   /usr/sbin/pkgutil --forget "$component_receipt" >/dev/null 2>&1 || true
+  /usr/sbin/pkgutil --forget "$local_component_receipt" >/dev/null 2>&1 || true
   echo "Retained managed data and _pxestudio identity for a future reinstall: $support_root"
   exit 0
 fi
@@ -188,5 +227,6 @@ if [[ "$user_exists" == true ]]; then
 fi
 
 /usr/sbin/pkgutil --forget "$component_receipt" >/dev/null 2>&1 || true
+/usr/sbin/pkgutil --forget "$local_component_receipt" >/dev/null 2>&1 || true
 
 echo "PXEase full uninstall completed."

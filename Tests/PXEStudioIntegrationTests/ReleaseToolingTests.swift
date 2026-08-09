@@ -11,10 +11,12 @@ struct ReleaseToolingTests {
             "Scripts/notarize.sh",
             "Scripts/generate-appcast.sh",
             "Scripts/build-installer.sh",
+            "Scripts/build-local-helper-installer.sh",
             "Scripts/notarize-installer.sh",
             "Scripts/uninstall.sh",
             "Scripts/Installer/preinstall",
             "Scripts/Installer/postinstall",
+            "Scripts/LocalInstaller/postinstall",
         ]
 
         let result = try run(
@@ -143,6 +145,47 @@ struct ReleaseToolingTests {
         #expect(helper.contains("pxe_verify_appcast_signatures"))
         #expect(helper.contains("namespace-uri()=\"http://www.andymatuschak.org/xml-namespaces/sparkle\""))
         #expect(appcast.contains("pxe_verify_appcast_signatures"))
+    }
+
+    @Test("local helper packaging is an explicit, isolated exact-pair lane")
+    func localHelperPackagingContract() throws {
+        let localBuild = try scriptSource("Scripts/build-local-helper-installer.sh")
+        let localPostinstall = try scriptSource("Scripts/LocalInstaller/postinstall")
+        let releaseBuild = try scriptSource("Scripts/build-app.sh")
+        let releaseInstaller = try scriptSource("Scripts/build-installer.sh")
+        let uninstall = try scriptSource("Scripts/uninstall.sh")
+        let appEntitlements = try PropertyListSerialization.propertyList(
+            from: try Data(contentsOf: repositoryRoot.appendingPathComponent("Resources/App/PXEStudioLocalAdHoc.entitlements")),
+            options: [],
+            format: nil
+        ) as? [String: Any]
+        let helperEntitlements = try PropertyListSerialization.propertyList(
+            from: try Data(contentsOf: repositoryRoot.appendingPathComponent("Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements")),
+            options: [],
+            format: nil
+        ) as? [String: Any]
+
+        #expect(localBuild.contains("CODE_SIGN_IDENTITY=-"))
+        #expect(localBuild.contains("AD_HOC_CODE_SIGNING_ALLOWED=YES"))
+        #expect(localBuild.contains("PXEStudioLocalAdHoc.entitlements"))
+        #expect(localBuild.contains("PXEStudioDaemonLocalAdHoc.entitlements"))
+        #expect(localBuild.contains("peer-pair.plist"))
+        #expect(localBuild.contains("dev.pxestudio.local-helper.component"))
+        #expect(localBuild.contains("No Developer ID, notarization, Gatekeeper"))
+        #expect(!releaseBuild.contains("PXEStudioLocalAdHoc"))
+        #expect(!releaseBuild.contains("disable-library-validation"))
+        #expect(!releaseInstaller.contains("local-helper"))
+
+        #expect(localPostinstall.contains("pair_root=\"/Library/Application Support/PXEase\""))
+        #expect(localPostinstall.contains("pair_path=\"$pair_root/peer-pair.plist\""))
+        #expect(localPostinstall.contains("/usr/bin/codesign --verify --deep --strict"))
+        #expect(localPostinstall.contains("Signature=adhoc"))
+        #expect(localPostinstall.contains("TeamIdentifier=not set"))
+        #expect(localPostinstall.contains("--help"))
+        #expect(uninstall.contains("local_pair_root=\"/Library/Application Support/PXEase\""))
+        #expect(uninstall.contains("local_component_receipt=\"dev.pxestudio.local-helper.component\""))
+        #expect(appEntitlements?["com.apple.security.cs.disable-library-validation"] as? Bool == true)
+        #expect(helperEntitlements?["com.apple.security.cs.disable-library-validation"] as? Bool == true)
     }
 
     @Test("release cleanup traps terminate on signals")
@@ -486,6 +529,8 @@ struct ReleaseToolingTests {
         #expect(source.contains("IsHidden \"1\""))
         #expect(source.contains("The _pxestudio numeric identity is not unique"))
         #expect(source.contains("has supplementary groups"))
+        #expect(source.contains("dscl . -search /Groups GroupMembership"))
+        #expect(!source.contains("id -G \"$service_name\""))
     }
 
     private var repositoryRoot: URL {

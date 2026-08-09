@@ -62,3 +62,9 @@ smoke.
 - Interactive versus unattended Ubuntu delivery remains fail-closed. No
   placeholder toggle, seed transport, secret handling, recovery path, or
   automated adapter was enabled by this checkpoint.
+- An isolated Ubuntu Desktop NoCloud preflight later proved only that the
+  guest fetched hashed `meta-data` and `user-data`; the guest did not produce
+  its qualification marker, and a disk-only follow-up did not boot the
+  resulting qcow2. The retained record is
+  `UBUNTU_UNATTENDED_NOCLOUD_VM_2026-08-09.md`; it does not advance Q0/Q1 or
+  enable unattended publication.

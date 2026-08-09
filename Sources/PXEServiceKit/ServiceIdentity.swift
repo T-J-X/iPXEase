@@ -102,8 +102,8 @@ public struct SystemServiceIdentityResolver: ServiceIdentityResolving {
                 "The _pxestudio numeric identity does not resolve uniquely back to the dedicated account."
             )
         }
-        let groups = try supplementaryGroups(for: identity)
-        guard groups == [identity.groupID] else {
+        let supplementaryGroups = try explicitlyGrantedSupplementaryGroups(for: identity)
+        guard supplementaryGroups.isEmpty else {
             throw ServiceError.invalidConfiguration(
                 "The _pxestudio account must not belong to supplementary groups."
             )
@@ -111,27 +111,31 @@ public struct SystemServiceIdentityResolver: ServiceIdentityResolving {
         return identity
     }
 
-    private func supplementaryGroups(for identity: ServiceIdentity) throws -> [gid_t] {
-        guard identity.groupID <= gid_t(Int32.max) else {
-            throw ServiceError.invalidConfiguration("The _pxestudio group identifier is outside the supported range.")
-        }
-        var count: Int32 = 0
-        _ = identity.userName.withCString { name in
-            getgrouplist(name, Int32(identity.groupID), nil, &count)
-        }
-        guard count > 0, count <= 1_024 else {
-            throw ServiceError.invalidConfiguration("Could not enumerate the _pxestudio account groups safely.")
-        }
-        var groups = [Int32](repeating: 0, count: Int(count))
-        let status = identity.userName.withCString { name in
-            groups.withUnsafeMutableBufferPointer { buffer in
-                getgrouplist(name, Int32(identity.groupID), buffer.baseAddress, &count)
+    private func explicitlyGrantedSupplementaryGroups(for identity: ServiceIdentity) throws -> [gid_t] {
+        setgrent()
+        defer { endgrent() }
+
+        var groupsChecked = 0
+        var explicitGroups = [gid_t]()
+        while let group = getgrent()?.pointee {
+            groupsChecked += 1
+            guard groupsChecked <= 4_096 else {
+                throw ServiceError.invalidConfiguration("Could not enumerate the _pxestudio account groups safely.")
+            }
+            guard group.gr_gid != identity.groupID,
+                  let members = group.gr_mem else {
+                continue
+            }
+            var index = 0
+            while let member = members[index] {
+                if String(cString: member) == identity.userName {
+                    explicitGroups.append(group.gr_gid)
+                    break
+                }
+                index += 1
             }
         }
-        guard status >= 0, count > 0, count <= groups.count else {
-            throw ServiceError.invalidConfiguration("Could not verify the _pxestudio account group isolation.")
-        }
-        return Set(groups.prefix(Int(count)).map { gid_t(bitPattern: $0) }).sorted()
+        return explicitGroups
     }
 }
 

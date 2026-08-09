@@ -33,15 +33,16 @@ must remain visible until the corresponding evidence is retained.
   leave the previous immutable Active generation authoritative until retry or
   service stop; generation-bound UI projection and fail-closed recovery remain
   open work.
-- The personal local installer/helper, replacement, rollback, and uninstall
-  lane is not yet implemented or qualified. The bounded ad-hoc app/helper
-  identity contract remains implementation work. A true no-Team-ID ad-hoc
-  pair has no stable signer identity and would require mutually exclusive,
-  exact per-build CDHash requirements plus a root-owned sealed install path;
-  that lifecycle is not implemented. The current unsigned or ad-hoc archive is
-  therefore not helper-capable. Administrator-approved install and lifecycle
-  acceptance must follow. Developer ID, notarization, and App Store
-  distribution are deferred.
+- The personal local installer/helper lane now has an explicit arm64 builder,
+  exact per-build app/helper CDHash manifest, installation-encoded ownership,
+  strict postinstall checks, and uninstall refusal checks. Package version 4
+  installed successfully and its exact pair passed the root-owned postinstall
+  checks, but the installed app still reports the daemon as
+  `SMAppService` `.notFound`, so Login Items approval and launchd/XPC
+  negotiation were not established. Replacement, rollback, installed-artifact
+  rejection, and full uninstall acceptance remain open. The local lane uses a
+  deliberately separate ad-hoc library-validation exception; Developer ID,
+  notarization, Gatekeeper, and App Store distribution remain deferred.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 
