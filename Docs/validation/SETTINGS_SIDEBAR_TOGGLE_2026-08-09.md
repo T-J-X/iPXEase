@@ -312,3 +312,14 @@ authoritative Windows media presentation metadata (build, servicing build,
 language, editions) and legacy-safe DTO decoding; it does not claim the open
 GPT/MBR, driver, Secure Boot, unattended, physical PXE, or signed-helper
 gates.
+
+## Latest iVentoy-plan alignment gate
+
+The current synchronized `master` checkpoint is `a7c213b`. The direct Xcode 27
+arm64 `ARCHS=arm64 ./Scripts/check.sh` gate was rerun after reviewing the
+iVentoy implementation plan and passed 19, 160, 363, and 77 serial SwiftPM
+test products (619 tests total), the arm64 Debug build, production-content
+fixture guard, and Q2 workflow smoke. The exact retained log is
+`.build/validation/check-iventoy-plan-final-20260809.log`. This is a local
+integration gate only: Q0/Q1/Q2 guest outcomes, physical PXE, Secure Boot,
+unattended-install adapters, and signed helper distribution remain open.
