@@ -262,16 +262,20 @@ struct PrivateBoundedLogSinkTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let executable = root.appendingPathComponent("lease-argument-dnsmasq")
         let argumentsFile = root.appendingPathComponent("arguments")
+        let leaseFile = root.appendingPathComponent("Runtime/dnsmasq.leases")
         try writeIdentityTestExecutable(
             """
             #!/bin/sh
+            if [ ! -d "\(leaseFile.deletingLastPathComponent().path)" ]; then
+                printf '%s\n' 'lease parent missing' >&2
+                exit 42
+            fi
             printf '%s\\n' "$@" > "\(argumentsFile.path)"
             exec /bin/sleep 30
             """,
             to: executable
         )
         let configuration = try identityDNSMasqConfiguration(in: root)
-        let leaseFile = root.appendingPathComponent("Runtime/dnsmasq.leases")
         let supervisor = DNSMasqSupervisor(
             executableURL: executable,
             configurationURL: root.appendingPathComponent("State/dnsmasq.conf"),
@@ -283,6 +287,11 @@ struct PrivateBoundedLogSinkTests {
             try await supervisor.start(configuration)
             let arguments = try String(contentsOf: argumentsFile, encoding: .utf8)
             #expect(arguments.contains("--dhcp-leasefile=\(leaseFile.path)"))
+            let attributes = try FileManager.default.attributesOfItem(
+                atPath: leaseFile.deletingLastPathComponent().path
+            )
+            let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            #expect(permissions & 0o077 == 0)
             try await supervisor.stop()
         } catch {
             try? await supervisor.stop()

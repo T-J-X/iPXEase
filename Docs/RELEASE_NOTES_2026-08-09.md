@@ -4,7 +4,7 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Source checkpoint `8b80a1b` is clean and passed the source/build gate;
+- Prior source checkpoint `8b80a1b` was clean and passed the source/build gate;
   later documentation-only commits have advanced the synchronized tip while
   preserving that source result. `git rev-parse HEAD` and `origin/master` are
   authoritative for the current docs tip.
@@ -37,6 +37,14 @@ This is a development validation checkpoint, not a public release.
   exact per-build CDHashes. The focused managed-dnsmasq-lease regression passes
   1/1. Package installation and helper replacement still require the explicit
   administrator-approved installer step.
+
+- The dnsmasq supervisor now creates its private managed lease-file parent
+  before launch, fixing the fresh-runtime `dnsmasq.leases: No such file or
+  directory` failure shown by the local start path. The complete arm64
+  PXEServiceKit target passed 369/369, and the canonical arm64 gate passed
+  19/167/369/77 (632 total), Debug build, fixture guard, and Q2 workflow smoke;
+  this is a local runtime fix, not PXE or client-qualification evidence. See
+  `Docs/validation/DNSMASQ_LEASE_PARENT_2026-08-09.md`.
 
 - Mounted Windows metadata is now decoded from bounded UTF-8 or UTF-16 files,
   so a renamed Windows 11 ISO with UTF-16 `idwbinfo.txt` is classified from

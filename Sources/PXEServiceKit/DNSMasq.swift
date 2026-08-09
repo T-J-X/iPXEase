@@ -301,6 +301,28 @@ public actor DNSMasqSupervisor {
         try Data(result.renderedConfiguration.utf8).write(to: configurationURL, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationURL.path)
 
+        // dnsmasq creates the lease file itself, but it does not create its
+        // parent directory. A fresh service runtime must provision that
+        // managed directory before launching the dropped-privilege process;
+        // otherwise startup fails with ENOENT even though preflight passed.
+        if let leaseFileURL {
+            let leaseDirectory = leaseFileURL.deletingLastPathComponent()
+            guard leaseDirectory.path != "/",
+                  leaseDirectory.path != configurationURL.deletingLastPathComponent().path else {
+                throw ServiceError.invalidConfiguration(
+                    "dnsmasq lease storage must use a separate managed directory."
+                )
+            }
+            try FileManager.default.createDirectory(
+                at: leaseDirectory,
+                withIntermediateDirectories: true
+            )
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: leaseDirectory.path
+            )
+        }
+
         let pipe = Pipe()
         let newProcess = Process()
         newProcess.executableURL = executableURL

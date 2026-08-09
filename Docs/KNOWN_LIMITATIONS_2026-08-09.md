@@ -63,6 +63,11 @@ must remain visible until the corresponding evidence is retained.
   retained live owner-claim check. The main app remains Offline when the
   pinned dnsmasq component is absent; no server listener or PXE boot claim is
   implied.
+- The managed dnsmasq supervisor now provisions a private lease-file parent
+  before launch; its focused PXEServiceKit regression and the complete service
+  target pass 369/369 on arm64. This fixes local fresh-runtime startup only and
+  does not close the external PXE, guest, physical-client, or signed-helper
+  gates. See `Docs/validation/DNSMASQ_LEASE_PARENT_2026-08-09.md`.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 
@@ -95,7 +100,7 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current source/test checkpoint `8b80a1b` (with later documentation-only
+- The prior source/test checkpoint `8b80a1b` (with later documentation-only
   commits on top) passed the complete arm64 `Scripts/check.sh` gate with
   19/167/369/77 test
   products (632 total), the Xcode Debug build, production fixture guard, and
