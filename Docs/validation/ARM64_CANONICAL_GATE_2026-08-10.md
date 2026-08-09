@@ -1,8 +1,10 @@
 # Current arm64 canonical gate — 2026-08-10
 
-This record is for synchronized source tip
-`4c9a7bb3e1e5e7a9e0f490974dcc19f994aef17e`. It is local source/build
-evidence, not PXE client qualification.
+This record is for synchronized checkout tip
+`0c69de1521db491a282f1bea402f24241a1f4c29`. The source implementation was
+unchanged after the previously recorded source gate; this exact rerun also
+includes the synchronized evidence-only documentation commit. It is local
+source/build evidence, not PXE client qualification.
 
 Command:
 
@@ -11,7 +13,7 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
   ARCHS=arm64 ./Scripts/check.sh
 ```
 
-Retained log: `.build/validation/check-menu-freshness-cleanup-20260810.log`
+Retained log: `.build/validation/check-current-0c69de1-20260810.log`
 (local, ignored).
 
 Result: exit 0. The serial SwiftPM products passed 20 + 168 + 369 + 79 =
