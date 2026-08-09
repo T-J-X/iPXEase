@@ -14,8 +14,10 @@ The user is currently using the app privately and will host it on GitHub. App St
 
 - Workspace: `/Users/terry/Documents/PXE`
 - Branch: `master`
-- Current HEAD and `origin/master`: `589d9a74285fc49dc084b704b6096e4caec79b85`
-- Last committed slice: `589d9a7 Align authoritative handoff with current checkpoint`
+- Current HEAD and `origin/master`: synchronized; run `git rev-parse HEAD`
+  and `git ls-remote origin refs/heads/master` for the exact current hash.
+- Last committed slice: this handoff alignment and the arm64 release/provider
+  evidence immediately preceding it.
 - Previous important commits:
   - `a85f953 Record current arm64 release build`
   - `330c2e7 Add verified older Ubuntu download artifact`
