@@ -47,6 +47,19 @@ public enum OperatingSystemFamily: String, Codable, Sendable, CaseIterable {
     case unknown
 }
 
+extension OperatingSystemFamily {
+    var coreFamily: PXECore.OperatingSystemFamily {
+        switch self {
+        case .ubuntu: .ubuntu
+        case .debian: .debian
+        case .fedora: .fedora
+        case .archLinux: .archLinux
+        case .windows10, .windows11: .windows
+        case .unknown: .unknown
+        }
+    }
+}
+
 public enum ImageArchitecture: String, Codable, Sendable, CaseIterable {
     case x86_64
     case arm64
@@ -232,6 +245,12 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
         self.sourceIntegrity = sourceIntegrity
         self.extractedAssetIntegrityState = extractedAssetIntegrityState
         self.extractedAssetIntegrity = extractedAssetIntegrity
+    }
+}
+
+extension ManagedBootImage {
+    var clientPublicationBlockReason: PXECore.BootClientPublicationBlockReason? {
+        PXECore.BootClientPublicationPolicy.blockReason(for: classification.family.coreFamily)
     }
 }
 

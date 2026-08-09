@@ -246,6 +246,84 @@ struct ProfileMutationTests {
         manual.automatedInstall = nil
         #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: manual) == nil)
     }
+
+    @Test("next client menu excludes backend-ready Windows profiles and selects an eligible default")
+    func clientMenuEligibilityProjection() {
+        let windowsID = UUID(uuidString: "8A000000-0000-0000-0000-000000000001")!
+        let linuxID = UUID(uuidString: "8A000000-0000-0000-0000-000000000002")!
+        let windowsProfile = StudioBootProfile(
+            id: UUID(uuidString: "8A000000-0000-0000-0000-000000000003")!,
+            name: "Windows candidate",
+            subtitle: "Windows 11 LTSC",
+            imageID: windowsID,
+            isEnabled: true,
+            isDefault: true,
+            timeoutSeconds: 15,
+            firmware: "uefiX64",
+            sortOrder: 0,
+            allowedFirmware: [.uefiX64]
+        )
+        let linuxProfile = StudioBootProfile(
+            id: UUID(uuidString: "8A000000-0000-0000-0000-000000000004")!,
+            name: "Ubuntu installer",
+            subtitle: "Ubuntu 24.04.4",
+            imageID: linuxID,
+            isEnabled: true,
+            isDefault: false,
+            timeoutSeconds: 9,
+            firmware: "legacyBIOS + uefiX64",
+            sortOrder: 1,
+            allowedFirmware: [.legacyBIOS, .uefiX64]
+        )
+        let images = [
+            StudioBootImage(
+                id: windowsID,
+                name: "Windows 11 LTSC",
+                release: "26100.1742",
+                family: .windows,
+                architecture: "x86-64",
+                sizeBytes: 5_144_817_664,
+                readiness: .ready,
+                secureBoot: false,
+                supportedFirmware: [.uefiX64],
+                checksum: String(repeating: "a", count: 64),
+                importedAt: Date(timeIntervalSince1970: 1_800_000_000)
+            ),
+            StudioBootImage(
+                id: linuxID,
+                name: "Ubuntu 24.04.4",
+                release: "24.04.4",
+                family: .ubuntu,
+                architecture: "x86-64",
+                sizeBytes: 4_294_967_296,
+                readiness: .ready,
+                secureBoot: false,
+                supportedFirmware: [.legacyBIOS, .uefiX64],
+                checksum: String(repeating: "b", count: 64),
+                importedAt: Date(timeIntervalSince1970: 1_800_000_001)
+            ),
+        ]
+
+        let projection = StudioBootMenuPresentation.projection(
+            profiles: [linuxProfile, windowsProfile],
+            images: images
+        )
+        let entries = projection.entries
+
+        #expect(entries.map(\.profile.id) == [linuxProfile.id])
+        #expect(entries.first?.isDefault == true)
+        #expect(entries.first?.profile.timeoutSeconds == 9)
+        #expect(projection.effectiveDefaultProfileID == linuxProfile.id)
+        #expect(images.first?.readiness == .ready)
+        #expect(StudioBootMenuPresentation.publicationUnavailableReason(
+            for: windowsProfile,
+            images: images
+        )?.contains("Q2") == true)
+        #expect(StudioBootMenuPresentation.publicationUnavailableReason(
+            for: linuxProfile,
+            images: images
+        ) == nil)
+    }
 }
 
 @MainActor

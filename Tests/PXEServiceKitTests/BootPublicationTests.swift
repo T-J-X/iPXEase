@@ -221,6 +221,90 @@ struct BootPublicationTests {
         try assertSealedGeneration(publication)
     }
 
+    @Test("demoted Windows-only publication activates an empty replacement at zero snapshot capacity")
+    func clientQualificationFiltersProfiles() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let linux = try fixture.makeReadyImage(name: "Eligible Ubuntu")
+        var windows = try fixture.makeReadyImage(name: "Windows candidate")
+        windows.classification.family = .windows11
+        windows.classification.displayName = "Windows 11 LTSC candidate"
+        let windowsProfile = PXECore.BootProfile(
+            name: "Windows candidate",
+            imageID: windows.id,
+            isDefault: true,
+            sortOrder: 0,
+            timeoutSeconds: 17,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: windows.classification.kernelArguments ?? []
+        )
+        let linuxProfile = PXECore.BootProfile(
+            name: "Ubuntu installer",
+            imageID: linux.id,
+            sortOrder: 1,
+            timeoutSeconds: 9,
+            allowedFirmware: [.legacyBIOS, .uefiX64],
+            kernelArguments: linux.classification.kernelArguments ?? []
+        )
+        let publisher = BootScriptPublisher(libraryRoot: fixture.root)
+
+        let mixed = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [windows, linux]),
+            profiles: [windowsProfile, linuxProfile],
+            serverAddress: "192.0.2.64",
+            httpPort: 8080,
+            minimumFreeSpaceReserve: 0
+        )
+        let mixedManifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: mixed.generationURL.appendingPathComponent("manifest.json"))
+        )
+        let mixedMenu = try String(
+            contentsOf: mixed.generationURL.appendingPathComponent("menu.ipxe"),
+            encoding: .utf8
+        )
+        let linuxEntryID = "profile-\(linuxProfile.id.uuidString.lowercased())"
+        #expect(mixedManifest.profileIDs == [linuxProfile.id])
+        #expect(mixedManifest.imageIDs == [linux.id])
+        #expect(mixedMenu.contains("--default \(linuxEntryID)"))
+        #expect(!mixedMenu.contains(windowsProfile.id.uuidString.lowercased()))
+        #expect(!FileManager.default.fileExists(atPath: mixed.generationURL.appendingPathComponent(
+            "Profiles/\(windowsProfile.id.uuidString).ipxe"
+        ).path))
+
+        windows.state = .actionRequired
+        let constrainedPublisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            availableCapacity: { _ in 0 }
+        )
+        let empty = try await constrainedPublisher.publish(
+            catalog: ImageCatalog(revision: 2, images: [windows]),
+            profiles: [windowsProfile],
+            serverAddress: "192.0.2.64",
+            httpPort: 8080,
+            minimumFreeSpaceReserve: 0
+        )
+        let emptyManifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: empty.generationURL.appendingPathComponent("manifest.json"))
+        )
+        let emptyMenu = try String(
+            contentsOf: empty.generationURL.appendingPathComponent("menu.ipxe"),
+            encoding: .utf8
+        )
+        #expect(emptyManifest.profileIDs == [])
+        #expect(emptyManifest.imageIDs.isEmpty)
+        #expect(!emptyMenu.contains(windowsProfile.id.uuidString.lowercased()))
+        #expect(empty.previousGenerationID == mixed.generationID)
+        #expect(throws: ServiceError.self) {
+            try HTTPAssetRouter(contentRoot: fixture.root).route(
+                uri: "/boot/profile/\(linuxProfile.id.uuidString).ipxe"
+            )
+        }
+        try assertSealedGeneration(empty)
+    }
+
     @Test("automated profiles fail closed before scripts or generations are published")
     func automatedProfilePublicationFailsClosed() async throws {
         let fixture = try PublicationFixture()

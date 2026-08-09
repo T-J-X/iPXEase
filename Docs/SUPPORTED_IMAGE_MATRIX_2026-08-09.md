@@ -6,8 +6,8 @@ firmware path, declared entrypoint, and required network evidence are retained.
 
 | Image or path | Local evidence | PXE/entrypoint evidence | Current disposition |
 | --- | --- | --- | --- |
-| Ubuntu 24.04.4 Desktop amd64 | ISO hash recorded; macOS 27 inspection, local managed publication, and local ISO smoke passed | No PXEase Q0/Q1 data-plane boot or installer/live entrypoint retained | Locally Ready; PXE qualification Action Required |
-| Windows 11 IoT Enterprise LTSC 2024 x64 | Exact retained ISO passed read-only inspection, asset extraction, catalog reopen, and cleanup tests | No PXEase Q2 wimboot/WinPE or Setup-source boot retained | Action Required; not qualified |
+| Ubuntu 24.04.4 Desktop amd64 | ISO hash recorded; macOS 27 inspection, local managed publication, and local ISO smoke passed | No PXEase Q0/Q1 data-plane boot or installer/live entrypoint retained; an evidence-bound production publication gate is not yet implemented | Locally Ready; PXE qualification Action Required |
+| Windows 11 IoT Enterprise LTSC 2024 x64 | Exact retained ISO passed read-only inspection, asset extraction, catalog reopen, and cleanup tests | No PXEase Q2 wimboot/WinPE or Setup-source boot retained; production client publication is blocked by family policy | Action Required; not qualified or advertised |
 | Debian stable, Fedora Workstation/Server, and Arch monthly x86-64 | Detection/layout recipes and fixtures exist; no exact retained-media qualification is complete | No retained PXEase Q0/Q1 entrypoint evidence | Detection only; Action Required |
 | Bazzite, CachyOS, Pop!_OS, and Nobara | Explicit derivative detection exists; no derivative inherits an upstream readiness claim | No retained PXEase Q0/Q1 entrypoint evidence | Detection only; Action Required |
 | iPXE 2.0.0 BIOS/UEFI payloads | Pinned payloads and script/configuration contracts pass local tests | No bridged VM or physical firmware-to-menu capture retained | Staged; not qualified |

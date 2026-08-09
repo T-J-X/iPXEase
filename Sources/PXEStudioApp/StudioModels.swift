@@ -145,6 +145,19 @@ enum StudioImageFamily: String, CaseIterable, Sendable {
     }
 }
 
+extension StudioImageFamily {
+    var coreFamily: PXECore.OperatingSystemFamily {
+        switch self {
+        case .ubuntu: .ubuntu
+        case .debian: .debian
+        case .fedora: .fedora
+        case .arch: .archLinux
+        case .windows: .windows
+        case .custom: .custom
+        }
+    }
+}
+
 enum StudioImageReadiness: String, Sendable {
     case ready = "Ready"
     case actionRequired = "Action required"

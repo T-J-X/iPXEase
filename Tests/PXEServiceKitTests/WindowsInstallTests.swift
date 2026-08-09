@@ -132,7 +132,7 @@ struct WindowsInstallTests {
         #expect(rejected.message?.contains("Exact Windows media metadata") == true)
     }
 
-    @Test("publication seals wimboot and session scripts inside the active generation")
+    @Test("Windows publication asset sealing snapshots wimboot and session scripts")
     func publishesSessionAssets() async throws {
         var fixture = try WindowsPublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -161,33 +161,25 @@ struct WindowsInstallTests {
         try Data("verified-wimboot".utf8).write(to: wimboot)
         let publisher = BootScriptPublisher(
             libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
             windowsWimbootURL: wimboot,
             windowsPublicationContexts: [fixture.image.id: context],
             windowsMediaQualifications: [fixture.qualification]
         )
-        let publication = try await publisher.publish(
-            catalog: ImageCatalog(revision: 1, images: [fixture.image]),
-            serverAddress: fixture.endpoint.address.rawValue,
-            httpPort: fixture.endpoint.port,
-            minimumFreeSpaceReserve: 0
+        let generation = fixture.root.appendingPathComponent("WindowsAssetSealing", isDirectory: true)
+        try FileManager.default.createDirectory(at: generation, withIntermediateDirectories: true)
+        let assets = try await publisher.collectWindowsPublicationAssets(
+            for: fixture.image,
+            context: context,
+            generationRoot: generation
         )
-        let script = try String(
-            contentsOf: publication.generationURL.appendingPathComponent("Images/\(fixture.image.id.uuidString).ipxe"),
-            encoding: .utf8
-        )
-        #expect(script.contains("/assets/\(fixture.image.id.uuidString)/runtime/wimboot"))
-        #expect(script.contains("/assets/\(fixture.image.id.uuidString)/session/install.bat"))
-        let sealedBatch = try Data(contentsOf: publication.generationURL.appendingPathComponent(
+        let sealedBatch = try Data(contentsOf: generation.appendingPathComponent(
             "Payloads/\(fixture.image.id.uuidString)/assets/session/install.bat"
         ))
         #expect(sealedBatch == context.installScript)
-        let manifest = try JSONDecoder().decode(
-            BootGenerationManifest.self,
-            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
-        )
-        #expect(manifest.assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
-        #expect(manifest.assets.contains { $0.route.hasSuffix("/session/install.bat") })
-        #expect(manifest.assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
+        #expect(assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
     }
 
     @Test("session stop removes the opaque share before detaching its mount")

@@ -1048,7 +1048,9 @@ public actor DaemonServiceRuntime {
         )
         self.windowsInstallSessions = windowsSessions
         let windowsPublicationContexts = try await windowsSessions.prepare(
-            images: catalog.images,
+            images: catalog.images.filter {
+                $0.clientPublicationBlockReason == nil
+            },
             serverAddress: payload.address
         )
         let publisher = BootScriptPublisher(
@@ -2008,6 +2010,7 @@ public actor DaemonServiceRuntime {
         library: ManagedLibrary
     ) async throws {
         guard image.state == .ready,
+              image.clientPublicationBlockReason == nil,
               image.classification.family == .windows10 || image.classification.family == .windows11,
               let manager = windowsInstallSessions,
               let configuration = serviceConfiguration,
@@ -2881,14 +2884,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func mapImage(_ image: ManagedBootImage) throws -> PXECore.BootImage {
-        let family: PXECore.OperatingSystemFamily = switch image.classification.family {
-        case .ubuntu: .ubuntu
-        case .debian: .debian
-        case .fedora: .fedora
-        case .archLinux: .archLinux
-        case .windows10, .windows11: .windows
-        case .unknown: .unknown
-        }
+        let family = image.classification.family.coreFamily
         let architecture: PXECore.MachineArchitecture = switch image.classification.architecture {
         case .x86_64: .x86_64
         case .arm64: .arm64

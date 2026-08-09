@@ -139,7 +139,7 @@ public struct BundledISOClassifier: ISOClassifying {
                 ?? "The ISO layout could not be represented safely for recipe matching."
             return result
         }
-        let expectedFamily = coreFamily(result.family)
+        let expectedFamily = result.family.coreFamily
         guard let match = PXECore.RecipeMatcher.rankedMatches(
             in: manifest,
             inspection: inspection
@@ -178,17 +178,6 @@ public struct BundledISOClassifier: ISOClassifying {
         // Secure Boot remains unadvertised until a later verifier records that evidence.
         result.supportedFirmware = firmware
         return result
-    }
-
-    private func coreFamily(_ family: OperatingSystemFamily) -> PXECore.OperatingSystemFamily {
-        switch family {
-        case .ubuntu: .ubuntu
-        case .debian: .debian
-        case .fedora: .fedora
-        case .archLinux: .archLinux
-        case .windows10, .windows11: .windows
-        case .unknown: .unknown
-        }
     }
 
     private func releaseMatches(_ pattern: String, release: String) -> Bool {

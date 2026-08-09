@@ -298,7 +298,7 @@ public actor BootScriptPublisher {
             }
         }
         try ensureSnapshotCapacity(
-            for: catalog,
+            for: capacityCatalog(catalog, profiles: profiles),
             minimumFreeSpaceReserve: minimumFreeSpaceReserve
         )
         let generationID = UUID()
@@ -550,53 +550,54 @@ public actor BootScriptPublisher {
             }
         } else {
             for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
-            let readiness = readinessValidator().assess(
-                image: image,
-                libraryRoot: libraryRoot,
-                endpoint: endpoint,
-                requireRecordedIntegrity: true
-            )
-            let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
-            guard readiness.isReady,
-                  let bootEntry = try BootImageScriptFactory.makeBootEntry(
-                      image,
-                      endpoint: endpoint,
-                      libraryRoot: libraryRoot,
-                      recipe: recipe(for: image)
-                  ) else { continue }
+                guard image.clientPublicationBlockReason == nil else { continue }
+                let readiness = readinessValidator().assess(
+                    image: image,
+                    libraryRoot: libraryRoot,
+                    endpoint: endpoint,
+                    requireRecordedIntegrity: true
+                )
+                let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
+                guard readiness.isReady,
+                      let bootEntry = try BootImageScriptFactory.makeBootEntry(
+                          image,
+                          endpoint: endpoint,
+                          libraryRoot: libraryRoot,
+                          recipe: recipe(for: image)
+                      ) else { continue }
 
-            let imageAssets = try collectAssets(for: image, generationRoot: stagingURL)
-            let script = try PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry)
-            let filename = "\(image.id.uuidString).ipxe"
-            let relativePath = "Images/\(filename)"
-            let route = "/boot/image/\(filename)"
-            scripts.append(try writeScript(
-                script,
-                route: route,
-                relativePath: relativePath,
-                generationRoot: stagingURL
-            ))
-            assets.append(contentsOf: imageAssets)
-            if let windowsContext {
-                assets.append(contentsOf: try collectWindowsPublicationAssets(
-                    for: image,
-                    context: windowsContext,
+                let imageAssets = try collectAssets(for: image, generationRoot: stagingURL)
+                let script = try PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry)
+                let filename = "\(image.id.uuidString).ipxe"
+                let relativePath = "Images/\(filename)"
+                let route = "/boot/image/\(filename)"
+                scripts.append(try writeScript(
+                    script,
+                    route: route,
+                    relativePath: relativePath,
                     generationRoot: stagingURL
                 ))
-            }
-            imageIDs.append(image.id)
-            menuEntries.append(try PXECore.IPXEMenuEntry(
-                id: "image-\(image.id.uuidString.lowercased())",
-                title: image.classification.displayName,
-                subtitle: image.classification.version,
-                allowedFirmware: image.classification.supportedFirmware.compactMap { firmware in
-                    switch firmware {
-                    case .bios: PXECore.FirmwareMode.legacyBIOS
-                    case .uefiX64, .secureBootX64: PXECore.FirmwareMode.uefiX64
-                    }
-                }.sorted { $0.rawValue < $1.rawValue },
-                scriptPath: PXECore.ManagedRelativePath("boot/image/\(filename)")
-            ))
+                assets.append(contentsOf: imageAssets)
+                if let windowsContext {
+                    assets.append(contentsOf: try collectWindowsPublicationAssets(
+                        for: image,
+                        context: windowsContext,
+                        generationRoot: stagingURL
+                    ))
+                }
+                imageIDs.append(image.id)
+                menuEntries.append(try PXECore.IPXEMenuEntry(
+                    id: "image-\(image.id.uuidString.lowercased())",
+                    title: image.classification.displayName,
+                    subtitle: image.classification.version,
+                    allowedFirmware: image.classification.supportedFirmware.compactMap { firmware in
+                        switch firmware {
+                        case .bios: PXECore.FirmwareMode.legacyBIOS
+                        case .uefiX64, .secureBootX64: PXECore.FirmwareMode.uefiX64
+                        }
+                    }.sorted { $0.rawValue < $1.rawValue },
+                    scriptPath: PXECore.ManagedRelativePath("boot/image/\(filename)")
+                ))
             }
             defaultEntryID = menuEntries.first?.id
         }
@@ -688,9 +689,10 @@ public actor BootScriptPublisher {
         for profile in profiles {
             try profile.validateForPersistence()
         }
+        var eligible: [PXECore.BootProfile] = []
         for profile in enabled {
-            guard let image = images[profile.imageID], image.state == .ready else {
-                throw ServiceError.invalidConfiguration("A boot profile references an image that is not Ready.")
+            guard let image = images[profile.imageID] else {
+                throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
             }
             if let reason = BootInstallPublicationPolicy.blockReason(for: profile) {
                 throw ServiceError.invalidConfiguration(reason.serviceMessage)
@@ -699,6 +701,10 @@ public actor BootScriptPublisher {
                 throw ServiceError.invalidConfiguration(
                     "Custom iPXE profile scripts are not enabled in the production publisher."
                 )
+            }
+            guard image.clientPublicationBlockReason == nil else { continue }
+            guard image.state == .ready else {
+                throw ServiceError.invalidConfiguration("A boot profile references an image that is not Ready.")
             }
             let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
                 switch firmware {
@@ -711,8 +717,31 @@ public actor BootScriptPublisher {
                     "A boot profile enables firmware that its image has not validated."
                 )
             }
+            eligible.append(profile)
         }
-        return enabled
+        if !eligible.isEmpty, !eligible.contains(where: \.isDefault) {
+            eligible[0].isDefault = true
+        }
+        return eligible
+    }
+
+    private func capacityCatalog(
+        _ catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile]?
+    ) throws -> ImageCatalog {
+        let imageIDs: Set<UUID>
+        if let profiles {
+            imageIDs = Set(try validatedProfilePlan(profiles, catalog: catalog).map(\.imageID))
+        } else {
+            imageIDs = Set(catalog.images.lazy.filter {
+                $0.state == .ready && $0.clientPublicationBlockReason == nil
+            }.map(\.id))
+        }
+        return ImageCatalog(
+            schemaVersion: catalog.schemaVersion,
+            revision: catalog.revision,
+            images: catalog.images.filter { imageIDs.contains($0.id) }
+        )
     }
 
     private func ensureSnapshotCapacity(
@@ -902,7 +931,7 @@ public actor BootScriptPublisher {
         return context
     }
 
-    private func collectWindowsPublicationAssets(
+    func collectWindowsPublicationAssets(
         for image: ManagedBootImage,
         context: WindowsBootPublicationContext,
         generationRoot: URL

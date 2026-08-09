@@ -8,8 +8,12 @@ struct StudioBootProfilesView: View {
 
     var body: some View {
         @Bindable var model = model
+        let menuProjection = StudioBootMenuPresentation.projection(
+            profiles: model.snapshot.profiles,
+            images: model.snapshot.images
+        )
 
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 StudioPageHeader(
                     title: "Boot Profiles",
@@ -54,16 +58,16 @@ struct StudioBootProfilesView: View {
                 } else {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: StudioSpacing.large) {
-                            profileList(selection: $model.selectedProfileID)
+                            profileList(selection: $model.selectedProfileID, projection: menuProjection)
                                 .frame(minWidth: 420, maxWidth: .infinity, minHeight: 360)
-                            bootMenuPreview
+                            bootMenuPreview(menuProjection)
                                 .frame(width: 310)
                         }
 
                         VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                            profileList(selection: $model.selectedProfileID)
+                            profileList(selection: $model.selectedProfileID, projection: menuProjection)
                                 .frame(minHeight: 330)
-                            bootMenuPreview
+                            bootMenuPreview(menuProjection)
                         }
                     }
                 }
@@ -101,21 +105,24 @@ struct StudioBootProfilesView: View {
         }
     }
 
-    private func profileList(selection: Binding<UUID?>) -> some View {
+    private func profileList(
+        selection: Binding<UUID?>,
+        projection: StudioBootMenuProjection
+    ) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             HStack {
                 Text("Client menu order").font(StudioTypography.sectionTitle)
                 Spacer()
-                Text("\(model.snapshot.profiles.filter(\.isEnabled).count) enabled")
+                Text("\(projection.entries.count) eligible · \(enabledProfileCount) enabled")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
             }
 
             List(selection: selection) {
                 ForEach(model.snapshot.profiles) { profile in
-                    profileRow(profile)
+                    profileRow(profile, projection: projection)
                         .tag(profile.id)
-                        .contextMenu { profileCommands(profile) }
+                        .contextMenu { profileCommands(profile, projection: projection) }
                         .moveDisabled(!model.canReorderProfiles || model.isAnyProfileOperationRunning)
                 }
                 .onMove { offsets, destination in
@@ -144,24 +151,27 @@ struct StudioBootProfilesView: View {
         }
     }
 
-    private func profileRow(_ profile: StudioBootProfile) -> some View {
+    private func profileRow(
+        _ profile: StudioBootProfile,
+        projection: StudioBootMenuProjection
+    ) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: StudioSpacing.medium) {
                 profileIcon(profile)
-                profileDetails(profile)
+                profileDetails(profile, projection: projection)
                 Spacer(minLength: StudioSpacing.small)
-                profileStatus(profile)
-                profileControls(profile)
+                profileStatus(profile, projection: projection)
+                profileControls(profile, projection: projection)
             }
 
             HStack(alignment: .top, spacing: StudioSpacing.medium) {
                 profileIcon(profile)
                 VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    profileDetails(profile)
+                    profileDetails(profile, projection: projection)
                     HStack(spacing: StudioSpacing.small) {
-                        profileStatus(profile)
+                        profileStatus(profile, projection: projection)
                         Spacer(minLength: StudioSpacing.small)
-                        profileControls(profile)
+                        profileControls(profile, projection: projection)
                     }
                 }
             }
@@ -182,14 +192,22 @@ struct StudioBootProfilesView: View {
             .accessibilityHidden(true)
     }
 
-    private func profileDetails(_ profile: StudioBootProfile) -> some View {
+    private func profileDetails(
+        _ profile: StudioBootProfile,
+        projection: StudioBootMenuProjection
+    ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: StudioSpacing.small) {
                 Text(profile.name).font(StudioTypography.groupTitle)
-                if profile.isDefault {
-                    Label("Default", systemImage: "checkmark.circle.fill")
+                if projection.effectiveDefaultProfileID == profile.id {
+                    Label("Next menu default", systemImage: "checkmark.circle.fill")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(StudioPalette.mint)
+                } else if profile.isDefault {
+                    Label("Configured default", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(StudioPalette.amber)
+                        .help("This configured default is not eligible for the next client menu.")
                 }
             }
             Text(profile.subtitle)
@@ -202,8 +220,11 @@ struct StudioBootProfilesView: View {
         }
     }
 
-    private func profileStatus(_ profile: StudioBootProfile) -> some View {
-        let validation = profileValidation(profile)
+    private func profileStatus(
+        _ profile: StudioBootProfile,
+        projection: StudioBootMenuProjection
+    ) -> some View {
+        let validation = profileValidation(profile, projection: projection)
         return StudioStatusPill(
             text: validation.title,
             symbol: validation.symbol,
@@ -211,9 +232,12 @@ struct StudioBootProfilesView: View {
         )
     }
 
-    private func profileControls(_ profile: StudioBootProfile) -> some View {
-        let automationFailure = profileAutomationUnavailable(profile)
-        let enablingFailure = profile.isEnabled ? nil : automationFailure
+    private func profileControls(
+        _ profile: StudioBootProfile,
+        projection: StudioBootMenuProjection
+    ) -> some View {
+        let publicationFailure = projection.unavailableReason(for: profile.id)
+        let enablingFailure = profile.isEnabled ? nil : publicationFailure
         return HStack(spacing: StudioSpacing.small) {
             Toggle(
                 "Enabled",
@@ -239,7 +263,7 @@ struct StudioBootProfilesView: View {
             )
             .accessibilityLabel("Enable \(profile.name)")
 
-            Menu { profileCommands(profile) } label: {
+            Menu { profileCommands(profile, projection: projection) } label: {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.borderlessButton)
@@ -249,9 +273,12 @@ struct StudioBootProfilesView: View {
     }
 
     @ViewBuilder
-    private func profileCommands(_ profile: StudioBootProfile) -> some View {
-        let automationFailure = profileAutomationUnavailable(profile)
-        let enablingFailure = profile.isEnabled ? nil : automationFailure
+    private func profileCommands(
+        _ profile: StudioBootProfile,
+        projection: StudioBootMenuProjection
+    ) -> some View {
+        let publicationFailure = projection.unavailableReason(for: profile.id)
+        let enablingFailure = profile.isEnabled ? nil : publicationFailure
         if !profile.isDefault {
             Button("Make Default", systemImage: "checkmark.circle") {
                 model.makeDefaultProfile(profile.id)
@@ -260,7 +287,7 @@ struct StudioBootProfilesView: View {
                 !model.canEditProfiles
                     || model.isProfileOperationRunning(profile.id)
                     || model.isProfileOrderRunning
-                    || automationFailure != nil
+                    || publicationFailure != nil
             )
         }
         Button(profile.isEnabled ? "Disable" : "Enable", systemImage: profile.isEnabled ? "eye.slash" : "eye") {
@@ -300,16 +327,18 @@ struct StudioBootProfilesView: View {
         .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
     }
 
-    private var bootMenuPreview: some View {
-        StudioCard {
+    private func bootMenuPreview(_ projection: StudioBootMenuProjection) -> some View {
+        let entries = projection.entries
+        let timeout = entries.first(where: \.isDefault)?.profile.timeoutSeconds ?? 8
+        return StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("CLIENT PREVIEW")
+                        Text("NEXT ELIGIBLE PLAN")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .tracking(1.1)
                             .foregroundStyle(StudioPalette.cyan)
-                        Text("Network boot menu").font(StudioTypography.groupTitle)
+                        Text("Network boot entries").font(StudioTypography.groupTitle)
                     }
                     Spacer()
                     Image(systemName: "display").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -324,28 +353,32 @@ struct StudioBootProfilesView: View {
                         .foregroundStyle(.white.opacity(0.56))
                         .padding(.bottom, StudioSpacing.xSmall)
 
-                    if model.snapshot.profiles.filter(\.isEnabled).isEmpty {
-                        Text("No validated entries")
+                    if entries.isEmpty {
+                        Text("No eligible entries")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(StudioPalette.amber)
                             .padding(.vertical, StudioSpacing.medium)
                     } else {
-                        ForEach(model.snapshot.profiles.filter(\.isEnabled)) { profile in
+                        ForEach(entries) { entry in
                             HStack(spacing: StudioSpacing.small) {
-                                Image(systemName: profile.isDefault ? "chevron.right" : "circle.fill")
-                                    .font(.system(size: profile.isDefault ? 10 : 4, weight: .bold))
-                                Text(profile.name)
-                                    .font(.system(size: 11, weight: profile.isDefault ? .bold : .regular, design: .monospaced))
+                                Image(systemName: entry.isDefault ? "chevron.right" : "circle.fill")
+                                    .font(.system(size: entry.isDefault ? 10 : 4, weight: .bold))
+                                Text(entry.profile.name)
+                                    .font(.system(size: 11, weight: entry.isDefault ? .bold : .regular, design: .monospaced))
                                 Spacer()
                             }
-                            .foregroundStyle(profile.isDefault ? StudioPalette.cyan : .white.opacity(0.76))
+                            .foregroundStyle(entry.isDefault ? StudioPalette.cyan : .white.opacity(0.76))
                             .padding(.horizontal, StudioSpacing.small)
                             .padding(.vertical, 6)
-                            .background(profile.isDefault ? StudioPalette.cyan.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(entry.isDefault ? StudioPalette.cyan.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
                         }
                     }
 
-                    Text("Booting default in \(defaultTimeout) seconds…")
+                    Text(
+                        entries.isEmpty
+                            ? "Returning to local boot in \(timeout) seconds…"
+                            : "Preferred default in \(timeout) seconds…"
+                    )
                         .font(.system(size: 9, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.42))
                         .padding(.top, StudioSpacing.xSmall)
@@ -358,11 +391,11 @@ struct StudioBootProfilesView: View {
                         .strokeBorder(StudioPalette.cyan.opacity(0.22))
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Preview of the generated iPXE boot menu")
+                .accessibilityLabel("Eligible entries planned for the next iPXE publication")
 
                 Label(
                     model.canEditProfiles
-                        ? "Profile changes are committed by the privileged helper and survive restart."
+                        ? "BIOS and UEFI menus are generated at publish time; an incompatible branch returns to local boot. The live menu changes only after the privileged helper publishes it."
                         : "This service connection is read-only.",
                     systemImage: "checkmark.shield"
                 )
@@ -373,13 +406,12 @@ struct StudioBootProfilesView: View {
         }
     }
 
-    private var defaultTimeout: Int {
-        model.snapshot.profiles.first(where: { $0.isDefault })?.timeoutSeconds ?? 8
-    }
-
-    private func profileValidation(_ profile: StudioBootProfile) -> (title: String, symbol: String, color: Color) {
-        if profileAutomationUnavailable(profile) != nil {
-            return ("Automation unavailable", "lock.trianglebadge.exclamationmark", StudioPalette.amber)
+    private func profileValidation(
+        _ profile: StudioBootProfile,
+        projection: StudioBootMenuProjection
+    ) -> (title: String, symbol: String, color: Color) {
+        if projection.unavailableReason(for: profile.id) != nil {
+            return ("Not eligible", "lock.trianglebadge.exclamationmark", StudioPalette.amber)
         }
         guard let imageID = profile.imageID else {
             return ("Built in", "internaldrive", StudioPalette.cyan)
@@ -395,8 +427,8 @@ struct StudioBootProfilesView: View {
         }
     }
 
-    private func profileAutomationUnavailable(_ profile: StudioBootProfile) -> String? {
-        StudioProfileEditorPolicy.automationUnavailableReason(for: profile)
+    private var enabledProfileCount: Int {
+        model.snapshot.profiles.filter(\.isEnabled).count
     }
 
     private var readyImages: [StudioBootImage] {
@@ -435,6 +467,100 @@ struct StudioBootProfilesView: View {
             createdAt: profile.createdAt,
             updatedAt: profile.updatedAt
         )
+    }
+}
+
+struct StudioBootMenuEntry: Identifiable, Hashable, Sendable {
+    var profile: StudioBootProfile
+    var isDefault: Bool
+
+    var id: UUID { profile.id }
+}
+
+struct StudioBootMenuProjection: Hashable, Sendable {
+    var entries: [StudioBootMenuEntry]
+    var unavailableReasons: [UUID: String]
+    var effectiveDefaultProfileID: UUID?
+
+    func unavailableReason(for profileID: UUID) -> String? {
+        unavailableReasons[profileID]
+    }
+}
+
+enum StudioBootMenuPresentation {
+    static func projection(
+        profiles: [StudioBootProfile],
+        images: [StudioBootImage]
+    ) -> StudioBootMenuProjection {
+        let imagesByID = images.reduce(into: [UUID: StudioBootImage]()) {
+            $0[$1.id] = $1
+        }
+        let unavailableReasons = profiles.reduce(into: [UUID: String]()) { result, profile in
+            if let reason = publicationUnavailableReason(for: profile, imagesByID: imagesByID) {
+                result[profile.id] = reason
+            }
+        }
+        let eligible = profiles
+            .filter { $0.isEnabled && unavailableReasons[$0.id] == nil }
+            .sorted {
+                if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+                let nameOrder = $0.name.localizedCaseInsensitiveCompare($1.name)
+                if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+        let effectiveDefaultID = eligible.first(where: \.isDefault)?.id ?? eligible.first?.id
+        return StudioBootMenuProjection(
+            entries: eligible.map {
+                StudioBootMenuEntry(profile: $0, isDefault: $0.id == effectiveDefaultID)
+            },
+            unavailableReasons: unavailableReasons,
+            effectiveDefaultProfileID: effectiveDefaultID
+        )
+    }
+
+    static func entries(
+        profiles: [StudioBootProfile],
+        images: [StudioBootImage]
+    ) -> [StudioBootMenuEntry] {
+        projection(profiles: profiles, images: images).entries
+    }
+
+    static func publicationUnavailableReason(
+        for profile: StudioBootProfile,
+        images: [StudioBootImage]
+    ) -> String? {
+        let imagesByID = images.reduce(into: [UUID: StudioBootImage]()) {
+            $0[$1.id] = $1
+        }
+        return publicationUnavailableReason(for: profile, imagesByID: imagesByID)
+    }
+
+    private static func publicationUnavailableReason(
+        for profile: StudioBootProfile,
+        imagesByID: [UUID: StudioBootImage]
+    ) -> String? {
+        if let automationReason = StudioProfileEditorPolicy.automationUnavailableReason(for: profile) {
+            return automationReason
+        }
+        guard profile.customScript == nil else {
+            return "Custom iPXE scripts are not enabled in the production client menu."
+        }
+        guard let imageID = profile.imageID,
+              let image = imagesByID[imageID] else {
+            return "The profile does not resolve to a current boot image."
+        }
+        if let block = PXECore.BootClientPublicationPolicy.blockReason(for: image.family.coreFamily) {
+            return block.serviceMessage
+        }
+        guard image.readiness == .ready else {
+            return image.note
+                ?? "The image is \(image.readiness.rawValue.lowercased()) and is not eligible for the client menu."
+        }
+        guard !profile.allowedFirmware.isEmpty,
+              Set(profile.allowedFirmware).isSubset(of: Set(image.supportedFirmware)) else {
+            return "The profile enables firmware that the image has not validated."
+        }
+        return nil
     }
 }
 
@@ -497,14 +623,7 @@ private struct StudioProfileEditor: View {
     }
 
     private var selectedImageFamily: PXECore.OperatingSystemFamily {
-        switch selectedImage?.family {
-        case .ubuntu: .ubuntu
-        case .debian: .debian
-        case .fedora: .fedora
-        case .arch: .archLinux
-        case .windows: .windows
-        case .custom, .none: .custom
-        }
+        selectedImage?.family.coreFamily ?? .custom
     }
 
     private var installModeOptions: [PXECore.BootInstallModeAvailability] {
@@ -716,19 +835,35 @@ struct StudioProfileInspector: View {
     }
 
     var body: some View {
-        ScrollView {
+        let projection = StudioBootMenuPresentation.projection(
+            profiles: model.snapshot.profiles,
+            images: model.snapshot.images
+        )
+        let publicationFailure = projection.unavailableReason(for: profile.id)
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 Label(profile.name, systemImage: profile.imageID == nil ? "internaldrive.fill" : "rectangle.stack.fill")
                     .font(StudioTypography.sectionTitle)
                     .foregroundStyle(StudioPalette.cyan)
                 Text(profile.subtitle).font(StudioTypography.caption).foregroundStyle(.secondary)
                 StudioStatusPill(
-                    text: profile.isEnabled ? "Enabled" : "Disabled",
-                    symbol: profile.isEnabled ? "eye.fill" : "eye.slash.fill",
-                    color: profile.isEnabled ? StudioPalette.mint : .secondary
+                    text: profile.isEnabled && publicationFailure != nil
+                        ? "Enabled · not eligible"
+                        : (profile.isEnabled ? "Enabled" : "Disabled"),
+                    symbol: profile.isEnabled && publicationFailure != nil
+                        ? "lock.trianglebadge.exclamationmark"
+                        : (profile.isEnabled ? "eye.fill" : "eye.slash.fill"),
+                    color: profile.isEnabled && publicationFailure != nil
+                        ? StudioPalette.amber
+                        : (profile.isEnabled ? StudioPalette.mint : .secondary)
                 )
                 Divider()
-                StudioPropertyRow(title: "Default", value: profile.isDefault ? "Yes" : "No")
+                StudioPropertyRow(title: "Configured default", value: profile.isDefault ? "Yes" : "No")
+                StudioPropertyRow(
+                    title: "Next client default",
+                    value: projection.effectiveDefaultProfileID == profile.id ? "Yes" : "No"
+                )
                 StudioPropertyRow(title: "Firmware", value: profile.firmware)
                 StudioPropertyRow(title: "Timeout", value: "\(profile.timeoutSeconds) seconds", monospaced: true)
                 StudioPropertyRow(
@@ -744,6 +879,14 @@ struct StudioProfileInspector: View {
                         tint: StudioPalette.amber
                     )
                 }
+                if let publicationFailure {
+                    StudioNotice(
+                        title: "Not eligible for client publication",
+                        detail: publicationFailure,
+                        symbol: "lock.trianglebadge.exclamationmark",
+                        tint: StudioPalette.amber
+                    )
+                }
                 StudioPropertyRow(title: "Image", value: image?.name ?? (profile.imageID == nil ? "Local disk" : "Missing"))
                 StudioPropertyRow(title: "Image readiness", value: image?.readiness.rawValue ?? (profile.imageID == nil ? "Built in" : "Unavailable"))
                 StudioNotice(
@@ -754,7 +897,13 @@ struct StudioProfileInspector: View {
                 )
                 if !profile.isDefault {
                     Button("Make Default") { model.makeDefaultProfile(profile.id) }
-                        .disabled(!model.canEditProfiles || model.isProfileOperationRunning(profile.id) || model.isProfileOrderRunning)
+                        .disabled(
+                            !model.canEditProfiles
+                                || model.isProfileOperationRunning(profile.id)
+                                || model.isProfileOrderRunning
+                                || publicationFailure != nil
+                        )
+                        .help(publicationFailure ?? "Make this the configured default profile")
                 }
             }
             .padding(StudioSpacing.xLarge)

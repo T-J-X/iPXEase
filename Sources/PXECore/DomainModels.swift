@@ -111,6 +111,36 @@ public enum BootInstallPublicationPolicy {
     }
 }
 
+/// Product qualification that is stricter than local media inspection.
+///
+/// A media image can be structurally Ready while its complete client delivery
+/// path is still awaiting retained VM or physical evidence. Keeping that
+/// distinction explicit prevents a locally validated image from becoming a
+/// production client-menu claim.
+public enum BootClientPublicationBlockReason: String, Codable, Hashable, Sendable {
+    case windowsQ2EvidenceRequired
+
+    public var serviceMessage: String {
+        switch self {
+        case .windowsQ2EvidenceRequired:
+            "Windows client publication remains unavailable until the complete wimboot, WinPE, and session-scoped install-source path has retained Q2 evidence."
+        }
+    }
+}
+
+public enum BootClientPublicationPolicy {
+    public static func blockReason(
+        for family: OperatingSystemFamily
+    ) -> BootClientPublicationBlockReason? {
+        switch family {
+        case .windows:
+            .windowsQ2EvidenceRequired
+        case .ubuntu, .debian, .fedora, .archLinux, .custom, .unknown:
+            nil
+        }
+    }
+}
+
 /// An opaque unattended configuration bundle already verified as an immutable
 /// support asset in an exact signed recipe-pack version. Configuration bytes
 /// and secrets deliberately never enter boot profiles, snapshots, or logs.

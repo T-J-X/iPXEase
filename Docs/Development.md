@@ -38,7 +38,7 @@ This validates property lists, parses the runtime JSON manifest, verifies all pi
 
 ## Source-observation reconciliation development
 
-The protocol-v17 control plane keeps source observation and referenced-image
+The protocol-v18 control plane keeps source observation and referenced-image
 preparation on their dedicated read-only file-handle XPC methods. Tests or
 adapters must not route either payload through the
 ordinary request method, and the helper must never elevate an app-supplied path

@@ -629,14 +629,7 @@ extension CatalogStore {
             guard sqlite3_step(statement) == SQLITE_DONE else {
                 throw corrupt("The automated-install image binding is duplicated.")
             }
-            imageFamily = switch family {
-            case .ubuntu: .ubuntu
-            case .debian: .debian
-            case .fedora: .fedora
-            case .archLinux: .archLinux
-            case .windows10, .windows11: .windows
-            case .unknown: .unknown
-            }
+            imageFamily = family.coreFamily
             imagePackID = packID
             imagePackVersion = packVersion
             imagePackManifestSHA256 = packManifestSHA256

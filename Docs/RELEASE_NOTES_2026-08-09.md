@@ -24,8 +24,14 @@ This is a development validation checkpoint, not a public release.
   requested ISO. A regression test covers that distinction.
 - Watched ISO source folders now retain an explicit user-controlled order in
   catalog schema 13, while legacy payloads continue to append or preserve
-  their existing position. The control plane is now protocol v17 so an older
-  helper cannot silently discard a requested folder move.
+  their existing position. The control plane is now protocol v18 so an older
+  helper cannot silently discard a requested folder move or apply the prior
+  Windows client-publication behavior.
+- Windows-family media is now blocked independently by the Studio boot-menu
+  projection, helper publication plan, capacity plan, and session preparation.
+  A backend-Ready cached Windows snapshot cannot appear in the preview, and a
+  demoted Windows-only desired menu can activate an empty generation and revoke
+  the previous routes even when snapshot capacity reports zero available bytes.
 - The canonical arm64 gate passes from the pushed tree, including the full
   serial SwiftPM matrix, generated Xcode project, Debug app, production
   fixture guard, and Q2 workflow smoke.
@@ -36,7 +42,8 @@ This is a development validation checkpoint, not a public release.
 
 No physical PXE boot, bridged VM PXEase data-plane boot, Windows WinPE/Setup
 boot, Secure Boot qualification, signed installer, notarization, or automated
-profile is claimed by this checkpoint. Stage 1 is checkpointed; Stages 2–5
+profile is claimed by this checkpoint. The Windows publication block is a
+fail-closed policy, not Q2 evidence. Stage 1 is checkpointed; Stages 2–5
 remain open and partial, and Stages 6–8 remain open. See the [supported-image
 matrix](SUPPORTED_IMAGE_MATRIX_2026-08-09.md) and [known
 limitations](KNOWN_LIMITATIONS_2026-08-09.md).

@@ -77,6 +77,15 @@ struct AutomatedInstallModelTests {
             .first(where: { $0.mode == .automated })?.adapters.isEmpty == true)
     }
 
+    @Test("client publication distinguishes local Windows readiness from retained Q2 qualification")
+    func clientPublicationQualification() {
+        #expect(BootClientPublicationPolicy.blockReason(for: .ubuntu) == nil)
+        #expect(BootClientPublicationPolicy.blockReason(for: .windows) == .windowsQ2EvidenceRequired)
+        #expect(
+            BootClientPublicationPolicy.blockReason(for: .windows)?.serviceMessage.contains("Q2") == true
+        )
+    }
+
     private func configurationReference() throws -> AutomatedInstallConfigurationReference {
         AutomatedInstallConfigurationReference(
             adapter: .ubuntuAutoinstall,

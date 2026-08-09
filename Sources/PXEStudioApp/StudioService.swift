@@ -1611,18 +1611,20 @@ final class ProductionStudioService: StudioServiceFacade {
     }
 
     private func adaptImage(_ image: PXECore.BootImage) -> StudioBootImage {
-        let isWindows = image.operatingSystem.family == .windows
         let unqualifiedSecureBoot = image.secureBootPolicy != .unsupported
+        let clientPublicationBlock = PXECore.BootClientPublicationPolicy.blockReason(
+            for: image.operatingSystem.family
+        )
         let backendReadiness = adaptReadiness(image.status)
         let readiness: StudioImageReadiness = if backendReadiness == .ready,
-                                                 isWindows || image.secureBootPolicy == .required {
+                                                 clientPublicationBlock != nil || image.secureBootPolicy == .required {
             .actionRequired
         } else {
             backendReadiness
         }
         var notes = image.statusMessage.map { [$0] } ?? []
-        if isWindows {
-            notes.append("Windows boot remains Action Required until its release matrix and complete delivery path pass qualification.")
+        if let clientPublicationBlock {
+            notes.append(clientPublicationBlock.serviceMessage)
         }
         if unqualifiedSecureBoot {
             notes.append("Secure Boot is not qualified; the bundled iPXE 2.0.0 first stage still depends on Microsoft UEFI CA 2011, so any Ready state applies only to the non-Secure-Boot path.")

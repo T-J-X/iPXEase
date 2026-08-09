@@ -6,10 +6,10 @@ PXEase separates the signed user interface from privileged and network-facing wo
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
-3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v17.
+3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v18.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
-6. The exact Windows qualification-candidate workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
+6. The exact Windows qualification-candidate workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Production client publication blocks every Windows family image until retained Q2 evidence supports an explicit qualification policy; the lower-level workflow remains testable without advertising it to clients.
 
 The managed library is the only filesystem tree exposed to clients. The daemon is intended to be the single writer for service configuration and catalog state.
 
@@ -35,7 +35,7 @@ The target production flow is:
 5. The first iPXE request is detected and chained to `http://<numeric-mac-ip>:8080/boot/menu.ipxe`; option 175 prevents a chainload loop.
 6. A selected image script requests its kernel/initrd or Windows WIM assets over HTTP.
 7. For signed Linux qualification, iPXE loads the exact kernel and initrd, installs the exact distribution shim through its `shim` command, then boots. This path is rendered only from audited payload records and remains Action Required until firmware and entrypoint evidence pass Q2-SB.
-8. For the one exact LTSC qualification candidate, Windows PE maps the session-scoped read-only SMB source and launches interactive Setup through deterministic `install.bat` and `winpeshl.ini` files loaded by wimboot. The backend can publish this candidate for controlled qualification; the app does not advertise Windows as verified until the Q2 evidence gate passes.
+8. For the one exact LTSC qualification candidate, Windows PE is designed to map the session-scoped read-only SMB source and launch interactive Setup through deterministic `install.bat` and `winpeshl.ini` files loaded by wimboot. Production client menus do not include this path until the Q2 evidence gate passes and the qualification policy is explicitly advanced.
 
 ## Supported bootstrap modes
 
@@ -74,7 +74,7 @@ migrated schema-11 receipts remain verify-only.
 An attached referenced-primary image can then be explicitly **Prepared for
 PXE**. The app reopens the exact current source observation and sends only its
 read-only descriptor plus pathless identity evidence over the dedicated
-method introduced in protocol v16 and retained in the current v17 contract.
+method introduced in protocol v16 and retained in the current v18 contract.
 The helper rebinds the descriptor to the persisted source
 folder, relative path, selected-file bookmark, observation fingerprint,
 canonical digest, byte count, source revision, catalog revision, and referenced
@@ -110,6 +110,16 @@ partially-prepared media remains visible and excluded. The current classifier
 and recipes are an implementation foundation; release support for each named
 distribution version is gated on actually reaching its installer/live
 environment.
+
+Client qualification is a separate product policy from local media readiness.
+The current policy blocks Windows before session preparation, capacity
+planning, and immutable generation construction. If a configured Windows
+default is blocked, the first eligible profile becomes the next preferred
+default; a Windows-only desired menu publishes an empty immutable generation
+so routes from the previous generation are revoked. The Studio projection also
+checks the image family directly, so an erroneously Ready cached snapshot cannot
+preview a Windows entry. Protocol v18 prevents a new app from negotiating with
+an older helper that does not enforce this policy.
 
 ## Lifecycle
 
