@@ -353,6 +353,34 @@ struct BootPublicationTests {
             )
         }
         try assertSealedGeneration(empty)
+
+        // A previously eligible profile can outlive a later catalog demotion.
+        // Publication must replace the old generation with an empty one rather
+        // than preserving a stale route or failing on the demoted image state.
+        var demotedProfile = eligibleProfile
+        demotedProfile.isDefault = true
+        var demotedImage = eligible
+        demotedImage.state = .actionRequired
+        let demoted = try await constrainedPublisher.publish(
+            catalog: ImageCatalog(revision: 3, images: [demotedImage]),
+            profiles: [demotedProfile],
+            serverAddress: "192.0.2.64",
+            httpPort: 8080,
+            minimumFreeSpaceReserve: 0
+        )
+        let demotedManifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: demoted.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(demotedManifest.profileIDs == [])
+        #expect(demotedManifest.imageIDs.isEmpty)
+        #expect(demoted.previousGenerationID == empty.generationID)
+        #expect(throws: ServiceError.self) {
+            try HTTPAssetRouter(contentRoot: fixture.root).route(
+                uri: "/boot/profile/\(demotedProfile.id.uuidString).ipxe"
+            )
+        }
+        try assertSealedGeneration(demoted)
     }
 
     @Test("automated profiles fail closed before scripts or generations are published")

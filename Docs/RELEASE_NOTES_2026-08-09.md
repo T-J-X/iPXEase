@@ -2,6 +2,15 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 demoted-profile publication recovery
+
+- Boot publication retries now omit profiles whose images were demoted after
+  the profile was saved, allowing an empty/reduced immutable generation to
+  revoke stale routes instead of preserving the old client menu. New invalid
+  profile mutations remain rejected at the catalog gate. Focused arm64
+  publication coverage passed 1/1; see
+  `Docs/validation/DEMOTED_PROFILE_PUBLICATION_2026-08-10.md`.
+
 ## 2026-08-10 freshness-aware inspector slice
 
 - The main right inspector now derives client count, throughput, and service

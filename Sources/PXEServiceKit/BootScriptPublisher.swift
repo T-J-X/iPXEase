@@ -783,10 +783,12 @@ public actor BootScriptPublisher {
                     "Custom iPXE profile scripts are not enabled in the production publisher."
                 )
             }
-            guard image.clientPublicationBlockReason == nil else { continue }
-            guard image.state == .ready else {
-                throw ServiceError.invalidConfiguration("A boot profile references an image that is not Ready.")
-            }
+            // A profile can remain enabled in durable metadata after a later
+            // recipe/integrity/source reconciliation demotes its image. New
+            // enabled non-Ready mutations are rejected by CatalogMetadataStore,
+            // but an already-active profile must be omitted here so a retry can
+            // publish a reduced (or empty) generation and revoke its old route.
+            guard image.clientPublicationBlockReason == nil, image.state == .ready else { continue }
             let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
                 switch firmware {
                 case .bios: .legacyBIOS
