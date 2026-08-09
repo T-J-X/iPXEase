@@ -14,8 +14,12 @@ struct StudioNetworkServicesView: View {
                     accessibilityIdentifier: "screen.network"
                 )
 
-                ViewThatFits(in: .horizontal) {
-                    wideWorkspace
+                if model.inspectorFitsCurrentWindow {
+                    ViewThatFits(in: .horizontal) {
+                        wideWorkspace
+                        compactWorkspace
+                    }
+                } else {
                     compactWorkspace
                 }
             }

@@ -459,7 +459,21 @@ private struct StudioServerInspector: View {
 
     @ViewBuilder
     private var phaseContent: some View {
-        switch model.snapshot.phase {
+        switch model.shellStatus {
+        case .disconnected:
+            StudioNotice(
+                title: "Server evidence unavailable",
+                detail: "Reconnect the privileged helper before relying on retained service state, health checks, client counts, or throughput.",
+                symbol: model.shellStatus.symbol,
+                tint: StudioPalette.rose
+            )
+        case .stale:
+            StudioNotice(
+                title: "Server evidence is stale",
+                detail: "Refresh the privileged helper before relying on retained service state, health checks, client counts, or throughput.",
+                symbol: model.shellStatus.symbol,
+                tint: StudioPalette.amber
+            )
         case .offline:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 Text("Offline configuration").font(StudioTypography.groupTitle)
@@ -512,7 +526,7 @@ private struct StudioServerInspector: View {
                     )
                 }
             }
-        case .degraded:
+        case .attention:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioNotice(
                     title: "Service degraded",

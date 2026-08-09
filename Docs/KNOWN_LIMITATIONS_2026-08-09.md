@@ -11,12 +11,21 @@ must remain visible until the corresponding evidence is retained.
 - The Q2 workflow currently validates its manifests and required paths
   structurally; Windows WinPE/Setup and Secure Boot tracks have not completed
   end to end.
-- The focused UI test bundle compiles, but the macOS 27 beta runner has not
-  established a pass in this environment because signing/runner bootstrapping
-  stalls. Manual accessibility evidence is retained separately.
+- The focused Settings sidebar UI regression passed on macOS 27/arm64 after
+  isolating the runner and using the embedded app topology. That focused pass
+  does not close the exact 900 × 620 and 1420 × 880 Stage 2 frame-size matrix;
+  the available desktop capture is 1235 × 768.
+- The new compact Network layout regression compiles, but its current beta UI
+  runner exited before bootstrapping; no Network UI-test pass is claimed.
+- Stages 2–5 remain open and partial. The complete UI matrix, correctness and
+  security audit, ISO-library/download workflows, and client boot/automation
+  contracts have not completed their handoff gates.
 - The personal local installer/helper, replacement, rollback, and uninstall
-  lane still needs an authorized administrator-approved run. Developer ID,
-  notarization, and App Store distribution are deferred.
+  lane is not yet implemented or qualified. The bounded ad-hoc app/helper
+  identity contract remains implementation work, so the current unsigned or
+  ad-hoc archive is not helper-capable. Administrator-approved install and
+  lifecycle acceptance must follow. Developer ID, notarization, and App Store
+  distribution are deferred.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 

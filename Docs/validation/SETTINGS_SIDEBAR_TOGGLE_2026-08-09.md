@@ -53,10 +53,28 @@ Settings `SidebarNavigationSplitView`, its one titlebar button, the optional
 `settings.sidebar` list, and a single content scroll area. The main workspace
 retained its own `SidebarNavigationSplitView` and `toolbar.inspector` control.
 
+The matrix was repeated under the host's accessible light variant with
+Increase Contrast, Reduce Transparency, and Reduce Motion enabled. The host
+was restored to its original dark appearance with those accessibility options
+off after the run. Retained local captures are:
+
+- `.build/ui-audit-20260809/live-control-room-20260809.png` — dark default;
+- `.build/ui-audit-20260809/live-control-room-light-20260809.png` — light;
+- `.build/ui-audit-20260809/live-control-room-light-all-accessibility-20260809.png`
+  and `.build/ui-audit-20260809/live-control-room-dark-all-accessibility-20260809.png`;
+- `.build/ui-audit-20260809/live-settings-general-20260809.png` — Settings
+  compact capture.
+
+The live screen capture is 1235 × 768 on this host and the compact Settings
+capture is 900 × 608. The exact 900 × 620 and 1420 × 880 desktop frames cannot
+be rendered on the available display, so those exact frame-size checks remain
+open; the UI test source still exercises the wide frame where the runner can
+set it.
+
 ## Automated UI status
 
-The UI test bundle compiled successfully, but the focused Xcode UI test could
-not establish a test session in this environment:
+The UI test bundle compiled successfully. Earlier focused-run attempts exposed
+runner-infrastructure failures rather than product assertion failures:
 
 - With signing disabled, the runner exited before bootstrapping.
 - With normal local signing, the runner rejected the test bundle because the
@@ -67,9 +85,28 @@ not establish a test session in this environment:
   launch and was interrupted. No private key or signing artifact is part of
   the repository.
 
-Therefore this ledger does not claim an automated UI-test pass. The test code
-is present and compiled; an actual runner pass requires a consistent local
-code-signing/test-host setup.
+The final isolated arm64 run used the embedded app topology, cleared Xcode's
+inherited dynamic-library overrides, and completed successfully. The retained
+`.build/validation/settings-isolated-focused-pass5.xcresult` summary reports:
+
+- macOS 27.0 on arm64;
+- `testSettingsUsesOneNativeSidebarToggleInTheNavigationPane` passed;
+- 1 test passed, 0 failed, and 0 skipped; and
+- 247.816 seconds of test execution.
+
+The corresponding
+`.build/validation/settings-isolated-focused-pass5.log` ends with
+`** TEST EXECUTE SUCCEEDED **`. This ledger therefore accepts the focused
+automated regression pass; the earlier failures remain recorded as runner
+diagnostics, not as the final test result.
+
+The current combined tree also compiled the new Network layout regression in
+`.build/validation/current-ui-build-for-testing`. Its focused runner and a
+current-tree rerun of the Settings test both exited before bootstrapping with
+Xcode's `Early unexpected exit` / `signal kill` error, so neither current-tree
+rerun is claimed as a pass. The retained Settings pass above remains the
+accepted regression evidence; the new Network test remains compiled coverage
+pending a stable runner session.
 
 ## Repository gates and stage audit
 
@@ -79,10 +116,10 @@ code-signing/test-host setup.
   script runs SwiftPM's full test matrix with `--no-parallel` because the
   toolchain's default Swift Testing scheduler overlapped timing-sensitive
   daemon/service fixtures even when SwiftPM reported parallel execution
-  disabled. The serial run passed 583 tests across all package targets, then
-  regenerated the Xcode project, built the arm64 Debug product, checked the
-  production fixture, and completed the Q2 compatibility-workflow smoke
-  validation.
+  disabled. All four package test products passed; the retained log reports
+  passing summaries of 18, 145, 348, and 73 tests. The gate then regenerated
+  the Xcode project, built the arm64 Debug product, checked the production
+  fixture, and completed the Q2 compatibility-workflow smoke validation.
 - The explicit arm64 Release artifact check also passes for the app,
   `PXEStudioDaemon`, and `PXEHTTPServer`. The unqualified Release invocation
   remains unsupported on this Xcode beta because it selects x86_64 against
@@ -110,6 +147,10 @@ code-signing/test-host setup.
   capture was denied by the host's BPF permission; no physical ASUS-client
   boot was proven. The Q2 matrix currently validates required workflow paths
   structurally only; no Windows track was executed end-to-end.
-- Local UI/build and package-level work for Stages 1–5 is covered above, but
-  Stages 6–8 remain open: no retained PXEase VM PXE boot, physical client
+- The local Stage 1 Settings/build checkpoint and the live Settings/accessibility
+  matrix are covered above. Stages 2–5 remain open and partial: this record
+  does not close the exact requested desktop frame-size matrix, the complete
+  correctness/security audit, the complete ISO-library/download workflows, or
+  the client boot and automation contracts.
+  Stages 6–8 also remain open: no retained PXEase VM PXE boot, physical client
   evidence, or signed distribution run was performed in this checkpoint.

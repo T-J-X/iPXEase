@@ -517,9 +517,7 @@ struct StudioOnboardingView: View {
                     StudioServerToggle()
                     evidenceRow(
                         title: "Serving evidence",
-                        detail: model.snapshot.connectionState == .available
-                            ? model.snapshot.phase.title
-                            : model.shellStatus.title,
+                        detail: model.shellStatus.title,
                         passed: model.isConfirmedOnline
                     )
                 }

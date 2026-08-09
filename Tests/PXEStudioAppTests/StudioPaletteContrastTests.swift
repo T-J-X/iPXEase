@@ -148,33 +148,35 @@ struct StudioPaletteContrastTests {
     @Test("server action tint never claims unverified online health")
     func serverActionAccent() {
         #expect(StudioServerActionAccent.resolve(
-            phase: .offline,
-            isConfirmedOnline: false,
+            status: .offline,
             isCommandRunning: false
         ) == .idle)
         #expect(StudioServerActionAccent.resolve(
-            phase: .starting,
-            isConfirmedOnline: false,
+            status: .starting,
             isCommandRunning: false
         ) == .transitioning)
         #expect(StudioServerActionAccent.resolve(
-            phase: .online,
-            isConfirmedOnline: true,
+            status: .stopping,
+            isCommandRunning: false
+        ) == .transitioning)
+        #expect(StudioServerActionAccent.resolve(
+            status: .online,
             isCommandRunning: false
         ) == .running)
         #expect(StudioServerActionAccent.resolve(
-            phase: .online,
-            isConfirmedOnline: false,
+            status: .stale,
             isCommandRunning: false
         ) == .attention)
         #expect(StudioServerActionAccent.resolve(
-            phase: .degraded,
-            isConfirmedOnline: false,
+            status: .disconnected,
             isCommandRunning: false
         ) == .attention)
         #expect(StudioServerActionAccent.resolve(
-            phase: .offline,
-            isConfirmedOnline: false,
+            status: .attention,
+            isCommandRunning: false
+        ) == .attention)
+        #expect(StudioServerActionAccent.resolve(
+            status: .offline,
             isCommandRunning: true
         ) == .transitioning)
     }

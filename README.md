@@ -2,7 +2,9 @@
 
 PXEase is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXEase advertises only network-boot information.
 
-The canonical completion plan is [Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md](Docs/MASTER_PLAN_PXE_STUDIO_2026-07-29.md). For a long-running completion task, begin with [Docs/GOAL_MODE_START_HERE_2026-07-29.md](Docs/GOAL_MODE_START_HERE_2026-07-29.md), then use the paste-ready [Docs/NEXT_CHAT_PROMPT_2026-07-29.md](Docs/NEXT_CHAT_PROMPT_2026-07-29.md).
+The authoritative continuation and evidence-based completion plan is
+[Docs/PXEASE_MASTER_HANDOFF_2026-08-09.md](Docs/PXEASE_MASTER_HANDOFF_2026-08-09.md).
+Earlier dated master plans and goal prompts remain historical background.
 
 ## Implementation status
 
@@ -53,17 +55,21 @@ This uses the production service composition. Merely launching the app does not 
 
 ## Application archives
 
-Create an unsigned universal local archive:
+Create the currently proven unsigned Apple-silicon local archive:
 
 ```sh
-make app
+ARCHS=arm64 make app
 ```
 
-This unsigned archive is useful for local UI/build validation only. The current
-XPC peer policy still expects an Apple team identity, so it must not be described
-as helper-capable. The personal R0 work will add and prove a bounded ad-hoc
-app/helper identity contract plus explicit administrator-approved installation
-before publishing a GitHub/manual/Homebrew artifact.
+The archive script targets `arm64 x86_64` by default on a compatible toolchain,
+but the current Xcode 27 beta selects arm64-only Swift compatibility libraries
+for this project. Universal Release is therefore not claimed by this checkpoint.
+
+This unsigned arm64 archive is useful for local UI/build validation only. The
+current XPC peer policy still expects an Apple team identity, so it must not be
+described as helper-capable. The personal R0 work will add and prove a bounded
+ad-hoc app/helper identity contract plus explicit administrator-approved
+installation before publishing a GitHub/manual/Homebrew artifact.
 
 Create a Developer ID archive:
 

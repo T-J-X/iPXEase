@@ -2,14 +2,14 @@
 
 ## Process and trust boundaries
 
-PXE Studio separates the signed user interface from privileged and network-facing work:
+PXEase separates the signed user interface from privileged and network-facing work:
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
 3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v16.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
-6. The exact qualified Windows workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
+6. The exact Windows qualification-candidate workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
 
 The managed library is the only filesystem tree exposed to clients. The daemon is intended to be the single writer for service configuration and catalog state.
 
@@ -30,7 +30,7 @@ The target production flow is:
 
 1. A client broadcasts DHCP discovery with its PXE architecture.
 2. The existing router supplies the address lease.
-3. PXE Studio proxyDHCP supplies only the bootstrap server and filename.
+3. PXEase proxyDHCP supplies only the bootstrap server and filename.
 4. Firmware downloads an architecture-appropriate bootstrap over TFTP.
 5. The first iPXE request is detected and chained to `http://<numeric-mac-ip>:8080/boot/menu.ipxe`; option 175 prevents a chainload loop.
 6. A selected image script requests its kernel/initrd or Windows WIM assets over HTTP.
@@ -118,6 +118,6 @@ The app's dashboard can close while the menu-bar extra remains alive. Applicatio
 
 ## Distribution layout
 
-`Scripts/build-app.sh` generates the Xcode project and archives a universal `arm64`/`x86_64` app. Xcode compiles the app icon, embeds Sparkle and resources, and runs the helper-copy phase. For Developer ID builds the script then re-signs the copied daemon with its entitlements, signs the HTTP child and dnsmasq, seals the outer app, and verifies the exact app identifier, team, designated requirement, architecture, and Gatekeeper disposition. The installer and appcast pipelines independently revalidate the exact signed/stapled release payload before packaging or using the Sparkle private key. iPXE and wimboot are non-Mach-O boot payloads; their authenticity is enforced by pinned SHA-256 values and the signed outer bundle seal.
+`Scripts/build-app.sh` generates the Xcode project and targets a universal `arm64`/`x86_64` app by default. The 2026-08-09 Xcode 27 beta checkpoint is validated only with `ARCHS=arm64`, because that toolchain selects arm64-only Swift compatibility libraries for this project; the checkpoint does not claim a universal Release archive. Xcode compiles the app icon, embeds Sparkle and resources, and runs the helper-copy phase. For Developer ID builds the script then re-signs the copied daemon with its entitlements, signs the HTTP child and dnsmasq, seals the outer app, and verifies the exact app identifier, team, designated requirement, architecture, and Gatekeeper disposition. The installer and appcast pipelines independently revalidate the exact signed/stapled release payload before packaging or using the Sparkle private key. iPXE and wimboot are non-Mach-O boot payloads; their authenticity is enforced by pinned SHA-256 values and the signed outer bundle seal.
 
 The immediate R0 target is Terry's personal installation, not an App Store or public notarized release. That lane will use a locally reproducible ad-hoc-signed app/helper set, an explicit administrator-approved helper installation, and GitHub-hosted manual or Homebrew delivery with exact hashes and rollback. The present XPC peer policy still requires a team identity, so the ad-hoc identity contract and installed-helper proof remain implementation work; unsigned or ad-hoc artifacts are not yet described as helper-capable. Developer ID, notarization, stapling, and public Gatekeeper acceptance remain an optional later distribution lane and are not prerequisites for the personal R0 gate.

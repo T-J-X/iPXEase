@@ -839,8 +839,7 @@ struct StudioServerToggle: View {
 
     private var accent: StudioServerActionAccent {
         .resolve(
-            phase: model.snapshot.phase,
-            isConfirmedOnline: model.isConfirmedOnline,
+            status: model.shellStatus,
             isCommandRunning: model.isServerCommandRunning
         )
     }
@@ -875,7 +874,7 @@ struct StudioServerToggle: View {
                 ? "Server command in progress"
                 : model.shouldOfferServerStop ? "Stop PXE server" : "Start PXE server"
         )
-        .accessibilityValue(model.snapshot.phase.title)
+        .accessibilityValue(model.shellStatus.title)
         .accessibilityHint(model.serverToggleHelp)
     }
 }
@@ -887,17 +886,16 @@ enum StudioServerActionAccent: Equatable {
     case attention
 
     static func resolve(
-        phase: StudioServerPhase,
-        isConfirmedOnline: Bool,
+        status: StudioShellStatus,
         isCommandRunning: Bool
     ) -> Self {
         if isCommandRunning { return .transitioning }
 
-        return switch phase {
+        return switch status {
         case .offline: .idle
         case .starting, .stopping: .transitioning
-        case .online: isConfirmedOnline ? .running : .attention
-        case .degraded: .attention
+        case .online: .running
+        case .disconnected, .stale, .attention: .attention
         }
     }
 

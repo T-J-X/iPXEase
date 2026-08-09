@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import PXEStudioApp
 
@@ -39,6 +40,37 @@ struct StudioShellStatusTests {
                 hasCurrentEvidence: true
             ) == expected)
         }
+    }
+
+    @Test("expired online evidence presents stale truth while preserving a conservative Stop action")
+    @MainActor
+    func expiredOnlineEvidencePreservesStopAction() {
+        let observedAt = Date(timeIntervalSince1970: 20_000)
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .online
+        initial.generatedAt = observedAt
+        initial.staleAfter = 15
+        service.initialSnapshot = initial
+        let model = StudioAppModel(
+            service: service,
+            currentDate: { observedAt.addingTimeInterval(16) }
+        )
+
+        #expect(model.snapshot.connectionState == .available)
+        #expect(model.snapshot.phase == .online)
+        #expect(model.shellStatus == .stale)
+        #expect(model.shellStatus.title == "Status stale")
+        #expect(!model.isConfirmedOnline)
+        #expect(model.shouldOfferServerStop)
+        #expect(model.serverToggleTitle == "Stop Server")
+        #expect(model.canToggleServer)
+
+        model.snapshot.connectionState = .unavailable
+        #expect(model.shellStatus == .disconnected)
+        #expect(model.shouldOfferServerStop)
+        #expect(model.canToggleServer)
     }
 
     @Test("verified metrics appear only for current online evidence")

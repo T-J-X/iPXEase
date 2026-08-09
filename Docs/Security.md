@@ -1,6 +1,6 @@
 # Security model
 
-PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal application authentication before boot. PXE Studio therefore reduces reach, privilege, exposed paths, and service lifetime instead of implying that PXE traffic is private.
+PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal application authentication before boot. PXEase therefore reduces reach, privilege, exposed paths, and service lifetime instead of implying that PXE traffic is private.
 
 ## Implemented controls
 
@@ -9,7 +9,7 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 - iPXE and wimboot release bytes and boot-critical files are pinned by SHA-256. Secure Boot manifest schema 2 additionally binds the exact iPXE 2.0.0 release, staged filenames, file and Authenticode digests, embedded signer/issuer metadata, and activation state to compiled audited provenance. A manifest-only promotion to qualified is rejected.
 - HTTP accepts only `GET` and `HEAD`, implements bounded ranges and connection limits, and resolves content beneath one managed root. Absolute paths, traversal, NULs, and escaping symlinks are rejected.
 - Imported media is treated as untrusted input. External tools receive argument arrays and fixed executable paths rather than interpolated shell commands. Disk images attach without automount; the helper requires one exact canonical image association, a read-only virtual whole device of the managed ISO's size, an owner-only 0700/no-ACL staging root, and a `statfs`-verified ISO9660 or UDF mount carrying read-only, `nodev`, `noexec`, `nosuid`, `nobrowse`, and quarantine flags. Cancellation and crash recovery attempt the exact mount-point unmount before whole-device detach/eject and retain the ledger unless disappearance is confirmed.
-- Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, expire, and are recorded in a ledger so only PXE Studio's shares are reconciled. An exact Windows qualification revalidates every pinned mounted-media path and byte count before a share is created. Windows session cleanup removes the share before detaching its exact read-only ISO mount.
+- Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, expire, and are recorded in a ledger so only PXEase's shares are reconciled. An exact Windows qualification revalidates every pinned mounted-media path and byte count before a share is created. Windows session cleanup removes the share before detaching its exact read-only ISO mount.
 - Service leases are owner/PID-bound and expire without heartbeats; stop tears down child processes and shares.
 - XPC envelopes are versioned, command-ID-bearing, and capped at 2 MiB. Imports pass a file handle instead of an arbitrary daemon-side source path.
 - The daemon derives the app requirement from its own signing team and installs it with `NSXPCListener.setConnectionCodeSigningRequirement`; the GUI applies the reciprocal helper requirement before activating its connection. A PID-to-`SecCode` check remains defense in depth after the native listener gate.
@@ -34,8 +34,8 @@ therefore remain unchanged; see the [known limitations](KNOWN_LIMITATIONS_2026-0
 
 Native XPC signing requirements are the primary peer-authentication boundary. The secondary PID-to-`SecCode` validation is deliberately not treated as sufficient on its own because PIDs can be reused. The signed release still needs adversarial connection and process-lifetime testing.
 
-Code-signing validation authenticates the PXE Studio executable, not the intent
-or administrative authority of the person running it. PXE Studio therefore also
+Code-signing validation authenticates the PXEase executable, not the intent
+or administrative authority of the person running it. PXEase therefore also
 uses a durable management-owner policy and fresh Authorization Services proof;
 signed multi-account acceptance still has to validate that boundary on installed
 release artifacts.
@@ -48,13 +48,13 @@ Imports use a security-scoped read-only ISO handle. The privileged helper valida
 
 PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected LAN. The Windows workflow deliberately accepts guest-readable SMB for Terry's trusted home-LAN product scope instead of delivering reusable credentials into WinPE. Opaque names reduce accidental discovery but are not authentication. A client on that LAN can read an active installation source until its session expires or the server stops; do not use this mode on an untrusted network.
 
-Secure Boot is a complete-chain and firmware-specific property, not a property of one signed file. The current official iPXE 2.0.0 first stage is signed through Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27. An isolated OVMF run with `SecureBoot=01` rejected that ISO before iPXE appeared. This result is consistent with a firmware trust-database incompatibility but does not by itself prove the exact rejection reason. PXE Studio therefore stages the audited bytes but keeps activation Action Required. For Ubuntu 24.04.4 the distribution shim and kernel have audited signatures; `casper/initrd` is not Authenticode signed and is protected only by exact server-side ISO/extracted-asset hashes on the trusted home LAN.
+Secure Boot is a complete-chain and firmware-specific property, not a property of one signed file. The current official iPXE 2.0.0 first stage is signed through Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27. An isolated OVMF run with `SecureBoot=01` rejected that ISO before iPXE appeared. This result is consistent with a firmware trust-database incompatibility but does not by itself prove the exact rejection reason. PXEase therefore stages the audited bytes but keeps activation Action Required. For Ubuntu 24.04.4 the distribution shim and kernel have audited signatures; `casper/initrd` is not Authenticode signed and is protected only by exact server-side ISO/extracted-asset hashes on the trusted home LAN.
 
 ## Release security gates
 
 - Complete bounded event subscriptions, revision-conflict handling, and idempotency persistence across daemon restarts; the current request/reply transport and in-memory command cache are not the final release design.
 - Validate the implemented stable-account management-owner and fresh administrator-authorization policy with two local accounts on the signed installed build.
-- Add authoritative HTTP/TFTP connection and byte telemetry to the daemon snapshot. Import jobs and SMB shares are counted now, and Stop/Quit confirmation is conservative when client telemetry is unavailable.
+- Validate the implemented authoritative HTTP/TFTP connection and byte telemetry under disconnection, stale evidence, counter discontinuity, and Stop/Quit lifecycle paths. Unavailable client telemetry must remain explicit and cleanup decisions conservative.
 - Verify the helper's designated requirement and client rejection after install, update, downgrade attempt, app replacement, and certificate/team mismatch.
 - Prove dnsmasq binds only the chosen wired interface and never allocates a lease under packet capture.
 - Fuzz DHCP inputs, XPC envelopes, recipe metadata, HTTP methods/ranges, traversal encodings, symlink races, ISO filesystems, and SMB ledger recovery.

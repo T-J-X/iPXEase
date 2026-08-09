@@ -187,34 +187,28 @@ struct StudioOverviewView: View {
     }
 
     private var statusHeadline: String {
-        if model.snapshot.connectionState == .unavailable {
-            return "Privileged service disconnected"
-        }
-        if model.snapshot.connectionState == .stale {
-            return "Server evidence is stale"
-        }
-        return switch model.snapshot.phase {
+        switch model.shellStatus {
+        case .disconnected: "Privileged service disconnected"
+        case .stale: "Server evidence is stale"
         case .offline: "Ready when the wired network is"
         case .starting: "Validating and starting services"
         case .online: "The boot network is online"
         case .stopping: "Closing services safely"
-        case .degraded: "A service needs attention"
+        case .attention: "A service needs attention"
         }
     }
 
     private var statusDetail: String {
-        if model.snapshot.connectionState == .unavailable {
-            return "PXEase cannot confirm listener, work, or cleanup state. Reconnect the helper before starting services."
-        }
-        if model.snapshot.connectionState == .stale {
-            return "Last-known values remain visible for context, but commands that require current state stay unavailable until refresh succeeds."
-        }
-        return switch model.snapshot.phase {
+        switch model.shellStatus {
+        case .disconnected:
+            "PXEase cannot confirm listener, work, or cleanup state. Reconnect the helper before starting services."
+        case .stale:
+            "Last-known values remain visible for context, but commands that require current state stay unavailable until refresh succeeds."
         case .offline: Self.offlineStatusDetail
         case .starting: model.lastCommandLabel ?? "PXEase is checking the interface, ports, and service dependencies."
         case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
         case .stopping: "Listeners and temporary shares are being closed."
-        case .degraded: "Open Diagnostics for evidence and safe remediation before retrying."
+        case .attention: "Open Diagnostics for evidence and safe remediation before retrying."
         }
     }
 

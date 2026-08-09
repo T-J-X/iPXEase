@@ -361,6 +361,75 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testCollapsedNetworkRailCannotRetainWideLayoutAtMinimumWidth() {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEase.sidebarVisible", "YES",
+        ]
+        app.launch()
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        resize(window: window, to: CGSize(width: 1_420, height: 880))
+        XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
+        XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
+
+        let network = element("sidebar.network", in: app)
+        XCTAssertTrue(network.waitForExistence(timeout: 5))
+        network.click()
+        XCTAssertTrue(element("screen.network", in: app).waitForExistence(timeout: 5))
+
+        let inspector = element("toolbar.inspector", in: app)
+        XCTAssertTrue(inspector.waitForExistence(timeout: 5))
+        waitForEnabled(true, of: inspector)
+        XCTAssertTrue(element("network.layout.wide", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("network.rail", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(element("network.layout.compact", in: app).exists)
+
+        inspector.click()
+        waitForExistence(false, of: element("network.rail", in: app))
+        XCTAssertEqual(inspector.value as? String, "Collapsed")
+        XCTAssertTrue(element("network.layout.wide", in: app).exists)
+
+        resize(window: window, to: CGSize(width: 900, height: 620))
+        XCTAssertLessThanOrEqual(abs(window.frame.width - 900), 24)
+        XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
+        let compactLayout = element("network.layout.compact", in: app)
+        XCTAssertTrue(compactLayout.waitForExistence(timeout: 5))
+        waitForExistence(false, of: element("network.layout.wide", in: app))
+        waitForExistence(false, of: element("network.primary", in: app))
+        XCTAssertFalse(element("network.rail", in: app).exists)
+        for identifier in [
+            "network.interface",
+            "network.proxySafety",
+            "network.dependencies",
+            "network.dependency.detail",
+        ] {
+            XCTAssertTrue(
+                element(identifier, in: app).waitForExistence(timeout: 5),
+                "Compact Network layout is missing \(identifier)"
+            )
+        }
+        waitForEnabled(false, of: inspector)
+        XCTAssertFalse(inspector.isEnabled)
+        XCTAssertTrue(element("sidebar.overview", in: app).exists)
+
+        resize(window: window, to: CGSize(width: 1_420, height: 880))
+        XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
+        XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
+        XCTAssertTrue(element("network.layout.wide", in: app).waitForExistence(timeout: 5))
+        waitForExistence(false, of: compactLayout)
+        XCTAssertFalse(element("network.rail", in: app).exists)
+        waitForEnabled(true, of: inspector)
+        XCTAssertEqual(inspector.value as? String, "Collapsed")
+
+        inspector.click()
+        XCTAssertTrue(element("network.rail", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(inspector.value as? String, "Expanded")
+    }
+
+    @MainActor
     func testSettingsUsesOneNativeSidebarToggleInTheNavigationPane() {
         let app = productionApplication()
         app.launchArguments += [
