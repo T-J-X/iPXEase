@@ -153,11 +153,12 @@ Active-menu, helper, and physical-PXE boundaries, is recorded in
 
 ## Latest iVentoy-plan alignment gate
 
-The synchronized `master` checkpoint `aacd631` (documentation-only follow-up
-to source gate `a7c213b`) passed the direct Xcode 27 arm64
-`ARCHS=arm64 ./Scripts/check.sh` gate: 19/160/363/77 serial SwiftPM
-test products (619 tests total), arm64 Debug build, production fixture guard,
-and Q2 workflow smoke. The retained log is
-`.build/validation/check-iventoy-plan-final-20260809.log`. This updates local
-evidence only; Q0/Q1/Q2 guest outcomes, physical PXE, Secure Boot,
-unattended-install adapters, and signed helper distribution remain open.
+The synchronized `master` checkpoint `c607fc0` passed the direct Xcode 27
+arm64 `ARCHS=arm64 ./Scripts/check.sh` gate: 19/161/363/77 test products
+(620 total), arm64 Debug build, production fixture guard, and Q2 workflow
+smoke. The retained log is
+`.build/validation/check-pure-menu-policy-20260809.log`. A focused 3/3 app
+test now directly proves that the pure client-menu projection excludes a Ready
+Windows snapshot. This updates local evidence only; Q0/Q1/Q2 guest outcomes,
+physical PXE, Secure Boot, unattended-install adapters, and signed helper
+distribution remain open.

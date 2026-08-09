@@ -315,12 +315,14 @@ gates.
 
 ## Latest iVentoy-plan alignment gate
 
-The current synchronized `master` checkpoint is `aacd631` (documentation-only
-follow-up to the source gate at `a7c213b`). The direct Xcode 27 arm64
-`ARCHS=arm64 ./Scripts/check.sh` gate was rerun after reviewing the
-iVentoy implementation plan and passed 19, 160, 363, and 77 serial SwiftPM
-test products (619 tests total), the arm64 Debug build, production-content
-fixture guard, and Q2 workflow smoke. The exact retained log is
-`.build/validation/check-iventoy-plan-final-20260809.log`. This is a local
-integration gate only: Q0/Q1/Q2 guest outcomes, physical PXE, Secure Boot,
-unattended-install adapters, and signed helper distribution remain open.
+The current synchronized `master` checkpoint is `c607fc0`. Its direct Xcode 27
+arm64 `ARCHS=arm64 ./Scripts/check.sh` gate passed 19, 161, 363, and 77 test
+products (620 total), the arm64 Debug build, production-content fixture guard,
+and Q2 workflow smoke. The exact retained log is
+`.build/validation/check-pure-menu-policy-20260809.log`. The focused app test
+also passed 3/3 in
+`.build/validation/pure-menu-windows-policy-focused-20260809.log`, including a
+Ready Windows snapshot being excluded by the pure client-menu projection.
+This is a local integration gate only: Q0/Q1/Q2 guest outcomes, physical PXE,
+Secure Boot, unattended-install adapters, and signed helper distribution
+remain open.
