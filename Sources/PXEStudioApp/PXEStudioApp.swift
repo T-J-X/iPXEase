@@ -21,7 +21,9 @@ struct PXEStudioApp: App {
             StudioRootView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 620)
-                .background(StudioWindowTabbingDisabler())
+                .background {
+                    StudioWindowTabbingDisabler()
+                }
                 .onAppear { appDelegate.model = model }
         }
         .defaultSize(width: 1_420, height: 880)
@@ -101,8 +103,17 @@ struct PXEStudioApp: App {
 private final class StudioWindowConfigurationView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.tabbingMode = .disallowed
-        window?.identifier = StudioWindowIdentity.main
+        configureWindow()
+    }
+
+    func configureWindow() {
+        guard let window else { return }
+        if window.tabbingMode != .disallowed {
+            window.tabbingMode = .disallowed
+        }
+        if window.identifier != StudioWindowIdentity.main {
+            window.identifier = StudioWindowIdentity.main
+        }
     }
 }
 
@@ -112,7 +123,6 @@ private struct StudioWindowTabbingDisabler: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        nsView.window?.tabbingMode = .disallowed
-        nsView.window?.identifier = StudioWindowIdentity.main
+        (nsView as? StudioWindowConfigurationView)?.configureWindow()
     }
 }

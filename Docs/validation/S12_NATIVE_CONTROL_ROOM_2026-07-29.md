@@ -64,23 +64,25 @@ documented S12 palette baseline closer to current production composition.
 - UI automation covers production-only launch, onboarding accessibility and
   resume, all primary routes, the Operations surface, one-scroller onboarding,
   minimum-window inspector suppression, and ISO-folder management. The complete
-  UI-test target compiles, but runtime execution remains blocked by macOS
-  Automation Mode's local-administrator authentication requirement.
+  UI-test target compiles. macOS Automation Mode is now authorized on the local
+  host, and the focused production-composition navigation, empty-Devices, main
+  window reuse, and inspector-policy regressions pass at runtime. The complete
+  runtime UI matrix remains open.
 - The unsigned production app passes
   `Scripts/verify-production-app-content.sh`; no visual-harness or fixture
   records are present in the built application.
 
 ## Test evidence
 
-The complete Swift package run passed:
+The complete Swift package run passed on 2026-08-09:
 
 | Test target | Passed |
 |---|---:|
 | `PXEStudioIntegrationTests` | 18 |
-| `PXEStudioAppTests` | 99 |
-| `PXEServiceKitTests` | 258 |
-| `PXECoreTests` | 52 |
-| **Total** | **427** |
+| `PXEStudioAppTests` | 127 |
+| `PXEServiceKitTests` | 347 |
+| `PXECoreTests` | 73 |
+| **Total** | **565** |
 
 Focused regressions cover:
 
@@ -93,13 +95,17 @@ Focused regressions cover:
 
 `git diff --check` passes.
 
+The 2026-08-09 macOS 27 crash reproduction, correction, truthful failed-attempt
+ledger, and focused runtime evidence are recorded in
+[`MACOS_27_NAVIGATION_STABILITY_2026-08-09.md`](MACOS_27_NAVIGATION_STABILITY_2026-08-09.md).
+
 ## Generated project and unsigned app evidence
 
 The generated project hash is:
 
 ```text
 PXEStudio.xcodeproj/project.pbxproj
-SHA-256: 73256d43977c0620916bce602ee663032fa175be30659767328196c278c186fb
+SHA-256: 9739c4bcd31a42be4ca09d44d9fc1b7c6f532f49f812cb4cdc72be868c7c8a7e
 ```
 
 The Xcode 27 beta 3 `PXE Studio` scheme passed `build-for-testing` for

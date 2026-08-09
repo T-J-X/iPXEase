@@ -15,6 +15,35 @@ struct InspectorPresentationTests {
         #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: false))
     }
 
+    @Test("fractional geometry noise is ignored without losing inspector boundary changes")
+    func geometryUpdatePolicyPreservesBoundaries() {
+        #expect(!StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+            from: 1_200.1,
+            to: 1_200.4,
+            sidebarVisible: true
+        ))
+        #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+            from: 1_269.8,
+            to: 1_270.1,
+            sidebarVisible: true
+        ))
+        #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+            from: 1_020.1,
+            to: 1_019.8,
+            sidebarVisible: false
+        ))
+        #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+            from: 1_019.8,
+            to: 1_020.1,
+            sidebarVisible: true
+        ))
+        #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+            from: 1_269.8,
+            to: 1_270.1,
+            sidebarVisible: false
+        ))
+    }
+
     @Test("temporary workspace constraints preserve the user's inspector preference")
     func effectiveVisibilityPreservesPreference() {
         let store = InspectorPreferencesStore(

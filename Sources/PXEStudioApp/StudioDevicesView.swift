@@ -78,14 +78,18 @@ struct StudioDevicesView: View {
             .padding(StudioSpacing.xLarge)
 
             if model.snapshot.sessions.isEmpty {
-                StudioEmptyState(
-                    symbol: "laptopcomputer.slash",
-                    title: emptyStateTitle,
-                    detail: emptyStateDetail
-                )
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.horizontal, StudioSpacing.xLarge)
-                .padding(.bottom, StudioSpacing.xLarge)
+                ScrollView {
+                    StudioEmptyState(
+                        symbol: "laptopcomputer.slash",
+                        title: emptyStateTitle,
+                        detail: emptyStateDetail
+                    )
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .accessibilityIdentifier("devices.emptyState")
+                    .padding(.horizontal, StudioSpacing.xLarge)
+                    .padding(.bottom, StudioSpacing.xLarge)
+                }
+                .accessibilityIdentifier("devices.emptyStateScroller")
             } else {
                 Table(sessions, selection: $model.selectedSessionID) {
                     TableColumn("Device") { session in

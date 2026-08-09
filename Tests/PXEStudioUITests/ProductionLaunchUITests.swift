@@ -124,6 +124,71 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testDirectOverviewDevicesTransitionRemainsStable() {
+        let app = productionApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(window.frame.width, 900)
+        XCTAssertGreaterThanOrEqual(window.frame.height, 620)
+        let overview = element("sidebar.overview", in: app)
+        let devices = element("sidebar.devices", in: app)
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+
+        for iteration in 0..<50 {
+            let expectsDevices = iteration.isMultiple(of: 2)
+            (expectsDevices ? devices : overview).click()
+            XCTAssertTrue(
+                element(expectsDevices ? "screen.devices" : "screen.overview", in: app)
+                    .waitForExistence(timeout: 2),
+                "Destination failed to settle at transition \(iteration + 1)"
+            )
+            if expectsDevices {
+                XCTAssertTrue(
+                    element("devices.emptyState", in: app).exists,
+                    "Transition \(iteration + 1) did not exercise the empty Devices branch"
+                )
+            }
+            XCTAssertEqual(
+                app.state,
+                .runningForeground,
+                "PXE Studio terminated at transition \(iteration + 1)"
+            )
+        }
+    }
+
+    @MainActor
+    func testDownloadsSettingsReusesTheExistingMainWindow() {
+        let app = productionApplication()
+        app.launch()
+
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let initialWindowCount = app.windows.count
+        let settings = element("sidebar.settings", in: app)
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.click()
+
+        let downloadsSection = element("settings.section.Downloads", in: app)
+        XCTAssertTrue(downloadsSection.waitForExistence(timeout: 5))
+        let settingsWindowCount = app.windows.count
+        XCTAssertEqual(settingsWindowCount, initialWindowCount + 1)
+        downloadsSection.click()
+
+        let openDownloads = element("settings.openDownloads", in: app)
+        XCTAssertTrue(openDownloads.waitForExistence(timeout: 5))
+        openDownloads.click()
+        XCTAssertTrue(element("screen.downloads", in: app).waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(
+            app.windows.count,
+            settingsWindowCount,
+            "Opening Downloads from Settings must not create a duplicate main window"
+        )
+    }
+
+    @MainActor
     func testMinimumWindowLayoutAcrossDestinations() throws {
         let app = productionApplication()
         app.launch()
@@ -165,7 +230,7 @@ final class ProductionLaunchUITests: XCTestCase {
             )
             try app.performAccessibilityAudit(for: .all)
 
-            let attachment = XCTAttachment(screenshot: app.screenshot())
+            let attachment = XCTAttachment(screenshot: window.screenshot())
             attachment.name = "minimum-window-\(destination)"
             attachment.lifetime = .keepAlways
             add(attachment)

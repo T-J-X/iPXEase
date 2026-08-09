@@ -436,7 +436,9 @@ struct StudioSettingsView: View {
     }
 
     private func settingsRow(_ section: SettingsSection) -> some View {
-        Label(section.rawValue, systemImage: section.symbol).tag(section)
+        Label(section.rawValue, systemImage: section.symbol)
+            .tag(section)
+            .accessibilityIdentifier("settings.section.\(section.rawValue)")
     }
 
     private func futureContractSettings(title: String, detail: String, symbol: String) -> some View {

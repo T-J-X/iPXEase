@@ -247,7 +247,7 @@ step is the Q0 SeaBIOS/OVMF entrypoint run using this exact digest.
 | S9 | Windows orchestration | `IMPLEMENTED_LOCAL` | Preserve exact media qualification, durable metadata, deterministic wimboot/WinPE staging, session-scoped read-only SMB ownership, share-before-unmount cleanup, and app-level Action Required truth; VM/physical Setup evidence remains under Q2; see `Docs/validation/S9_WINDOWS_ORCHESTRATION_2026-07-29.md` |
 | S10 | Secure Boot chain | `EXTERNAL_BLOCKED` | Preserve exact iPXE/Ubuntu chain provenance and fail-closed activation; a CA-2011-compatible or newer trusted first stage plus complete Q2-SB evidence is external; see `Docs/validation/S10_SECURE_BOOT_CHAIN_2026-07-29.md` |
 | S11 | Settings, helper lifecycle, update, release plumbing | `IMPLEMENTED_LOCAL` | Typed settings, daemon-reserved helper repair/removal, manual signed-update policy, and exact public-release tooling exist; the personal ad-hoc identity/install lane and clean-Mac acceptance remain R0; see `Docs/validation/S11_LIFECYCLE_RELEASE_2026-07-29.md` |
-| S12 | Native Control Room UI | `OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED` | Truthful feature/preflight state, scoped operations, resumable onboarding, durable Operations center, semantic contrast tests, and UI-test compilation pass; live capture, three grounded concepts, Terry selection, runtime accessibility, and performance evidence remain; see `Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md` |
+| S12 | Native Control Room UI | `OPERATIONAL_UI_PASSED_VISUAL_SELECTION_BLOCKED` | Truthful feature/preflight state, scoped operations, resumable onboarding, durable Operations center, semantic contrast tests, UI-test compilation, and the focused macOS 27 empty-Devices navigation regression pass; complete live capture, three grounded concepts, Terry selection, runtime accessibility, and performance evidence remain; see `Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md` and `Docs/validation/MACOS_27_NAVIGATION_STABILITY_2026-08-09.md` |
 | S13 | Security/reliability hardening | `FOUNDATION_PRESENT` | Targeted threat models, bounds, authorization policy, clean negative tests; see `Docs/validation/S13_SECURITY_RELIABILITY_HARDENING_2026-07-30.md` |
 | Q0 | VM IPv4 feasibility | `EMULATOR_PRECHECK_DONE` | SeaBIOS and OVMF emulator launch precheck completed; full PCAP-entrypoint gate requires privileged vmnet bridge support and physical-path evidence |
 | Q1 | Physical IPv4 feasibility | not executed | ASUS path in the existing physical test plan, including cleanup |
@@ -488,11 +488,14 @@ view, or a generic dashboard template.
 The no-regret operational UI slice is implemented locally: daemon-epoch
 arbitration, typed feature state, revision-safe command domains, current
 preflight truth, resumable onboarding, durable Operations presentation,
-semantic contrast checks, and production UI-test compilation pass with 343
-package tests. The visual phase is not complete: the locked Mac prevents live
-production capture and runtime accessibility review, and the required three
-grounded concepts plus Terry selection have not occurred. See
-`Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md`.
+semantic contrast checks, and production UI-test compilation pass with 565
+package tests. Focused production-composition UI automation now also proves the
+macOS 27 empty-Devices navigation correction and main-window reuse. The visual
+phase is not complete: the complete production-state capture and runtime
+accessibility/performance matrix remain open, and the required three grounded
+concepts plus Terry selection have not occurred. See
+`Docs/validation/S12_NATIVE_CONTROL_ROOM_2026-07-29.md` and
+`Docs/validation/MACOS_27_NAVIGATION_STABILITY_2026-08-09.md`.
 
 The visual north star remains
 [`design/PXE_STUDIO_DESIGN_SYSTEM.md`](design/PXE_STUDIO_DESIGN_SYSTEM.md):

@@ -9,6 +9,18 @@ enum StudioWorkspaceLayoutPolicy {
             ? minimumInspectorWidthWithSidebar
             : minimumInspectorWidthWithoutSidebar)
     }
+
+    static func shouldRecordGeometryUpdate(
+        from currentWidth: CGFloat,
+        to proposedWidth: CGFloat,
+        sidebarVisible: Bool
+    ) -> Bool {
+        abs(currentWidth - proposedWidth) >= 0.5
+            || inspectorFits(width: currentWidth, sidebarVisible: sidebarVisible)
+                != inspectorFits(width: proposedWidth, sidebarVisible: sidebarVisible)
+            || inspectorFits(width: currentWidth, sidebarVisible: !sidebarVisible)
+                != inspectorFits(width: proposedWidth, sidebarVisible: !sidebarVisible)
+    }
 }
 
 struct StudioRootView: View {
@@ -133,6 +145,11 @@ struct StudioRootView: View {
         .onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.width
         } action: { width in
+            guard StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+                from: workspaceWidth,
+                to: width,
+                sidebarVisible: sidebarVisible
+            ) else { return }
             workspaceWidth = width
             updateInspectorFit()
         }
@@ -151,10 +168,12 @@ struct StudioRootView: View {
     }
 
     private func updateInspectorFit() {
-        model.inspectorFitsCurrentWindow = StudioWorkspaceLayoutPolicy.inspectorFits(
+        let fits = StudioWorkspaceLayoutPolicy.inspectorFits(
             width: workspaceWidth,
             sidebarVisible: sidebarVisible
         )
+        guard model.inspectorFitsCurrentWindow != fits else { return }
+        model.inspectorFitsCurrentWindow = fits
     }
 
     @ViewBuilder
@@ -217,6 +236,7 @@ private struct StudioSidebar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .accessibilityIdentifier("sidebar.settings")
                 .buttonStyle(.plain)
                 .font(.callout)
                 .help("Open PXE Studio Settings")
