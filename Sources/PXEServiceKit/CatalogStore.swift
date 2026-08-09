@@ -150,11 +150,12 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// 12 admits an explicitly selected verified observation as a referenced-only,
 /// Action Required canonical image while binding that intent and its prior
 /// evidence into the same durable command namespace. Schema 13 adds a stable,
-/// user-controlled order for watched ISO source folders.
+/// user-controlled order for watched ISO source folders. Schema 14 persists the
+/// bounded, advisory partition-layout inspection for canonical media.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 13
+    static let databaseSchemaVersion: Int32 = 14
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -4922,6 +4923,10 @@ public actor CatalogStore {
             try migrateFromVersionTwelve(database, operation: operation)
             migratedVersion = 13
         }
+        if migratedVersion == 13 {
+            try migrateFromVersionThirteen(database, operation: operation)
+            migratedVersion = 14
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -5222,6 +5227,9 @@ public actor CatalogStore {
                 ),
                 windows_media_json BLOB CHECK (
                     windows_media_json IS NULL OR length(windows_media_json) BETWEEN 2 AND 65536
+                ),
+                partition_layout TEXT CHECK (
+                    partition_layout IS NULL OR partition_layout IN ('gpt', 'mbr', 'hybrid', 'unknown')
                 )
             ) WITHOUT ROWID
             """,
@@ -6214,6 +6222,34 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionThirteen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        if !(try columnNames("canonical_image", in: database).contains("partition_layout")) {
+            try execute(
+                """
+                ALTER TABLE canonical_image
+                ADD COLUMN partition_layout TEXT
+                    CHECK (partition_layout IS NULL OR partition_layout IN ('gpt', 'mbr', 'hybrid', 'unknown'))
+                """,
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 14 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 14", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -6297,7 +6333,7 @@ public actor CatalogStore {
                    image.source_integrity_verified_at, image.extracted_integrity_state,
                    image.extracted_integrity_present, image.kernel_arguments_present,
                    image.recipe_pack_id, image.recipe_pack_version, image.recipe_pack_manifest_sha256,
-                   image.windows_media_json
+                   image.windows_media_json, image.partition_layout
             FROM canonical_image AS image
             JOIN image_location AS location
               ON location.canonical_image_id = image.id AND location.is_primary = 1
@@ -6398,6 +6434,15 @@ public actor CatalogStore {
             guard validWindowsMediaMetadata(windowsMedia, family: family) else {
                 throw ServiceError.catalogCorrupt("Normalized Windows-media metadata is invalid.")
             }
+            let partitionLayout: ISOPartitionLayout?
+            if let partitionLayoutText = text(at: 25, from: statement) {
+                guard let decoded = ISOPartitionLayout(rawValue: partitionLayoutText) else {
+                    throw ServiceError.catalogCorrupt("A normalized partition-layout value is invalid.")
+                }
+                partitionLayout = decoded
+            } else {
+                partitionLayout = nil
+            }
             let classification = ISOClassification(
                 family: family,
                 displayName: displayName,
@@ -6416,7 +6461,8 @@ public actor CatalogStore {
                 recipePackID: recipePackID,
                 recipePackVersion: recipePackVersion,
                 recipePackManifestSHA256: recipePackManifestSHA256,
-                windowsMedia: windowsMedia
+                windowsMedia: windowsMedia,
+                partitionLayout: partitionLayout
             )
             images.append(ManagedBootImage(
                 id: id,
@@ -6748,8 +6794,8 @@ public actor CatalogStore {
                 recipe_id, source_integrity_state, source_integrity_byte_count, source_integrity_sha256,
                 source_integrity_verified_at, extracted_integrity_state, extracted_integrity_present,
                 kernel_arguments_present, recipe_pack_id, recipe_pack_version,
-                recipe_pack_manifest_sha256, windows_media_json
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                recipe_pack_manifest_sha256, windows_media_json, partition_layout
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 content_sha256 = excluded.content_sha256,
                 original_filename = excluded.original_filename,
@@ -6775,7 +6821,8 @@ public actor CatalogStore {
                 recipe_pack_id = excluded.recipe_pack_id,
                 recipe_pack_version = excluded.recipe_pack_version,
                 recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256,
-                windows_media_json = excluded.windows_media_json
+                windows_media_json = excluded.windows_media_json,
+                partition_layout = excluded.partition_layout
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -6810,6 +6857,7 @@ public actor CatalogStore {
               bind(image.classification.recipePackVersion, at: 24, to: statement) == SQLITE_OK,
               bind(image.classification.recipePackManifestSHA256, at: 25, to: statement) == SQLITE_OK,
               bind(windowsMediaJSON, at: 26, to: statement) == SQLITE_OK,
+              bind(image.classification.partitionLayout?.rawValue, at: 27, to: statement) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write a normalized canonical image", operation: .write)
         }
@@ -7384,6 +7432,7 @@ public actor CatalogStore {
                 "source_integrity_byte_count", "source_integrity_sha256", "source_integrity_verified_at",
                 "extracted_integrity_state", "extracted_integrity_present", "kernel_arguments_present",
                 "recipe_pack_id", "recipe_pack_version", "recipe_pack_manifest_sha256", "windows_media_json",
+                "partition_layout",
             ],
             "image_location": [
                 "id", "canonical_image_id", "ownership", "stored_filename", "bookmark", "bookmark_sha256",
@@ -7582,6 +7631,7 @@ public actor CatalogStore {
                 OR image.recipe_pack_version IS NOT NULL
                 OR image.recipe_pack_manifest_sha256 IS NOT NULL
                 OR image.windows_media_json IS NOT NULL
+                OR image.partition_layout IS NOT NULL
                 OR image.source_integrity_state IS NOT NULL
                 OR image.source_integrity_byte_count IS NOT NULL
                 OR image.source_integrity_sha256 IS NOT NULL

@@ -361,6 +361,53 @@ func ISOClassification() async throws {
     #expect(!classification.supportedFirmware.contains(.secureBootX64))
 }
 
+@Test("bounded ISO partition inspection distinguishes GPT, MBR, and hybrid headers")
+func ISOPartitionLayoutInspection() {
+    func writeUInt32(_ value: UInt32, at offset: Int, into data: inout Data) {
+        for index in 0..<4 {
+            data[offset + index] = UInt8((value >> UInt32(index * 8)) & 0xff)
+        }
+    }
+
+    func writeUInt64(_ value: UInt64, at offset: Int, into data: inout Data) {
+        for index in 0..<8 {
+            data[offset + index] = UInt8((value >> UInt64(index * 8)) & 0xff)
+        }
+    }
+
+    func addMBR(to data: inout Data) {
+        data[510] = 0x55
+        data[511] = 0xAA
+        data[446 + 4] = 0x83
+        writeUInt32(1, at: 446 + 8, into: &data)
+        writeUInt32(32, at: 446 + 12, into: &data)
+    }
+
+    func addGPT(to data: inout Data) {
+        let signature = Array("EFI PART".utf8)
+        for (index, byte) in signature.enumerated() {
+            data[512 + index] = byte
+        }
+        writeUInt32(92, at: 512 + 12, into: &data)
+        writeUInt64(1, at: 512 + 24, into: &data)
+    }
+
+    let unknown = Data(repeating: 0, count: 1_024)
+    #expect(ISOPartitionLayoutInspector.classify(unknown) == ISOPartitionLayout.unknown)
+
+    var mbr = Data(repeating: 0, count: 1_024)
+    addMBR(to: &mbr)
+    #expect(ISOPartitionLayoutInspector.classify(mbr) == ISOPartitionLayout.mbr)
+
+    var gpt = Data(repeating: 0, count: 1_024)
+    addGPT(to: &gpt)
+    #expect(ISOPartitionLayoutInspector.classify(gpt) == ISOPartitionLayout.gpt)
+
+    var hybrid = mbr
+    addGPT(to: &hybrid)
+    #expect(ISOPartitionLayoutInspector.classify(hybrid) == ISOPartitionLayout.hybrid)
+}
+
 @Test("SMB manager invokes sharing directly and removes only owned names")
 func SMBCommandSafety() async throws {
     let root = try makeTemporaryDirectory()

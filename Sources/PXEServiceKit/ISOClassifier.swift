@@ -6,6 +6,79 @@ public protocol ISOClassifying: Sendable {
     func classify(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification
 }
 
+/// Reads only the bounded ISO header region needed to report partition-table
+/// facts. It deliberately does not inspect or copy the ISO payload and never
+/// turns a detected layout into a firmware or Secure Boot claim.
+public enum ISOPartitionLayoutInspector {
+    public static let maximumHeaderBytes = 128 * 1_024
+
+    public static func inspect(fileURL: URL) throws -> ISOPartitionLayout {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        return classify(try handle.read(upToCount: maximumHeaderBytes) ?? Data())
+    }
+
+    public static func classify(_ data: Data) -> ISOPartitionLayout {
+        let hasMBR = hasMasterBootRecord(in: data)
+        let hasGPT = hasGUIDPartitionTable(in: data)
+        switch (hasGPT, hasMBR) {
+        case (true, true): return .hybrid
+        case (true, false): return .gpt
+        case (false, true): return .mbr
+        case (false, false): return .unknown
+        }
+    }
+
+    private static func hasMasterBootRecord(in data: Data) -> Bool {
+        guard data.count >= 512,
+              data[510] == 0x55,
+              data[511] == 0xAA else {
+            return false
+        }
+        // A signature alone also occurs in non-partitioned boot records. Count
+        // a table only when at least one entry carries a type and extent.
+        for index in 0..<4 {
+            let offset = 446 + index * 16
+            guard offset + 16 <= data.count else { return false }
+            let type = data[offset + 4]
+            let firstLBA = littleEndianUInt32(data, offset: offset + 8)
+            let sectorCount = littleEndianUInt32(data, offset: offset + 12)
+            if type != 0, firstLBA != 0, sectorCount != 0 { return true }
+        }
+        return false
+    }
+
+    private static func hasGUIDPartitionTable(in data: Data) -> Bool {
+        guard data.count >= 8 else { return false }
+        let signature = Array("EFI PART".utf8)
+        // Hybrid ISO layouts conventionally place the GPT header at LBA 1,
+        // but checking bounded 512-byte offsets also handles 2048-byte ISO
+        // sector variants without scanning the image payload.
+        for offset in stride(from: 512, to: data.count - 7, by: 512) {
+            guard Array(data[offset..<(offset + 8)]) == signature else { continue }
+            let headerSize = littleEndianUInt32(data, offset: offset + 12)
+            let currentLBA = littleEndianUInt64(data, offset: offset + 24)
+            guard (92...4_096).contains(headerSize), currentLBA > 0 else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func littleEndianUInt32(_ data: Data, offset: Int) -> UInt32 {
+        guard offset >= 0, offset + 4 <= data.count else { return 0 }
+        return data[offset..<(offset + 4)].enumerated().reduce(0) {
+            $0 | (UInt32($1.element) << UInt32($1.offset * 8))
+        }
+    }
+
+    private static func littleEndianUInt64(_ data: Data, offset: Int) -> UInt64 {
+        guard offset >= 0, offset + 8 <= data.count else { return 0 }
+        return data[offset..<(offset + 8)].enumerated().reduce(0) {
+            $0 | (UInt64($1.element) << UInt64($1.offset * 8))
+        }
+    }
+}
+
 /// Conservative built-in detection. A result is supported only when its boot-critical files exist.
 public struct BundledISOClassifier: ISOClassifying {
     private let manifest: PXECore.BootRecipeManifest

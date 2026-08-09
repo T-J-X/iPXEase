@@ -938,6 +938,9 @@ struct StudioImageInspector: View {
                 StudioPropertyRow(title: "Operating system", value: image.family.rawValue)
                 StudioPropertyRow(title: "Size", value: image.formattedSize)
                 StudioPropertyRow(title: "Firmware", value: image.firmwareSummary)
+                if let layout = image.metadata["partition.layout"] {
+                    StudioPropertyRow(title: "Partition layout", value: layout)
+                }
                 if image.family == .windows {
                     if let build = image.metadata["windows.build"] {
                         StudioPropertyRow(title: "Windows build", value: build)

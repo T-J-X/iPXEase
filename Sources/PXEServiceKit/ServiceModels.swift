@@ -141,6 +141,22 @@ public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
     }
 }
 
+public enum ISOPartitionLayout: String, Codable, CaseIterable, Hashable, Sendable {
+    case gpt
+    case mbr
+    case hybrid
+    case unknown
+
+    public var displayName: String {
+        switch self {
+        case .gpt: "GPT"
+        case .mbr: "MBR"
+        case .hybrid: "Hybrid GPT/MBR"
+        case .unknown: "Not detected"
+        }
+    }
+}
+
 public struct ISOClassification: Codable, Sendable, Equatable {
     public var family: OperatingSystemFamily
     public var displayName: String
@@ -161,6 +177,11 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     public var recipePackManifestSHA256: String?
     /// Nil for Linux, unknown Windows media, and legacy catalog records.
     public var windowsMedia: WindowsMediaMetadata?
+    /// A bounded fact read from the verified ISO header. This is presentation
+    /// metadata only; it never asserts firmware support or publication
+    /// readiness. Nil means the bytes were not inspected (legacy records or a
+    /// referenced-only observation before preparation).
+    public var partitionLayout: ISOPartitionLayout?
 
     public init(
         family: OperatingSystemFamily,
@@ -175,7 +196,8 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         recipePackID: String? = nil,
         recipePackVersion: String? = nil,
         recipePackManifestSHA256: String? = nil,
-        windowsMedia: WindowsMediaMetadata? = nil
+        windowsMedia: WindowsMediaMetadata? = nil,
+        partitionLayout: ISOPartitionLayout? = nil
     ) {
         self.family = family
         self.displayName = displayName
@@ -190,6 +212,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         self.recipePackVersion = recipePackVersion
         self.recipePackManifestSHA256 = recipePackManifestSHA256
         self.windowsMedia = windowsMedia
+        self.partitionLayout = partitionLayout
     }
 
     public static let unknown = ISOClassification(

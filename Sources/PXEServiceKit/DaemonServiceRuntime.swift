@@ -2948,7 +2948,7 @@ public actor DaemonServiceRuntime {
                 sha256: integrity?.sha256
             )
         }
-        let metadata: [String: String] = image.classification.windowsMedia.map { media in
+        var metadata: [String: String] = image.classification.windowsMedia.map { media in
             var values: [String: String] = [
                 "windows.build": String(media.build),
                 "windows.servicingBuild": String(media.servicingBuild),
@@ -2960,6 +2960,9 @@ public actor DaemonServiceRuntime {
             }
             return values
         } ?? [:]
+        if let layout = image.classification.partitionLayout {
+            metadata["partition.layout"] = layout.displayName
+        }
         let windowsEdition = image.classification.windowsMedia?.editions
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: ", ")

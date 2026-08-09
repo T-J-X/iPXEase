@@ -63,6 +63,20 @@ struct ImageLibraryPresentationTests {
         #expect(managed.metadataSummary == "ISO metadata unavailable")
     }
 
+    @Test("inspected partition layout is visible without becoming a readiness claim")
+    func partitionLayoutMetadata() {
+        let image = image(
+            id: UUID(),
+            name: "CachyOS",
+            family: .custom,
+            readiness: .actionRequired,
+            metadata: ["partition.layout": "Hybrid GPT/MBR"]
+        )
+
+        #expect(image.metadata["partition.layout"] == "Hybrid GPT/MBR")
+        #expect(image.readiness == .actionRequired)
+    }
+
     @Test("filters distinguish ready images from every attention state")
     func filters() {
         let ready = image(id: UUID(), name: "Ready", readiness: .ready)
