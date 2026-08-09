@@ -137,11 +137,17 @@ pending a stable runner session.
   test verified Ready metadata, extracted boot assets, catalog reopen, and
   detached cleanup. A regression test covers an unrelated ambiguous system
   attachment.
-- A fresh clone of the synchronized `master` at commit `127594d` passed the
-  same `DEVELOPER_DIR=... ARCHS=arm64 ./Scripts/check.sh` gate, including
-  manifest validation, the serial SwiftPM matrix, Xcode project regeneration,
-  arm64 Debug build, production fixture guard, and Q2 workflow smoke. This
-  verifies the pushed tree independently of the original working copy.
+- A no-hardlink fresh clone of the synchronized `master` at final checkpoint
+  `f7122e3a582a04dbe3c17a9dea131c343923b18d` passed the same direct-Xcode-27
+  `DEVELOPER_DIR=... ARCHS=arm64 ./Scripts/check.sh` gate. The retained
+  `.build/validation/check-arm64-fresh-f7122e3.log` records passing summaries
+  of 18 tests in 3 suites, 150 in 26, 350 in 24, and 74 in 16, followed by
+  Xcode project regeneration, an arm64 Debug `** BUILD SUCCEEDED **`, the
+  production fixture guard, and Q2 compatibility-workflow smoke validation.
+  The clone was clean and resolved exactly to the hash above. This verifies
+  the pushed final checkpoint independently of the original working copy;
+  Q2 workflow smoke remains structural validation and is not VM or physical
+  boot acceptance.
 - Current Q0/Q1/Q2 and physical evidence remains incomplete. A retained Q0
   workflow reached SeaBIOS/iPXE and OVMF/EFI plus Ubuntu ISO smoke under
   user-network emulation, but vmnet bridge setup failed with a privilege
