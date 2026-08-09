@@ -820,9 +820,6 @@ final class StudioAppModel {
             + (isImporting ? 1 : 0)
             + (isPreparingReferencedImage ? 1 : 0)
     }
-    var activeWorkCountText: String {
-        activeWorkCount.map(String.init) ?? "Unavailable"
-    }
     var activeWorkMayExist: Bool {
         if let activeWorkCount { return activeWorkCount > 0 }
         return snapshot.phase != .offline || isImporting || isPreparingReferencedImage

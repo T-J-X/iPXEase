@@ -611,12 +611,6 @@ struct StudioSnapshot: Sendable {
         return value < 0.1 ? "No active transfer" : String(format: "%.1f MB/s", value)
     }
 
-    var activeWorkCountText: String {
-        guard connectionState == .available,
-              activeTransferTelemetryAvailability == .available else { return "Unavailable" }
-        return authoritativeActiveWorkCount.map(String.init) ?? "Unavailable"
-    }
-
     var shellStatusTitle: String {
         switch connectionState {
         case .unavailable: "Disconnected"
