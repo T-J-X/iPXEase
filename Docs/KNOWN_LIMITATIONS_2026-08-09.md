@@ -104,8 +104,8 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current source/test checkpoint `26f59c6` (documentation tip `e72cf76`)
-  passed the complete arm64
+- The current source/test checkpoint `26f59c6` (with later documentation-only
+  commits on the synchronized branch) passed the complete arm64
   `Scripts/check.sh` gate with
   19/167/369/77 test
   products (632 total), the Xcode Debug build, production fixture guard, and
