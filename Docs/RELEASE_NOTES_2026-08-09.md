@@ -153,8 +153,8 @@ Active-menu, helper, and physical-PXE boundaries, is recorded in
 
 ## Latest iVentoy-plan alignment gate
 
-The synchronized `master` checkpoint `bc2f3f3` (documentation-only follow-up
-to source/test checkpoint `c607fc0`) passed the direct Xcode 27
+The source/test checkpoint is `c607fc0` (the subsequent branch tip changes are
+documentation-only) and passed the direct Xcode 27
 arm64 `ARCHS=arm64 ./Scripts/check.sh` gate: 19/161/363/77 test products
 (620 total), arm64 Debug build, production fixture guard, and Q2 workflow
 smoke. The retained log is
