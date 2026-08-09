@@ -31,12 +31,14 @@ must remain visible until the corresponding evidence is retained.
   Q2, and can atomically replace a blocked-only menu with an empty generation.
   No retained evidence record can advance either family yet, so Stage 5
   qualification remains open and neither family is advertised.
-- Boot Profiles shows the next eligible publication plan, not generation-bound
-  evidence of the currently Active menu. A successful replacement revokes old
-  routes, but a post-metadata infrastructure or I/O publication failure can
-  leave the previous immutable Active generation authoritative until retry or
-  service stop; generation-bound UI projection and fail-closed recovery remain
-  open work.
+- Boot Profiles now shows two deliberately separate views: the immutable,
+  generation-bound Active client menu (including empty-generation and
+  legacy/unavailable states) and the mutable next eligible publication plan.
+  The Active view never reconstructs entries from desired profiles. A
+  successful replacement revokes old routes, but a post-metadata
+  infrastructure or I/O publication failure can still leave the previous
+  immutable Active generation authoritative until retry or service stop;
+  durable publication-failure recovery remains open work.
 - The personal local installer/helper lane has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
   strict postinstall checks, and uninstall refusal checks. Package 16 is now
