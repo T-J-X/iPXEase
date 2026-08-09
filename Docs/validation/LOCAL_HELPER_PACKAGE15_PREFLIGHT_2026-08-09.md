@@ -23,6 +23,11 @@ fresh exact-pair package without installing it or changing the running helper.
 The package builder’s production-content, embedded-runtime hash, exact
 identifier/CDHash, strict signature, helper `--help`, and arm64 checks passed.
 
+The direct Xcode 27 Swift focused helper/lifecycle run also passed 38 tests in
+6 suites (local packaging, operation journal, service identity/dnsmasq,
+Windows session cleanup, and XPC peer identity). The retained log is
+`.build/validation/stage7-helper-lifecycle-focused-20260809.log`.
+
 ## Boundary
 
 This is stronger local packaging evidence than the previous archive-only probe,
