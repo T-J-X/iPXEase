@@ -107,3 +107,22 @@ authority.
 | 1 LibrarySource/manual discovery | Complete | Catalog schema 2 migration/rollback, persistent source/discovery metadata, owner-gated XPC CRUD/commit contracts, balanced bookmark resolver, bounded non-recursive manual scanning, stable discovered IDs, filters, cancellation, and stale/unavailable states. Existing descriptor import and boot publication are unchanged. |
 | 2 reconciliation/identity | In progress | Managed-location control plane implemented locally: bounded/redacted listings, native per-image location management, owner-gated revision-bound mutations, descriptor-verified hybrid attachment, byte-preserving reference detachment, offline managed-primary selection, and aggregate plus exact non-primary managed-copy deletion with retained-primary verification, complete consequence disclosure, identity sealing, rollback, and replay. The schema-11/protocol-v14 verify-only source-observation slice passed its complete local gate: it adds offset-independent hashing, post-hash authority revalidation, revision/fingerprint-checked matching to existing canonical content, referenced non-primary attachment, verified-unmatched persistence, linked-location availability propagation, atomic command-bound receipts, restart/deletion replay, final deadline rollback, and completion-wins XPC delivery. Protocol v15/schema 12 implements explicit admission of an exactly reverified unmatched ISO as a referenced-only, unknown, `Action Required`, unpublished canonical record. Protocol v16 adds explicit managed-copy preparation: exact source authority is rechecked, copied and hashed into journaled managed storage, inspected and asset-extracted, atomically promoted to a managed primary while preserving the reference, and optionally given an initial manual profile only when Ready. Durable replay requires the exact managed location rather than the pre-existing canonical row. Focused Core, catalog, runtime, XPC, and app tests pass; full-gate and populated UI evidence are tracked separately. Remaining: retained publication and physical boot evidence, cache taxonomy/deletion, separately authorized user-file deletion, and final collective IL-11–IL-15/IL-29–IL-32 closure. |
 | 3–8 | Not started | Sequential dependencies above. |
+
+## 2026-08-09 integration status
+
+The original branch ledger above is retained as historical provenance. The
+PXEase integration has since completed the locally verifiable portions of the
+plan through the current `master` checkpoint `bc5bf617c1c76113bf278628d7891f8afb19c151`.
+
+| Area | Current local status | Evidence / boundary |
+|---|---|---|
+| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Canonical arm64 gate: 19 + 160 + 363 + 76 SwiftPM tests, arm64 Debug build, fixture guard, and Q2 workflow smoke; see `Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md`. |
+| Trusted recipes, downloads, immutable menus, Windows staging | Complete as fail-closed local foundations | Focused Stage-4 download/source gate and exact Windows orchestration tests are retained in `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`; Windows/Ubuntu client publication remains policy-blocked until its required evidence tiers are retained. |
+| Active client menu | Generation-bound and truthful | Active entries are read from the immutable generation metadata; mutable desired profiles are presented separately and never substituted when Active metadata is missing or legacy. |
+| Helper packaging and local identity | Preflight only | Arm64 local package 15 and exact ad-hoc peer identity tests are retained in `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; no package install, SMAppService approval, replacement, rollback, or signed distribution is claimed. |
+| Unattended installation, driver/VMD injection, custom boot adapters | Open | Typed manual/automated profile contracts and fail-closed adapter metadata exist, but no adapter or driver bundle is advertised as publishable without end-to-end validation and recovery evidence. |
+| Q0/Q1/Q2, physical PXE, Secure Boot, Windows qualification | Open external gates | The visible Ubuntu VM run proved transport/firmware reachability only; no guest marker/reboot or PXEase Q0/Q1 verdict was retained. Physical ASUS/LAN, bridged capture, and signed firmware paths remain required. |
+
+The plan therefore tracks the implemented local backend and its explicit
+boundaries without converting fixture, user-net, or workflow-scaffold results
+into client-boot qualification.
