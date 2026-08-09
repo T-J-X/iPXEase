@@ -417,3 +417,15 @@ QEMU 11 and OVMF were present; vmnet bridging was not authorized, the user-net
 firmware probes timed out at their bounded windows, and the configured Ubuntu
 ISO path was absent so ISO smoke was skipped. This is readiness evidence only,
 not Q0/Q1/Q2 or guest-install evidence.
+
+## Current-tree focused rerun
+
+After the dnsmasq lease-directory checkpoint, the direct Xcode 27 arm64 Debug
+run from source tip `b4adeb8` reran
+`testSettingsUsesOneNativeSidebarToggleInTheNavigationPane` and passed 1/1 in
+241.978 seconds. It completed every Settings destination, repeated hide/show
+round trips, close/reopen, and independent main-inspector checks. The retained
+log is `.build/validation/settings-current-b4adeb8.log`; the result bundle is
+`.build/xcode-settings-final-current/Logs/Test/`. This refreshes only the
+focused Settings evidence; the exact-size and full accessibility UI matrix
+remain open.
