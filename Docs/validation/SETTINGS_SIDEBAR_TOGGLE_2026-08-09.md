@@ -260,3 +260,19 @@ clone. That run passed the same 19, 153, 360, and 75 SwiftPM test products,
 the arm64 Xcode build and production fixture guard, Q2 structural smoke, and
 ended with `All manifest, SwiftPM, and Xcode checks passed (validated
 architectures: arm64).`
+
+## Post-checkpoint metadata/import slice
+
+The reviewed metadata/import and immutable Active-menu slice was committed and
+pushed at `c468f680f4c26465a9342e62cf9dbfaffbbd25ad` (`master`, synchronized
+with `origin/master`). Its final canonical log is
+`.build/validation/check-metadata-active-import-final-20260809.log`: 19, 160,
+363, and 76 serial SwiftPM suites (618 tests total), arm64 Debug build,
+production-content guard, and Q2 workflow smoke all passed. Focused Active-menu,
+batch-import, and mounted Windows metadata tests also passed (4/4 and 1/1 in
+the final focused log). The explicit arm64-only Release build passed in
+`.build/validation/metadata-active-import-release-arm64-20260809.log`; the
+unqualified Release invocation is retained as a known Xcode 27 beta failure
+when it selects an x86_64 link against arm64-only Swift compatibility
+libraries. No Q0/Q1/Q2, physical PXE, Secure Boot, unattended-install, or
+signed-distribution claim is added by this local slice.
