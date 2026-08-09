@@ -95,7 +95,8 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current synchronized source/test checkpoint `648a95d` passed the
+- The current synchronized source/test checkpoint `0d4ccec` contains the
+  metadata/docs tip; its source parent `648a95d` passed the
   complete arm64 `Scripts/check.sh` gate with 19/167/367/77 test products
   (630 total), the Xcode Debug build, production fixture guard, and Q2
   structural smoke. The exact command, hash, and non-privileged emulator

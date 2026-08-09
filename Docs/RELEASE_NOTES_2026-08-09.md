@@ -4,9 +4,10 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Checkpoint `648a95d` is clean and matches
+- Checkpoint `0d4ccec` is clean and matches
   `origin/master`.
-- The pinned Xcode 27 arm64 `Scripts/check.sh` gate at `648a95d` passed 19/167/367/77
+- The pinned Xcode 27 arm64 `Scripts/check.sh` gate for source checkpoint
+  `648a95d` passed 19/167/367/77
   SwiftPM tests (630 total), the Debug build, production fixture guard, and
   Q2 structural smoke. The exact retained log is
   `.build/validation/check-windows11-648a95d.log`.
