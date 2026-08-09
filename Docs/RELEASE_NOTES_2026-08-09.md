@@ -59,3 +59,17 @@ live: its exact root-owned app/helper pair is recorded, and
 `launchctl print system/dev.pxestudio.daemon` reports the expected legacy
 LaunchDaemon running. This remains private ad-hoc preflight evidence; it is
 not SMAppService approval, signed/notarized distribution, or PXE boot proof.
+
+## Post-checkpoint local XPC fix preflight
+
+- `ServiceXPCClient` now serializes and makes `resume()`/`invalidate()` idempotent;
+  this closes the launch-time `_xpc_api_misuse` trap observed in the installed
+  package-7 smoke test.
+- The fix passed the focused 35-test XPC suite and the canonical arm64 gate
+  (19, 153, 360, and 75 tests, Debug build, fixture guard, and Q2 structural
+  smoke).
+- Package 9 was built and its app launched through onboarding into the main
+  window without a new crash report, but the administrator-authorized upgrade
+  could not be completed non-interactively. Package 7 remains installed and
+  live; this is not a claim of installed post-fix negotiation or release
+  qualification.

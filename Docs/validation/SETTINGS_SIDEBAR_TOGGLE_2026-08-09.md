@@ -206,3 +206,13 @@ structural Q2 workflow smoke. It also covers the exact embedded-daemon
 projection that permits an explicit registration retry only for a structurally
 valid bundle; it does not convert the private ad-hoc package into a notarized,
 helper-capable product.
+
+## Focused rerun note
+
+A later focused rerun on 2026-08-09 was interrupted by the Codex desktop window
+appearing over the test session while the test was changing Settings sections;
+XCTest timed out waiting for the expected collapsed value. The retained
+accepted result remains `.build/validation/settings-toolbar-native-final-20260809.xcresult`,
+which passed the complete Settings round-trip and isolation assertions. The
+interrupted rerun is treated as runner/display interference, not as new
+product evidence, and no exact-frame matrix claim is added.

@@ -1908,6 +1908,24 @@ struct DaemonXPCV2Tests {
         gate.release()
         await task.value
     }
+
+    @Test("service XPC client makes repeated lifecycle calls safe")
+    func serviceXPCClientLifecycleIsIdempotent() {
+        let client = ServiceXPCClient(
+            machServiceName: "dev.pxestudio.test.lifecycle.\(UUID().uuidString)",
+            codeSigningRequirement: XPCPeerIdentityContract.impossibleRequirement(
+                peerIdentifier: XPCPeerIdentityContract.helperIdentifier
+            ),
+            identityResolutionError: nil
+        )
+
+        client.resume()
+        client.resume()
+        DispatchQueue.concurrentPerform(iterations: 32) { _ in client.resume() }
+        client.invalidate()
+        client.invalidate()
+        DispatchQueue.concurrentPerform(iterations: 32) { _ in client.invalidate() }
+    }
 }
 
 private final class ReplyCounter: @unchecked Sendable {

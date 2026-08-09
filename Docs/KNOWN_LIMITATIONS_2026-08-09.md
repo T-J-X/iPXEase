@@ -49,6 +49,14 @@ must remain visible until the corresponding evidence is retained.
   local lane uses a deliberately separate ad-hoc library-validation exception;
   Developer ID, notarization, Gatekeeper, and App Store distribution remain
   deferred.
+- The installed package-7 app exposed a repeated-`NSXPCConnection.resume()`
+  launch trap during live smoke testing. The source fix is validated by the
+  35-test XPC suite, the full arm64 gate, and a freshly built package-9 app
+  launch; package 9 could not be installed because the non-interactive
+  Installer path could not acquire administrator credentials. Package 7 and
+  its running legacy LaunchDaemon therefore remain the active installed
+  artifact, so installed upgrade/rollback and live post-fix negotiation are
+  still unproven.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 

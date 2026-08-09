@@ -186,3 +186,43 @@ summaries are 19, 153, 359, and 75 tests, the arm64 Debug Xcode build and
 fixture guard passed, and the Q2 compatibility workflow completed its
 structural smoke validation. The focused heartbeat suite also passed 7/7 after
 isolating its timing fixture from the host's installed helper state.
+
+## Package-9 XPC lifecycle fix preflight
+
+The package-7 installed app exposed a launch-time `NSXPCConnection` lifecycle
+defect during the live smoke check. Its crash report
+`/Users/terry/Library/Logs/DiagnosticReports/PXE Studio-2026-08-09-135235.ips`
+records `EXC_BREAKPOINT` / `SIGTRAP` in `_xpc_api_misuse` called from
+`xpc_connection_resume`. The source path was repeated entry to
+`ServiceXPCClient.resume()` while asynchronous initial operations were still
+negotiating the helper version.
+
+The fix adds a serialized, idempotent lifecycle state to
+`Sources/PXEServiceKit/DaemonXPC.swift`: a client resumes its connection at
+most once and invalidates it at most once. The focused arm64 XPC suite passed
+all 35 tests, including the new repeated-resume/repeated-invalidate regression
+test. The canonical arm64 gate then passed 19, 153, 360, and 75 tests, the
+Debug build, production fixture guard, and Q2 structural smoke; its retained
+log is `.build/validation/check-xpc-fix-local-legacy-20260809.log`.
+
+The fixed private package was built successfully from that tree:
+
+`/Users/terry/Documents/PXE/.build/validation/local-helper-xpc-fix-20260809/PXEStudio-local-helper-0.1.0-9-20260809T125710Z.pkg`
+
+Its SHA-256 is
+`8baa44e536aa68ac15b4a3c363d0c956636fa1fa052d4c786e32ca413c69d532`.
+The arm64 ad-hoc app/helper CDHashes are
+`f8bc19367db83145418ec78cf81263c81dc88915` and
+`dabd116258e395f06b2f1b4506130098fb1a90b2`; the package is unsigned by
+design and has no Developer ID or notarization claim. The freshly built app
+was launched with Computer Use, dismissed its stale macOS recovery prompt,
+reached onboarding, and reached the main window without a new crash report.
+Because the package was not installed, this launch was a source-build smoke
+check and did not prove live protocol negotiation against the installed
+package-7 pair.
+
+An administrator-authorized upgrade was attempted with the CLI Installer but
+could not acquire credentials (`sudo: a password is required`), so package 9
+was not installed. Receipt version 7, its root-owned pair manifest, and the
+running legacy LaunchDaemon remain active. Installed-artifact upgrade,
+downgrade, rollback, and uninstall acceptance therefore remain open.

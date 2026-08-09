@@ -40,6 +40,16 @@ Task: complete local VM-path smoke checks for Q0 prerequisites.
 (`Scripts/run-q0-vm-readiness.sh` creates new timestamped folders with the same file
 format.)
 
+The current-tree refresh is retained at
+`/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vm-readiness-20260809T124542Z`.
+It recorded QEMU 11.0.3, the active `en7` interface, the exact Ubuntu ISO hash
+`3a4c9877b483ab46d7c3fbe165a0db275e1ae3cfe56a5657e5a47c2f99a99d1e`, and
+available OVMF firmware. SeaBIOS user-net reached iPXE; the ISO smoke reached
+the Ubuntu GRUB selector. OVMF reached its EFI shell with the ISO exposed as
+`FS0:` after the non-interactive DVD boot entry returned `Not Found`. This was
+an emulator/user-network refresh only, with no PXEase service or PXEase client
+data-plane evidence.
+
 ## Evidence files checked
 
 - `manifest.txt`

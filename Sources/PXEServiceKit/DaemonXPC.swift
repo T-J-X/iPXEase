@@ -1384,26 +1384,48 @@ final class XPCReplyBox: @unchecked Sendable {
 }
 
 public final class ServiceXPCClient: @unchecked Sendable {
+    private enum ConnectionState {
+        case fresh
+        case resumed
+        case invalidated
+    }
+
     public let machServiceName: String
     public let identityResolutionError: String?
     private let connection: NSXPCConnection
+    private let lifecycleLock = NSLock()
+    private var lifecycleState: ConnectionState = .fresh
 
-    public init(
+    public convenience init(
         machServiceName: String = PXEDaemonXPCListener.defaultMachServiceName
     ) {
-        self.machServiceName = machServiceName
         let requirement: String
+        let resolutionError: String?
         do {
             requirement = try XPCClientCodeSigningValidator.siblingHelperRequirement()
-            identityResolutionError = nil
+            resolutionError = nil
         } catch {
-            identityResolutionError = "The privileged helper identity could not be established: \(error.localizedDescription)"
+            resolutionError = "The privileged helper identity could not be established: \(error.localizedDescription)"
             requirement = XPCPeerIdentityContract.impossibleRequirement(
                 peerIdentifier: XPCPeerIdentityContract.helperIdentifier
             )
         }
+        self.init(
+            machServiceName: machServiceName,
+            codeSigningRequirement: requirement,
+            identityResolutionError: resolutionError
+        )
+    }
+
+    init(
+        machServiceName: String,
+        codeSigningRequirement: String,
+        identityResolutionError: String?
+    ) {
+        self.machServiceName = machServiceName
+        self.identityResolutionError = identityResolutionError
         connection = NSXPCConnection(machServiceName: machServiceName, options: .privileged)
-        connection.setCodeSigningRequirement(requirement)
+        connection.setCodeSigningRequirement(codeSigningRequirement)
         connection.remoteObjectInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
     }
 
@@ -1413,9 +1435,24 @@ public final class ServiceXPCClient: @unchecked Sendable {
         // guard for callers that race construction, but it is not a launch
         // path for an unpaired helper.
         guard identityResolutionError == nil else { return }
-        connection.resume()
+        lifecycleLock.withLock {
+            guard lifecycleState == .fresh else { return }
+            // NSXPCConnection traps if resume() is called more than once. Keep
+            // the state transition and the Foundation call under one lock so
+            // concurrent async callers cannot resume the same connection twice,
+            // or invalidate it between the transition and the call.
+            lifecycleState = .resumed
+            connection.resume()
+        }
     }
-    public func invalidate() { connection.invalidate() }
+
+    public func invalidate() {
+        lifecycleLock.withLock {
+            guard lifecycleState != .invalidated else { return }
+            lifecycleState = .invalidated
+            connection.invalidate()
+        }
+    }
 
     public func negotiateVersion(_ version: Int = BackendCapabilities.protocolVersion) async throws -> Int {
         if let identityResolutionError {
