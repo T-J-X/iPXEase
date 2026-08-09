@@ -146,3 +146,43 @@ The matching canonical arm64 gate is retained at
 `.build/validation/check-final-local-legacy-20260809.log`: SwiftPM summaries
 are 19, 153, 359, and 75 tests; the arm64 Debug Xcode build, production fixture
 guard, and structural Q2 workflow smoke all passed.
+
+## Package-7 installed legacy LaunchDaemon result
+
+With explicit user authorization, package version 7 was built from the current
+source and installed through Installer:
+
+`/Users/terry/Documents/PXE/.build/validation/local-helper-registration-owner-20260809/PXEStudio-local-helper-0.1.0-7-20260809T123847Z.pkg`
+
+SHA-256:
+
+`94e64cc0daa448be185eb870d05c354695d2e31b827bb8509bb8af4c53141ab9`
+
+The installed receipt is `dev.pxestudio.local-helper.component` version `7`.
+The installed app/helper pair is ad-hoc arm64 with no Team ID:
+
+| Artifact | Identifier | CDHash |
+| --- | --- | --- |
+| Installed PXEase app | `dev.pxestudio.app` | `da8ae82fa06abca41771cd8d0308f276695c49e9` |
+| Installed helper | `dev.pxestudio.daemon` | `87ca3a75e7ec8ac67fb59410e8324cfd262473f6` |
+
+The protected pair manifest is root-owned `root:wheel`, mode `0444`, and
+matches those exact identifiers and CDHashes. The exact
+`/Library/LaunchDaemons/dev.pxestudio.daemon.plist` is root-owned `root:wheel`,
+mode `0644`, and has the expected label, executable path, and Mach service.
+`launchctl print system/dev.pxestudio.daemon` succeeds and reports `state =
+running`, `type = LaunchDaemon`, and the expected program path. This proves
+the administrator-approved local legacy LaunchDaemon lane is active on this
+machine.
+
+This is not SMAppService approval, notarized distribution, replacement or
+rollback acceptance, XPC listener isolation, or physical PXE qualification.
+The package remains a private ad-hoc/local-installer lane; the signed,
+notarized helper lifecycle and external boot gates remain open.
+
+The post-install source checkpoint was then validated with
+`.build/validation/check-package7-final2-20260809.log`: the serial SwiftPM
+summaries are 19, 153, 359, and 75 tests, the arm64 Debug Xcode build and
+fixture guard passed, and the Q2 compatibility workflow completed its
+structural smoke validation. The focused heartbeat suite also passed 7/7 after
+isolating its timing fixture from the host's installed helper state.

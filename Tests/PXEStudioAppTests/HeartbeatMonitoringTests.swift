@@ -168,17 +168,19 @@ struct HeartbeatMonitoringTests {
     @Test("continuous heartbeat outages become unavailable after threshold")
     func heartbeatThresholdMarksUnavailable() async {
         let service = StudioServiceStub()
+        // Keep this timing test independent of whether the host has an
+        // installer-managed helper currently enabled.
+        service.requiresEnabledHelper = false
         var online = StudioSnapshot.empty
         online.connectionState = .available
         online.phase = .online
         online.serverAddress = "192.168.50.12"
         online.selectedInterface = "en0"
         service.initialSnapshot = online
-        service.heartbeatResults = [
-            .failure(HeartbeatFailure()),
-            .failure(HeartbeatFailure()),
-            .failure(HeartbeatFailure())
-        ]
+        service.heartbeatResults = Array(
+            repeating: .failure(HeartbeatFailure()),
+            count: 20
+        )
         let discovered = [
             StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.12")
         ]
@@ -194,7 +196,7 @@ struct HeartbeatMonitoringTests {
         model.startHeartbeatLoop()
 
         await waitUntil {
-            service.heartbeatCalls >= 3 || model.snapshot.connectionState == .unavailable
+            model.snapshot.connectionState == .unavailable
         }
 
         #expect(service.heartbeatCalls >= 3)

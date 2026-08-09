@@ -53,3 +53,9 @@ blocks are fail-closed policy, not Q0/Q1/Q2 evidence. Stage 1 is checkpointed; S
 remain open and partial, and Stages 6–8 remain open. See the [supported-image
 matrix](SUPPORTED_IMAGE_MATRIX_2026-08-09.md) and [known
 limitations](KNOWN_LIMITATIONS_2026-08-09.md).
+
+The administrator-authorized package-7 local helper lane is installed and
+live: its exact root-owned app/helper pair is recorded, and
+`launchctl print system/dev.pxestudio.daemon` reports the expected legacy
+LaunchDaemon running. This remains private ad-hoc preflight evidence; it is
+not SMAppService approval, signed/notarized distribution, or PXE boot proof.
