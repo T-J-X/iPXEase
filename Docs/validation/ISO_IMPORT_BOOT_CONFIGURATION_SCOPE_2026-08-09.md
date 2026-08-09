@@ -61,6 +61,12 @@ It is a worklist and truth boundary, not a qualification claim.
   `.build/validation/windows-metadata-focused-20260809.xcresult` and its log.
   This corrects the Windows 11-versus-10 presentation fallback only; it does
   not unlock Windows readiness, driver injection, or client publication.
+- The current parser follow-up additionally handles `CurrentBuildNumber`,
+  `BuildLabEx`, and dotted NT build metadata and stores the bounded detected
+  build as the classification version. Ordinary and UTF-16LE mounted-media
+  regressions passed 1/1 each in
+  `.build/validation/windows-mounted-metadata-focused-pass-20260809.log` and
+  `.build/validation/windows-utf16-metadata-focused-pass-20260809.log`.
 - CachyOS detections now carry a visible `Arch Linux base` / `CachyOS
   derivative` metadata label into Image Library presentation. This describes
   the detected relationship only; the image remains Custom, Action Required,
@@ -135,6 +141,14 @@ fixture guard, and Q2 structural smoke in
 Windows metadata focused suite is retained in
 `.build/validation/windows-metadata-focused-20260809.xcresult`; no publication
 qualification is implied.
+
+The post-checkpoint parser change was included in a fresh
+`ARCHS=arm64 ./Scripts/check.sh` run. Its retained log is
+`.build/validation/check-windows-metadata-current-20260809.log`; it passed
+19/167/367/77 SwiftPM tests (630 total), the arm64 Debug build, production
+fixture guard, and Q2 structural smoke. The visible product name is PXEase;
+`PXE Studio` remains only in compatibility paths and internal module/target
+identifiers that are required by the installed helper contract.
 
 ## Still open and deliberately gated
 

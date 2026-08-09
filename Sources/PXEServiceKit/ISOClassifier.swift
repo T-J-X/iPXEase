@@ -115,11 +115,13 @@ public struct BundledISOClassifier: ISOClassifying {
             ]
             .compactMap { readSmallText($0, in: root) }
             .joined(separator: "\n")
-            let isWindows11 = windowsBuild(in: productText) >= 22_000
+            let build = windowsBuild(in: productText)
+            let isWindows11 = build >= 22_000
                 || productText.range(of: #"(?i)windows\s*11"#, options: .regularExpression) != nil
             return ISOClassification(
                 family: isWindows11 ? .windows11 : .windows10,
                 displayName: isWindows11 ? "Windows 11" : "Windows 10",
+                version: build > 0 ? String(build) : nil,
                 recommendation: "Windows boot publication is disabled until its release matrix and complete delivery path pass qualification. Keep this image in Action Required."
             )
         }
@@ -387,18 +389,31 @@ public struct BundledISOClassifier: ISOClassifying {
 
     private func windowsBuild(in text: String) -> Int {
         let patterns = [
-            #"(?i)\b(?:build(?:number|\s+number)?|buildlab)\s*[:=]\s*(\d{4,6})\b"#,
+            #"(?i)\b(?:build(?:number|\s+number)?|buildlab(?:ex)?|currentbuild(?:number)?)\s*[:=]\s*[\"']?(?:10\.0\.)?(\d{4,6})\b"#,
             #"\b10\.0\.(\d{4,6})(?:\.\d+)?\b"#,
         ]
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        var candidates: [Int] = []
         for pattern in patterns {
-            guard let expression = try? NSRegularExpression(pattern: pattern),
-                  let match = expression.firstMatch(in: text, range: range),
-                  let swiftRange = Range(match.range(at: 1), in: text),
-                  let build = Int(text[swiftRange]) else { continue }
-            return build
+            guard let expression = try? NSRegularExpression(pattern: pattern) else { continue }
+            for match in expression.matches(in: text, range: range) {
+                guard let swiftRange = Range(match.range(at: 1), in: text),
+                      let build = Int(text[swiftRange]) else { continue }
+                candidates.append(build)
+            }
         }
-        return 0
+        // Some vendor metadata omits the key but includes a dotted NT build
+        // string. Keep this fallback bounded to plausible Windows builds and
+        // only use it after the keyed forms above.
+        if candidates.isEmpty,
+           let expression = try? NSRegularExpression(pattern: #"\b(?:10\.0\.)?(\d{5})(?:\.\d+)?\b"#) {
+            for match in expression.matches(in: text, range: range) {
+                guard let swiftRange = Range(match.range(at: 1), in: text),
+                      let build = Int(text[swiftRange]), build >= 10_000 else { continue }
+                candidates.append(build)
+            }
+        }
+        return candidates.max() ?? 0
     }
 
     private func firstVersion(in text: String) -> String? {

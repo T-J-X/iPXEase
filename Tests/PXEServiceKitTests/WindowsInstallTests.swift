@@ -25,6 +25,34 @@ struct WindowsInstallTests {
         )
         #expect(classification.family == .windows11)
         #expect(classification.displayName == "Windows 11")
+        #expect(classification.version == "26100")
+    }
+
+    @Test("UTF-16 Windows metadata wins when the filename says Windows 10")
+    func utf16BuildMetadataClassifiesWindows11() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sources = root.appendingPathComponent("sources", isDirectory: true)
+        let boot = root.appendingPathComponent("boot", isDirectory: true)
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: boot, withIntermediateDirectories: true)
+        try Data("boot image".utf8).write(to: sources.appendingPathComponent("boot.wim"))
+        try Data("bcd".utf8).write(to: boot.appendingPathComponent("bcd"))
+        let metadata = "CurrentBuildNumber=26100\r\nBuildLabEx=26100.1742.amd64fre.ge_release\r\n"
+        var utf16 = Data([0xFF, 0xFE])
+        for codeUnit in metadata.utf16 {
+            utf16.append(UInt8(codeUnit & 0x00FF))
+            utf16.append(UInt8((codeUnit >> 8) & 0x00FF))
+        }
+        try utf16.write(to: sources.appendingPathComponent("product.ini"))
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "Windows10_22H2.iso",
+            mountedAt: root
+        )
+        #expect(classification.family == .windows11)
+        #expect(classification.displayName == "Windows 11")
+        #expect(classification.version == "26100")
     }
 
     @Test("the bundled LTSC qualification is byte-exact and records WIM metadata")

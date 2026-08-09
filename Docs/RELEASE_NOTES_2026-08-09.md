@@ -17,6 +17,18 @@ This is a development validation checkpoint, not a public release.
   arm64 readiness run passed 11/11; publication and readiness gates remain
   unchanged.
 
+- The follow-up mounted-media parser also accepts keyed `CurrentBuildNumber`,
+  `BuildLabEx`, and dotted NT build forms, records the detected build in the
+  classification version, and chooses the highest bounded candidate. The new
+  ordinary and UTF-16 Windows 11 regressions passed on arm64 in
+  `.build/validation/windows-mounted-metadata-focused-pass-20260809.log` and
+  `.build/validation/windows-utf16-metadata-focused-pass-20260809.log`.
+  The fresh canonical arm64 gate is
+  `.build/validation/check-windows-metadata-current-20260809.log` (19/167/367/77
+  SwiftPM tests, 630 total, Debug build, fixture guard, and Q2 structural
+  smoke). This remains metadata-only evidence; it does not qualify Windows
+  publication.
+
 - CachyOS rows now show their detected Arch Linux base and CachyOS derivative
   relationship without relabeling them as qualified Arch media or enabling
   publication.
@@ -59,7 +71,11 @@ This is a development validation checkpoint, not a public release.
   the pinned Xcode 27 binary into a stable path, but now stops first when an
   installer-managed local helper is present so a stale or unpaired Debug build
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
-  opens `/Applications/PXE Studio.app` for helper validation.
+  opens the compatibility bundle path `/Applications/PXE Studio.app` for helper
+  validation; the visible product name and UI are PXEase. Internal bundle,
+  executable, module, XPC, and support-root names remain stable so installed
+  helper registration and existing user data are not broken by a cosmetic
+  rename.
 - The canonical arm64 gate passes for source checkpoint `b26339d`, including
   the full serial SwiftPM matrix (19, 167, 366, and 77 tests; 629 total),
   generated Xcode project, Debug app, production fixture guard, and Q2
