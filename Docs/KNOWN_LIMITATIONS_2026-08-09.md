@@ -66,11 +66,11 @@ must remain visible until the corresponding evidence is retained.
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - The current canonical HEAD
-  source/test checkpoint `a0c2f0c` passed the complete arm64
+  source/test checkpoint `e1469b8` passed the complete arm64
   `Scripts/check.sh` gate with
   19/162/364/77 test products (622 total), the
   Xcode Debug build, production fixture guard, and Q2 structural smoke. The
-  retained final log is `.build/validation/check-cachyos-batch-import-20260809.log`.
+  retained final log is `.build/validation/check-search-dock-e1469b8-20260809.log`.
   This does not close the separately listed VM, physical, signed-distribution, or
   full UI-matrix limitations.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`

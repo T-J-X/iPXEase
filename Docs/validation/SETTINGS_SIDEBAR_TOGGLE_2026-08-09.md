@@ -315,17 +315,21 @@ gates.
 
 ## Latest iVentoy-plan alignment gate
 
-The source/test checkpoint is `a0c2f0c` (later branch tip changes are
+The source/test checkpoint is `e1469b8` (later branch tip changes are
 documentation-only). Its direct Xcode 27 arm64
 `ARCHS=arm64 ./Scripts/check.sh` gate passed 19, 162, 364, and 77 test
 products (622 total), the arm64 Debug build, production-content fixture guard,
 and Q2 workflow smoke. The exact retained log is
-`.build/validation/check-cachyos-batch-import-20260809.log`. Focused arm64
+`.build/validation/check-search-dock-e1469b8-20260809.log`. Focused arm64
 tests passed 10/10 for mounted CachyOS classification in
 `.build/validation/cachyos-classification-focused-20260809-final.log` and 7/7
 for multi-ISO/drop selection in
 `.build/validation/batch-drop-import-focused-20260809.log`; the existing 3/3
 pure Windows menu projection gate remains retained separately.
+The same source also passed the explicit arm64 Release build and production
+fixture verifier in `.build/validation/release-arm64-search-dock-e1469b8-20260809.log`.
+The Image Library search field is now bounded in the content header, so its
+expansion cannot cover the workspace right-panel dock.
 This is a local integration gate only: Q0/Q1/Q2 guest outcomes, physical PXE,
 Secure Boot, unattended-install adapters, and signed helper distribution
 remain open.
