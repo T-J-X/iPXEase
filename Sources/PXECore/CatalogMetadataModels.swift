@@ -17,6 +17,10 @@ public enum CatalogOperationKind: String, Codable, CaseIterable, Hashable, Senda
     case scanSource
     case downloadMedia
     case verifyCompatibility
+    /// Durable retry receipt for a metadata change whose immutable boot menu
+    /// publication is still pending. This is distinct from image import or
+    /// removal because the catalog commit has already completed.
+    case publishCatalog
 }
 
 public enum CatalogOperationPhase: String, Codable, CaseIterable, Hashable, Sendable {

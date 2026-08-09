@@ -2,6 +2,17 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 local publication-recovery slice
+
+- Profile, removal, and boot-profile-order metadata mutations now create a
+  durable `publishCatalog` operation before committing. Publication success
+  closes that receipt; a failed immutable generation leaves an explicit,
+  retryable `awaitingAction` record and is retried from the current catalog on
+  startup/snapshot reconciliation. The Active menu remains generation-bound;
+  no mutable desired profile is presented as live client truth. Focused Core
+  contract coverage passed 6/6 and the direct Xcode 27 arm64 build-for-testing
+  passed. See `Docs/validation/CATALOG_PUBLICATION_RECOVERY_2026-08-10.md`.
+
 ## Latest synchronized source gate
 
 - Tip `33d8c85` passed the pinned Xcode 27 arm64 `Scripts/check.sh` gate:

@@ -177,6 +177,28 @@ struct ReferencedImagePreparationModelTests {
         #expect(CatalogOperationKind.allCases.contains(.prepareReferencedImage))
     }
 
+    @Test("catalog publication receipts remain retryable after a durable metadata commit")
+    func publicationOperationKindAndRetryShape() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        let operation = CatalogOperation(
+            id: UUID(),
+            kind: .publishCatalog,
+            phase: .awaitingAction,
+            requestedAt: now,
+            updatedAt: now.addingTimeInterval(1),
+            progressCompleted: 1,
+            progressTotal: 2,
+            message: "Catalog committed; publication retry pending.",
+            failureCode: "publicationRetryPending",
+            isRetryable: true
+        )
+        try operation.validateForPersistence()
+        #expect(operation.kind.rawValue == "publishCatalog")
+        #expect(operation.phase == .awaitingAction)
+        #expect(operation.isRetryable)
+        #expect(CatalogOperationKind.allCases.contains(.publishCatalog))
+    }
+
     private func request(preferredDisplayName: String? = nil) -> ReferencedImagePreparationRequest {
         ReferencedImagePreparationRequest(
             imageID: imageID,

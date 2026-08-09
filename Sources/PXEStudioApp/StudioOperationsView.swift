@@ -410,6 +410,7 @@ private extension CatalogOperationKind {
         case .scanSource: "Library scan"
         case .downloadMedia: "Media download"
         case .verifyCompatibility: "Compatibility verification"
+        case .publishCatalog: "Boot-menu publication"
         }
     }
 }

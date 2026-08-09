@@ -1088,6 +1088,12 @@ public actor DaemonServiceRuntime {
                 libraryRoot: libraryRoot
             )
         })
+        if let publicationContext = try await publicationContext(for: library) {
+            try await reconcileCatalogPublicationOperations(
+                library: library,
+                context: publicationContext
+            )
+        }
         guard (await library.operationRecords(includeTerminal: false)).isEmpty else {
             throw ServiceError.invalidConfiguration(
                 "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
@@ -1536,10 +1542,40 @@ public actor DaemonServiceRuntime {
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         let library = try ensureManagedLibrary()
-        let receipt = try await library.applyCatalogMetadataMutation(mutation)
+        let publicationContextValue: PublicationContext?
+        if Self.catalogMutationRequiresPublication(mutation) {
+            publicationContextValue = try await publicationContext(for: library)
+        } else {
+            publicationContextValue = nil
+        }
+        if publicationContextValue != nil {
+            try await updateCatalogPublicationOperation(
+                library: library,
+                operationID: operationID,
+                phase: .running,
+                progressCompleted: 0,
+                message: "Boot-menu publication is queued behind the catalog commit."
+            )
+        }
+        let receipt: PXECore.CatalogMetadataMutationReceipt
+        do {
+            receipt = try await library.applyCatalogMetadataMutation(mutation)
+        } catch {
+            if publicationContextValue != nil {
+                try? await updateCatalogPublicationOperation(
+                    library: library,
+                    operationID: operationID,
+                    phase: .failed,
+                    progressCompleted: 0,
+                    message: "The catalog mutation was rejected before publication.",
+                    failureCode: "catalogMutationFailed"
+                )
+            }
+            throw error
+        }
         _ = await recordServiceEvent(.snapshotChanged(revision: revision &+ receipt.revision))
-        if Self.catalogMutationRequiresPublication(mutation),
-           let context = try await publicationContext(for: library) {
+        guard let context = publicationContextValue else { return receipt }
+        do {
             let publication = try await Self.publishOperation(
                 publisher: context.publisher,
                 catalog: try await library.catalogSnapshot(),
@@ -1550,8 +1586,101 @@ public actor DaemonServiceRuntime {
                 libraryRoot: library.root
             )
             await coordinator?.updateActiveGeneration(publication.generationID)
+            try await updateCatalogPublicationOperation(
+                library: library,
+                operationID: operationID,
+                phase: .complete,
+                progressCompleted: 2,
+                message: "The immutable boot menu was published."
+            )
+        } catch {
+            // The metadata commit is authoritative and must not be rolled
+            // back. Keep an explicit retry receipt so the old Active menu is
+            // never mistaken for the new desired state.
+            try? await updateCatalogPublicationOperation(
+                library: library,
+                operationID: operationID,
+                phase: .awaitingAction,
+                progressCompleted: 1,
+                message: "Catalog committed; boot-menu publication will be retried: \(error.localizedDescription)",
+                failureCode: "publicationRetryPending",
+                isRetryable: true
+            )
+            throw error
         }
         return receipt
+    }
+
+    private func updateCatalogPublicationOperation(
+        library: ManagedLibrary,
+        operationID: UUID,
+        phase: PXECore.CatalogOperationPhase,
+        progressCompleted: Int64,
+        message: String,
+        failureCode: String? = nil,
+        isRetryable: Bool = false
+    ) async throws {
+        let existing = try await library.catalogOperation(id: operationID)
+        let requestedAt = existing?.requestedAt ?? Date()
+        let updatedAt = Date()
+        let operation = PXECore.CatalogOperation(
+            id: operationID,
+            kind: .publishCatalog,
+            phase: phase,
+            requestedAt: requestedAt,
+            updatedAt: updatedAt,
+            completedAt: phase.isTerminal ? updatedAt : nil,
+            progressCompleted: max(0, min(progressCompleted, 2)),
+            progressTotal: 2,
+            message: String(message.prefix(4_096)),
+            failureCode: failureCode,
+            isRetryable: isRetryable
+        )
+        _ = try await library.applyCatalogMetadataMutation(.upsertOperation(operation))
+        await recordCatalogOperation(library: library, id: operationID)
+    }
+
+    private func reconcileCatalogPublicationOperations(
+        library: ManagedLibrary,
+        context: PublicationContext
+    ) async throws {
+        let metadata = try await library.catalogMetadataSnapshot()
+        let pending = metadata.operations.filter {
+            $0.kind == .publishCatalog && !$0.phase.isTerminal
+        }
+        guard !pending.isEmpty else { return }
+        let catalog = try await library.catalogSnapshot()
+        for operation in pending {
+            do {
+                let publication = try await Self.publishOperation(
+                    publisher: context.publisher,
+                    catalog: catalog,
+                    profiles: metadata.profiles,
+                    operationID: operation.id,
+                    serverAddress: context.serverAddress,
+                    httpPort: context.httpPort,
+                    libraryRoot: library.root
+                )
+                await coordinator?.updateActiveGeneration(publication.generationID)
+                try await updateCatalogPublicationOperation(
+                    library: library,
+                    operationID: operation.id,
+                    phase: .complete,
+                    progressCompleted: 2,
+                    message: "The pending immutable boot-menu publication was recovered."
+                )
+            } catch {
+                try? await updateCatalogPublicationOperation(
+                    library: library,
+                    operationID: operation.id,
+                    phase: .awaitingAction,
+                    progressCompleted: 1,
+                    message: "Boot-menu publication retry failed: \(error.localizedDescription)",
+                    failureCode: "publicationRetryPending",
+                    isRetryable: true
+                )
+            }
+        }
     }
 
     private nonisolated static func catalogMutationTarget(
@@ -2833,6 +2962,12 @@ public actor DaemonServiceRuntime {
         let profiles: [PXECore.BootProfile]
         if let library = try existingManagedLibrary() {
             _ = try await reconcileLibraryOperationsIfRequired(library)
+            if let context = try? await publicationContext(for: library) {
+                try? await reconcileCatalogPublicationOperations(
+                    library: library,
+                    context: context
+                )
+            }
             try await hydrateTelemetrySessionsIfNeeded(library: library)
             await expireInactiveTelemetrySessions(at: observedAt)
             profiles = try await library.catalogMetadataSnapshot().profiles

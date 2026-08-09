@@ -35,10 +35,12 @@ must remain visible until the corresponding evidence is retained.
   generation-bound Active client menu (including empty-generation and
   legacy/unavailable states) and the mutable next eligible publication plan.
   The Active view never reconstructs entries from desired profiles. A
-  successful replacement revokes old routes, but a post-metadata
-  infrastructure or I/O publication failure can still leave the previous
-  immutable Active generation authoritative until retry or service stop;
-  durable publication-failure recovery remains open work.
+  successful replacement revokes old routes. Profile, removal, and order
+  metadata mutations now leave a durable retryable `publishCatalog` receipt
+  and are retried during startup/snapshot reconciliation; the old immutable
+  Active generation is never presented as the desired state. Recipe-pack
+  activation/rollback and an infrastructure failure outside those mutation
+  receipts still need a broader publication transaction/recovery contract.
 - The personal local installer/helper lane has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
   strict postinstall checks, and uninstall refusal checks. Package 16 is now
@@ -84,7 +86,7 @@ must remain visible until the corresponding evidence is retained.
   layout mutation, Windows VMD/storage-driver injection, unattended-install
   seeds, and end-to-end client qualification remain open Stage 4/5 work. The
   immutable client menu is generation-bound; durable recovery after a failed
-  post-metadata publication is still open. See
+  post-metadata recipe-pack publication is still open. See
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - Mounted Windows build metadata is decoded from common UTF-16 encodings as
@@ -114,8 +116,9 @@ must remain visible until the corresponding evidence is retained.
   build/workflow evidence rather than PXE client qualification.
 - ISO import now retries one optimistic catalog revision conflict against the
   authoritative catalog, preserving concurrent images. Repeated conflicts,
-  duplicate content, and capacity failures remain fail-closed; durable
-  recovery after a post-metadata publication failure is still open.
+  duplicate content, and capacity failures remain fail-closed. Profile/order
+  publication retries are durably recorded; recipe-pack publication recovery
+  remains open.
   The bounded Windows-readiness target passed 11/11 in
   `.build/validation/windows-metadata-focused-20260809.xcresult`, including
   UTF-16 Windows build metadata. This does not close the separately listed VM,
