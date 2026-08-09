@@ -9,12 +9,15 @@ An expired service snapshot could turn the shell status stale while the right
 inspector still displayed raw process, client, throughput, and service-health
 values. The inspector now uses the same freshness-aware presentation boundary
 as the shell and overview. Stale observations are notice-only; they cannot be
-rendered as current green evidence.
+rendered as current green evidence. The menu-bar summary now uses the same
+freshness-aware client and active-work projections.
 
 Changed files:
 
 - `Sources/PXEStudioApp/StudioModels.swift`
 - `Sources/PXEStudioApp/StudioRootView.swift`
+- `Sources/PXEStudioApp/StudioMenuBarView.swift`
+- `Sources/PXEStudioApp/StudioDesignSystem.swift`
 - `Tests/PXEStudioAppTests/StudioShellStatusTests.swift`
 
 The pure resolver regression asserts that stale health uses a clock warning and

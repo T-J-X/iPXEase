@@ -15,7 +15,8 @@ This is a development validation checkpoint, not a public release.
 
 - The main right inspector now derives client count, throughput, and service
   health from freshness-aware evidence. Expired or unavailable observations
-  render an explicit notice instead of raw green/current values. The direct
+  render an explicit notice instead of raw green/current values; the menu-bar
+  summary follows the same boundary. The direct
   Xcode 27 arm64 build-for-testing and canonical arm64 gate passed; the focused
   macOS 27 runner stalled before executing tests. See
   `Docs/validation/STALE_INSPECTOR_PRESENTATION_2026-08-10.md`.

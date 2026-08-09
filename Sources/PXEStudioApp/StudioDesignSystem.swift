@@ -153,23 +153,6 @@ enum StudioPalette {
         Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 
-    static func phaseColor(_ phase: StudioServerPhase) -> Color {
-        switch phase {
-        case .online: mint
-        case .starting, .stopping: cyan
-        case .degraded: amber
-        case .offline: .secondary
-        }
-    }
-
-    static func shellStatusColor(_ snapshot: StudioSnapshot) -> Color {
-        switch snapshot.connectionState {
-        case .unavailable: rose
-        case .stale: amber
-        case .available: phaseColor(snapshot.phase)
-        }
-    }
-
     static func shellStatusColor(_ status: StudioShellStatus) -> Color {
         switch status {
         case .online: mint

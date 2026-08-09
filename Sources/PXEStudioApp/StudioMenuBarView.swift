@@ -61,8 +61,8 @@ struct StudioMenuBarView: View {
         .make(
             status: model.shellStatus,
             serverAddress: model.snapshot.serverAddress,
-            activeClients: model.snapshot.activeSessionCountText,
-            activeWork: model.activeWorkCountText,
+            activeClients: model.presentedActiveSessionCountText,
+            activeWork: model.presentedActiveWorkCount.map(String.init) ?? "Unavailable",
             readyImages: model.readyImageCount
         )
     }
