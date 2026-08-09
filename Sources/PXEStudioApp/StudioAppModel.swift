@@ -1919,13 +1919,18 @@ final class StudioAppModel {
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 let listing = try await service.upsertLibrarySource(source)
+                guard let persistedSource = listing.sources.first(where: { $0.id == source.id }) else {
+                    throw PXECore.LibrarySourceContractError.invalid(
+                        "The saved library source is missing from the authoritative response."
+                    )
+                }
                 applyLibrarySourceListing(listing)
-                guard source.isEnabled else { return }
+                guard persistedSource.isEnabled else { return }
                 do {
-                    let result = try await LibrarySourceScanner().scan(source.asCore())
+                    let result = try await LibrarySourceScanner().scan(persistedSource.asCore())
                     applyLibrarySourceScanListing(
                         try await service.commitLibrarySourceScan(result),
-                        sourceID: source.id
+                        sourceID: persistedSource.id
                     )
                     if result.outcome != .completed {
                         outcome = .failed(result.errorMessage ?? "The source-folder scan did not complete.")
@@ -1983,7 +1988,7 @@ final class StudioAppModel {
     }
 
     func moveLibrarySource(_ sourceID: UUID, by offset: Int) {
-        guard abs(offset) == 1,
+        guard offset == -1 || offset == 1,
               let currentIndex = librarySources.firstIndex(where: { $0.id == sourceID }) else { return }
         let destinationIndex = currentIndex + offset
         guard librarySources.indices.contains(destinationIndex) else { return }
@@ -2238,8 +2243,16 @@ final class StudioAppModel {
         }
         merged.discoveredImages.removeAll { $0.sourceID == sourceID }
         merged.discoveredImages.append(contentsOf: listing.discoveredImages.filter { $0.sourceID == sourceID })
-        librarySourceState.succeed(with: merged)
-        librarySourceFailure = nil
+        let mustPreserveFailure = librarySourceFailure.map { failure in
+            failure.phase == .listing
+                || (failure.sourceID != nil && failure.sourceID != sourceID)
+        } ?? false
+        if mustPreserveFailure, librarySourceState.failure != nil {
+            librarySourceState.value = merged
+        } else {
+            librarySourceState.succeed(with: merged)
+            librarySourceFailure = nil
+        }
     }
 
     private func applyLibrarySourceObservationReconciliation(

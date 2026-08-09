@@ -6,7 +6,7 @@ PXEase separates the signed user interface from privileged and network-facing wo
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` only after explicit administrator approval.
-3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v16.
+3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v17.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
 6. The exact Windows qualification-candidate workflow owns a session-scoped read-only ISO mount, creates one application-ledgered opaque guest SMB share beneath the managed root, stages deterministic WinPE startup files, and removes the share before detaching the mount. Other Windows media remain disabled, and the app keeps Windows Action Required until VM/physical qualification passes.
@@ -74,7 +74,8 @@ migrated schema-11 receipts remain verify-only.
 An attached referenced-primary image can then be explicitly **Prepared for
 PXE**. The app reopens the exact current source observation and sends only its
 read-only descriptor plus pathless identity evidence over the dedicated
-protocol-v16 method. The helper rebinds the descriptor to the persisted source
+method introduced in protocol v16 and retained in the current v17 contract.
+The helper rebinds the descriptor to the persisted source
 folder, relative path, selected-file bookmark, observation fingerprint,
 canonical digest, byte count, source revision, catalog revision, and referenced
 location. It copies and hashes the bytes into journaled managed staging, mounts

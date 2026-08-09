@@ -9,7 +9,7 @@ private let validManagementAuthorizationProof = Data(
     count: MemoryLayout<AuthorizationExternalForm>.size
 )
 
-@Suite("Daemon XPC v16 contract")
+@Suite("Daemon XPC v17 contract")
 struct DaemonXPCV2Tests {
     @Test("typed request and response envelopes round-trip")
     func roundTrip() throws {
@@ -638,18 +638,32 @@ struct DaemonXPCV2Tests {
         let source = LibrarySource(
             name: "media",
             bookmarkData: Data("source-bookmark".utf8),
-            folderDisplayHint: "media"
+            folderDisplayHint: "media",
+            sortOrder: 0
         )
         let upsertRequest = DaemonXPCRequest(
             issuedAt: now,
             payload: .upsertLibrarySource(.init(source: source))
         )
         try upsertRequest.validate()
+        let decodedUpsertRequest = try JSONDecoder().decode(
+            DaemonXPCRequest.self,
+            from: JSONEncoder().encode(upsertRequest)
+        )
+        #expect(decodedUpsertRequest == upsertRequest)
         let upsertResponse = DaemonXPCResponse.success(
             for: upsertRequest,
             payload: .librarySourceUpserted(.init(sources: [source], images: []))
         )
         try upsertResponse.validate(for: upsertRequest)
+
+        let omittedSource = DaemonXPCResponse.success(
+            for: upsertRequest,
+            payload: .librarySourceUpserted(.init(sources: [], images: []))
+        )
+        #expect(throws: LibrarySourceContractError.self) {
+            try omittedSource.validate(for: upsertRequest)
+        }
 
         let duplicate = DaemonXPCResponse.success(
             for: upsertRequest,
@@ -1662,7 +1676,17 @@ struct DaemonXPCV2Tests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let payload = DaemonXPCRequestPayload.snapshot(.init())
 
-        #expect(BackendCapabilities.protocolVersion == 16)
+        #expect(BackendCapabilities.protocolVersion == 17)
+
+        let priorVersion = DaemonXPCRequest(
+            protocolVersion: 16,
+            issuedAt: now,
+            deadline: now.addingTimeInterval(10),
+            payload: payload
+        )
+        #expect(throws: DaemonXPCContractError.unsupportedVersion(16)) {
+            try priorVersion.validate(at: now)
+        }
 
         let wrongVersion = DaemonXPCRequest(
             protocolVersion: 1,

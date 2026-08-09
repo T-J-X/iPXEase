@@ -14,6 +14,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var supportsProfileEditing = false
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceUpsertResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var librarySourceUpsertHandler: ((StudioLibrarySource) async throws -> StudioLibrarySourceListing)?
     var librarySourceRemovalResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceScanCommitResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceReconciliationResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
@@ -250,6 +251,9 @@ final class StudioServiceStub: StudioServiceFacade {
 
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
         upsertedLibrarySources.append(source)
+        if let librarySourceUpsertHandler {
+            return try await librarySourceUpsertHandler(source)
+        }
         guard !librarySourceUpsertResults.isEmpty else { throw StubError.unimplemented }
         return try librarySourceUpsertResults.removeFirst().get()
     }

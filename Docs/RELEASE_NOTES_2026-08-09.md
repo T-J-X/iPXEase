@@ -24,7 +24,8 @@ This is a development validation checkpoint, not a public release.
   requested ISO. A regression test covers that distinction.
 - Watched ISO source folders now retain an explicit user-controlled order in
   catalog schema 13, while legacy payloads continue to append or preserve
-  their existing position.
+  their existing position. The control plane is now protocol v17 so an older
+  helper cannot silently discard a requested folder move.
 - The canonical arm64 gate passes from the pushed tree, including the full
   serial SwiftPM matrix, generated Xcode project, Debug app, production
   fixture guard, and Q2 workflow smoke.

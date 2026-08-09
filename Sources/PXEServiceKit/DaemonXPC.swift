@@ -692,8 +692,13 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                         "The image-location listing is not bound to the requested canonical image."
                     )
                 }
-            case (.upsertLibrarySource, .librarySourceUpserted(let listing)):
+            case (.upsertLibrarySource(let upsertRequest), .librarySourceUpserted(let listing)):
                 try listing.validate(for: .init())
+                guard listing.sources.contains(where: { $0.id == upsertRequest.source.id }) else {
+                    throw PXECore.LibrarySourceContractError.invalid(
+                        "The source upsert response omits the saved source."
+                    )
+                }
             case (.removeLibrarySource, .librarySourceRemoved(let listing)):
                 try listing.validate(for: .init())
             case (.commitLibrarySourceScan(let scanCommit), .librarySourceScanCommitted(let listing)):

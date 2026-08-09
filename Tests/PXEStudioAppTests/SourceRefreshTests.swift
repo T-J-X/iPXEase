@@ -172,6 +172,7 @@ struct SourceRefreshTests {
 
         model.moveLibrarySource(first.id, by: -1)
         model.moveLibrarySource(third.id, by: 1)
+        model.moveLibrarySource(second.id, by: .min)
         #expect(service.upsertedLibrarySources.isEmpty)
 
         model.moveLibrarySource(second.id, by: -1)
@@ -187,8 +188,8 @@ struct SourceRefreshTests {
         #expect(model.presentedError == nil)
     }
 
-    @Test("a source-filtered scan response preserves other configured folders and observations")
-    func scanResponseMergesAuthoritativeSourceSlice() {
+    @Test("a source-filtered scan response preserves other folders and a stale full listing")
+    func scanResponseMergesAuthoritativeSourceSlice() async {
         var first = makeSource()
         first.sortOrder = 0
         let secondBookmark = Data("second-bookmark".utf8)
@@ -218,9 +219,20 @@ struct SourceRefreshTests {
             filename: "new.iso",
             observedAt: observedAt.addingTimeInterval(1)
         )
-        let model = StudioAppModel(service: StudioServiceStub())
-        model.librarySources = [first, second]
-        model.discoveredLibraryImages = [oldFirstObservation, secondObservation]
+        let service = StudioServiceStub()
+        service.librarySourceListingResults = [
+            .success(.init(
+                sources: [first, second],
+                discoveredImages: [oldFirstObservation, secondObservation]
+            )),
+            .failure(StudioServiceError.helperUnavailable),
+        ]
+        let model = StudioAppModel(service: service)
+        model.helperStatus = .enabled
+        await model.refreshLibrarySources()
+        await model.refreshLibrarySources()
+        let listingFailure = model.librarySourceFailure
+        #expect(model.librarySourcesAreStale)
 
         model.applyLibrarySourceScanListing(
             .init(sources: [refreshedFirst], discoveredImages: [newFirstObservation]),
@@ -232,30 +244,69 @@ struct SourceRefreshTests {
         #expect(model.discoveredLibraryImages.map(\.id).contains(secondObservation.id))
         #expect(!model.discoveredLibraryImages.map(\.id).contains(oldFirstObservation.id))
         #expect(model.discoveredLibraryImages.map(\.id).contains(newFirstObservation.id))
+        #expect(model.librarySourcesAreStale)
+        #expect(model.librarySourceFailure == listingFailure)
     }
 
-    @Test("adding an enabled source saves then scans it before completing")
-    func addSourceScansSequentially() async throws {
+    @Test("a source-filtered scan response preserves another folder's failure")
+    func scanResponsePreservesDifferentSourceFailure() {
+        let first = makeSource()
+        var second = makeSource()
+        second.name = "Second folder"
+        let model = StudioAppModel(service: StudioServiceStub())
+        model.librarySources = [first, second]
+        model.recordLibrarySourceScanFailure(LibrarySourceScanResult(
+            sourceID: second.id,
+            startedAt: .now,
+            outcome: .failed,
+            availability: .volumeMissing,
+            errorCode: "volumeMissing",
+            errorMessage: "Second folder is offline"
+        ))
+        let secondFailure = model.librarySourceFailure
+
+        var refreshedFirst = first
+        refreshedFirst.revision += 1
+        model.applyLibrarySourceScanListing(
+            .init(sources: [refreshedFirst], discoveredImages: []),
+            sourceID: first.id
+        )
+
+        #expect(model.librarySources.first?.revision == refreshedFirst.revision)
+        #expect(model.librarySourcesAreStale)
+        #expect(model.librarySourceFailure == secondFailure)
+    }
+
+    @Test("replacing an enabled source scans the authoritative post-upsert revision")
+    func enabledReplacementScansPersistedRevision() async throws {
+        var prior = makeSource()
+        prior.revision = 4
         let service = StudioServiceStub()
-        service.librarySourceUpsertResults = [
-            .success(.init(sources: [], discoveredImages: [])),
-        ]
+        service.librarySourceUpsertHandler = { submitted in
+            var persisted = submitted
+            persisted.revision = submitted.revision + 1
+            return .init(sources: [persisted], discoveredImages: [])
+        }
         service.librarySourceScanCommitResults = [
             .success(.init(sources: [], discoveredImages: [])),
         ]
         let model = authorizedModel(service: service)
+        model.librarySources = [prior]
         let folder = try makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        model.upsertLibrarySource(from: folder)
+        model.upsertLibrarySource(from: folder, replacing: prior.id)
         await waitUntil {
             service.upsertedLibrarySources.count == 1
                 && service.committedLibrarySourceScans.count == 1
                 && !model.isScanningLibrarySource
         }
 
+        #expect(service.upsertedLibrarySources.first?.id == prior.id)
+        #expect(service.upsertedLibrarySources.first?.revision == 4)
         #expect(service.upsertedLibrarySources.first?.isEnabled == true)
         #expect(service.committedLibrarySourceScans.first?.sourceID == service.upsertedLibrarySources.first?.id)
+        #expect(service.committedLibrarySourceScans.first?.expectedSourceRevision == 5)
     }
 
     @Test("verifying a discovered ISO refreshes its canonical identity without importing it")
