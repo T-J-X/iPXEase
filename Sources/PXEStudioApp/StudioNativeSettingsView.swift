@@ -252,6 +252,20 @@ struct StudioSettingsView: View {
                 }
             }
 
+            Section("Bundled recipe catalog") {
+                Text("Every bundled recipe is shown here, including detection-only derivatives. A recipe's local tier is not a client-boot qualification claim.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ForEach(PXECore.BootRecipeManifest.builtIn.recipes.sorted { lhs, rhs in
+                    if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+                    return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+                }) { recipe in
+                    bundledRecipeRow(recipe)
+                }
+            }
+
             Section("Management") {
                 HStack {
                     Button("Install Signed Pack…") { chooseRecipePack() }
@@ -274,6 +288,67 @@ struct StudioSettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { model.refreshRecipePacks() }
+    }
+
+    private func bundledRecipeRow(_ recipe: PXECore.BootRecipe) -> some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                StudioPropertyRow(title: "Family", value: recipe.family.rawValue)
+                StudioPropertyRow(title: "Boot strategy", value: recipe.strategy.rawValue)
+                StudioPropertyRow(
+                    title: "Firmware",
+                    value: recipe.supportedFirmware.map(\.rawValue).joined(separator: ", ")
+                )
+                StudioPropertyRow(title: "Source strategy", value: recipe.installationSourceStrategy.rawValue)
+                StudioPropertyRow(title: "Local tier", value: recipe.readinessTier.rawValue)
+                if let reason = PXECore.BootClientPublicationPolicy.blockReason(for: recipe.family) {
+                    StudioNotice(
+                        title: "Client publication gated",
+                        detail: reason.serviceMessage,
+                        symbol: "lock.shield",
+                        tint: StudioPalette.amber
+                    )
+                }
+                if let notes = recipe.notes, !notes.isEmpty {
+                    Text(notes)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !recipe.limitations.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Limitations")
+                            .font(.caption.weight(.semibold))
+                        ForEach(recipe.limitations, id: \.self) { limitation in
+                            Text("• (limitation)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(.top, StudioSpacing.small)
+        } label: {
+            HStack(spacing: StudioSpacing.small) {
+                Image(systemName: recipe.readinessTier == .ready ? "checkmark.seal" : "eye")
+                    .foregroundStyle(recipe.readinessTier == .ready ? StudioPalette.mint : StudioPalette.amber)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(recipe.displayName)
+                        .font(.body.weight(.semibold))
+                    Text("\(recipe.family.rawValue) · \(recipe.readinessTier.rawValue)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: StudioSpacing.small)
+                Text(recipe.id)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .accessibilityIdentifier("settings.recipe.\(recipe.id)")
     }
 
     @ViewBuilder
