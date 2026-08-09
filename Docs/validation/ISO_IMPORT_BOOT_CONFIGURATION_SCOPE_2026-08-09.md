@@ -92,10 +92,17 @@ It is a worklist and truth boundary, not a qualification claim.
   suite passed 5 tests in the direct arm64 Xcode run. This remains presentation
   metadata only: it does not unlock readiness, firmware, Secure Boot, driver
   injection, or client-publication policy.
+- Prepared media now receives a bounded, read-only partition-header inspection
+  after its exact bytes are copied and hashed. GPT, MBR, Hybrid GPT/MBR, or Not
+  detected is persisted through catalog schema 14 and shown in the Image
+  Library inspector. `PXEServiceKitTests` passed 365/365, including synthetic
+  header classification and referenced-image persistence. This is advisory
+  metadata only: changing a partition table, firmware policy, Secure Boot
+  qualification, or publication state remains impossible through this fact.
 
 ## Still open and deliberately gated
 
-The requested GPT/MBR presentation, Windows VMD/storage-driver injection,
+GPT/MBR mutation (presentation is now implemented), Windows VMD/storage-driver injection,
 complete unattended-install pipeline, Q0/Q1/Q2 client qualification, physical
 PXE boot, Secure Boot acceptance, and full client qualification require
 additional product code and retained evidence. Until those gates are closed,

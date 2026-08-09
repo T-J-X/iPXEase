@@ -60,9 +60,10 @@ must remain visible until the corresponding evidence is retained.
 - ISO source folders can now be selected in multiples and scanned safely, but
   discovery is intentionally not automatic library admission: each file still
   needs exact identity verification and explicit import/reference admission
-  before preparation or a boot profile can use it. GPT/MBR inspection,
-  Windows VMD/storage-driver injection, unattended-install seeds, and
-  generation-bound client-menu evidence remain open Stage 4/5 work. See
+  before preparation or a boot profile can use it. The Image Library now shows
+  a bounded GPT/MBR/Hybrid/Not detected header fact after preparation, but
+  layout mutation, Windows VMD/storage-driver injection, unattended-install
+  seeds, and generation-bound client-menu evidence remain open Stage 4/5 work. See
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - Action Required and otherwise unpublished images now have an Image Library
@@ -73,14 +74,17 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current canonical HEAD source/test checkpoint `f69c088` passed the
-  complete arm64 `Scripts/check.sh` gate with 19/163/364/77 test products
-  (623 total), the Xcode Debug build, production fixture guard, and Q2
+- The current canonical HEAD source/test checkpoint `8e317d5` passed the
+  complete arm64 `Scripts/check.sh` gate with 19/164/365/77 test products
+  (625 total), the Xcode Debug build, production fixture guard, and Q2
   structural smoke. The retained final log is
-  `.build/validation/check-action-required-draft-f69c088-20260809.log`.
-  The matching explicit arm64 Release build and production-content verifier
-  passed in `.build/validation/release-arm64-action-required-draft-f69c088-20260809.log`
-  and `.build/validation/release-arm64-action-required-draft-f69c088-20260809-verify.log`.
+  `.build/validation/check-partition-layout-8e317d5-20260809.log`.
+  The bounded ISO-layout service target passed 365/365 in
+  `.build/validation/partition-layout-service-final-20260809.log`, including
+  catalog persistence through referenced-image preparation. The explicit
+  arm64-only Release build and production-content verifier passed in
+  `.build/validation/release-arm64-partition-layout-8e317d5-rerun-20260809.log`
+  and `.build/validation/release-arm64-partition-layout-8e317d5-verify-20260809.log`.
   This does not close the separately listed VM, physical, signed-distribution, or
   full UI-matrix limitations.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`

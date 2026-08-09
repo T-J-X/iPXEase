@@ -30,14 +30,14 @@ build used for this checkpoint.
 
 ## Current follow-up checkpoint
 
-The current source checkpoint is `f69c088` (`Allow disabled drafts for
-action-required images`). The direct arm64 `Scripts/check.sh` gate passed with
-19, 163, 364, and 77 serial SwiftPM test products (623 total), an arm64 Debug
+The current source checkpoint is `8e317d5` (`Persist bounded ISO partition
+layout metadata`). The direct arm64 `Scripts/check.sh` gate passed with 19,
+164, 365, and 77 serial SwiftPM test products (625 total), an arm64 Debug
 build, the production-content fixture guard, and Q2 workflow smoke. The exact
-log is `.build/validation/check-action-required-draft-f69c088-20260809.log`.
-The matching arm64 Release build and production verifier passed in
-`.build/validation/release-arm64-action-required-draft-f69c088-20260809.log`
-and `.build/validation/release-arm64-action-required-draft-f69c088-20260809-verify.log`.
+log is `.build/validation/check-partition-layout-8e317d5-20260809.log`.
+The matching explicit arm64-only Release build and production verifier passed
+in `.build/validation/release-arm64-partition-layout-8e317d5-rerun-20260809.log`
+and `.build/validation/release-arm64-partition-layout-8e317d5-verify-20260809.log`.
 
 The follow-up adds a truthful Image Library path for Action Required or
 unpublished media: `images.profileDraft` opens an editor for a disabled boot
@@ -49,6 +49,13 @@ ProfileMutationTests pass 7/7 in
 `.build/validation/action-required-profile-draft-focused-20260809-rerun.log`;
 adjacent image/inspector presentation tests pass 10/10 in
 `.build/validation/action-required-profile-draft-ui-adjacent-20260809.log`.
+
+The same checkpoint also persists a bounded GPT/MBR/Hybrid/Not detected header
+fact for prepared media and shows it in Image Library. The PXEServiceKit
+follow-up passed 365/365 in
+`.build/validation/partition-layout-service-final-20260809.log`; this fact is
+advisory and does not alter readiness, firmware support, Secure Boot, or
+publication.
 
 ## Manual product evidence
 

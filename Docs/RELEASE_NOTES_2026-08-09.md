@@ -44,13 +44,14 @@ This is a development validation checkpoint, not a public release.
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
   opens `/Applications/PXE Studio.app` for helper validation.
 - The canonical arm64 gate passes for this source checkpoint, including the
-  full serial SwiftPM matrix (19, 163, 364, and 77 tests; 623 total), generated
+  full serial SwiftPM matrix (19, 164, 365, and 77 tests; 625 total), generated
   Xcode project, Debug app, production fixture guard, and Q2 workflow smoke.
-  The current checkpoint is `f69c088` and the retained log is
-  `.build/validation/check-action-required-draft-f69c088-20260809.log`. The
-  matching explicit arm64 Release build and production-content verifier passed
-  in `.build/validation/release-arm64-action-required-draft-f69c088-20260809.log`
-  and `.build/validation/release-arm64-action-required-draft-f69c088-20260809-verify.log`.
+  The current checkpoint is `8e317d5` and the retained log is
+  `.build/validation/check-partition-layout-8e317d5-20260809.log`; its serial
+  summaries are 19/164/365/77 (625 total). The matching explicit arm64-only
+  Release build and production-content verifier passed in
+  `.build/validation/release-arm64-partition-layout-8e317d5-rerun-20260809.log`
+  and `.build/validation/release-arm64-partition-layout-8e317d5-verify-20260809.log`.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
 - ISO source-folder handling now accepts multiple new folders in one picker
@@ -96,6 +97,12 @@ This is a development validation checkpoint, not a public release.
   presentation suite pass; this is presentation-only and does not qualify
   GPT/MBR, Secure Boot, driver injection, unattended installation, or client
   publication.
+- Prepared managed and referenced ISOs now carry a bounded, persisted header
+  inspection for GPT, MBR, Hybrid GPT/MBR, or Not detected. Image Library shows
+  that fact in the inspector while keeping it advisory: it does not mutate the
+  ISO, assert firmware/Secure Boot support, or unlock readiness/publication.
+  The partition-layout inspector and catalog persistence are covered by the
+  365-test PXEServiceKit run.
 - The catalog mutation lane now prevents background reconciliation from
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the
@@ -116,8 +123,8 @@ remain open and partial, and Stages 6–8 remain open. See the [supported-image
 matrix](SUPPORTED_IMAGE_MATRIX_2026-08-09.md) and [known
 limitations](KNOWN_LIMITATIONS_2026-08-09.md).
 
-GPT/MBR metadata presentation, Windows VMD/storage-driver injection, and a
-complete unattended-install path remain open Stage 4/5 work. The explicit
+GPT/MBR mutation, Windows VMD/storage-driver injection, and a complete
+unattended-install path remain open Stage 4/5 work. The explicit
 scope and evidence boundary are recorded in
 `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
