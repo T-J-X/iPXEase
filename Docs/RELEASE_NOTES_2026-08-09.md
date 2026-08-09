@@ -4,12 +4,17 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Checkpoint `02d32c9224186680176e236bb65d96d4616aa64f` is clean and matches
+- Checkpoint `188d66abb734596f4b104a38106f56ceedffc82d` is clean and matches
   `origin/master`.
 - The pinned Xcode 27 arm64 `Scripts/check.sh` gate passed 19/167/367/77
   SwiftPM tests (630 total), the Debug build, production fixture guard, and
   Q2 structural smoke. The exact command and result are recorded in
   `Docs/validation/ARM64_CANONICAL_GATE_2026-08-09.md`.
+- A no-hardlink fresh clone detached at the exact synchronized checkpoint
+  repeated the same gate successfully: 19/167/367/77 SwiftPM tests (630
+  total), arm64 Debug build, production fixture guard, and Q2 structural
+  smoke. The retained command and result are in
+  `Docs/validation/FRESH_CLONE_ARM64_GATE_2026-08-09.md`.
 - A fresh non-privileged Q0 emulator probe reached SeaBIOS/iPXE and the
   Ubuntu ISO smoke path, while OVMF reached its firmware shell. It did not
   include PXEase listeners, a PXEase menu, an installer marker, a reboot, or a
