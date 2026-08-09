@@ -50,3 +50,36 @@ universal Release lane remains a known Xcode 27 beta failure when it selects an
 x86_64 link against arm64-only Swift compatibility libraries. The signed
 helper/distribution lane and external Q0/Q1/Q2, physical, Secure Boot, and
 unattended-install gates remain open.
+
+## Current checkpoint rerun — `db0c559`
+
+The current pushed checkpoint was rebuilt with the direct Xcode 27 binary using
+the build settings (rather than shell-only environment) that select the
+supported lane:
+
+```text
+XCODEBUILD=/Applications/Xcode-27-beta-3.app/Contents/Developer/usr/bin/xcodebuild
+$XCODEBUILD -project PXEStudio.xcodeproj -scheme "PXE Studio" \
+  -configuration Release -destination 'platform=macOS,arch=arm64' \
+  -derivedDataPath .build/xcode-release-arm64-final build \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=NO
+```
+
+It completed with `** BUILD SUCCEEDED **`; the production-content guard also
+passed. The complete log is
+`.build/validation/release-arm64-final-db0c559-rerun.log`. A direct invocation
+that supplied `ARCHS=arm64` only as a shell environment still allowed the beta
+to select x86_64 and failed at link time; this is the same universal-lane
+limitation and is not treated as an application-source failure.
+
+Fresh arm64 Swift regressions at the same checkpoint passed serially:
+
+| Suite | Result | Log |
+| --- | --- | --- |
+| Atomic boot publication | 22/22 | `.build/validation/stage5-7-rerun-db0c559.log` |
+| Library source discovery | 13/13 | `.build/validation/stage5-7-rerun-db0c559.log` |
+| Bounded local XPC peer identity | 3/3 | `.build/validation/stage5-7-rerun-db0c559.log` |
+
+These are local regression results only. They do not advance the retained
+Q0/Q1/Q2, physical PXE, administrator-approved helper replacement/rollback, or
+signed-distribution evidence.
