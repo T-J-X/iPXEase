@@ -14,9 +14,10 @@ The user is currently using the app privately and will host it on GitHub. App St
 
 - Workspace: `/Users/terry/Documents/PXE`
 - Branch: `master`
-- Current HEAD and `origin/master`: `a85f9539491f02a20cacfdfc866157c2d7770aea`
-- Last committed slice: `a85f953 Record current arm64 release build`
+- Current HEAD and `origin/master`: `589d9a74285fc49dc084b704b6096e4caec79b85`
+- Last committed slice: `589d9a7 Align authoritative handoff with current checkpoint`
 - Previous important commits:
+  - `a85f953 Record current arm64 release build`
   - `330c2e7 Add verified older Ubuntu download artifact`
   - `62585d2 Fix macOS 27 navigation stability`
   - `c9eaf63 Fix macOS 27 hybrid ISO inspection`
