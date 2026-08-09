@@ -2,6 +2,15 @@
 
 This is a development validation checkpoint, not a public release.
 
+## Latest synchronized source gate
+
+- Tip `33d8c85` passed the pinned Xcode 27 arm64 `Scripts/check.sh` gate:
+  20/167/369/77 SwiftPM products (633 tests), arm64 Debug build,
+  production-content fixture guard, and Q2 workflow structural smoke. The
+  exact retained log and qualification boundary are recorded in
+  `Docs/validation/ARM64_CANONICAL_GATE_FINAL_2026-08-09.md` and
+  `.build/validation/check-final-33d8c85-20260809.log`.
+
 ## Latest local helper preflight
 
 - Package 18 was rebuilt from synchronized source tip `bc271d7` with the
