@@ -60,5 +60,16 @@ must remain visible until the corresponding evidence is retained.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 
+- A fresh clone of the pushed XPC-lifecycle-fix commit
+  `bfb2cec2f8483856446fbdcccd87096bad481709` passed the complete arm64
+  `Scripts/check.sh` gate, including 19/153/360/75 SwiftPM tests, the Xcode
+  Debug build, production fixture guard, and Q2 structural smoke. This does
+  not close the separately listed VM, physical, signed-distribution, or full
+  UI-matrix limitations.
+- The attempted all-method production UI rerun on this host was interrupted
+  by external desktop windows and the Xcode test transport; it is retained as
+  diagnostic output only. The accepted focused Settings regression remains
+  the current UI evidence, and no new PXEase crash was observed.
+
 These limitations are product truth, not reasons to loosen readiness badges,
 listener authorization, or cleanup safeguards.

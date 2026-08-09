@@ -12,6 +12,8 @@ struct ReleaseToolingTests {
             "Scripts/generate-appcast.sh",
             "Scripts/build-installer.sh",
             "Scripts/build-local-helper-installer.sh",
+            "Scripts/launch-latest-debug.command",
+            "Scripts/launch-installed-pxease.command",
             "Scripts/notarize-installer.sh",
             "Scripts/uninstall.sh",
             "Scripts/Installer/preinstall",

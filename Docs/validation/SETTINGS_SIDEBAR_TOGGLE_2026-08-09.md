@@ -216,3 +216,30 @@ accepted result remains `.build/validation/settings-toolbar-native-final-2026080
 which passed the complete Settings round-trip and isolation assertions. The
 interrupted rerun is treated as runner/display interference, not as new
 product evidence, and no exact-frame matrix claim is added.
+
+## Fresh-clone recheck after XPC lifecycle fix
+
+After the lifecycle fix was pushed, a new clone from `origin/master` was
+created at commit `bfb2cec2f8483856446fbdcccd87096bad481709` and checked with:
+
+```text
+env DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
+  ARCHS=arm64 ./Scripts/check.sh
+```
+
+The retained log is
+`.build/validation/fresh-clone-xpc-fix-20260809/check3.log` in the validation
+clone. It records 19, 153, 360, and 75 tests passing across the four SwiftPM
+products, an arm64 Xcode `** BUILD SUCCEEDED **`, the production fixture guard,
+the Q2 structural smoke, and the final line:
+`All manifest, SwiftPM, and Xcode checks passed (validated architectures: arm64).`
+The clone resolved from GitHub to the same commit as the canonical branch;
+the validation log files are untracked artifacts created inside that clone
+after checkout and are not product source changes.
+
+A later all-method production UI class attempt was not accepted as a matrix
+result: external Installer/Finder/Notification Center windows polluted the
+desktop, and subsequent direct Xcode invocations were terminated by the host
+test transport (signal 143). No new PXEase crash report was produced. The
+retained focused Settings pass above remains the product UI evidence; exact
+frame-size and full appearance/accessibility matrix claims remain open.

@@ -11,6 +11,9 @@ pxease_derived_data="$pxease_root/.build/xcode-latest-debug"
 pxease_log_dir="$pxease_root/.build/validation"
 pxease_log="$pxease_log_dir/launch-latest-debug.log"
 pxease_app="$pxease_derived_data/Build/Products/Debug/PXE Studio.app"
+pxease_installed_app="/Applications/PXE Studio.app"
+pxease_local_helper_receipt="dev.pxestudio.local-helper.component"
+pxease_pair_manifest="/Library/Application Support/PXEase/peer-pair.plist"
 
 if [[ ! -x "$pxease_xcodebuild" ]]; then
     print -u2 "PXEase requires the pinned Xcode 27 binary at $pxease_xcodebuild"
@@ -24,6 +27,37 @@ if [[ -z "$pxease_xcodegen" || ! -x "$pxease_xcodegen" ]]; then
     print -u2 "PXEase requires XcodeGen to refresh the generated Xcode project."
     read -k 1 "?Press any key to close."
     exit 1
+fi
+
+if /usr/sbin/pkgutil --pkg-info "$pxease_local_helper_receipt" >/dev/null 2>&1 || [[ -f "$pxease_pair_manifest" ]]; then
+    print "PXEase has an installer-managed local helper on this Mac."
+    print "A Debug build is not paired with that protected root helper, so it can show helper or server state that differs from the installed app."
+    print "Use the installed-app launcher for helper validation: $pxease_installed_app"
+    print
+    if [[ -n "${PXEASE_DEBUG_LAUNCH_CHOICE:-}" ]]; then
+        pxease_choice="$PXEASE_DEBUG_LAUNCH_CHOICE"
+    else
+        read -k 1 "pxease_choice?Press I to open the installed app, D to build Debug anyway, or any other key to cancel: "
+    fi
+    print
+    case "$pxease_choice" in
+        [Ii])
+            if [[ ! -d "$pxease_installed_app" ]]; then
+                print -u2 "The installed PXEase app is missing: $pxease_installed_app"
+                read -k 1 "?Press any key to close."
+                exit 1
+            fi
+            /usr/bin/open -n "$pxease_installed_app"
+            exit 0
+            ;;
+        [Dd])
+            print "Continuing with the Debug build by explicit request."
+            ;;
+        *)
+            print "Cancelled. No PXEase app was launched."
+            exit 0
+            ;;
+    esac
 fi
 
 mkdir -p "$pxease_log_dir"

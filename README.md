@@ -52,14 +52,21 @@ product with the pinned Xcode 27 binary:
 ./Scripts/launch-latest-debug.command
 ```
 
-The launcher uses a stable `.build/xcode-latest-debug` product path, writes its
-latest build log under `.build/validation`, and opens a new instance of that
-exact app. This uses the production service composition. Merely launching the
-app does not start PXE listeners, but use the normal Start controls only on the
-controlled test network described below. The distributable bundle must be
-produced by Xcode so the asset catalog, Sparkle, helper executables,
-launch-daemon property list, runtime components, and notices are embedded
-correctly.
+The launcher uses a stable `.build/xcode-latest-debug` product path and writes
+its latest build log under `.build/validation`. When an installer-managed local
+helper is present, it stops first and asks whether to open the installed app or
+continue with an unpaired Debug build, because the protected helper accepts only
+its exact installed app/helper pair. For helper validation, use:
+
+```sh
+./Scripts/launch-installed-pxease.command
+```
+
+Merely launching either app does not start PXE listeners, but use the normal
+Start controls only on the controlled test network described below. The
+distributable bundle must be produced by Xcode so the asset catalog, Sparkle,
+helper executables, launch-daemon property list, runtime components, and
+notices are embedded correctly.
 
 ## Application archives
 

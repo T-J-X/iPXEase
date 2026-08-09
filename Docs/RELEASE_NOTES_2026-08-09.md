@@ -37,7 +37,10 @@ This is a development validation checkpoint, not a public release.
   revoke the previous routes even when snapshot capacity reports zero available
   bytes. Ubuntu remains blocked pending Q0/Q1; Windows remains blocked pending Q2.
 - `Scripts/launch-latest-debug.command` rebuilds the current arm64 Debug app with
-  the pinned Xcode 27 binary into a stable path before opening that exact product.
+  the pinned Xcode 27 binary into a stable path, but now stops first when an
+  installer-managed local helper is present so a stale or unpaired Debug build
+  is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
+  opens `/Applications/PXE Studio.app` for helper validation.
 - The canonical arm64 gate passes from the pushed tree, including the full
   serial SwiftPM matrix, generated Xcode project, Debug app, production
   fixture guard, and Q2 workflow smoke.
