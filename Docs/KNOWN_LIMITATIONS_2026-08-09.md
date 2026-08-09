@@ -39,10 +39,14 @@ must remain visible until the corresponding evidence is retained.
   installed successfully and its exact pair passed the root-owned postinstall
   checks, but the installed app still reports the daemon as
   `SMAppService` `.notFound`, so Login Items approval and launchd/XPC
-  negotiation were not established. Replacement, rollback, installed-artifact
-  rejection, and full uninstall acceptance remain open. The local lane uses a
-  deliberately separate ad-hoc library-validation exception; Developer ID,
-  notarization, Gatekeeper, and App Store distribution remain deferred.
+  negotiation were not established. The current app source only offers the
+  registration action after validating the exact embedded daemon layout; the
+  private ad-hoc package still cannot complete registration because macOS
+  requires a containing LaunchDaemon app to be notarized. Replacement,
+  rollback, installed-artifact rejection, and full uninstall acceptance remain
+  open. The local lane uses a deliberately separate ad-hoc library-validation
+  exception; Developer ID, notarization, Gatekeeper, and App Store
+  distribution remain deferred.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 

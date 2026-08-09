@@ -63,6 +63,26 @@ struct HealthTelemetryPresentationTests {
         #expect(model.preflightState == .notRun)
     }
 
+    @Test("an unavailable helper explains the notarization gate")
+    func unavailableHelperExplainsNotarizationGate() {
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        service.initialSnapshot = initial
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: HealthHelperStub(status: .notFound)
+        )
+
+        model.refreshHelperStatus()
+
+        #expect(model.helperStatusTitle == "Unavailable — notarized build required")
+        #expect(model.snapshot.diagnostics.first?.detail.contains("code-signed, notarized") == true)
+        #expect(model.snapshot.diagnostics.first?.remediation?.contains("private ad-hoc build") == true)
+        #expect(model.snapshot.connectionState == .unavailable)
+    }
+
     @Test("start remains unavailable while daemon evidence is stale or disconnected")
     func startRequiresCurrentDaemonEvidence() async {
         let service = StudioServiceStub()

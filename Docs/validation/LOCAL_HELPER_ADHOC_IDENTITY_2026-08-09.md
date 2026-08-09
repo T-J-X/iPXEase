@@ -54,3 +54,14 @@ acceptance, Q0/Q1/Q2 client evidence, and physical PXE qualification remain
 open. The Installer log retained the successful postinstall and also records a
 non-fatal preinstall cleanup-trap warning from the older package script; the
 source trap is now corrected to avoid the reserved `status` variable.
+
+The current-tree registration projection now treats `.notFound` as a retryable
+`.notRegistered` state only when the exact in-bundle launch-daemon plist,
+Mach-service label, executable path, and executable file are present. This
+keeps a structurally incomplete bundle unavailable while allowing a valid
+bundle to surface the explicit registration action. It does not make the
+private ad-hoc package helper-capable: the macOS 27 ServiceManagement SDK
+states that apps containing LaunchDaemons must be notarized, so the subsequent
+registration call is still expected to fail closed for this package. The
+focused `HelperServiceRegistrationTests` coverage and the final arm64 gate
+passed this projection.

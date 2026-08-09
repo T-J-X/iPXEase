@@ -197,3 +197,12 @@ guard, and Q2 workflow smoke; the retained log is
 `.build/validation/check-final-local-helper-20260809.log`. This gate covers the
 local-helper commit currently at `8a4667a`; a future fresh-clone run should
 still be repeated if this checkpoint is amended.
+
+The subsequent readiness clarification is retained in
+`.build/validation/check-final-notarization-readiness-20260809.log`. The
+updated direct-Xcode-27 arm64 gate passed 19, 152, 358, and 75 tests, rebuilt
+the Debug product, re-ran the production fixture guard, and completed the
+structural Q2 workflow smoke. It also covers the exact embedded-daemon
+projection that permits an explicit registration retry only for a structurally
+valid bundle; it does not convert the private ad-hoc package into a notarized,
+helper-capable product.

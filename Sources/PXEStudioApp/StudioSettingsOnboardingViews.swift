@@ -744,7 +744,7 @@ struct StudioHelperApprovalControl: View {
                 Button("Register Helper") { model.requestHelperRegistration() }
                     .disabled(!model.canRegisterHelper)
             case .notFound:
-                Text("Missing")
+                Text("Unavailable")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

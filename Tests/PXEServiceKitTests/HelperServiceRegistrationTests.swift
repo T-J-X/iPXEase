@@ -1,0 +1,98 @@
+import Foundation
+import ServiceManagement
+import Testing
+@testable import PXEServiceKit
+
+@Suite("Helper service registration projection")
+struct HelperServiceRegistrationTests {
+    @Test("a present embedded daemon makes an absent registration retryable")
+    @MainActor
+    func absentRegistrationProjection() {
+        #expect(HelperServiceRegistration.projectedStatus(
+            .notFound,
+            embeddedServiceCandidateIsPresent: true
+        ) == .notRegistered)
+        #expect(HelperServiceRegistration.projectedStatus(
+            .notFound,
+            embeddedServiceCandidateIsPresent: false
+        ) == .notFound)
+        #expect(HelperServiceRegistration.projectedStatus(
+            .requiresApproval,
+            embeddedServiceCandidateIsPresent: true
+        ) == .requiresApproval)
+        #expect(HelperServiceRegistration.projectedStatus(
+            .enabled,
+            embeddedServiceCandidateIsPresent: true
+        ) == .enabled)
+    }
+
+    @Test("only the exact in-bundle launch daemon layout is retryable")
+    @MainActor
+    func embeddedDaemonLayoutValidation() throws {
+        let fileManager = FileManager.default
+        let temporaryRoot = fileManager.temporaryDirectory
+            .appendingPathComponent("pxease-helper-registration-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: temporaryRoot) }
+
+        let bundleURL = temporaryRoot.appendingPathComponent("PXEase.app", isDirectory: true)
+        let launchDaemonsURL = bundleURL
+            .appendingPathComponent("Contents/Library/LaunchDaemons", isDirectory: true)
+        let launchServicesURL = bundleURL
+            .appendingPathComponent("Contents/Library/LaunchServices", isDirectory: true)
+        try fileManager.createDirectory(at: launchDaemonsURL, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: launchServicesURL, withIntermediateDirectories: true)
+
+        let executableURL = launchServicesURL.appendingPathComponent("PXEStudioDaemon")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executableURL, options: .atomic)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executableURL.path)
+
+        let plistURL = launchDaemonsURL.appendingPathComponent("dev.pxestudio.daemon.plist")
+        try writePlist(validPlist, to: plistURL)
+
+        #expect(HelperServiceRegistration.embeddedServiceCandidateIsPresent(
+            bundleURL: bundleURL,
+            plistName: "dev.pxestudio.daemon.plist"
+        ))
+
+        var wrongLabel = validPlist
+        wrongLabel["Label"] = "dev.example.lookalike"
+        try writePlist(wrongLabel, to: plistURL)
+        #expect(!HelperServiceRegistration.embeddedServiceCandidateIsPresent(
+            bundleURL: bundleURL,
+            plistName: "dev.pxestudio.daemon.plist"
+        ))
+
+        var escapingProgram = validPlist
+        escapingProgram["BundleProgram"] = "../PXEStudioDaemon"
+        try writePlist(escapingProgram, to: plistURL)
+        #expect(!HelperServiceRegistration.embeddedServiceCandidateIsPresent(
+            bundleURL: bundleURL,
+            plistName: "dev.pxestudio.daemon.plist"
+        ))
+
+        try writePlist(validPlist, to: plistURL)
+        try fileManager.removeItem(at: executableURL)
+        try fileManager.createSymbolicLink(at: executableURL, withDestinationURL: URL(fileURLWithPath: "/bin/true"))
+        #expect(!HelperServiceRegistration.embeddedServiceCandidateIsPresent(
+            bundleURL: bundleURL,
+            plistName: "dev.pxestudio.daemon.plist"
+        ))
+    }
+
+    private var validPlist: [String: Any] {
+        [
+            "Label": "dev.pxestudio.daemon",
+            "BundleProgram": "Contents/Library/LaunchServices/PXEStudioDaemon",
+            "MachServices": ["dev.pxestudio.daemon": true],
+        ]
+    }
+
+    private func writePlist(_ plist: [String: Any], to url: URL) throws {
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: plist,
+            format: .xml,
+            options: 0
+        )
+        try data.write(to: url, options: .atomic)
+    }
+}

@@ -863,7 +863,7 @@ final class StudioAppModel {
         case .enabled: "Enabled"
         case .requiresApproval: "Approval required"
         case .notRegistered: "Not registered"
-        case .notFound: "Unavailable in this build"
+        case .notFound: "Unavailable — notarized build required"
         }
     }
 
@@ -2848,8 +2848,17 @@ final class StudioAppModel {
             detail = "The helper is bundled but has not been registered."
             status = .warning
         case .notFound:
-            detail = "Helper metadata is unavailable. PXE services cannot start until the signed helper is present."
+            detail = "macOS cannot register this LaunchDaemon from the current app build. Install a code-signed, notarized build before starting PXE services."
             status = .warning
+        }
+
+        let remediation: String? = switch helperStatus {
+        case .requiresApproval:
+            "Approve PXEase in System Settings → General → Login Items."
+        case .notFound:
+            "Install the notarized distribution build; a private ad-hoc build cannot register the LaunchDaemon."
+        case .enabled, .notRegistered:
+            nil
         }
 
         if let index = snapshot.diagnostics.firstIndex(where: {
@@ -2863,7 +2872,7 @@ final class StudioAppModel {
                     id: Self.helperDiagnosticID,
                     title: "Privileged helper",
                     detail: detail,
-                    remediation: helperStatus == .requiresApproval ? "Approve PXEase in System Settings → General → Login Items." : nil,
+                    remediation: remediation,
                     symbol: "lock.shield",
                     status: status
                 )
