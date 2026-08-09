@@ -66,10 +66,23 @@ This is a development validation checkpoint, not a public release.
   reports a missing generation after an on-disk Active swap. This is recorded
   in `Docs/validation/ACTIVE_GENERATION_HEALTH_2026-08-09.md`; it remains
   observation evidence, not Q0/Q1/Q2 client-boot qualification.
+- Newly published boot generations now use schema v3 and carry immutable,
+  digest-bound menu entries, profile/image bindings, allowed firmware, default,
+  and timeout metadata. Retained schema-v2 generations remain readable as
+  legacy metadata without reconstructing a menu from mutable catalog state.
+  Publication validation rejects unsafe, duplicated, missing, or mismatched
+  menu routes. Evidence is recorded in
+  `Docs/validation/ACTIVE_MENU_MANIFEST_2026-08-09.md`; this is a Stage 5
+  foundation, not an Active-menu XPC/UI projection or Q0/Q1/Q2 qualification.
 - The catalog mutation lane now prevents background reconciliation from
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the
   reselected-folder identity regression.
+- The immutable active-menu manifest foundation passed the full publication
+  suite (22/22) and the canonical arm64 gate. The retained gate log is
+  `.build/validation/check-active-menu-manifest-20260809.log`; it records
+  19/157/362/75 serial suites, an arm64 Debug build, fixture guard, and Q2
+  workflow smoke. The Q2 result remains structural smoke only.
 
 ## Not released or qualified
 
@@ -94,6 +107,17 @@ the installed app and now reports Established. This remains private ad-hoc
 preflight evidence; it is not SMAppService approval, signed/notarized
 distribution, or PXE boot proof. Details are in
 `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
+
+The follow-up Ubuntu direct-ISO VM smoke reached the Ubuntu GRUB menu and was
+cleanly interrupted after the bounded serial window without a guest marker,
+installer completion, or reboot. It remains transport/firmware evidence only;
+the retained record is
+`Docs/validation/UBUNTU_UNATTENDED_NOCLOUD_VM_2026-08-09.md`.
+
+The complete live-request register, including the working local slices and
+the deliberately open GPT/MBR, driver-injection, unattended, Secure Boot,
+Active-menu, helper, and physical-PXE boundaries, is recorded in
+`Docs/validation/USER_REQUEST_REGISTER_2026-08-09.md`.
 
 ## Post-checkpoint local XPC fix preflight
 

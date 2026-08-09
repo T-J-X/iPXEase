@@ -127,7 +127,7 @@ public actor BootScriptPublisher {
     }
 
     /// Returns the retained Active/Previous IDs only after fully proving that
-    /// every retained route is backed by a sealed schema-v2 generation-owned
+    /// every retained route is backed by a sealed supported-schema generation-owned
     /// payload. Removal code must treat any thrown error as fail-closed.
     public func validatedSelfContainedRetainedGenerationIDs() throws -> [UUID] {
         let store = try publicationStore()
@@ -473,6 +473,7 @@ public actor BootScriptPublisher {
         try createPrivateDirectory(at: payloadRoot)
 
         var menuEntries: [PXECore.IPXEMenuEntry] = []
+        var manifestMenuEntries: [BootGenerationMenuEntry] = []
         var scripts: [BootGenerationScript] = []
         var assets: [BootGenerationAsset] = []
         var imageIDs: [UUID] = []
@@ -536,12 +537,18 @@ public actor BootScriptPublisher {
                     relativePath: relativePath,
                     generationRoot: stagingURL
                 ))
-                menuEntries.append(try PXECore.IPXEMenuEntry(
+                let menuEntry = try PXECore.IPXEMenuEntry(
                     id: entryID,
                     title: profile.name,
                     subtitle: image.classification.version,
                     allowedFirmware: profile.allowedFirmware,
                     scriptPath: PXECore.ManagedRelativePath("boot/profile/\(filename)")
+                )
+                menuEntries.append(menuEntry)
+                manifestMenuEntries.append(BootGenerationMenuEntry(
+                    entry: menuEntry,
+                    profileID: profile.id,
+                    imageID: image.id
                 ))
                 if profile.isDefault {
                     defaultEntryID = entryID
@@ -586,7 +593,7 @@ public actor BootScriptPublisher {
                     ))
                 }
                 imageIDs.append(image.id)
-                menuEntries.append(try PXECore.IPXEMenuEntry(
+                let menuEntry = try PXECore.IPXEMenuEntry(
                     id: "image-\(image.id.uuidString.lowercased())",
                     title: image.classification.displayName,
                     subtitle: image.classification.version,
@@ -597,6 +604,11 @@ public actor BootScriptPublisher {
                         }
                     }.sorted { $0.rawValue < $1.rawValue },
                     scriptPath: PXECore.ManagedRelativePath("boot/image/\(filename)")
+                )
+                menuEntries.append(menuEntry)
+                manifestMenuEntries.append(BootGenerationMenuEntry(
+                    entry: menuEntry,
+                    imageID: image.id
                 ))
             }
             defaultEntryID = menuEntries.first?.id
@@ -631,6 +643,9 @@ public actor BootScriptPublisher {
             endpoint: endpoint,
             imageIDs: imageIDs,
             profileIDs: profileIDs,
+            menuEntries: manifestMenuEntries,
+            menuDefaultEntryID: defaultEntryID,
+            menuTimeoutMilliseconds: timeoutMilliseconds,
             scripts: scripts,
             assets: assets
         )
@@ -1229,7 +1244,7 @@ public actor BootScriptPublisher {
         let store = try publicationStore()
         let decodedManifest = try store.loadManifest(from: generationURL)
         guard decodedManifest == expectedManifest,
-              decodedManifest.schemaVersion == BootGenerationManifest.currentSchemaVersion else {
+              BootGenerationManifest.supportedSchemaVersions.contains(decodedManifest.schemaVersion) else {
             throw ServiceError.invalidConfiguration("The staged boot-generation manifest changed before activation.")
         }
         if let catalog, decodedManifest.catalogSchemaVersion != catalog.schemaVersion {
@@ -1434,6 +1449,86 @@ public actor BootScriptPublisher {
         let expectedSourceRoutes = Set(imageIDs.map { "/assets/\($0.uuidString)/source.iso" })
         guard sourceRoutes == expectedSourceRoutes else {
             throw ServiceError.invalidConfiguration("Every published image must have exactly one source ISO route.")
+        }
+
+        try validateMenuMetadata(manifest, profileIDs: profileIDs, imageIDs: imageIDs)
+    }
+
+    private func validateMenuMetadata(
+        _ manifest: BootGenerationManifest,
+        profileIDs: Set<UUID>?,
+        imageIDs: Set<UUID>
+    ) throws {
+        guard manifest.schemaVersion == 2 || manifest.schemaVersion == 3 else {
+            throw ServiceError.invalidConfiguration("A boot-generation manifest has an unsupported schema.")
+        }
+        guard manifest.schemaVersion == 2 || manifest.menuEntries != nil else {
+            throw ServiceError.invalidConfiguration("A schema-v3 boot generation is missing immutable menu metadata.")
+        }
+        guard let entries = manifest.menuEntries else { return }
+        guard entries.count <= 10_000,
+              Set(entries.map(\.id)).count == entries.count,
+              Set(entries.map(\.scriptPath)).count == entries.count,
+              (0...300_000).contains(manifest.menuTimeoutMilliseconds ?? -1) else {
+            throw ServiceError.invalidConfiguration("Immutable boot-menu metadata is duplicated or out of bounds.")
+        }
+
+        let expectedScriptRoutes = Set(
+            manifest.scripts.filter { $0.route != "/boot/menu.ipxe" }.map(\.route)
+        )
+        var observedRoutes = Set<String>()
+        for entry in entries {
+            guard !entry.allowedFirmware.isEmpty,
+                  Set(entry.allowedFirmware).count == entry.allowedFirmware.count,
+                  entry.scriptPath.rawValue.hasPrefix("boot/profile/") || entry.scriptPath.rawValue.hasPrefix("boot/image/") else {
+                throw ServiceError.invalidConfiguration("Immutable boot-menu metadata contains an invalid entry.")
+            }
+            let route = "/\(entry.scriptPath.rawValue)"
+            let filenameID = String(entry.scriptPath.lastComponent.dropLast(".ipxe".count))
+            guard let pathID = UUID(uuidString: filenameID) else {
+                throw ServiceError.invalidConfiguration("Immutable boot-menu metadata contains a non-UUID script path.")
+            }
+            guard observedRoutes.insert(route).inserted,
+                  expectedScriptRoutes.contains(route),
+                  entry.scriptPath.lastComponent.hasSuffix(".ipxe") else {
+                throw ServiceError.invalidConfiguration("Immutable boot-menu metadata does not match its script routes.")
+            }
+            guard (try? PXECore.IPXEMenuEntry(
+                id: entry.id,
+                title: entry.title,
+                allowedFirmware: entry.allowedFirmware,
+                scriptPath: entry.scriptPath
+            )) != nil else {
+                throw ServiceError.invalidConfiguration("Immutable boot-menu metadata contains an unsafe entry.")
+            }
+            if let profileIDs {
+                guard entry.scriptPath.rawValue.hasPrefix("boot/profile/"),
+                      let profileID = entry.profileID,
+                      profileIDs.contains(profileID),
+                      profileID == pathID,
+                      let imageID = entry.imageID,
+                      imageIDs.contains(imageID) else {
+                    throw ServiceError.invalidConfiguration("A profile menu entry has an invalid immutable binding.")
+                }
+            } else {
+                guard entry.scriptPath.rawValue.hasPrefix("boot/image/"),
+                      entry.profileID == nil,
+                      let imageID = entry.imageID,
+                      imageID == pathID,
+                      imageIDs.contains(imageID) else {
+                    throw ServiceError.invalidConfiguration("An image menu entry has an invalid immutable binding.")
+                }
+            }
+        }
+        guard observedRoutes == expectedScriptRoutes else {
+            throw ServiceError.invalidConfiguration("Immutable boot-menu metadata omits a generated entry.")
+        }
+        if let defaultID = manifest.menuDefaultEntryID {
+            guard entries.contains(where: { $0.id == defaultID }) else {
+                throw ServiceError.invalidConfiguration("The immutable boot-menu default is not present.")
+            }
+        } else if !entries.isEmpty {
+            throw ServiceError.invalidConfiguration("A non-empty immutable boot menu must identify its default entry.")
         }
     }
 

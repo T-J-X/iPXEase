@@ -107,6 +107,16 @@ struct BootPublicationTests {
         )
         #expect(manifest.profileIDs == [recoveryProfile.id, installProfile.id])
         #expect(Set(manifest.imageIDs) == [ubuntu.id, recovery.id])
+        #expect(manifest.schemaVersion == BootGenerationManifest.currentSchemaVersion)
+        #expect(manifest.menuDefaultEntryID == recoveryID)
+        #expect(manifest.menuTimeoutMilliseconds == 13_000)
+        #expect(manifest.menuEntries?.map(\.id) == [recoveryID, installID])
+        #expect(manifest.menuEntries?.map(\.profileID) == [recoveryProfile.id, installProfile.id])
+        #expect(manifest.menuEntries?.map(\.imageID) == [recovery.id, ubuntu.id])
+        #expect(manifest.menuEntries?.map(\.allowedFirmware) == [
+            recoveryProfile.allowedFirmware,
+            installProfile.allowedFirmware,
+        ])
         #expect(manifest.scripts.allSatisfy {
             $0.route == "/boot/menu.ipxe" || $0.route.hasPrefix("/boot/profile/")
         })
@@ -140,6 +150,12 @@ struct BootPublicationTests {
             try router.route(uri: "/boot/profile/\(recoveryProfile.id.uuidString)%2f..%2fmenu.ipxe")
         }
         try assertSealedGeneration(publication)
+
+        // Retained schema-v2 generations remain readable, but deliberately do
+        // not reconstruct menu metadata from mutable catalog state.
+        try rewriteAsSchemaV2Generation(publication.generationURL)
+        let retained = try await fixture.publisher().validatedActivePublication()
+        #expect(retained?.generationID == publication.generationID)
     }
 
     @Test("invalid profile policy never replaces the active generation")
@@ -1295,6 +1311,30 @@ private func rewriteAsLegacyGeneration(_ generationURL: URL) throws {
     try FileManager.default.removeItem(at: digestURL)
     guard chmod(manifestURL.path, 0o440) == 0,
           chmod(generationURL.path, 0o550) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+}
+
+private func rewriteAsSchemaV2Generation(_ generationURL: URL) throws {
+    let manifestURL = generationURL.appendingPathComponent("manifest.json")
+    let digestURL = generationURL.appendingPathComponent("manifest.sha256")
+    guard chmod(manifestURL.path, 0o600) == 0,
+          chmod(digestURL.path, 0o600) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+    var object = try #require(
+        JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
+    )
+    object["schemaVersion"] = 2
+    object.removeValue(forKey: "menuEntries")
+    object.removeValue(forKey: "menuDefaultEntryID")
+    object.removeValue(forKey: "menuTimeoutMilliseconds")
+    let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    try data.write(to: manifestURL)
+    let digest = publicationDigest(data) + "\n"
+    try Data(digest.utf8).write(to: digestURL)
+    guard chmod(manifestURL.path, 0o440) == 0,
+          chmod(digestURL.path, 0o440) == 0 else {
         throw POSIXError(.init(rawValue: errno) ?? .EIO)
     }
 }

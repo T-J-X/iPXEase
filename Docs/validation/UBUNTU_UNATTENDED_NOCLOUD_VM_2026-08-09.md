@@ -42,6 +42,19 @@ Retained local evidence:
 - `.build/vm/ubuntu-autoinstall-q1-20260809/ubuntu.qcow2` (ignored transient
   guest disk)
 
+As a follow-up smoke check, the retained ISO was booted directly with QEMU
+user networking and no host disk. The arm64 host reached the Ubuntu 24.04.4
+GRUB menu (`Try or Install Ubuntu`) from the ISO; after the bounded 35-second
+serial run no guest login, installer completion marker, NoCloud marker, or
+reboot was observed. QEMU was then interrupted cleanly. This confirms only
+that the ISO handoff reaches firmware/GRUB, not an installed guest or PXEase
+data-plane path.
+
+Follow-up evidence:
+
+- `.build/validation/ubuntu-vm-smoke-20260809/manifest.txt`
+- `.build/validation/ubuntu-vm-smoke-20260809/serial.log`
+
 ## Shipping disposition
 
 Ubuntu automated publication remains disabled. The production menu continues

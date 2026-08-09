@@ -10,7 +10,7 @@ public struct BootPublication: Sendable, Equatable {
     public let endpoint: PXECore.HTTPServerEndpoint
     public let generationURL: URL
     /// True only after the active and retained Previous generation passed the
-    /// schema-v2 validation that proves every routed payload lives under its
+    /// supported immutable-schema validation that proves every routed payload lives under its
     /// immutable generation root.
     public let payloadsAreSelfContained: Bool
 
@@ -55,8 +55,31 @@ struct BootGenerationAsset: Codable, Sendable, Equatable {
     let sha256: String
 }
 
+struct BootGenerationMenuEntry: Codable, Sendable, Equatable {
+    let id: String
+    let profileID: UUID?
+    let imageID: UUID?
+    let title: String
+    let allowedFirmware: [PXECore.FirmwareMode]
+    let scriptPath: PXECore.ManagedRelativePath
+
+    init(
+        entry: PXECore.IPXEMenuEntry,
+        profileID: UUID? = nil,
+        imageID: UUID? = nil
+    ) {
+        id = entry.id
+        self.profileID = profileID
+        self.imageID = imageID
+        title = entry.title
+        allowedFirmware = entry.allowedFirmware
+        scriptPath = entry.scriptPath
+    }
+}
+
 struct BootGenerationManifest: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 2
+    static let currentSchemaVersion = 3
+    static let supportedSchemaVersions: Set<Int> = [2, 3]
 
     let schemaVersion: Int
     let generationID: UUID
@@ -70,6 +93,13 @@ struct BootGenerationManifest: Codable, Sendable, Equatable {
     /// Nil identifies a legacy image-derived generation. An empty array is a
     /// profile-authored generation with an intentionally empty client menu.
     let profileIDs: [UUID]?
+    /// Immutable menu metadata generated from the exact entries rendered into
+    /// `menu.ipxe`. This is present on schema-v3 generations only; retained
+    /// schema-v2 generations remain readable but intentionally report no menu
+    /// metadata rather than reconstructing it from mutable catalog state.
+    let menuEntries: [BootGenerationMenuEntry]?
+    let menuDefaultEntryID: String?
+    let menuTimeoutMilliseconds: Int?
     let scripts: [BootGenerationScript]
     let assets: [BootGenerationAsset]
 }
@@ -510,7 +540,13 @@ struct BootPublicationStore: Sendable {
             throw ServiceError.invalidConfiguration("The boot-generation manifest failed digest validation.")
         }
         let manifest = try JSONDecoder().decode(BootGenerationManifest.self, from: data)
-        guard manifest.schemaVersion == BootGenerationManifest.currentSchemaVersion else {
+        guard BootGenerationManifest.supportedSchemaVersions.contains(manifest.schemaVersion),
+              (manifest.schemaVersion == 2
+                  ? manifest.menuEntries == nil
+                    && manifest.menuDefaultEntryID == nil
+                    && manifest.menuTimeoutMilliseconds == nil
+                  : manifest.menuEntries != nil
+                    && manifest.menuTimeoutMilliseconds != nil) else {
             throw ServiceError.invalidConfiguration("The boot-generation manifest schema is unsupported.")
         }
         return manifest
