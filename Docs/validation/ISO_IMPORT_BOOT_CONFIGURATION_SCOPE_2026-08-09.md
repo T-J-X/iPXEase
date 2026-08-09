@@ -42,6 +42,15 @@ It is a worklist and truth boundary, not a qualification claim.
 
 ## Implemented in this checkpoint
 
+- Current continuation evidence remains green: the pinned Xcode 27 arm64
+  `SourceRefreshTests` suite passed 18/18 in
+  `.build/validation/source-refresh-current-pass2.log`; the atomic
+  `BootPublicationTests` suite passed 22/22 in
+  `.build/validation/boot-publication-policy-current-all.log`; and the
+  canonical arm64 gate passed 19/167/369/77 (632 total) in
+  `.build/validation/check-stage45-continuation-20260809.log`. The Q2 result
+  is workflow smoke only, not client-boot qualification.
+
 - The source picker now accepts multiple folders for new sources. Replacing an
   existing source remains intentionally single-folder so one source identity
   cannot be overwritten by several selections.

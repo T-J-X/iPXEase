@@ -5,10 +5,10 @@ This is a development validation checkpoint, not a public release.
 ## Current synchronized verification
 
 - Current synchronized tip is verified by `git rev-parse HEAD` and
-  `git ls-remote origin refs/heads/master`. A fresh pinned Xcode 27 arm64
+  `git ls-remote origin refs/heads/master`. The latest pinned Xcode 27 arm64
   `ARCHS=arm64 ./Scripts/check.sh` run passed 19/167/369/77 SwiftPM tests
   (632 total), the Debug build, production fixture guard, and Q2 workflow
-  smoke; the retained log is `.build/validation/check-devices-stale-fix.log`.
+  smoke; the retained log is `.build/validation/check-stage45-continuation-20260809.log`.
 - The bounded Q0 firmware/ISO rerun at this tip reached SeaBIOS/iPXE and the
   Ubuntu GRUB menu. OVMF reached its EFI shell/CD mapping but not an Ubuntu
   boot entry before timeout. The retained bundle is
@@ -211,6 +211,10 @@ This is a development validation checkpoint, not a public release.
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the
   reselected-folder identity regression.
+- The current continuation reran the source-refresh suite at 18/18 and the
+  atomic publication suite at 22/22 with the pinned Xcode 27 arm64 Swift
+  runner. These are local source/menu truth checks; they do not advance the
+  still-open Q0/Q1/Q2, physical-boot, or signed-distribution gates.
 - The immutable active-menu manifest foundation passed the full publication
   suite (22/22) and the canonical arm64 gate. The retained gate log is
   `.build/validation/check-active-menu-manifest-20260809.log`; it records
