@@ -224,6 +224,13 @@ the replacement LaunchDaemon running. The package is unsigned and remains
 private preflight evidence only; no signed distribution or PXE qualification is
 claimed.
 
+A package-17 arm64 exact-pair preflight was built from the current source after
+the dnsmasq fix. Its app/helper identifiers and CDHashes match the generated
+pair manifest, and archive, production-content, architecture, signature, and
+helper-launch checks passed. It was not installed; package 16 remains the
+installed lane. Details are in
+`Docs/validation/LOCAL_HELPER_PACKAGE17_PREFLIGHT_2026-08-09.md`.
+
 The follow-up Ubuntu direct-ISO VM smoke reached the Ubuntu GRUB menu and was
 cleanly interrupted after the bounded serial window without a guest marker,
 installer completion, or reboot. It remains transport/firmware evidence only;
