@@ -300,3 +300,15 @@ production-content fixture guard, Q2 workflow smoke, and the final line
 arm64).` The plan/status-only follow-up commit does not turn any Q0/Q1/Q2,
 physical, unattended-install, helper-install, or signed-distribution boundary
 into a pass.
+
+## Current metadata/import follow-up
+
+The current `master` checkpoint is `30f0b42`. Its direct Xcode 27 arm64
+`ARCHS=arm64 ./Scripts/check.sh` run is retained at
+`.build/validation/check-windows-metadata-20260809.log` and passed 19, 160,
+363, and 77 serial SwiftPM tests (619 total), the arm64 Debug build, production
+fixture guard, and Q2 workflow smoke. The follow-up adds only bounded,
+authoritative Windows media presentation metadata (build, servicing build,
+language, editions) and legacy-safe DTO decoding; it does not claim the open
+GPT/MBR, driver, Secure Boot, unattended, physical PXE, or signed-helper
+gates.

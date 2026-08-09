@@ -112,15 +112,15 @@ authority.
 
 The original branch ledger above is retained as historical provenance. The
 PXEase integration has since completed the locally verifiable portions of the
-plan through the current `master` checkpoint `bc5bf617c1c76113bf278628d7891f8afb19c151`.
+plan through the current `master` checkpoint `30f0b42`.
 
 | Area | Current local status | Evidence / boundary |
 |---|---|---|
-| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Canonical arm64 gate: 19 + 160 + 363 + 76 SwiftPM tests, arm64 Debug build, fixture guard, and Q2 workflow smoke; see `Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md`. |
+| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Canonical arm64 gate: 19 + 160 + 363 + 77 SwiftPM tests, arm64 Debug build, fixture guard, and Q2 workflow smoke; see `Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md`. |
 | Trusted recipes, downloads, immutable menus, Windows staging | Complete as fail-closed local foundations | Focused Stage-4 download/source gate and exact Windows orchestration tests are retained in `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`; Windows/Ubuntu client publication remains policy-blocked until its required evidence tiers are retained. |
 | Active client menu | Generation-bound and truthful | Active entries are read from the immutable generation metadata; mutable desired profiles are presented separately and never substituted when Active metadata is missing or legacy. |
 | Helper packaging and local identity | Preflight only | Arm64 local package 15 and exact ad-hoc peer identity tests are retained in `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; no package install, SMAppService approval, replacement, rollback, or signed distribution is claimed. |
-| Unattended installation, driver/VMD injection, custom boot adapters | Open | Typed manual/automated profile contracts and fail-closed adapter metadata exist, but no adapter or driver bundle is advertised as publishable without end-to-end validation and recovery evidence. |
+| Unattended installation, driver/VMD injection, custom boot adapters | Open | Multiple-source/batch import, exact Windows presentation metadata, and disabled custom iPXE drafts are implemented. Typed manual/automated profile contracts remain fail-closed; no adapter or driver bundle is advertised as publishable without end-to-end validation and recovery evidence. |
 | Q0/Q1/Q2, physical PXE, Secure Boot, Windows qualification | Open external gates | The visible Ubuntu VM run proved transport/firmware reachability only; no guest marker/reboot or PXEase Q0/Q1 verdict was retained. Physical ASUS/LAN, bridged capture, and signed firmware paths remain required. |
 
 The plan therefore tracks the implemented local backend and its explicit

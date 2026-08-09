@@ -66,8 +66,8 @@ must remain visible until the corresponding evidence is retained.
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - The current canonical HEAD
-  `c24a564e4f6a19ffc05e05c60f55dceed309b020` passed the complete arm64
-  `Scripts/check.sh` gate with 19/160/363/76 SwiftPM tests (618 total), the
+  `30f0b42` passed the complete arm64 `Scripts/check.sh` gate with
+  19/160/363/77 SwiftPM tests (619 total), the
   Xcode Debug build, production fixture guard, and Q2 structural smoke. This
   does not close the separately listed VM, physical, signed-distribution, or
   full UI-matrix limitations.

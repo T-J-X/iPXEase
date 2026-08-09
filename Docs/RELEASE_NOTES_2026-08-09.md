@@ -75,11 +75,17 @@ This is a development validation checkpoint, not a public release.
   menu observation and Studio renders it separately from the mutable Next plan.
   Evidence is recorded in `Docs/validation/ACTIVE_MENU_MANIFEST_2026-08-09.md`;
   this is a Stage 5 foundation, not Q0/Q1/Q2 qualification.
-- The final metadata/import canonical gate passed arm64 with 19/160/363/76
-  serial SwiftPM suites (618 total), the production fixture guard, and Q2
+- The final metadata/import canonical gate passed arm64 with 19/160/363/77
+  serial SwiftPM suites (619 total), the production fixture guard, and Q2
   workflow smoke. The unqualified Release lane still fails on the Xcode 27
   beta's x86_64/arm64 Swift compatibility-library mismatch; the explicit
   arm64-only Release build passes.
+- Exact mounted Windows facts now flow into Image Library metadata and search:
+  validated build, servicing build, language, and editions are visible without
+  trusting an ISO filename. The DTO compatibility test and Image Library
+  presentation suite pass; this is presentation-only and does not qualify
+  GPT/MBR, Secure Boot, driver injection, unattended installation, or client
+  publication.
 - The catalog mutation lane now prevents background reconciliation from
   invalidating an import's revision-bound save. The source-refresh suite passed
   18/18 after adding the missing-file working-list regression and the
