@@ -7565,7 +7565,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 12 contains an invalid image-location ownership shape.")
+            throw ServiceError.catalogCorrupt("SQLite schema 13 contains an invalid image-location ownership shape.")
         }
         guard try scalarInt32(
             """
@@ -7600,7 +7600,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 12 contains boot claims for a referenced-only canonical image."
+                "SQLite schema 13 contains boot claims for a referenced-only canonical image."
             )
         }
         guard try scalarInt32(
@@ -7661,7 +7661,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 12 contains an invalid boot profile default, revision, or install mode."
+                "SQLite schema 13 contains an invalid boot profile default, revision, or install mode."
             )
         }
         guard try scalarInt32(
@@ -7736,7 +7736,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 12 contains inconsistent source-observation identity state."
+                "SQLite schema 13 contains inconsistent source-observation identity state."
             )
         }
         guard try scalarInt32(
@@ -7781,7 +7781,7 @@ public actor CatalogStore {
             operation: .read
         ) <= Int32(Self.maximumSourceObservationReceipts) else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 12 contains invalid or excessive source-observation replay receipts."
+                "SQLite schema 13 contains invalid or excessive source-observation replay receipts."
             )
         }
         guard try scalarInt32(
@@ -7811,7 +7811,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 12 contains inconsistent recipe-pack lifecycle state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 13 contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
               try scalarInt32(
@@ -7877,7 +7877,7 @@ public actor CatalogStore {
                 on: database,
                 operation: .read
               ) == 0 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 12 contains inconsistent download state.")
+            throw ServiceError.catalogCorrupt("SQLite schema 13 contains inconsistent download state.")
         }
         guard try scalarInt64(
             "SELECT count(*) FROM canonical_image",
@@ -7987,7 +7987,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 12 is missing source-observation ownership constraints.")
+            throw ServiceError.catalogCorrupt("SQLite schema 13 is missing source-observation ownership constraints.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM pragma_foreign_key_list('source_observation_reconciliation_receipt')",
@@ -7995,7 +7995,7 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt(
-                "SQLite schema 12 replay receipts must not depend on mutable catalog rows."
+                "SQLite schema 13 replay receipts must not depend on mutable catalog rows."
             )
         }
         guard try scalarInt32("SELECT count(*) FROM pragma_foreign_key_check", on: database, operation: .read) == 0 else {

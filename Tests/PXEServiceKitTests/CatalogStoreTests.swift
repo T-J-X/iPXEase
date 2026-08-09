@@ -41,8 +41,8 @@ func SQLiteCatalogRoundTrip() async throws {
     #expect(permissions?.intValue == 0o600)
 }
 
-@Test("catalog schema 1 migrates through schema 12 with a retained pre-migration backup")
-func catalogSchemaOneMigratesToTwelve() async throws {
+@Test("catalog schema 1 migrates through schema 13 with a retained pre-migration backup")
+func catalogSchemaOneMigratesToThirteen() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -94,8 +94,8 @@ func catalogSchemaTwoMigrationRollback() async throws {
     try expectCurrentCatalogSchema(at: databaseURL)
 }
 
-@Test("catalog schema 2 upgrades byte-preserving metadata into schema 12 normalized rows")
-func catalogSchemaTwoMigratesToTwelve() async throws {
+@Test("catalog schema 2 upgrades byte-preserving metadata into schema 13 normalized rows")
+func catalogSchemaTwoMigratesToThirteen() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let databaseURL = root.appendingPathComponent("catalog.sqlite3")
@@ -580,6 +580,79 @@ func catalogSchemaTwelveMigrationRollbackAndRecovery() async throws {
 
     let reopened = CatalogStore(catalogURL: databaseURL)
     #expect(try await reopened.load() == expected)
+}
+
+@Test("schema 13 source ordering migration is deterministic, rollback-safe, and reopenable")
+func catalogSchemaThirteenSourceOrderMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 13, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let versionTwelveBuilder = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 13)
+    await #expect(throws: ServiceError.self) { _ = try await versionTwelveBuilder.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 12)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'sort_order'"
+    ) == 0)
+
+    let alphaBookmark = Data("schema-12-alpha".utf8)
+    let zuluBookmark = Data("schema-12-zulu".utf8)
+    func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+    try SQLiteCatalogProbe.execute(
+        at: databaseURL,
+        sql: """
+            INSERT INTO library_source(
+                id, name, enabled, bookmark, bookmark_sha256, folder_display_hint,
+                recursive, include_patterns, exclude_patterns, created_at, updated_at,
+                last_scan_attempted_at, last_scan_succeeded_at, availability,
+                error_code, error_message, volume_identifier_hint, bookmark_is_stale, revision
+            ) VALUES(
+                '13000000-0000-0000-0000-000000000001', 'Zulu', 1,
+                X'\(hex(zuluBookmark))', '\(LibrarySource.digest(zuluBookmark))', 'Zulu',
+                0, X'5b222a2e69736f225d', X'5b5d', 1900000000, 1900000000,
+                NULL, NULL, 'unknown', NULL, NULL, NULL, 0, 1
+            );
+            INSERT INTO library_source(
+                id, name, enabled, bookmark, bookmark_sha256, folder_display_hint,
+                recursive, include_patterns, exclude_patterns, created_at, updated_at,
+                last_scan_attempted_at, last_scan_succeeded_at, availability,
+                error_code, error_message, volume_identifier_hint, bookmark_is_stale, revision
+            ) VALUES(
+                '13000000-0000-0000-0000-000000000002', 'Alpha', 1,
+                X'\(hex(alphaBookmark))', '\(LibrarySource.digest(alphaBookmark))', 'Alpha',
+                0, X'5b222a2e69736f225d', X'5b5d', 1900000000, 1900000000,
+                NULL, NULL, 'unknown', NULL, NULL, NULL, 0, 1
+            );
+            """
+    )
+
+    let failingMigration = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 13)
+    await #expect(throws: ServiceError.self) { _ = try await failingMigration.listLibrarySources() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 12)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'sort_order'"
+    ) == 0)
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "SELECT count(*) FROM library_source") == 2)
+    let backupURL = preMigrationBackupURL(for: databaseURL, fromVersion: 12)
+    #expect(FileManager.default.fileExists(atPath: backupURL.path))
+    #expect(try SQLiteCatalogProbe.int(at: backupURL, sql: "PRAGMA user_version") == 12)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    let migratedSources = try await recovered.listLibrarySources()
+    try expectCurrentCatalogSchema(at: databaseURL)
+    #expect(migratedSources.map(\.name) == ["Alpha", "Zulu"])
+    #expect(migratedSources.map(\.sortOrder) == [0, 1])
+    #expect(migratedSources.map(\.revision) == [1, 1])
+    #expect(try await recovered.load() == expected)
+
+    let reopened = CatalogStore(catalogURL: databaseURL)
+    #expect(try await reopened.listLibrarySources() == migratedSources)
 }
 
 @Test("schema 11 rejects malformed identity checks, orphan foreign keys, and duplicate locations")

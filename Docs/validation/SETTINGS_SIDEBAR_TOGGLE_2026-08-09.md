@@ -119,7 +119,7 @@ pending a stable runner session.
   toolchain's default Swift Testing scheduler overlapped timing-sensitive
   daemon/service fixtures even when SwiftPM reported parallel execution
   disabled. All four package test products passed; the retained log reports
-  passing summaries of 18, 147, 348, and 73 tests. The gate then regenerated
+  passing summaries of 18, 149, 350, and 74 tests. The gate then regenerated
   the Xcode project, built the arm64 Debug product, checked the production
   fixture, and completed the Q2 compatibility-workflow smoke validation.
 - The explicit arm64 Release artifact check also passes for the app,
@@ -137,7 +137,7 @@ pending a stable runner session.
   test verified Ready metadata, extracted boot assets, catalog reopen, and
   detached cleanup. A regression test covers an unrelated ambiguous system
   attachment.
-- A fresh clone of the synchronized `master` at commit `866693e` passed the
+- A fresh clone of the synchronized `master` at commit `7e4e5f4` passed the
   same `DEVELOPER_DIR=... ARCHS=arm64 ./Scripts/check.sh` gate, including
   manifest validation, the serial SwiftPM matrix, Xcode project regeneration,
   arm64 Debug build, production fixture guard, and Q2 workflow smoke. This

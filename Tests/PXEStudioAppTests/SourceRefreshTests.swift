@@ -138,6 +138,102 @@ struct SourceRefreshTests {
         #expect(service.committedLibrarySourceScans.isEmpty)
     }
 
+    @Test("moving a source submits one revision-bound position and applies the authoritative order")
+    func movingSourceUsesExistingUpsertBoundary() async throws {
+        func source(_ name: String, order: Int64) -> StudioLibrarySource {
+            let bookmark = Data("bookmark-\(name)".utf8)
+            return StudioLibrarySource(
+                name: name,
+                isEnabled: true,
+                bookmarkData: bookmark,
+                bookmarkSHA256: LibrarySource.digest(bookmark),
+                folderDisplayHint: name,
+                sortOrder: order
+            )
+        }
+
+        let first = source("First", order: 0)
+        let second = source("Second", order: 1)
+        let third = source("Third", order: 2)
+        var returnedSecond = second
+        returnedSecond.sortOrder = 0
+        returnedSecond.revision = 2
+        var returnedFirst = first
+        returnedFirst.sortOrder = 1
+        returnedFirst.revision = 2
+        let authoritative = [returnedSecond, returnedFirst, third]
+
+        let service = StudioServiceStub()
+        service.librarySourceUpsertResults = [
+            .success(.init(sources: authoritative, discoveredImages: [])),
+        ]
+        let model = authorizedModel(service: service)
+        model.librarySources = [first, second, third]
+
+        model.moveLibrarySource(first.id, by: -1)
+        model.moveLibrarySource(third.id, by: 1)
+        #expect(service.upsertedLibrarySources.isEmpty)
+
+        model.moveLibrarySource(second.id, by: -1)
+        await waitUntil {
+            service.upsertedLibrarySources.count == 1 && !model.isLibrarySourceDomainBusy
+        }
+
+        let submitted = try #require(service.upsertedLibrarySources.first)
+        #expect(submitted.id == second.id)
+        #expect(submitted.sortOrder == 0)
+        #expect(submitted.revision == second.revision)
+        #expect(model.librarySources == authoritative)
+        #expect(model.presentedError == nil)
+    }
+
+    @Test("a source-filtered scan response preserves other configured folders and observations")
+    func scanResponseMergesAuthoritativeSourceSlice() {
+        var first = makeSource()
+        first.sortOrder = 0
+        let secondBookmark = Data("second-bookmark".utf8)
+        let second = StudioLibrarySource(
+            name: "Second folder",
+            isEnabled: true,
+            bookmarkData: secondBookmark,
+            bookmarkSHA256: LibrarySource.digest(secondBookmark),
+            folderDisplayHint: "Second folder",
+            sortOrder: 1
+        )
+        let observedAt = Date(timeIntervalSince1970: 1_786_000_000)
+        let oldFirstObservation = makeObservation(
+            source: first,
+            filename: "old.iso",
+            observedAt: observedAt
+        )
+        let secondObservation = makeObservation(
+            source: second,
+            filename: "second.iso",
+            observedAt: observedAt
+        )
+        var refreshedFirst = first
+        refreshedFirst.revision = 2
+        let newFirstObservation = makeObservation(
+            source: refreshedFirst,
+            filename: "new.iso",
+            observedAt: observedAt.addingTimeInterval(1)
+        )
+        let model = StudioAppModel(service: StudioServiceStub())
+        model.librarySources = [first, second]
+        model.discoveredLibraryImages = [oldFirstObservation, secondObservation]
+
+        model.applyLibrarySourceScanListing(
+            .init(sources: [refreshedFirst], discoveredImages: [newFirstObservation]),
+            sourceID: first.id
+        )
+
+        #expect(model.librarySources.map(\.id) == [first.id, second.id])
+        #expect(model.librarySources.first?.revision == 2)
+        #expect(model.discoveredLibraryImages.map(\.id).contains(secondObservation.id))
+        #expect(!model.discoveredLibraryImages.map(\.id).contains(oldFirstObservation.id))
+        #expect(model.discoveredLibraryImages.map(\.id).contains(newFirstObservation.id))
+    }
+
     @Test("adding an enabled source saves then scans it before completing")
     func addSourceScansSequentially() async throws {
         let service = StudioServiceStub()
