@@ -276,3 +276,15 @@ unqualified Release invocation is retained as a known Xcode 27 beta failure
 when it selects an x86_64 link against arm64-only Swift compatibility
 libraries. No Q0/Q1/Q2, physical PXE, Secure Boot, unattended-install, or
 signed-distribution claim is added by this local slice.
+
+## Fresh-clone gate after package preflight
+
+The pushed `master` at `e67373b646c469a44c6cc2fc343872a61b8c3235` was cloned
+from GitHub into a new validation checkout and rerun with the handoff’s direct
+Xcode command. The retained log is
+`.build/validation/fresh-clone-e67373b-20260809.pmP8lw/check.log`. It records
+serial SwiftPM summaries of 19, 160, 363, and 76 tests (618 total), an arm64
+Debug `** BUILD SUCCEEDED **`, the production fixture guard, Q2 workflow smoke,
+and `All manifest, SwiftPM, and Xcode checks passed (validated architectures:
+arm64).` The external clone resolved to the same hash; no dirty-tree or
+source divergence was introduced. Q2 remains structural smoke only.
