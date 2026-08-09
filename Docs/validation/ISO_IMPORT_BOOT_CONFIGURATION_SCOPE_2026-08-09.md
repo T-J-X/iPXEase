@@ -42,6 +42,14 @@ It is a worklist and truth boundary, not a qualification claim.
 
 ## Implemented in this checkpoint
 
+- The current synchronized arm64 Release lane completed with explicit
+  `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`, and the production-content verifier
+  passed for the resulting app. The retained logs are
+  `.build/validation/release-arm64-current-pass2.log` and
+  `.build/validation/production-content-release-arm64-current.log`. A broader
+  production UI run built and launched but stopped without a result after the
+  Xcode runner stalled on an external `UserNotificationCenter` interruption;
+  `.build/validation/production-ui-current-suite.log` is diagnostic only.
 - Current continuation evidence remains green: the pinned Xcode 27 arm64
   `SourceRefreshTests` suite passed 18/18 in
   `.build/validation/source-refresh-current-pass2.log`; the atomic

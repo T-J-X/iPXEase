@@ -134,8 +134,11 @@ must remain visible until the corresponding evidence is retained.
   signed-distribution evidence.
 - The attempted all-method production UI rerun on this host was interrupted
   by external desktop windows and the Xcode test transport; it is retained as
-  diagnostic output only. The accepted focused Settings regression remains
-  the current UI evidence, and no new PXEase crash was observed.
+  diagnostic output only in `.build/validation/production-ui-current-suite.log`.
+  The current run built and launched, then stalled in the interruption scan on
+  an external `UserNotificationCenter` dialog before its first assertion. The
+  accepted focused Settings regression remains the current UI evidence, and no
+  new PXEase crash was observed.
 
 - Settings now exposes every bundled recipe, including detection-only
   derivatives such as CachyOS, with firmware, strategy, readiness, and

@@ -4,6 +4,19 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
+- At the current synchronized tip `c879943dae187a9fb8ed875f3791433eee2243a4`,
+  the explicit Xcode 27 arm64 Release build passed with
+  `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`; the production-content verifier also
+  passed. The retained logs are `.build/validation/release-arm64-current-pass2.log`
+  and `.build/validation/production-content-release-arm64-current.log`.
+  The first unqualified Release attempt is retained separately as a known
+  Xcode 27 beta universal-lane failure and is not counted as a pass.
+- The broader `ProductionLaunchUITests` run built and launched the current
+  product, then stalled in Xcode's interruption scan on an external
+  `UserNotificationCenter` dialog before the first window interaction. It was
+  stopped without a test result; the partial diagnostic is retained in
+  `.build/validation/production-ui-current-suite.log`. The accepted focused
+  Settings regression remains the current live UI evidence.
 - Current synchronized tip is verified by `git rev-parse HEAD` and
   `git ls-remote origin refs/heads/master`. The latest pinned Xcode 27 arm64
   `ARCHS=arm64 ./Scripts/check.sh` run passed 19/167/369/77 SwiftPM tests
