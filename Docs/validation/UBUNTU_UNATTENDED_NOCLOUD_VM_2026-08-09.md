@@ -55,6 +55,24 @@ Follow-up evidence:
 - `.build/validation/ubuntu-vm-smoke-20260809/manifest.txt`
 - `.build/validation/ubuntu-vm-smoke-20260809/serial.log`
 
+## Bounded Q0 firmware/ISO readiness rerun
+
+At the current source checkpoint `e1678f172b5c7b3021a2e1617edefe486b2ab015`,
+the read-only `Scripts/run-q0-vm-readiness.sh --no-vmnet --iso-smoke` probe
+was rerun with 12-second firmware dry-runs and 20-second ISO smoke runs.
+The retained bundle is:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vm-readiness-local-final/`
+- matching wrapper log: `.build/validation/q0-vm-readiness-local-final.log`
+
+SeaBIOS reached iPXE and the Ubuntu ISO reached the GRUB `Try or Install
+Ubuntu` menu. OVMF reached its EFI shell and exposed the CD-ROM mapping, but
+did not produce a retained Ubuntu boot entry during the bounded run. All four
+processes were interrupted by the probe timeout and stopped cleanly. This is
+firmware/media readiness evidence only; it contains no PXEase ProxyDHCP/TFTP
+menu delivery, packet capture, guest installer marker, reboot, or qualification
+verdict.
+
 ## Shipping disposition
 
 Ubuntu automated publication remains disabled. The production menu continues
