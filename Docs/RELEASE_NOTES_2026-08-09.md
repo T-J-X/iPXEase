@@ -44,9 +44,13 @@ This is a development validation checkpoint, not a public release.
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
   opens `/Applications/PXE Studio.app` for helper validation.
 - The canonical arm64 gate passes for this source checkpoint, including the
-  full serial SwiftPM matrix (19, 157, 362, and 75 tests), generated Xcode
-  project, Debug app, production fixture guard, and Q2 workflow smoke. The
-  retained log is `.build/validation/check-native-batch-settings-20260809.log`.
+  full serial SwiftPM matrix (19, 163, 364, and 77 tests; 623 total), generated
+  Xcode project, Debug app, production fixture guard, and Q2 workflow smoke.
+  The current checkpoint is `f69c088` and the retained log is
+  `.build/validation/check-action-required-draft-f69c088-20260809.log`. The
+  matching explicit arm64 Release build and production-content verifier passed
+  in `.build/validation/release-arm64-action-required-draft-f69c088-20260809.log`
+  and `.build/validation/release-arm64-action-required-draft-f69c088-20260809-verify.log`.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
 - ISO source-folder handling now accepts multiple new folders in one picker
@@ -61,6 +65,12 @@ This is a development validation checkpoint, not a public release.
   revision, remains cancellable, and reports partial failures without
   discarding completed imports. The focused app suite passed 6/6, including
   this batch-import regression.
+- Action Required and unpublished images now expose an Image Library inspector
+  action for creating an editable, disabled boot-profile draft. The draft can
+  configure only validated firmware modes, kernel arguments, and a custom iPXE
+  draft; it cannot alter digest-bound image identity/readiness or bypass the
+  Ubuntu/Windows publication gates. The focused `ProfileMutationTests` suite
+  passed 7/7, with adjacent image/inspector presentation coverage at 10/10.
 - Live service snapshots now carry the exact immutable boot-generation ID from
   startup and after every successful republish, so component health no longer
   reports a missing generation after an on-disk Active swap. This is recorded

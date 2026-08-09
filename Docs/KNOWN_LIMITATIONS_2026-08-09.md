@@ -65,12 +65,22 @@ must remain visible until the corresponding evidence is retained.
   generation-bound client-menu evidence remain open Stage 4/5 work. See
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
-- The current canonical HEAD
-  source/test checkpoint `b2e0d71` passed the complete arm64
-  `Scripts/check.sh` gate with
-  19/162/364/77 test products (622 total), the
-  Xcode Debug build, production fixture guard, and Q2 structural smoke. The
-  retained final log is `.build/validation/check-recipe-browser-b2e0d71-20260809.log`.
+- Action Required and otherwise unpublished images now have an Image Library
+  inspector action that opens an editable, disabled boot-profile draft. The
+  draft can select validated firmware modes, kernel arguments, and a custom
+  iPXE draft, but it cannot enable, publish, or change the image's digest,
+  identity, readiness, or client-qualification result. GPT/MBR edits, VMD or
+  other storage-driver injection, unattended seeds, and arbitrary signed
+  recipe authoring remain separate open slices.
+
+- The current canonical HEAD source/test checkpoint `f69c088` passed the
+  complete arm64 `Scripts/check.sh` gate with 19/163/364/77 test products
+  (623 total), the Xcode Debug build, production fixture guard, and Q2
+  structural smoke. The retained final log is
+  `.build/validation/check-action-required-draft-f69c088-20260809.log`.
+  The matching explicit arm64 Release build and production-content verifier
+  passed in `.build/validation/release-arm64-action-required-draft-f69c088-20260809.log`
+  and `.build/validation/release-arm64-action-required-draft-f69c088-20260809-verify.log`.
   This does not close the separately listed VM, physical, signed-distribution, or
   full UI-matrix limitations.
 - A no-hardlink depth-one fresh clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`

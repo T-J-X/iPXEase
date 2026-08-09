@@ -28,6 +28,28 @@ tried to link an x86_64 slice against arm64-only Swift compatibility libraries
 and failed; the explicit arm64 command above is the supported Apple-silicon
 build used for this checkpoint.
 
+## Current follow-up checkpoint
+
+The current source checkpoint is `f69c088` (`Allow disabled drafts for
+action-required images`). The direct arm64 `Scripts/check.sh` gate passed with
+19, 163, 364, and 77 serial SwiftPM test products (623 total), an arm64 Debug
+build, the production-content fixture guard, and Q2 workflow smoke. The exact
+log is `.build/validation/check-action-required-draft-f69c088-20260809.log`.
+The matching arm64 Release build and production verifier passed in
+`.build/validation/release-arm64-action-required-draft-f69c088-20260809.log`
+and `.build/validation/release-arm64-action-required-draft-f69c088-20260809-verify.log`.
+
+The follow-up adds a truthful Image Library path for Action Required or
+unpublished media: `images.profileDraft` opens an editor for a disabled boot
+profile draft. Firmware choices are limited to modes already validated by the
+image, while kernel arguments and custom iPXE text are retained as disabled
+draft configuration. The workflow cannot mutate ISO identity/digest/readiness,
+enable a blocked profile, or bypass client-qualification policy. Its focused
+ProfileMutationTests pass 7/7 in
+`.build/validation/action-required-profile-draft-focused-20260809-rerun.log`;
+adjacent image/inspector presentation tests pass 10/10 in
+`.build/validation/action-required-profile-draft-ui-adjacent-20260809.log`.
+
 ## Manual product evidence
 
 Manual validation used the actual built Debug app and accessibility state, not

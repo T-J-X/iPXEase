@@ -112,12 +112,13 @@ authority.
 
 The original branch ledger above is retained as historical provenance. The
 PXEase integration has since completed the locally verifiable portions of the
-plan through source/test checkpoint `b2e0d71`.
+plan through source/test checkpoint `f69c088`.
 
 | Area | Current local status | Evidence / boundary |
 |---|---|---|
-| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Canonical arm64 gate at `b2e0d71`: 19 + 162 + 364 + 77 test products (622 total), arm64 Debug build, fixture guard, and Q2 workflow smoke; retained at `.build/validation/check-recipe-browser-b2e0d71-20260809.log` and summarized in `Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md`. Explicit arm64 Release build and production verifier also pass. |
+| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Current canonical arm64 gate at `f69c088`: 19 + 163 + 364 + 77 test products (623 total), arm64 Debug build, fixture guard, and Q2 workflow smoke; retained at `.build/validation/check-action-required-draft-f69c088-20260809.log` and summarized in `Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md`. Explicit arm64 Release build and production verifier also pass. |
 | Trusted recipes, downloads, immutable menus, Windows staging | Complete as fail-closed local foundations | Focused Stage-4 download/source gate, exact Windows orchestration, CachyOS derivative metadata, and multi-ISO batch/drop import tests are retained in `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md` and the focused logs; Windows/Ubuntu client publication remains policy-blocked until its required evidence tiers are retained. |
+| Action Required image configuration | Partial, fail-closed | Image Library can create and edit a disabled draft for an unpublished image, including validated firmware, kernel arguments, and custom iPXE text. It never changes digest-bound identity/readiness or enables publication; GPT/MBR mutation, VMD/driver injection, unattended seeds, and arbitrary signed recipe authoring remain open. Focused ProfileMutationTests passed 7/7 at `f69c088`. |
 | Active client menu | Generation-bound and truthful | Active entries are read from the immutable generation metadata; mutable desired profiles are presented separately and never substituted when Active metadata is missing or legacy. |
 | Helper packaging and local identity | Preflight only | Arm64 local package 15 and exact ad-hoc peer identity tests are retained in `Docs/validation/LOCAL_HELPER_PACKAGE15_PREFLIGHT_2026-08-09.md`; package 14 remains the installed local lane. No SMAppService approval, replacement, rollback, or signed distribution is claimed. |
 | Unattended installation, driver/VMD injection, custom boot adapters | Open | Multiple-source/batch import, exact Windows presentation metadata, and disabled custom iPXE drafts are implemented. Typed manual/automated profile contracts remain fail-closed; no adapter or driver bundle is advertised as publishable without end-to-end validation and recovery evidence. |
