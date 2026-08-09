@@ -72,7 +72,9 @@ must remain visible until the corresponding evidence is retained.
   before preparation or a boot profile can use it. The Image Library now shows
   a bounded GPT/MBR/Hybrid/Not detected header fact after preparation, but
   layout mutation, Windows VMD/storage-driver injection, unattended-install
-  seeds, and generation-bound client-menu evidence remain open Stage 4/5 work. See
+  seeds, and end-to-end client qualification remain open Stage 4/5 work. The
+  immutable client menu is generation-bound; durable recovery after a failed
+  post-metadata publication is still open. See
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - Mounted Windows build metadata is decoded from common UTF-16 encodings as
@@ -93,12 +95,12 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The current synchronized source/test checkpoint `188d66a` passed the
+- The current synchronized source/test checkpoint `648a95d` passed the
   complete arm64 `Scripts/check.sh` gate with 19/167/367/77 test products
   (630 total), the Xcode Debug build, production fixture guard, and Q2
   structural smoke. The exact command, hash, and non-privileged emulator
   interpretation are recorded in
-  `Docs/validation/ARM64_CANONICAL_GATE_2026-08-09.md`.
+  `.build/validation/check-windows11-648a95d.log`.
   The bounded Windows-readiness target passed 11/11 in
   `.build/validation/windows-metadata-focused-20260809.xcresult`, including
   UTF-16 Windows build metadata. This does not close the separately listed VM,

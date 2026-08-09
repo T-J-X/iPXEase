@@ -4,12 +4,12 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Checkpoint `188d66abb734596f4b104a38106f56ceedffc82d` is clean and matches
+- Checkpoint `648a95d` is clean and matches
   `origin/master`.
-- The pinned Xcode 27 arm64 `Scripts/check.sh` gate passed 19/167/367/77
+- The pinned Xcode 27 arm64 `Scripts/check.sh` gate at `648a95d` passed 19/167/367/77
   SwiftPM tests (630 total), the Debug build, production fixture guard, and
-  Q2 structural smoke. The exact command and result are recorded in
-  `Docs/validation/ARM64_CANONICAL_GATE_2026-08-09.md`.
+  Q2 structural smoke. The exact retained log is
+  `.build/validation/check-windows11-648a95d.log`.
 - A no-hardlink fresh clone detached at the exact synchronized checkpoint
   repeated the same gate successfully: 19/167/367/77 SwiftPM tests (630
   total), arm64 Debug build, production fixture guard, and Q2 structural
@@ -40,6 +40,13 @@ This is a development validation checkpoint, not a public release.
   its build metadata instead of falling back to Windows 10. The focused
   arm64 readiness run passed 11/11; publication and readiness gates remain
   unchanged.
+
+- Mounted Windows media whose bounded metadata contains only build-channel
+  flags now uses an explicit Windows 11 filename hint when no build or product
+  family is present. An explicit Windows 10 product token remains authoritative;
+  the hint changes presentation only and never unlocks readiness or publication.
+  The focused Xcode 27 arm64 readiness run passed 12/12 in
+  `.build/validation/readiness-windows11.log`.
 
 - The follow-up mounted-media parser also accepts keyed `CurrentBuildNumber`,
   `BuildLabEx`, and dotted NT build forms, records the detected build in the
