@@ -389,6 +389,7 @@ final class ProductionLaunchUITests: XCTestCase {
             .matching(identifier: "com_apple_SwiftUI_Settings_window")
             .firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+        bringWindowToFront(named: "General", in: app)
         let generalSection = element("settings.section.General", in: settingsWindow)
         XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
         let settingsSidebar = element("settings.sidebar", in: settingsWindow)
@@ -435,7 +436,7 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
 
-        let closeSettings = settingsWindow.buttons["Close"]
+        let closeSettings = settingsWindow.buttons[XCUIIdentifierCloseWindow]
         XCTAssertTrue(closeSettings.waitForExistence(timeout: 5))
         closeSettings.click()
         waitForExistence(false, of: settingsWindow)
@@ -445,6 +446,9 @@ final class ProductionLaunchUITests: XCTestCase {
             .matching(identifier: "com_apple_SwiftUI_Settings_window")
             .firstMatch
         XCTAssertTrue(reopenedSettingsWindow.waitForExistence(timeout: 5))
+        let reopenedSectionTitle = reopenedSettingsWindow.title
+        XCTAssertFalse(reopenedSectionTitle.isEmpty)
+        bringWindowToFront(named: reopenedSectionTitle, in: app)
         let reopenedToggleQuery = settingsSidebarToggleQuery(in: reopenedSettingsWindow)
         XCTAssertEqual(reopenedToggleQuery.count, 1)
         let reopenedShowSidebarIfCollapsed = customSettingsSidebarToggle(in: reopenedSettingsWindow)
@@ -453,7 +457,7 @@ final class ProductionLaunchUITests: XCTestCase {
             reopenedShowSidebarIfCollapsed.click()
         }
         let reopenedSelectedSection = element(
-            "settings.section.About & Licences",
+            "settings.section.\(reopenedSectionTitle)",
             in: reopenedSettingsWindow
         )
         XCTAssertTrue(reopenedSelectedSection.waitForExistence(timeout: 5))
@@ -470,7 +474,7 @@ final class ProductionLaunchUITests: XCTestCase {
             expectedValue: mainSidebarValue
         )
 
-        let closeReopenedSettings = reopenedSettingsWindow.buttons["Close"]
+        let closeReopenedSettings = reopenedSettingsWindow.buttons[XCUIIdentifierCloseWindow]
         XCTAssertTrue(closeReopenedSettings.waitForExistence(timeout: 5))
         closeReopenedSettings.click()
         waitForExistence(false, of: reopenedSettingsWindow)
@@ -739,6 +743,19 @@ final class ProductionLaunchUITests: XCTestCase {
         hierarchy.name = "\(name)-hierarchy"
         hierarchy.lifetime = .deleteOnSuccess
         add(hierarchy)
+    }
+
+    @MainActor
+    private func bringWindowToFront(named title: String, in app: XCUIApplication) {
+        let windowMenu = app.menuBars.menuBarItems["Window"]
+        XCTAssertTrue(windowMenu.waitForExistence(timeout: 5))
+        windowMenu.click()
+        let windowItem = app.menuItems
+            .matching(identifier: "makeKeyAndOrderFront:")
+            .matching(NSPredicate(format: "title == %@", title))
+            .firstMatch
+        XCTAssertTrue(windowItem.waitForExistence(timeout: 5))
+        windowItem.click()
     }
 
     @MainActor

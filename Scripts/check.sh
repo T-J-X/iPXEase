@@ -286,7 +286,11 @@ echo "Building and testing with Swift Package Manager"
 cd "$project_root"
 run_swift package resolve
 run_swift build
-run_swift test
+# Swift Testing suites can still overlap under the toolchain's default
+# scheduler even when SwiftPM reports parallel execution disabled. Keep the
+# repository gate deterministic; the individual suites already cover the full
+# package test matrix.
+run_swift test --no-parallel
 
 echo "Generating the Xcode project and building requested architectures: $architectures"
 xcodegen generate --spec "$project_root/project.yml"

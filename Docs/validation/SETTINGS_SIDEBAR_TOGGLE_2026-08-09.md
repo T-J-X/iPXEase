@@ -44,6 +44,15 @@ loop that attempted to exercise every tab in one accessibility transaction
 was not used as evidence because its cached element indices were unreliable
 during animation.
 
+The follow-up live matrix exercised Application, General, Storage, Appearance,
+Boot service, Network, Downloads, Recipe Packs, Security, Support, Updates,
+Advanced, and About & Licences. Every destination retained one
+`settings.toolbar.sidebar` button and passed a hide/show round trip. The
+accessibility hierarchy remained a Settings standard window containing the
+Settings `SidebarNavigationSplitView`, its one titlebar button, the optional
+`settings.sidebar` list, and a single content scroll area. The main workspace
+retained its own `SidebarNavigationSplitView` and `toolbar.inspector` control.
+
 ## Automated UI status
 
 The UI test bundle compiled successfully, but the focused Xcode UI test could
@@ -52,6 +61,11 @@ not establish a test session in this environment:
 - With signing disabled, the runner exited before bootstrapping.
 - With normal local signing, the runner rejected the test bundle because the
   mapped test bundle and process had different Team IDs.
+- A local-only self-signed identity experiment was also attempted. Xcode still
+  reported the app, runner, and plug-in as ad-hoc signed with no Team ID; the
+  direct `test-without-building` attempt then stalled immediately after app
+  launch and was interrupted. No private key or signing artifact is part of
+  the repository.
 
 Therefore this ledger does not claim an automated UI-test pass. The test code
 is present and compiled; an actual runner pass requires a consistent local
@@ -61,13 +75,37 @@ code-signing/test-host setup.
 
 - The focused Release lifecycle suite passed after its two stale assertions
   were updated to the current PXEase product wording.
-- The full `ARCHS=arm64 ./Scripts/check.sh` run exercised the large package
-  suites, but its parallel Swift Testing stress run remained nondeterministic:
-  one run exceeded the generous daemon invalidation timing ceiling, and a
-  later run timed out waiting for the cancellation mount hook. The affected
-  daemon and service suites pass in isolation. This is recorded as unresolved
-  rather than converted into a pass.
+- The full `ARCHS=arm64 ./Scripts/check.sh` gate now passes. The repository
+  script runs SwiftPM's full test matrix with `--no-parallel` because the
+  toolchain's default Swift Testing scheduler overlapped timing-sensitive
+  daemon/service fixtures even when SwiftPM reported parallel execution
+  disabled. The serial run passed 583 tests across all package targets, then
+  regenerated the Xcode project, built the arm64 Debug product, checked the
+  production fixture, and completed the Q2 compatibility-workflow smoke
+  validation.
+- The explicit arm64 Release artifact check also passes for the app,
+  `PXEStudioDaemon`, and `PXEHTTPServer`. The unqualified Release invocation
+  remains unsupported on this Xcode beta because it selects x86_64 against
+  arm64-only Swift compatibility libraries.
+- The unsigned local archive workflow passed on a clean retry with
+  `ARCHS=arm64`; its production-content guard passed and it produced an
+  arm64 archive plus app bundle. The installer entrypoint correctly failed
+  closed before packaging when no 10-character release Team ID was supplied;
+  Developer ID signing and notarization remain intentionally unverified.
+- The retained exact Windows 11 LTSC media test passed after fixing the
+  disk-image association parser to ignore unrelated global `hdiutil`
+  attachments while still rejecting ambiguity for the requested ISO. The
+  test verified Ready metadata, extracted boot assets, catalog reopen, and
+  detached cleanup. A regression test covers an unrelated ambiguous system
+  attachment.
+- Current Q0/Q1/Q2 and physical evidence remains incomplete. A retained Q0
+  workflow reached SeaBIOS/iPXE and OVMF/EFI plus Ubuntu ISO smoke under
+  user-network emulation, but vmnet bridge setup failed with a privilege
+  error, so this is not PXEase PXE data-plane acceptance. The phase-0 packet
+  capture was denied by the host's BPF permission; no physical ASUS-client
+  boot was proven. The Q2 matrix currently validates required workflow paths
+  structurally only; no Windows track was executed end-to-end.
 - Local UI/build and package-level work for Stages 1–5 is covered above, but
-  Stages 6–8 remain open: no retained VM PXE boot evidence, physical ASUS
-  client evidence, signed distribution run, or fresh-clone release audit was
+  Stages 6–8 remain open: no retained PXEase VM PXE boot, physical client
+  evidence, signed distribution run, or fresh-clone release audit was
   performed in this checkpoint.

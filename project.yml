@@ -212,6 +212,7 @@ targets:
       - target: PXEStudioApp
     settings:
       base:
+        ENABLE_HARDENED_RUNTIME: NO
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: PXEStudioApp
 

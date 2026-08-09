@@ -70,7 +70,10 @@ private struct MountedFilesystemSnapshot {
     }
 }
 
-private func parseHDIUtilAssociations(_ data: Data) throws -> [DiskImageAttachmentAssociation] {
+private func parseHDIUtilAssociations(
+    _ data: Data,
+    matching imagePath: String? = nil
+) throws -> [DiskImageAttachmentAssociation] {
     let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
     guard let dictionary = plist as? [String: Any],
           let images = dictionary["images"] as? [[String: Any]],
@@ -87,6 +90,13 @@ private func parseHDIUtilAssociations(_ data: Data) throws -> [DiskImageAttachme
               let entities = image["system-entities"] as? [[String: Any]],
               (1...64).contains(entities.count) else {
             throw ServiceError.importFailed("hdiutil returned a malformed image attachment.")
+        }
+        let canonicalImagePath = URL(fileURLWithPath: rawPath)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
+        if let imagePath, canonicalImagePath != imagePath {
+            continue
         }
         var devices = Set<String>()
         for entity in entities {
@@ -105,10 +115,7 @@ private func parseHDIUtilAssociations(_ data: Data) throws -> [DiskImageAttachme
             throw ServiceError.importFailed("hdiutil returned an ambiguous disk-image attachment.")
         }
         associations.append(DiskImageAttachmentAssociation(
-            canonicalImagePath: URL(fileURLWithPath: rawPath)
-                .standardizedFileURL
-                .resolvingSymlinksInPath()
-                .path,
+            canonicalImagePath: canonicalImagePath,
             wholeDevice: wholeDevice,
             devices: devices
         ))
@@ -371,8 +378,7 @@ public struct DiskImageMountLedger: Sendable {
             )
         }
         let expectedPath = imageURL.standardizedFileURL.resolvingSymlinksInPath().path
-        return try parseHDIUtilAssociations(result.standardOutput)
-            .filter { $0.canonicalImagePath == expectedPath }
+        return try parseHDIUtilAssociations(result.standardOutput, matching: expectedPath)
     }
 
     private static func normalizedDeviceIdentifier(_ rawValue: String) -> String? {
@@ -1095,8 +1101,7 @@ public actor SystemDiskImageMounter: DiskImageMounting {
             )
         }
         let expectedPath = imageURL.standardizedFileURL.resolvingSymlinksInPath().path
-        return try parseHDIUtilAssociations(result.standardOutput)
-            .filter { $0.canonicalImagePath == expectedPath }
+        return try parseHDIUtilAssociations(result.standardOutput, matching: expectedPath)
     }
 
     private func validateExactAssociation(imageURL: URL, wholeDevice: String) async throws {

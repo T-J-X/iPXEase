@@ -1286,6 +1286,32 @@ func ambiguousWholeDiskImageMountFailsClosed() async throws {
     #expect(await runner.commands.allSatisfy { $0.executable.path != "/sbin/mount_cd9660" })
 }
 
+@Test("an unrelated ambiguous hdiutil association does not block the exact ISO")
+func unrelatedAmbiguousDiskImageAssociationIsIgnored() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("exact.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner(
+        additionalAssociations: [
+            .init(imagePath: "/System/Library/AssetsV2/unrelated.dmg", devices: ["disk90", "disk91"]),
+        ]
+    )
+    let mounter = SystemDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+    #expect(mounted.deviceIdentifier == "/dev/disk98")
+    try await mounter.unmount(mounted)
+}
+
 @Test("ISO mount validation failure unmounts and ejects the exact attachment")
 func invalidPrivateISOMountIsCleanedUp() async throws {
     let root = try makeTemporaryDirectory()
@@ -1633,6 +1659,11 @@ private actor DiskImageStateRunner: CommandRunning {
 }
 
 private actor MountCommandRunner: CommandRunning {
+    struct Association: Sendable {
+        let imagePath: String
+        let devices: [String]
+    }
+
     struct Invocation: Sendable {
         let executable: URL
         let arguments: [String]
@@ -1647,6 +1678,7 @@ private actor MountCommandRunner: CommandRunning {
     let attachThrows: Bool
     let attachAssociatesBeforeThrow: Bool
     let unmountThrows: Bool
+    let additionalAssociations: [Association]
     private var attachedImagePath = "/tmp/unknown.iso"
     private var isAttached = false
 
@@ -1659,7 +1691,8 @@ private actor MountCommandRunner: CommandRunning {
         virtualOrPhysical: String? = "Virtual",
         attachThrows: Bool = false,
         attachAssociatesBeforeThrow: Bool = false,
-        unmountThrows: Bool = false
+        unmountThrows: Bool = false,
+        additionalAssociations: [Association] = []
     ) {
         self.attachmentEntities = attachmentEntities
         self.associationDevices = associationDevices ?? attachmentEntities.map(\.0)
@@ -1669,6 +1702,7 @@ private actor MountCommandRunner: CommandRunning {
         self.attachThrows = attachThrows
         self.attachAssociatesBeforeThrow = attachAssociatesBeforeThrow
         self.unmountThrows = unmountThrows
+        self.additionalAssociations = additionalAssociations
     }
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
@@ -1697,10 +1731,18 @@ private actor MountCommandRunner: CommandRunning {
             )
         }
         if executable.path == "/usr/bin/hdiutil", arguments == ["info", "-plist"] {
-            let images: [[String: Any]] = isAttached ? [[
-                "image-path": attachedImagePath,
-                "system-entities": associationDevices.map { ["dev-entry": $0] },
-            ]] : []
+            var images: [[String: Any]] = isAttached
+                ? [[
+                    "image-path": attachedImagePath,
+                    "system-entities": associationDevices.map { ["dev-entry": $0] },
+                ]]
+                : []
+            images.append(contentsOf: additionalAssociations.map { association in
+                [
+                    "image-path": association.imagePath,
+                    "system-entities": association.devices.map { ["dev-entry": $0] },
+                ]
+            })
             return CommandResult(
                 status: 0,
                 standardOutput: try PropertyListSerialization.data(
