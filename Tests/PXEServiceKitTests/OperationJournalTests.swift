@@ -4,6 +4,38 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
+private final class CatalogRebaseGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var started = false
+    private var finished = false
+
+    func start() {
+        condition.lock()
+        started = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func waitUntilStarted() {
+        condition.lock()
+        while !started { condition.wait() }
+        condition.unlock()
+    }
+
+    func signalFinished() {
+        condition.lock()
+        finished = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func waitUntilFinished() {
+        condition.lock()
+        while !finished { condition.wait() }
+        condition.unlock()
+    }
+}
+
 @Suite("Durable library operation journal")
 struct OperationJournalTests {
     @Test("every required stage survives an atomic journal reopen")
@@ -303,6 +335,54 @@ struct OperationJournalTests {
         #expect(replayed.id == first.id)
         #expect(try await restarted.catalogSnapshot().images.map(\.id) == [first.id])
         #expect(try await restarted.catalogMetadataSnapshot().operations.first(where: { $0.id == operationID }) == firstSummary)
+    }
+
+    @Test("an import rebases once when another catalog mutation wins the revision")
+    func importRebasesAfterConcurrentCatalogMutation() async throws {
+        let parent = try operationJournalTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("rebase.iso")
+        try Data("catalog rebase fixture".utf8).write(to: source)
+        let libraryRoot = parent.appendingPathComponent("Library", isDirectory: true)
+        let databaseURL = libraryRoot.appendingPathComponent("catalog.sqlite3")
+        let writerStore = CatalogStore(catalogURL: databaseURL)
+        _ = try await writerStore.load()
+
+        let externalImage = ManagedBootImage(
+            id: UUID(),
+            originalFilename: "concurrent.iso",
+            storedFilename: "concurrent.iso",
+            byteCount: 1_024,
+            sha256: String(repeating: "f", count: 64),
+            importedAt: Date(),
+            classification: .unknown,
+            state: .unsupported
+        )
+        let gate = CatalogRebaseGate()
+        let writer = Task.detached {
+            gate.waitUntilStarted()
+            defer { gate.signalFinished() }
+            try await writerStore.save(ImageCatalog(revision: 1, images: [externalImage]))
+        }
+        let library = try ManagedLibrary(
+            root: libraryRoot,
+            mounter: nil,
+            faultInjector: { point in
+                guard point == .validatedPersisted else { return }
+                gate.start()
+                gate.waitUntilFinished()
+            }
+        )
+        let imported = try await library.importISO(
+            from: source,
+            options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0)
+        )
+        _ = try await writer.value
+        let catalog = try await library.catalogSnapshot()
+        #expect(imported.originalFilename == "rebase.iso")
+        #expect(catalog.images.contains(where: { $0.id == imported.id }))
+        #expect(catalog.images.contains(where: { $0.id == externalImage.id }))
+        #expect(catalog.revision == 2)
     }
 
     @Test("cancelling an import removes pre-commit effects and remains durably cancelled")

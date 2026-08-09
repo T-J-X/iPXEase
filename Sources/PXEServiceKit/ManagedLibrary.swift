@@ -1681,6 +1681,11 @@ public actor ManagedLibrary {
         return Date(timeIntervalSince1970: milliseconds / 1_000)
     }
 
+    private nonisolated static func isCatalogRevisionConflict(_ error: Error) -> Bool {
+        guard case let ServiceError.invalidConfiguration(message) = error else { return false }
+        return message == "The image catalog changed before this save was committed. Refresh and try again."
+    }
+
     public func operationRecord(_ operationID: UUID) async -> LibraryOperationRecord? {
         await operationJournal.record(operationID)
     }
@@ -2034,29 +2039,57 @@ public actor ManagedLibrary {
         try Task.checkCancellation()
         catalog.revision &+= 1
         catalog.images.append(image)
-        if publicationRequired {
-            let publicationBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(for: catalog)
-            try ensureAdditionalCapacity(
-                for: publicationBytes,
-                reserve: options.minimumFreeSpaceReserve,
-                purpose: "publish the immutable boot generation"
-            )
-            let libraryReservation = try capacityReservation(
-                isoBytes: totalBytes,
-                extractedBytes: extractedByteCount,
-                reserve: options.minimumFreeSpaceReserve
-            )
-            let (fullReservation, overflow) = libraryReservation.addingReportingOverflow(publicationBytes)
-            guard !overflow else {
-                throw ServiceError.importFailed("The import and publication capacity exceeds the supported range.")
+
+        // The ISO copy and inspection can take minutes. Another mutation may
+        // legitimately advance the catalog while that work is in flight. A
+        // single bounded rebase preserves that concurrent change and retries
+        // this append against the authoritative revision; repeated conflicts
+        // still fail closed rather than overwriting newer catalog state.
+        var saveAttempts = 0
+        while true {
+            if publicationRequired {
+                let publicationBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(for: catalog)
+                try ensureAdditionalCapacity(
+                    for: publicationBytes,
+                    reserve: options.minimumFreeSpaceReserve,
+                    purpose: "publish the immutable boot generation"
+                )
+                let libraryReservation = try capacityReservation(
+                    isoBytes: totalBytes,
+                    extractedBytes: extractedByteCount,
+                    reserve: options.minimumFreeSpaceReserve
+                )
+                let (fullReservation, overflow) = libraryReservation.addingReportingOverflow(publicationBytes)
+                guard !overflow else {
+                    throw ServiceError.importFailed("The import and publication capacity exceeds the supported range.")
+                }
+                _ = try await operationJournal.updateCapacityReservation(
+                    operationID,
+                    reservedCapacityBytes: fullReservation
+                )
             }
-            _ = try await operationJournal.updateCapacityReservation(
-                operationID,
-                reservedCapacityBytes: fullReservation
-            )
+            if saveAttempts > 0 {
+                _ = try await operationJournal.updateExpectedCatalogRevision(
+                    operationID,
+                    expectedCatalogRevision: catalog.revision
+                )
+            }
+            catalogCommitAttempted = true
+            do {
+                try await catalogStore.save(catalog)
+                break
+            } catch let conflict where saveAttempts == 0 && Self.isCatalogRevisionConflict(conflict) {
+                let latest = try await catalogStore.load()
+                guard !latest.images.contains(where: { $0.sha256 == digest && $0.byteCount == totalBytes }) else {
+                    throw ServiceError.importFailed("This ISO was imported concurrently and is already in the library.")
+                }
+                var rebased = latest
+                rebased.revision &+= 1
+                rebased.images.append(image)
+                catalog = rebased
+                saveAttempts += 1
+            }
         }
-        catalogCommitAttempted = true
-        try await catalogStore.save(catalog)
         try faultInjector(.catalogSaved)
         cachedCatalog = catalog
         _ = try await operationJournal.transition(

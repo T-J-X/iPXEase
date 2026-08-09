@@ -647,6 +647,30 @@ public actor LibraryOperationJournal {
         return record
     }
 
+    /// Advances the expected catalog revision after a bounded pre-commit
+    /// rebase. Targets are already sealed by this point, so changing the
+    /// revision must not reopen or replace them.
+    @discardableResult
+    public func updateExpectedCatalogRevision(
+        _ operationID: UUID,
+        expectedCatalogRevision: UInt64,
+        at date: Date = Date()
+    ) throws -> LibraryOperationRecord {
+        guard var record = recordsByID[operationID] else {
+            throw LibraryOperationJournalError.missingOperation(operationID)
+        }
+        guard record.stage == .validated else {
+            throw LibraryOperationJournalError.invalidRecord(
+                "The expected catalog revision can only be rebased before catalog commit."
+            )
+        }
+        record.expectedCatalogRevision = expectedCatalogRevision
+        record.updatedAt = max(date, record.updatedAt)
+        recordsByID[operationID] = record
+        try persistResolvingOutcome()
+        return record
+    }
+
     @discardableResult
     public func transition(
         _ operationID: UUID,
