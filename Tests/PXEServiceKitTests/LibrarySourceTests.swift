@@ -13,7 +13,9 @@ struct LibrarySourceTests {
         let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
         let source = sourceFixture(name: "Install media")
         try await store.upsertLibrarySource(source)
-        #expect(try await store.listLibrarySources() == [source])
+        var persistedSource = source
+        persistedSource.sortOrder = 0
+        #expect(try await store.listLibrarySources() == [persistedSource])
 
         let first = discoveredFixture(sourceID: source.id, filename: "Ubuntu.iso", byteCount: 1_024)
         let second = discoveredFixture(sourceID: source.id, filename: "Debian.iso", byteCount: 2_048)
@@ -66,6 +68,61 @@ struct LibrarySourceTests {
         #expect(try await store.removeLibrarySource(id: source.id, expectedRevision: unavailable.revision))
         #expect(try await store.listLibrarySources().isEmpty)
         #expect(try await store.listDiscoveredLibraryImages().isEmpty)
+    }
+
+    @Test("source order persists atomically and middle removal renormalizes revisions")
+    func sourceOrderPersistenceAndRemoval() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let catalogURL = root.appendingPathComponent("catalog.sqlite3")
+        let store = CatalogStore(catalogURL: catalogURL)
+
+        func makeSource(_ name: String, id: UUID) -> LibrarySource {
+            LibrarySource(
+                id: id,
+                name: name,
+                bookmarkData: Data("bookmark-\(id.uuidString)".utf8),
+                folderDisplayHint: name,
+                createdAt: Date(timeIntervalSince1970: 1_900_000_000),
+                updatedAt: Date(timeIntervalSince1970: 1_900_000_000)
+            )
+        }
+
+        let first = makeSource("Zulu", id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!)
+        let second = makeSource("Alpha", id: UUID(uuidString: "10000000-0000-0000-0000-000000000002")!)
+        let third = makeSource("Mike", id: UUID(uuidString: "10000000-0000-0000-0000-000000000003")!)
+        try await store.upsertLibrarySource(first)
+        try await store.upsertLibrarySource(second)
+        try await store.upsertLibrarySource(third)
+
+        let added = try await store.listLibrarySources()
+        #expect(added.map(\.id) == [first.id, second.id, third.id])
+        #expect(added.map(\.sortOrder) == [0, 1, 2])
+
+        var moved = try #require(added.last)
+        moved.sortOrder = 0
+        moved.updatedAt = moved.updatedAt.addingTimeInterval(1)
+        try await store.upsertLibrarySource(moved)
+
+        let reordered = try await store.listLibrarySources()
+        #expect(reordered.map(\.id) == [third.id, first.id, second.id])
+        #expect(reordered.map(\.sortOrder) == [0, 1, 2])
+        #expect(reordered.map(\.revision) == [2, 2, 2])
+        await #expect(throws: ServiceError.self) {
+            var stale = first
+            stale.name = "Stale edit"
+            try await store.upsertLibrarySource(stale)
+        }
+
+        let middle = try #require(reordered.first(where: { $0.id == first.id }))
+        #expect(try await store.removeLibrarySource(id: middle.id, expectedRevision: middle.revision))
+        let afterRemoval = try await store.listLibrarySources()
+        #expect(afterRemoval.map(\.id) == [third.id, second.id])
+        #expect(afterRemoval.map(\.sortOrder) == [0, 1])
+        #expect(afterRemoval.map(\.revision) == [2, 3])
+
+        let reopened = CatalogStore(catalogURL: catalogURL)
+        #expect(try await reopened.listLibrarySources() == afterRemoval)
     }
 
     @Test("manual scanning supports bounded recursion, filtering, and ignores unsafe candidates")

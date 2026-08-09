@@ -811,7 +811,9 @@ struct ManagementAuthorizationTests {
             Issue.record("Expected a typed library-source upsert response")
             return
         }
-        #expect(acceptedListing.sources == [source])
+        var persistedSource = source
+        persistedSource.sortOrder = 0
+        #expect(acceptedListing.sources == [persistedSource])
 
         let listed = await runtime.handle(
             DaemonXPCRequest(payload: .listLibrarySources(.init())),
@@ -828,7 +830,7 @@ struct ManagementAuthorizationTests {
             Issue.record("Expected a typed library-source listing response")
             return
         }
-        #expect(ownerListing.sources == [source])
+        #expect(ownerListing.sources == [persistedSource])
 
         let rejectedRemoval = await runtime.handle(
             DaemonXPCRequest(

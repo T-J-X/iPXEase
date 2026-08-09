@@ -2116,6 +2116,7 @@ public actor CatalogStore {
             var committed = false
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            let priorOrder = try librarySourceOrderRecords(in: database)
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(
                 database,
@@ -2137,6 +2138,15 @@ public actor CatalogStore {
             if !removed, try sourceExists(id, in: database) {
                 throw ServiceError.invalidConfiguration(
                     "The library source changed before it was removed. Refresh and try again."
+                )
+            }
+            if removed {
+                try persistLibrarySourceOrder(
+                    priorOrder.map(\.id).filter { $0 != id },
+                    priorOrder: priorOrder,
+                    movedSourceID: id,
+                    changedAt: Date(),
+                    in: database
                 )
             }
             try execute("COMMIT", on: database, operation: .write)
@@ -3312,7 +3322,9 @@ public actor CatalogStore {
     private func readLibrarySources(from database: OpaquePointer) throws -> [PXECore.LibrarySource] {
         let sql = """
             SELECT \(Self.librarySourceProjection)
-            FROM library_source ORDER BY name COLLATE NOCASE, id
+            FROM library_source
+            ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END,
+                     sort_order, name COLLATE NOCASE, id
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -3365,6 +3377,9 @@ public actor CatalogStore {
             errorMessage: text(at: 15, from: statement),
             volumeIdentifierHint: text(at: 16, from: statement),
             bookmarkIsStale: sqlite3_column_int(statement, 17) == 1,
+            sortOrder: sqlite3_column_type(statement, 19) == SQLITE_NULL
+                ? nil
+                : sqlite3_column_int64(statement, 19),
             revision: UInt64(sqlite3_column_int64(statement, 18))
         )
         do { try source.validateForPersistence() }
@@ -3423,6 +3438,84 @@ public actor CatalogStore {
             return nil
         default:
             throw currentSQLiteError(database, context: "read a library source revision", operation: .read)
+        }
+    }
+
+    private func librarySourceOrderRecords(
+        in database: OpaquePointer
+    ) throws -> [LibrarySourceOrderRecord] {
+        let sql = """
+            SELECT id, sort_order, revision
+            FROM library_source
+            ORDER BY CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END,
+                     sort_order, name COLLATE NOCASE, id
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(database, context: "read library source order", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var records: [LibrarySourceOrderRecord] = []
+        try readRows(from: statement, database: database, context: "read library source order") {
+            guard let idText = text(at: 0, from: statement),
+                  let id = UUID(uuidString: idText) else {
+                throw ServiceError.catalogCorrupt("A library source order has an invalid identity.")
+            }
+            let sortOrder = sqlite3_column_type(statement, 1) == SQLITE_NULL
+                ? nil
+                : sqlite3_column_int64(statement, 1)
+            let revision = sqlite3_column_int64(statement, 2)
+            guard sortOrder.map({ $0 >= 0 }) ?? true, revision > 0 else {
+                throw ServiceError.catalogCorrupt("A library source order or revision is invalid.")
+            }
+            records.append(LibrarySourceOrderRecord(
+                id: id,
+                sortOrder: sortOrder,
+                revision: UInt64(revision)
+            ))
+        }
+        return records
+    }
+
+    private func persistLibrarySourceOrder(
+        _ orderedSourceIDs: [UUID],
+        priorOrder: [LibrarySourceOrderRecord],
+        movedSourceID: UUID,
+        changedAt: Date,
+        in database: OpaquePointer
+    ) throws {
+        let priorByID = Dictionary(uniqueKeysWithValues: priorOrder.map { ($0.id, $0) })
+        for (position, sourceID) in orderedSourceIDs.enumerated() where sourceID != movedSourceID {
+            guard let prior = priorByID[sourceID] else {
+                throw ServiceError.catalogCorrupt("A library source disappeared while its order was updated.")
+            }
+            let desiredOrder = Int64(position)
+            guard prior.sortOrder != desiredOrder else { continue }
+            guard prior.revision < UInt64(Int64.max) else {
+                throw ServiceError.invalidConfiguration(
+                    "The library source revision cannot advance further."
+                )
+            }
+            var statement: OpaquePointer?
+            let sql = """
+                UPDATE library_source
+                SET sort_order = ?, updated_at = MAX(updated_at, ?), revision = revision + 1
+                WHERE id = ? AND revision = ?
+                """
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+                  let statement else {
+                throw currentSQLiteError(database, context: "prepare library source ordering", operation: .write)
+            }
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_bind_int64(statement, 1, desiredOrder) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 2, changedAt.timeIntervalSince1970) == SQLITE_OK,
+                  bind(sourceID.uuidString, at: 3, to: statement) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 4, Int64(prior.revision)) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE,
+                  sqlite3_changes(database) == 1 else {
+                throw currentSQLiteError(database, context: "update library source ordering", operation: .write)
+            }
         }
     }
 
@@ -4825,6 +4918,10 @@ public actor CatalogStore {
             try migrateFromVersionEleven(database, operation: operation)
             migratedVersion = 12
         }
+        if migratedVersion == 12 {
+            try migrateFromVersionTwelve(database, operation: operation)
+            migratedVersion = 13
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -6078,6 +6175,45 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionTwelve(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            """
+            ALTER TABLE library_source
+            ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0)
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            WITH ordered AS (
+                SELECT id, ROW_NUMBER() OVER (ORDER BY name COLLATE NOCASE, id) - 1 AS position
+                FROM library_source
+            )
+            UPDATE library_source
+            SET sort_order = (
+                SELECT position FROM ordered WHERE ordered.id = library_source.id
+            )
+            """,
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 13 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 13", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -7321,7 +7457,7 @@ public actor CatalogStore {
                 "id", "name", "enabled", "bookmark", "bookmark_sha256", "folder_display_hint",
                 "recursive", "include_patterns", "exclude_patterns", "created_at", "updated_at",
                 "last_scan_attempted_at", "last_scan_succeeded_at", "availability", "error_code",
-                "error_message", "volume_identifier_hint", "bookmark_is_stale", "revision",
+                "error_message", "volume_identifier_hint", "bookmark_is_stale", "revision", "sort_order",
             ],
             "discovered_library_image": [
                 "id", "source_id", "relative_path", "filename", "byte_count", "modification_date",
@@ -7341,7 +7477,7 @@ public actor CatalogStore {
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
-                throw ServiceError.catalogCorrupt("SQLite schema 12 has an incomplete \(table) table.")
+                throw ServiceError.catalogCorrupt("SQLite schema 13 has an incomplete \(table) table.")
             }
         }
         guard !(try tableExists("catalog_state", in: database)),
@@ -7370,14 +7506,34 @@ public actor CatalogStore {
               try indexExists("download_job_listing", in: database),
               try indexExists("download_job_state", in: database),
               try indexExists("download_job_event_order", in: database) else {
-            throw ServiceError.catalogCorrupt("SQLite schema 12 is missing a required table, index, or trigger.")
+            throw ServiceError.catalogCorrupt("SQLite schema 13 is missing a required table, index, or trigger.")
         }
         guard try scalarInt32(
             "SELECT count(*) FROM catalog_metadata",
             on: database,
             operation: .read
         ) == 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 12 must contain exactly one catalog metadata row.")
+            throw ServiceError.catalogCorrupt("SQLite schema 13 must contain exactly one catalog metadata row.")
+        }
+        guard try scalarInt32(
+            "SELECT count(*) - count(DISTINCT sort_order) FROM library_source",
+            on: database,
+            operation: .read
+        ) == 0,
+        try scalarInt32(
+            """
+            SELECT count(*) FROM library_source AS source
+            WHERE source.sort_order != (
+                SELECT count(*) FROM library_source AS preceding
+                WHERE preceding.sort_order < source.sort_order
+            )
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "SQLite schema 13 contains a duplicated or non-contiguous library source order."
+            )
         }
         guard try scalarInt32(
             """

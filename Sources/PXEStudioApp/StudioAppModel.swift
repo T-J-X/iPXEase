@@ -1923,7 +1923,10 @@ final class StudioAppModel {
                 guard source.isEnabled else { return }
                 do {
                     let result = try await LibrarySourceScanner().scan(source.asCore())
-                    applyLibrarySourceListing(try await service.commitLibrarySourceScan(result))
+                    applyLibrarySourceScanListing(
+                        try await service.commitLibrarySourceScan(result),
+                        sourceID: source.id
+                    )
                     if result.outcome != .completed {
                         outcome = .failed(result.errorMessage ?? "The source-folder scan did not complete.")
                         recordLibrarySourceScanFailure(result)
@@ -1979,6 +1982,17 @@ final class StudioAppModel {
         }
     }
 
+    func moveLibrarySource(_ sourceID: UUID, by offset: Int) {
+        guard abs(offset) == 1,
+              let currentIndex = librarySources.firstIndex(where: { $0.id == sourceID }) else { return }
+        let destinationIndex = currentIndex + offset
+        guard librarySources.indices.contains(destinationIndex) else { return }
+        updateLibrarySource(sourceID) { source in
+            source.sortOrder = Int64(destinationIndex)
+            source.updatedAt = .now
+        }
+    }
+
     private func updateLibrarySource(
         _ sourceID: UUID,
         mutation: (inout StudioLibrarySource) -> Void
@@ -2016,7 +2030,7 @@ final class StudioAppModel {
                 let scanner = LibrarySourceScanner()
                 let result = try await scanner.scan(source.asCore())
                 let listing = try await service.commitLibrarySourceScan(result)
-                applyLibrarySourceListing(listing)
+                applyLibrarySourceScanListing(listing, sourceID: sourceID)
                 if result.outcome != .completed {
                     recordLibrarySourceScanFailure(result)
                 }
@@ -2197,12 +2211,34 @@ final class StudioAppModel {
             lastScanSucceededAt: prior?.lastScanSucceededAt,
             availability: .unknown,
             volumeIdentifierHint: values?.volumeIdentifier.map { String(describing: $0) },
+            sortOrder: prior?.sortOrder,
             revision: prior?.revision ?? 1
         )
     }
 
     private func applyLibrarySourceListing(_ listing: StudioLibrarySourceListing) {
         librarySourceState.succeed(with: listing)
+        librarySourceFailure = nil
+    }
+
+    /// Scan commits intentionally return only the scanned source and its bounded
+    /// observations. Merge that authoritative slice so scanning one of several
+    /// folders cannot discard unrelated cached sources or observations.
+    func applyLibrarySourceScanListing(
+        _ listing: StudioLibrarySourceListing,
+        sourceID: UUID
+    ) {
+        var merged = librarySourceState.value
+        for source in listing.sources where source.id == sourceID {
+            if let index = merged.sources.firstIndex(where: { $0.id == sourceID }) {
+                merged.sources[index] = source
+            } else {
+                merged.sources.append(source)
+            }
+        }
+        merged.discoveredImages.removeAll { $0.sourceID == sourceID }
+        merged.discoveredImages.append(contentsOf: listing.discoveredImages.filter { $0.sourceID == sourceID })
+        librarySourceState.succeed(with: merged)
         librarySourceFailure = nil
     }
 

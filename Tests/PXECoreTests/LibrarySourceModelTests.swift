@@ -11,13 +11,35 @@ struct LibrarySourceModelTests {
             bookmarkData: Data("bookmark".utf8),
             folderDisplayHint: "Install Media",
             includePatterns: ["*.iso", "linux-??.ISO"],
-            excludePatterns: ["private*"]
+            excludePatterns: ["private*"],
+            sortOrder: 4
         )
         try source.validateForPersistence()
         let data = try JSONEncoder().encode(LibrarySourceUpsertRequest(source: source))
         let decoded = try JSONDecoder().decode(LibrarySourceUpsertRequest.self, from: data)
         #expect(decoded.source == source)
         #expect(decoded.source.bookmarkSHA256 == LibrarySource.digest(source.bookmarkData))
+    }
+
+    @Test("source ordering is optional for old payloads and rejects negative positions")
+    func sourceOrderingCompatibility() throws {
+        var source = LibrarySource(
+            name: "Install media",
+            bookmarkData: Data("bookmark".utf8),
+            folderDisplayHint: "Install Media",
+            sortOrder: 2
+        )
+        let encoded = try JSONEncoder().encode(source)
+        var legacyObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObject.removeValue(forKey: "sortOrder")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+        let decoded = try JSONDecoder().decode(LibrarySource.self, from: legacyData)
+        #expect(decoded.sortOrder == nil)
+
+        source.sortOrder = -1
+        #expect(throws: LibrarySourceContractError.self) {
+            try source.validateForPersistence()
+        }
     }
 
     @Test("source validation accepts bounded recursion and rejects digest substitution and unsafe patterns")

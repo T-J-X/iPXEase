@@ -169,14 +169,18 @@ struct StudioLibrarySourcesManager: View {
 
     private var fullSourceListing: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-            ForEach(model.librarySources) { source in
+            ForEach(Array(model.librarySources.enumerated()), id: \.element.id) { index, source in
                 StudioLibrarySourceRow(
                     source: source,
                     isRunning: model.isLibrarySourceOperationRunning(source.id),
                     canManage: model.canManageLibrarySources,
                     canScan: model.canRunManualScan,
+                    canMoveEarlier: index > model.librarySources.startIndex,
+                    canMoveLater: index < model.librarySources.index(before: model.librarySources.endIndex),
                     setEnabled: { model.setLibrarySourceEnabled(source.id, enabled: $0) },
                     setRecursive: { model.setLibrarySourceRecursive(source.id, recursive: $0) },
+                    moveEarlier: { model.moveLibrarySource(source.id, by: -1) },
+                    moveLater: { model.moveLibrarySource(source.id, by: 1) },
                     scan: { model.scanLibrarySource(source.id) },
                     remove: { sourcePendingRemoval = source }
                 )
@@ -226,8 +230,12 @@ private struct StudioLibrarySourceRow: View {
     let isRunning: Bool
     let canManage: Bool
     let canScan: Bool
+    let canMoveEarlier: Bool
+    let canMoveLater: Bool
     let setEnabled: (Bool) -> Void
     let setRecursive: (Bool) -> Void
+    let moveEarlier: () -> Void
+    let moveLater: () -> Void
     let scan: () -> Void
     let remove: () -> Void
 
@@ -314,6 +322,22 @@ private struct StudioLibrarySourceRow: View {
 
     @ViewBuilder
     private var sourceActionButtons: some View {
+        Button(action: moveEarlier) {
+            Label("Move earlier", systemImage: "chevron.up")
+                .labelStyle(.iconOnly)
+        }
+        .disabled(isRunning || !canManage || !canMoveEarlier)
+        .help(canMoveEarlier ? "Move this folder earlier" : "This folder is already first")
+        .accessibilityLabel("Move \(source.name) earlier")
+        .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveEarlier")
+        Button(action: moveLater) {
+            Label("Move later", systemImage: "chevron.down")
+                .labelStyle(.iconOnly)
+        }
+        .disabled(isRunning || !canManage || !canMoveLater)
+        .help(canMoveLater ? "Move this folder later" : "This folder is already last")
+        .accessibilityLabel("Move \(source.name) later")
+        .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveLater")
         Button("Scan now", action: scan)
             .disabled(isRunning || !canScan || !source.isEnabled)
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).scan")
