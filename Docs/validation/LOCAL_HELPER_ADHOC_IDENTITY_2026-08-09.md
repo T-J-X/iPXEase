@@ -87,3 +87,12 @@ The matching canonical arm64 gate is retained at
 `.build/validation/check-helper-registration-20260809.log`: SwiftPM summaries
 are 19, 152, 358, and 75 tests; the arm64 Debug build, production fixture guard,
 and structural Q2 workflow smoke all passed.
+
+The package-5 Installer run completed successfully on the host. The installed
+receipt is `dev.pxestudio.local-helper.component` version `5`; the protected
+pair now matches the package-5 app/helper CDHashes above. After relaunch,
+PXEase presented `Register Helper` with registration evidence `Not registered`,
+proving that the exact embedded-layout projection reaches the real product UI.
+The registration action itself has not been invoked in this record, so Login
+Items approval, launchd enablement, XPC negotiation, listener isolation, and
+helper lifecycle acceptance remain unproven.
