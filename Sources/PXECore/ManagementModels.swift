@@ -80,13 +80,20 @@ public struct PrivilegedOperationAudit: Codable, Hashable, Sendable, Identifiabl
     }
 }
 
-/// The opaque Authorization Services external form is created by the sandboxed
-/// app after an explicit owner-authorisation interaction. The daemon derives the
-/// owner UID from its authenticated XPC connection; it never accepts a claimed UID.
+/// A management-owner claim either carries an opaque Authorization Services
+/// external form obtained by a non-sandboxed caller, or asks the authenticated
+/// privileged daemon to perform the interactive authorization. The daemon
+/// always derives the owner UID from the authenticated XPC connection; it never
+/// accepts a claimed UID.
 public struct ManagementOwnerClaim: Codable, Hashable, Sendable {
     public var authorizationExternalForm: Data
+    public var requestsInteractiveAuthorization: Bool
 
-    public init(authorizationExternalForm: Data) {
+    public init(
+        authorizationExternalForm: Data,
+        requestsInteractiveAuthorization: Bool = false
+    ) {
         self.authorizationExternalForm = authorizationExternalForm
+        self.requestsInteractiveAuthorization = requestsInteractiveAuthorization
     }
 }

@@ -33,36 +33,42 @@ must remain visible until the corresponding evidence is retained.
   leave the previous immutable Active generation authoritative until retry or
   service stop; generation-bound UI projection and fail-closed recovery remain
   open work.
-- The personal local installer/helper lane now has an explicit arm64 builder,
+- The personal local installer/helper lane has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
-  strict postinstall checks, and uninstall refusal checks. Package version 7
-  was installed with authorization; the exact root-owned pair manifest matches
-  the installed app/helper and `launchctl print system/dev.pxestudio.daemon`
-  reports the expected legacy LaunchDaemon as running. This proves the
-  administrator-approved local legacy lane on this machine. It does not prove
-  SMAppService approval, notarized distribution, XPC listener isolation,
-  replacement, rollback, installed-artifact rejection, full uninstall
-  acceptance, or signed helper distribution. The earlier package-5
-  `SMAppService` attempt remains recorded as a failed ad-hoc path; the current
-  source keeps app-owned registration controls hidden when the installer-owned
-  contract is present and surfaces typed fail-closed errors otherwise. The
+  strict postinstall checks, and uninstall refusal checks. Package 14 is now
+  installed with authorization; its root-owned pair manifest matches the
+  installed app/helper and `launchctl print system/dev.pxestudio.daemon`
+  reports the expected LaunchDaemon as running. The sandbox-safe interactive
+  management-owner path was live-tested and reports Established. This proves
+  the administrator-approved local lane on this machine only. It does not
+  prove SMAppService approval, notarized distribution, XPC listener isolation,
+  replacement/rollback beyond this package update, installed-artifact
+  rejection, full uninstall acceptance, or signed helper distribution. The
   local lane uses a deliberately separate ad-hoc library-validation exception;
   Developer ID, notarization, Gatekeeper, and App Store distribution remain
-  deferred.
-- The installed package-7 app exposed a repeated-`NSXPCConnection.resume()`
-  launch trap during live smoke testing. The source fix is validated by the
-  35-test XPC suite, the full arm64 gate, and a freshly built package-9 app
-  launch; package 9 could not be installed because the non-interactive
-  Installer path could not acquire administrator credentials. Package 7 and
-  its running legacy LaunchDaemon therefore remain the active installed
-  artifact, so installed upgrade/rollback and live post-fix negotiation are
-  still unproven.
+  deferred. See
+  `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
+- The earlier package-7 `NSXPCConnection.resume()` launch trap and the first
+  package-10 external-form authorization attempt are retained historical
+  failures. The source fixes pass the focused XPC/management tests and the
+  package-14 live owner-claim check. The main app remains Offline when the
+  pinned dnsmasq component is absent; no server listener or PXE boot claim is
+  implied.
 - Automated boot profiles remain disabled until a complete secure delivery
   contract and retained VM/physical qualification exist.
 
+- ISO source folders can now be selected in multiples and scanned safely, but
+  discovery is intentionally not automatic library admission: each file still
+  needs exact identity verification and explicit import/reference admission
+  before preparation or a boot profile can use it. GPT/MBR inspection,
+  Windows VMD/storage-driver injection, unattended-install seeds, and
+  generation-bound client-menu evidence remain open Stage 4/5 work. See
+  `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
+
 - A fresh clone of the canonical HEAD
   `b0db2b028d4228b8f968f29129d2718c273eed2b` passed the complete arm64
-  `Scripts/check.sh` gate, including 19/153/360/75 SwiftPM tests, the Xcode
+  `Scripts/check.sh` gate, including the earlier 19/153/360/75 SwiftPM test
+  checkpoint, the Xcode
   Debug build, production fixture guard, and Q2 structural smoke. This does
   not close the separately listed VM, physical, signed-distribution, or full
   UI-matrix limitations.

@@ -163,8 +163,17 @@ public actor ManagedLibrary {
     }
 
     public func catalogSnapshot() async throws -> ImageCatalog {
+        // A long-running import/preparation owns the catalog mutation lane. A
+        // re-entrant snapshot (heartbeat, progress, or UI refresh) must not
+        // run readiness/recipe-pack reconciliation and write a newer revision
+        // underneath that operation. Return the last cached/authoritative
+        // projection without any side effects until the mutation completes.
+        if catalogMutationInProgress {
+            if let cachedCatalog { return cachedCatalog }
+            return try await catalogStore.load()
+        }
         try await ensureBuiltInRecipePack()
-        if !catalogMutationInProgress { try await reconcileLocalOperationsIfNeeded() }
+        try await reconcileLocalOperationsIfNeeded()
         if let cachedCatalog { return cachedCatalog }
         var catalog = try await catalogStore.load()
         var changed = false
@@ -1511,24 +1520,48 @@ public actor ManagedLibrary {
     }
 
     public func upsertLibrarySource(_ source: PXECore.LibrarySource) async throws {
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
         try await catalogStore.upsertLibrarySource(source)
+        cachedCatalog = nil
     }
 
     @discardableResult
     public func removeLibrarySource(id: UUID, expectedRevision: UInt64) async throws -> Bool {
-        try await catalogStore.removeLibrarySource(id: id, expectedRevision: expectedRevision)
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        let removed = try await catalogStore.removeLibrarySource(id: id, expectedRevision: expectedRevision)
+        cachedCatalog = nil
+        return removed
     }
 
     public func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws {
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
         try await catalogStore.commitLibrarySourceScan(result)
+        cachedCatalog = nil
     }
 
     public func applyImageMetadataBulk(
         _ request: PXECore.ImageMetadataBulkRequest,
         commandID: UUID
     ) async throws -> PXECore.ImageMetadataBulkResult {
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
         let result = try await catalogStore.applyImageMetadataBulk(request, commandID: commandID)
-        cachedCatalog?.revision = result.catalogRevision
+        cachedCatalog = nil
         return result
     }
 
@@ -1545,6 +1578,9 @@ public actor ManagedLibrary {
     }
 
     private func reconcileCatalogOperationSummaries() async throws {
+        guard !catalogMutationInProgress else { return }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
         let catalog = try await catalogStore.load()
         let retainedImageIDs = Set(catalog.images.map(\.id))
         let summaries = await operationJournal.records().map {
@@ -1562,6 +1598,11 @@ public actor ManagedLibrary {
     public func applyCatalogMetadataMutation(
         _ mutation: PXECore.CatalogMetadataMutation
     ) async throws -> PXECore.CatalogMetadataMutationReceipt {
+        guard !catalogMutationInProgress else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
         let receipt = try await catalogStore.applyCatalogMetadataMutation(mutation)
         cachedCatalog = nil
         return receipt

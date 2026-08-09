@@ -630,6 +630,26 @@ struct DaemonXPCV2Tests {
         #expect(throws: ServiceError.self) {
             try invalidLong.validate()
         }
+
+        let interactive = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .claimManagementOwner(.init(
+                authorizationExternalForm: Data(),
+                requestsInteractiveAuthorization: true
+            ))
+        )
+        try interactive.validate()
+
+        let interactiveWithProof = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .claimManagementOwner(.init(
+                authorizationExternalForm: validManagementAuthorizationProof,
+                requestsInteractiveAuthorization: true
+            ))
+        )
+        #expect(throws: ServiceError.self) {
+            try interactiveWithProof.validate()
+        }
     }
 
     @Test("library-source mutation responses must respect source listing contract")

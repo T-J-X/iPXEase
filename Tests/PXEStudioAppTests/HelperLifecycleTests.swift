@@ -88,6 +88,23 @@ struct HelperLifecycleTests {
         #expect(model.hasManagementOwner)
     }
 
+    @Test("sandboxed GUI delegates the interactive owner prompt to the helper")
+    func ownerClaimUsesDaemonInteractiveAuthorization() async throws {
+        let service = StudioServiceStub()
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: HelperServiceStub(status: .enabled)
+        )
+
+        model.claimManagementOwner()
+        try await waitUntil { service.managementOwnerProofs.count == 1 }
+        try await waitUntil { model.hasManagementOwner }
+
+        #expect(service.managementOwnerProofs == [Data()])
+        #expect(model.hasManagementOwner)
+    }
+
     @Test("a reconciliation requested during an active refresh is coalesced and run afterward")
     func reconciliationCoalescesFollowUpRequest() async throws {
         let service = StudioServiceStub()

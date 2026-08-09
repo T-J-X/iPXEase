@@ -138,6 +138,40 @@ struct SourceRefreshTests {
         #expect(service.committedLibrarySourceScans.isEmpty)
     }
 
+    @Test("reselecting an existing folder reuses its source identity")
+    func reselectingExistingFolderDoesNotCreateDuplicateBookmark() async throws {
+        let folder = try makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bookmark = try folder.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: [.volumeIdentifierKey],
+            relativeTo: nil
+        )
+        var prior = StudioLibrarySource(
+            name: folder.lastPathComponent,
+            isEnabled: false,
+            bookmarkData: bookmark,
+            bookmarkSHA256: LibrarySource.digest(bookmark),
+            folderDisplayHint: folder.lastPathComponent
+        )
+        prior.revision = 4
+        let service = StudioServiceStub()
+        service.librarySourceUpsertResults = [
+            .success(.init(sources: [prior], discoveredImages: [])),
+        ]
+        let model = authorizedModel(service: service)
+        model.librarySources = [prior]
+
+        model.upsertLibrarySource(from: folder)
+        await waitUntil { service.upsertedLibrarySources.count == 1 && !model.isLibrarySourceDomainBusy }
+
+        let submitted = try #require(service.upsertedLibrarySources.first)
+        #expect(submitted.id == prior.id)
+        #expect(submitted.revision == prior.revision)
+        #expect(submitted.bookmarkSHA256 == prior.bookmarkSHA256)
+        #expect(model.presentedError == nil)
+    }
+
     @Test("moving a source submits one revision-bound position and applies the authoritative order")
     func movingSourceUsesExistingUpsertBoundary() async throws {
         func source(_ name: String, order: Int64) -> StudioLibrarySource {
@@ -275,6 +309,22 @@ struct SourceRefreshTests {
         #expect(model.librarySources.first?.revision == refreshedFirst.revision)
         #expect(model.librarySourcesAreStale)
         #expect(model.librarySourceFailure == secondFailure)
+    }
+
+    @Test("missing files disappear from the folder working list after a scan")
+    func missingDiscoveredFilesAreHiddenFromWorkingList() {
+        let source = makeSource()
+        let observedAt = Date(timeIntervalSince1970: 1_786_000_000)
+        let available = makeObservation(source: source, filename: "kept.iso", observedAt: observedAt)
+        var missing = makeObservation(source: source, filename: "removed.iso", observedAt: observedAt)
+        missing.availability = .missing
+        missing.missingSince = observedAt.addingTimeInterval(1)
+
+        let model = StudioAppModel(service: StudioServiceStub())
+        model.discoveredLibraryImages = [missing, available]
+
+        #expect(model.discoveredLibraryImages.count == 2)
+        #expect(model.visibleDiscoveredLibraryImages.map(\.filename) == ["kept.iso"])
     }
 
     @Test("replacing an enabled source scans the authoritative post-upsert revision")

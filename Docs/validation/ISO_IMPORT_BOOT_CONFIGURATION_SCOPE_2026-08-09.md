@@ -1,0 +1,66 @@
+# ISO import and boot-configuration scope — 2026-08-09
+
+This is the explicit product scope captured from the live ISO-folder review.
+It is a worklist and truth boundary, not a qualification claim.
+
+## Requested workflow
+
+- Select one or more ISO source folders in one operation.
+- Scan each folder and show every safe regular `.iso` discovered, including
+  nested files when Include subfolders is enabled.
+- When a later successful scan no longer finds a file, remove it from the
+  working discovery list. Keep the bounded identity record for audit and allow
+  the row to return if a later scan finds the file again.
+- Make the distinction between discovery and library admission obvious.
+  Discovery must not copy, serve, or advertise media by itself.
+- Verify the exact bytes of a discovered ISO, then admit it as a referenced
+  library image or import it as a managed image.
+- Prepare and validate an admitted image before it can be selected by a boot
+  profile or published to a client.
+- Configure a boot profile for the intended client firmware (BIOS/legacy or
+  UEFI x86-64) and retain an explicit, firmware-specific fallback.
+- Represent GPT/MBR or other partition-layout facts as inspected media
+  metadata, never as a user assertion that bypasses readiness checks.
+- Represent Secure Boot as a separately qualified capability. A checkbox or
+  static ISO property must not advertise Secure Boot while the complete
+  firmware-to-payload evidence is absent.
+- Support bounded driver payloads for Windows installation media, including
+  storage/VMD drivers, with exact source hashes, architecture and injection
+  location recorded. Driver injection must be fail-closed and must not mutate
+  the original ISO.
+- Make unattended versus manual installation an explicit profile choice. The
+  unattended path must remain disabled until its exact seed, secret handling,
+  firmware path, guest marker, reboot and cleanup evidence is retained.
+- Keep a clear confirmation/close contract in the folder sheet: source changes
+  save immediately; OK dismisses; if a scan/save is still running, warn before
+  closing and explain that closing cannot undo an already committed change.
+- Publish only the immutable, currently eligible client menu. A configured
+  profile or a locally Ready image is not proof that the profile is on-wire.
+
+## Implemented in this checkpoint
+
+- The source picker now accepts multiple folders for new sources. Replacing an
+  existing source remains intentionally single-folder so one source identity
+  cannot be overwritten by several selections.
+- The folder sheet now says that changes save automatically, uses an OK action,
+  warns when a source operation is still running, and keeps the existing stable
+  accessibility identifier.
+- Missing observations are retained as audit/reverification metadata but are
+  hidden from the active discovered-file list after a successful scan.
+- The catalog mutation lane now prevents background reconciliation from racing
+  an ISO import or source scan revision. Reselecting an existing folder reuses
+  its authoritative source identity instead of creating a duplicate bookmark.
+- Direct Xcode 27 arm64 build-for-testing succeeded in
+  `.build/validation/iso-folder-ux-20260809-build.log`.
+- The `Library source refresh` suite passed 18/18 in
+  `.build/validation/iso-folder-ux-20260809-source-tests.log`, including the
+  missing-file projection regression.
+
+## Still open and deliberately gated
+
+The requested GPT/MBR presentation, Windows VMD/storage-driver injection,
+complete unattended-install pipeline, Q0/Q1/Q2 client qualification, physical
+PXE boot, Secure Boot acceptance, and generation-bound active-menu projection
+require additional product code and retained evidence. Until those gates are
+closed, PXEase must keep such media/profile paths Action Required and must not
+claim that a folder scan or static ISO inspection proves a working installer.

@@ -23,7 +23,10 @@ struct StudioLibrarySourcePickerButton: View {
         .fileImporter(
             isPresented: $isShowingPicker,
             allowedContentTypes: [.folder],
-            allowsMultipleSelection: false,
+            // Replacement is intentionally single-folder: one persisted
+            // source identity cannot represent several replacements. New
+            // sources may be selected in one panel and are saved individually.
+            allowsMultipleSelection: replacingSourceID == nil,
             onCompletion: handleSelection
         )
         .alert(
@@ -40,7 +43,9 @@ struct StudioLibrarySourcePickerButton: View {
     }
 
     private var selectionHint: String {
-        "Choose a folder to discover ISO files; nothing is served until an image is imported."
+        replacingSourceID == nil
+            ? "Choose one or more folders to discover ISO files; nothing is served until an image is imported."
+            : "Choose a replacement folder to discover ISO files; nothing is served until an image is imported."
     }
 
     private var resolvedAccessibilityIdentifier: String {
@@ -54,17 +59,19 @@ struct StudioLibrarySourcePickerButton: View {
     private func handleSelection(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard let folderURL = urls.first else {
+            guard !urls.isEmpty else {
                 pickerError = "No folder was selected."
                 return
             }
-            let hasSecurityScope = folderURL.startAccessingSecurityScopedResource()
-            defer {
-                if hasSecurityScope {
-                    folderURL.stopAccessingSecurityScopedResource()
+            for folderURL in urls {
+                let hasSecurityScope = folderURL.startAccessingSecurityScopedResource()
+                defer {
+                    if hasSecurityScope {
+                        folderURL.stopAccessingSecurityScopedResource()
+                    }
                 }
+                model.upsertLibrarySource(from: folderURL, replacing: replacingSourceID)
             }
-            model.upsertLibrarySource(from: folderURL, replacing: replacingSourceID)
         case .failure(let error):
             let nsError = error as NSError
             guard nsError.code != NSUserCancelledError else { return }

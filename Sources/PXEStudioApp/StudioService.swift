@@ -247,7 +247,10 @@ final class ProductionStudioService: StudioServiceFacade {
     func claimManagementOwner(proof: Data) async throws {
         try await connect()
         _ = try await client.send(payload: .claimManagementOwner(
-            PXECore.ManagementOwnerClaim(authorizationExternalForm: proof)
+            PXECore.ManagementOwnerClaim(
+                authorizationExternalForm: proof,
+                requestsInteractiveAuthorization: proof.isEmpty
+            )
         ))
     }
 

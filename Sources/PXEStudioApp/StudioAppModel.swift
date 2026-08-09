@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Observation
-import Security
 import PXECore
 import PXEServiceKit
 import ServiceManagement
@@ -728,6 +727,13 @@ final class StudioAppModel {
             lhs.sourceName.localizedCaseInsensitiveCompare(rhs.sourceName) == .orderedAscending
                 || (lhs.sourceName == rhs.sourceName && lhs.discoveredAt > rhs.discoveredAt)
         }
+    }
+
+    /// Missing observations remain persisted as audit/reverification metadata,
+    /// but a successful scan should make removed files disappear from the
+    /// folder's working list. A later scan that sees the file restores it.
+    var visibleDiscoveredLibraryImages: [StudioDiscoveredLibraryImage] {
+        sortedDiscoveredLibraryImages.filter { $0.availability != .missing }
     }
     var canRunManualScan: Bool {
         canManageLibrarySources
@@ -1900,8 +1906,10 @@ final class StudioAppModel {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(.managementOwner, id: operationID, outcome: outcome) }
             do {
-                let proof = try makeManagementOwnerProof()
-                try await service.claimManagementOwner(proof: proof)
+                // The GUI is sandboxed, so the privileged daemon owns the
+                // interactive Authorization Services prompt. An empty proof is
+                // an explicit, typed request for that daemon-side flow.
+                try await service.claimManagementOwner(proof: Data())
                 hasManagementOwner = true
                 reconcileServiceState()
             } catch {
@@ -1924,7 +1932,15 @@ final class StudioAppModel {
             presentedError = "Could not create a security-scoped folder grant."
             return
         }
-        let source = source(from: folderURL, bookmark: bookmark, existingID: existingID)
+        // Re-selecting an already configured folder is a normal recovery path
+        // (for example after an onboarding retry). Reuse the authoritative
+        // source identity when the opaque bookmark digest matches; sending a
+        // fresh UUID would hit the daemon's unique bookmark index and surface
+        // a misleading SQLite error instead of refreshing that folder.
+        let matchingSourceID = existingID ?? librarySources.first {
+            $0.bookmarkSHA256 == PXECore.LibrarySource.digest(bookmark)
+        }?.id
+        let source = source(from: folderURL, bookmark: bookmark, existingID: matchingSourceID)
         let operationKey = StudioOperationKey.librarySource(source.id)
         guard let operationID = beginOperation(operationKey, label: "Saving library source…") else { return }
         Task {
@@ -2545,40 +2561,6 @@ final class StudioAppModel {
         case .unavailable:
             "Keep the current listing and retry when the source is available."
         }
-    }
-
-    private func makeManagementOwnerProof() throws -> Data {
-        var authorization: AuthorizationRef?
-        let createStatus = AuthorizationCreate(nil, nil, [], &authorization)
-        guard createStatus == errAuthorizationSuccess, let authorization else {
-            throw ServiceError.invalidConfiguration("The administrator authorization context is unavailable.")
-        }
-        defer { AuthorizationFree(authorization, []) }
-
-        let rightName = AuthorizationServicesManagementVerifier.rightName
-        let copyStatus = rightName.withCString { name in
-            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
-            return withUnsafeMutablePointer(to: &item) { itemPointer in
-                var rights = AuthorizationRights(count: 1, items: itemPointer)
-                return AuthorizationCopyRights(
-                    authorization,
-                    &rights,
-                    nil,
-                    [.interactionAllowed, .extendRights],
-                    nil
-                )
-            }
-        }
-        guard copyStatus == errAuthorizationSuccess else {
-            throw ServiceError.invalidConfiguration("Administrator authorization is required to establish the management owner.")
-        }
-
-        var externalForm = AuthorizationExternalForm()
-        let makeStatus = AuthorizationMakeExternalForm(authorization, &externalForm)
-        guard makeStatus == errAuthorizationSuccess else {
-            throw ServiceError.invalidConfiguration("The administration proof could not be created.")
-        }
-        return Data(bytes: &externalForm, count: MemoryLayout<AuthorizationExternalForm>.size)
     }
 
     private func mapServiceError(_ error: Error, action: String) -> String {

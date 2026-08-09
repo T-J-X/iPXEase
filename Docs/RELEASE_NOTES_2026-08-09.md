@@ -41,11 +41,23 @@ This is a development validation checkpoint, not a public release.
   installer-managed local helper is present so a stale or unpaired Debug build
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
   opens `/Applications/PXE Studio.app` for helper validation.
-- The canonical arm64 gate passes from the pushed tree, including the full
-  serial SwiftPM matrix, generated Xcode project, Debug app, production
-  fixture guard, and Q2 workflow smoke.
+- The canonical arm64 gate passes for this source checkpoint, including the
+  full serial SwiftPM matrix (19, 156, 362, and 75 tests), generated Xcode
+  project, Debug app, production fixture guard, and Q2 workflow smoke. The
+  retained log is `.build/validation/check-iso-folder-ux-20260809.log`.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
+- ISO source-folder handling now accepts multiple new folders in one picker
+  operation. The folder sheet explains that changes save immediately, uses an
+  OK dismissal action, warns before closing during an active source operation,
+  and hides files that a completed scan no longer finds while retaining their
+  bounded audit identity. Discovery remains distinct from library admission:
+  the discovered list does not copy, serve, or advertise an ISO until its exact
+  bytes are verified and the image is explicitly admitted/prepared.
+- The catalog mutation lane now prevents background reconciliation from
+  invalidating an import's revision-bound save. The source-refresh suite passed
+  18/18 after adding the missing-file working-list regression and the
+  reselected-folder identity regression.
 
 ## Not released or qualified
 
@@ -57,11 +69,19 @@ remain open and partial, and Stages 6–8 remain open. See the [supported-image
 matrix](SUPPORTED_IMAGE_MATRIX_2026-08-09.md) and [known
 limitations](KNOWN_LIMITATIONS_2026-08-09.md).
 
-The administrator-authorized package-7 local helper lane is installed and
+GPT/MBR metadata presentation, Windows VMD/storage-driver injection, and a
+complete unattended-install path remain open Stage 4/5 work. The explicit
+scope and evidence boundary are recorded in
+`Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
+
+The administrator-authorized package-14 local helper lane is installed and
 live: its exact root-owned app/helper pair is recorded, and
-`launchctl print system/dev.pxestudio.daemon` reports the expected legacy
-LaunchDaemon running. This remains private ad-hoc preflight evidence; it is
-not SMAppService approval, signed/notarized distribution, or PXE boot proof.
+`launchctl print system/dev.pxestudio.daemon` reports the expected LaunchDaemon
+running. The sandbox-safe interactive management-owner path was exercised in
+the installed app and now reports Established. This remains private ad-hoc
+preflight evidence; it is not SMAppService approval, signed/notarized
+distribution, or PXE boot proof. Details are in
+`Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
 
 ## Post-checkpoint local XPC fix preflight
 
@@ -71,8 +91,8 @@ not SMAppService approval, signed/notarized distribution, or PXE boot proof.
 - The fix passed the focused 35-test XPC suite and the canonical arm64 gate
   (19, 153, 360, and 75 tests, Debug build, fixture guard, and Q2 structural
   smoke).
-- Package 9 was built and its app launched through onboarding into the main
-  window without a new crash report, but the administrator-authorized upgrade
-  could not be completed non-interactively. Package 7 remains installed and
-  live; this is not a claim of installed post-fix negotiation or release
-  qualification.
+- Package 14 supersedes the package-9/10 local preflight. Its app launches
+  through onboarding, the helper pair is verified, and Claim management owner
+  completes without the former invalid/expired-proof error. The main app can
+  still remain Offline when the pinned dnsmasq component is absent; this is not
+  a claim of PXE listener, client-boot, or release qualification.

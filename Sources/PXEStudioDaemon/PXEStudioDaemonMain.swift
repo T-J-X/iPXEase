@@ -16,11 +16,35 @@ private struct DaemonLaunchConfiguration: Codable {
 
 @main
 struct PXEStudioDaemonMain {
+    /// LaunchServices runs the daemon as a nested executable, so `Bundle.main`
+    /// points at the daemon rather than the enclosing app bundle. Resolve the
+    /// sealed app resource directory explicitly; returning nil keeps the
+    /// existing fail-closed Unavailable path for standalone test launches.
+    private static func bundledThirdPartyRoot() -> URL? {
+        var candidate = URL(fileURLWithPath: CommandLine.arguments.first ?? "")
+            .standardizedFileURL
+            .deletingLastPathComponent()
+        for _ in 0..<8 {
+            if candidate.pathExtension == "app" {
+                return candidate
+                    .appendingPathComponent("Contents", isDirectory: true)
+                    .appendingPathComponent("Resources", isDirectory: true)
+                    .appendingPathComponent("ThirdParty", isDirectory: true)
+            }
+            let parent = candidate.deletingLastPathComponent()
+            guard parent.path != candidate.path else { break }
+            candidate = parent
+        }
+        return nil
+    }
+
     static func main() async {
         do {
             let arguments = Array(CommandLine.arguments.dropFirst())
             if arguments.isEmpty {
-                let runtime = DaemonServiceRuntime()
+                let runtime = DaemonServiceRuntime(
+                    thirdPartyRoot: bundledThirdPartyRoot()
+                )
                 try await runtime.cleanUpOrphanedShares()
                 let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
                 let listener = PXEDaemonXPCListener(

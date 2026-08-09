@@ -309,11 +309,22 @@ public actor DaemonServiceRuntime {
                 )
                 response = .success(for: request, payload: .imageMetadataBulkMutated(result))
             case .claimManagementOwner(let claim):
-                _ = try await ensureManagementPolicy().claimInitialOwner(
-                    operationID: request.commandID,
-                    proof: claim.authorizationExternalForm,
-                    client: client
-                )
+                if claim.requestsInteractiveAuthorization {
+                    let authorizationKind = try AuthorizationServicesManagementVerifier
+                        .requestInteractiveAuthorizationKind()
+                    _ = try await ensureManagementPolicy().claimInitialOwner(
+                        operationID: request.commandID,
+                        proof: Data(),
+                        client: client,
+                        interactiveAuthorizationKind: authorizationKind
+                    )
+                } else {
+                    _ = try await ensureManagementPolicy().claimInitialOwner(
+                        operationID: request.commandID,
+                        proof: claim.authorizationExternalForm,
+                        client: client
+                    )
+                }
                 response = .success(for: request, payload: .managementOwnerClaimed(try await snapshot()))
             case .start(let payload):
                 try await start(payload, operationID: request.commandID, client: client)
@@ -1125,6 +1136,7 @@ public actor DaemonServiceRuntime {
         let dnsmasq = DNSMasqSupervisor(
             executableURL: components.dnsmasq,
             configurationURL: stateRoot.appendingPathComponent("dnsmasq.conf"),
+            leaseFileURL: filesystem.layout.runtimeRoot.appendingPathComponent("dnsmasq.leases"),
             ownershipLedgerURL: stateRoot.appendingPathComponent("dnsmasq-process.json"),
             logSink: dnsmasqLogSink,
             observationHandler: { observationIngress.yield(.dnsmasq($0)) }

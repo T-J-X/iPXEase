@@ -78,6 +78,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var importImageHandler: ((URL) async throws -> StudioSnapshot)?
     var importedURLs: [URL] = []
     var refreshSnapshotCalls = 0
+    var managementOwnerProofs: [Data] = []
     var refreshSnapshotResults: [Result<StudioSnapshot, any Error>] = []
     var refreshSnapshotHandler: (() async throws -> StudioSnapshot)?
     var stopResults: [Result<StudioSnapshot, any Error>] = []
@@ -118,7 +119,9 @@ final class StudioServiceStub: StudioServiceFacade {
         return try await importImageHandler(url)
     }
     func removeImage(id _: UUID) async throws -> StudioSnapshot { throw StubError.unimplemented }
-    func claimManagementOwner(proof _: Data) async throws {}
+    func claimManagementOwner(proof: Data) async throws {
+        managementOwnerProofs.append(proof)
+    }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {
         guard !librarySourceListingResults.isEmpty else {

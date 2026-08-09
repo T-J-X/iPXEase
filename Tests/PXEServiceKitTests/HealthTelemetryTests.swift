@@ -17,7 +17,7 @@ func singleChildFailureEvidence() async throws {
     try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
     try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("undionly.kpxe"))
     try Data("bootstrap".utf8).write(to: tftpRoot.appendingPathComponent("snponly-unsigned.efi"))
-    try FileManager.default.setAttributes([.posixPermissions: 0o510], ofItemAtPath: tftpRoot.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o550], ofItemAtPath: tftpRoot.path)
     for name in ["undionly.kpxe", "snponly-unsigned.efi"] {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o440],

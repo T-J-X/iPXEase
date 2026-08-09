@@ -157,6 +157,9 @@ public struct ServiceFilesystemLayout: Sendable, Equatable {
     public var tftpRoot: URL { baseRoot.appendingPathComponent("TFTP", isDirectory: true) }
     public var stateRoot: URL { baseRoot.appendingPathComponent("State", isDirectory: true) }
     public var logsRoot: URL { baseRoot.appendingPathComponent("Logs", isDirectory: true) }
+    /// Runtime files that a privilege-dropped data-plane child may open. This
+    /// remains separate from daemon-private State and its control-plane ledgers.
+    public var runtimeRoot: URL { baseRoot.appendingPathComponent("Runtime", isDirectory: true) }
 
     public init(baseRoot: URL) {
         self.baseRoot = baseRoot.standardizedFileURL
@@ -182,6 +185,7 @@ public struct ServiceFilesystemPolicy: Sendable {
         try secureDirectory(layout.tftpRoot, owner: geteuid(), group: identity.groupID, mode: 0o710)
         try secureDirectory(layout.stateRoot, owner: geteuid(), group: getegid(), mode: 0o700)
         try secureDirectory(layout.logsRoot, owner: geteuid(), group: getegid(), mode: 0o700)
+        try secureDirectory(layout.runtimeRoot, owner: identity.userID, group: identity.groupID, mode: 0o700)
         for privateRoot in [layout.imagesRoot, layout.assetsRoot, layout.stateRoot, layout.logsRoot] {
             try secureTree(
                 at: privateRoot,
@@ -192,6 +196,14 @@ public struct ServiceFilesystemPolicy: Sendable {
                 rootOwner: geteuid()
             )
         }
+        try secureTree(
+            at: layout.runtimeRoot,
+            fileOwner: identity.userID,
+            group: identity.groupID,
+            fileMode: 0o600,
+            directoryMode: 0o700,
+            rootOwner: identity.userID
+        )
     }
 
     public func sealTFTPRoot(allowedFilenames: Set<String>) throws {
@@ -228,7 +240,11 @@ public struct ServiceFilesystemPolicy: Sendable {
               rootMetadata.st_mode & S_IFMT == S_IFDIR,
               rootMetadata.st_uid == geteuid(),
               chown(layout.tftpRoot.path, geteuid(), identity.groupID) == 0,
-              chmod(layout.tftpRoot.path, 0o510) == 0 else {
+              // dnsmasq drops to the service account before opening the
+              // directory. It needs read+execute on the sealed directory to
+              // resolve the two allowlisted bootstrap names; the group still
+              // has no write capability.
+              chmod(layout.tftpRoot.path, 0o550) == 0 else {
             throw filesystemFailure("seal TFTP root", layout.tftpRoot)
         }
         try rejectExtendedACL(at: layout.tftpRoot)

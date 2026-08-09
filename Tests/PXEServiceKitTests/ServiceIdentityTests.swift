@@ -54,11 +54,14 @@ struct ServiceIdentityTests {
         #expect(try mode(of: policy.layout.assetsRoot) == 0o700)
         #expect(try mode(of: policy.layout.stateRoot) == 0o700)
         #expect(try mode(of: policy.layout.logsRoot) == 0o700)
+        #expect(try mode(of: policy.layout.runtimeRoot) == 0o700)
+        #expect(try owner(of: policy.layout.runtimeRoot).uid == identity.userID)
+        #expect(try owner(of: policy.layout.runtimeRoot).gid == identity.groupID)
 
         let bootstrap = policy.layout.tftpRoot.appendingPathComponent("undionly.kpxe")
         try Data("bootstrap".utf8).write(to: bootstrap)
         try policy.sealTFTPRoot(allowedFilenames: ["undionly.kpxe"])
-        #expect(try mode(of: policy.layout.tftpRoot) == 0o510)
+        #expect(try mode(of: policy.layout.tftpRoot) == 0o550)
         #expect(try mode(of: bootstrap) == 0o440)
         #expect(try owner(of: bootstrap).uid == geteuid())
         #expect(try owner(of: bootstrap).gid == identity.groupID)
@@ -253,6 +256,40 @@ struct PrivateBoundedLogSinkTests {
         ])
     }
 
+    @Test("dnsmasq supervisor passes a managed lease path")
+    func supervisorUsesManagedLeasePath() async throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("lease-argument-dnsmasq")
+        let argumentsFile = root.appendingPathComponent("arguments")
+        try writeIdentityTestExecutable(
+            """
+            #!/bin/sh
+            printf '%s\\n' "$@" > "\(argumentsFile.path)"
+            exec /bin/sleep 30
+            """,
+            to: executable
+        )
+        let configuration = try identityDNSMasqConfiguration(in: root)
+        let leaseFile = root.appendingPathComponent("Runtime/dnsmasq.leases")
+        let supervisor = DNSMasqSupervisor(
+            executableURL: executable,
+            configurationURL: root.appendingPathComponent("State/dnsmasq.conf"),
+            leaseFileURL: leaseFile,
+            runner: SuccessfulIdentityCommandRunner()
+        )
+
+        do {
+            try await supervisor.start(configuration)
+            let arguments = try String(contentsOf: argumentsFile, encoding: .utf8)
+            #expect(arguments.contains("--dhcp-leasefile=\(leaseFile.path)"))
+            try await supervisor.stop()
+        } catch {
+            try? await supervisor.stop()
+            throw error
+        }
+    }
+
     @Test("dnsmasq supervisor finalizes a crashed process before restart")
     func supervisorFinalizesCrashBeforeRestart() async throws {
         let root = try temporaryIdentityDirectory()
@@ -364,7 +401,7 @@ private func identityDNSMasqConfiguration(in root: URL) throws -> ProxyDHCPConfi
         try Data("bootstrap".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: file.path)
     }
-    try FileManager.default.setAttributes([.posixPermissions: 0o510], ofItemAtPath: tftpRoot.path)
+    try FileManager.default.setAttributes([.posixPermissions: 0o550], ofItemAtPath: tftpRoot.path)
     return ProxyDHCPConfiguration(
         interfaceName: "en7",
         subnetNetwork: "192.168.50.0",

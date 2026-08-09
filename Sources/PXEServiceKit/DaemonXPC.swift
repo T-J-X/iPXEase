@@ -118,11 +118,19 @@ private extension PXECore.ManagementOwnerClaim {
     private static let expectedAuthorizationExternalFormLength = MemoryLayout<AuthorizationExternalForm>.size
 
     func validate() throws {
-        guard authorizationExternalForm.count == Self.expectedAuthorizationExternalFormLength else {
-            throw ServiceError.invalidConfiguration(
-                "The management owner claim authorization proof has an invalid size. " +
-                "Expected \(Self.expectedAuthorizationExternalFormLength) bytes, got \(authorizationExternalForm.count)."
-            )
+        if requestsInteractiveAuthorization {
+            guard authorizationExternalForm.isEmpty else {
+                throw ServiceError.invalidConfiguration(
+                    "An interactive management-owner claim must not carry an external authorization proof."
+                )
+            }
+        } else {
+            guard authorizationExternalForm.count == Self.expectedAuthorizationExternalFormLength else {
+                throw ServiceError.invalidConfiguration(
+                    "The management owner claim authorization proof has an invalid size. " +
+                    "Expected \(Self.expectedAuthorizationExternalFormLength) bytes, got \(authorizationExternalForm.count)."
+                )
+            }
         }
     }
 }

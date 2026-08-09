@@ -5,23 +5,39 @@ struct StudioISOFoldersSheet: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
+    @State private var isShowingCloseWarning = false
+
     var body: some View {
-        let discoveredImages = model.sortedDiscoveredLibraryImages
+        let discoveredImages = model.visibleDiscoveredLibraryImages
+        let missingCount = model.discoveredLibraryImages.count - discoveredImages.count
 
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                     StudioLibrarySourcesManager(presentation: .library)
 
+                    Label(
+                        "Folder changes save automatically",
+                        systemImage: "checkmark.circle"
+                    )
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(StudioPalette.mint)
+                    Text("Add as many ISO folders as you need. Scans update this list immediately; Close only dismisses this window and does not undo a saved change.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
                     Divider()
 
-                    discoveredHeader(count: discoveredImages.count)
+                    discoveredHeader(count: discoveredImages.count, missingCount: missingCount)
 
                     if discoveredImages.isEmpty {
                         ContentUnavailableView(
-                            "No discovered ISOs",
+                            "No currently available discovered ISOs",
                             systemImage: "opticaldiscdrive",
-                            description: Text("Add or scan an ISO folder to discover media without serving it.")
+                            description: Text(missingCount > 0
+                                ? "The last scan no longer found these files. They remain retained for audit and will return if a later scan finds them."
+                                : "Add or scan an ISO folder to discover media without serving it.")
                         )
                         .frame(maxWidth: .infinity, minHeight: 180)
                     } else {
@@ -58,22 +74,38 @@ struct StudioISOFoldersSheet: View {
             .navigationTitle("ISO Folders")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Close", action: dismiss.callAsFunction)
+                    Button("OK", action: requestClose)
                         .accessibilityIdentifier("images.isoFolders.close")
                 }
+            }
+            .alert("A source change is still in progress", isPresented: $isShowingCloseWarning) {
+                Button("Keep Editing", role: .cancel) { }
+                Button("Close Anyway") { dismiss() }
+            } message: {
+                Text("Folder changes are saved as they happen. Closing now will not undo them; wait for the current scan or save to finish if you want to see its final result.")
             }
         }
         .frame(minWidth: 680, idealWidth: 760, minHeight: 520, idealHeight: 640)
     }
 
-    private func discoveredHeader(count: Int) -> some View {
+    private func discoveredHeader(count: Int, missingCount: Int) -> some View {
         StudioCountedSectionHeader(
             title: "Discovered ISOs",
-            subtitle: "Discovery never serves media. Verify Identity hashes the exact read-only file; an unmatched ISO can then be added explicitly as a user-owned reference.",
+            subtitle: missingCount > 0
+                ? "\(missingCount) removed file\(missingCount == 1 ? "" : "s") hidden after the last successful scan. Discovery never serves media. Verify Identity hashes the exact read-only file; an unmatched ISO can then be added explicitly as a user-owned reference."
+                : "Discovery never serves media. Verify Identity hashes the exact read-only file; an unmatched ISO can then be added explicitly as a user-owned reference.",
             symbol: "opticaldiscdrive.fill",
             count: count,
             countAccessibilityLabel: "\(count) discovered ISOs"
         )
+    }
+
+    private func requestClose() {
+        if model.isLibrarySourceDomainBusy {
+            isShowingCloseWarning = true
+        } else {
+            dismiss()
+        }
     }
 
     private func verificationDisabledHelp(

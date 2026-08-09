@@ -45,6 +45,40 @@ public struct AuthorizationServicesManagementVerifier: ManagementAuthorizationVe
 
     public init() {}
 
+    /// Requests the administrator right from the active Security Agent session
+    /// and returns the authorization kind for the authenticated XPC caller.
+    /// This runs in the unsandboxed privileged daemon; the GUI is sandboxed and
+    /// Apple does not support Authorization Services from an App Sandbox. The
+    /// right is consumed in this same call because an external form may expire
+    /// when its originating AuthorizationRef is released.
+    public static func requestInteractiveAuthorizationKind() throws -> String {
+        var authorization: AuthorizationRef?
+        let createStatus = AuthorizationCreate(nil, nil, [], &authorization)
+        guard createStatus == errAuthorizationSuccess, let authorization else {
+            throw ServiceError.invalidConfiguration("The administrator authorization context is unavailable.")
+        }
+        defer { AuthorizationFree(authorization, []) }
+
+        let copyStatus = rightName.withCString { name in
+            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+            return withUnsafeMutablePointer(to: &item) { itemPointer in
+                var rights = AuthorizationRights(count: 1, items: itemPointer)
+                return AuthorizationCopyRights(
+                    authorization,
+                    &rights,
+                    nil,
+                    [.interactionAllowed, .extendRights],
+                    nil
+                )
+            }
+        }
+        guard copyStatus == errAuthorizationSuccess else {
+            throw ServiceError.invalidConfiguration("Administrator authorization is required to establish the management owner.")
+        }
+
+        return "authorization-services:\(Self.rightName)"
+    }
+
     public func verifyInitialOwnerProof(_ proof: Data, callerUserIdentifier: UInt32) throws -> String {
         guard callerUserIdentifier > 0 else {
             throw ServiceError.invalidConfiguration("The root account cannot become the management owner.")
@@ -447,7 +481,8 @@ public actor ManagementOwnerPolicy {
     public func claimInitialOwner(
         operationID: UUID,
         proof: Data,
-        client: DaemonXPCClientIdentity
+        client: DaemonXPCClientIdentity,
+        interactiveAuthorizationKind: String? = nil
     ) async throws -> ManagementOwner {
         let existing = try await store.loadOwner()
         let operation: PrivilegedOperationKind = existing == nil
@@ -484,21 +519,25 @@ public actor ManagementOwnerPolicy {
         }
 
         let authorizationKind: String
-        do {
-            authorizationKind = try verifier.verifyInitialOwnerProof(
-                proof,
-                callerUserIdentifier: client.effectiveUserIdentifier
-            )
-        } catch {
-            try await audit(
-                operationID: operationID,
-                operation: operation,
-                client: client,
-                target: "management-owner",
-                decision: .denied,
-                detail: "The explicit authorization proof was rejected."
-            )
-            throw error
+        if let interactiveAuthorizationKind {
+            authorizationKind = interactiveAuthorizationKind
+        } else {
+            do {
+                authorizationKind = try verifier.verifyInitialOwnerProof(
+                    proof,
+                    callerUserIdentifier: client.effectiveUserIdentifier
+                )
+            } catch {
+                try await audit(
+                    operationID: operationID,
+                    operation: operation,
+                    client: client,
+                    target: "management-owner",
+                    decision: .denied,
+                    detail: "The explicit authorization proof was rejected."
+                )
+                throw error
+            }
         }
 
         let owner = ManagementOwner(

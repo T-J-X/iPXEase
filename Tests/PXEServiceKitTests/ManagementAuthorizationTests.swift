@@ -54,6 +54,26 @@ struct ManagementAuthorizationTests {
         #expect(permissions?.intValue == 0o600)
     }
 
+    @Test("a daemon-completed interactive right establishes ownership without an external form")
+    func establishesOwnerFromInteractiveAuthorizationKind() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let owner = try await policy.claimInitialOwner(
+            operationID: UUID(),
+            proof: Data(),
+            client: DaemonXPCClientIdentity(processIdentifier: 42, effectiveUserIdentifier: 501),
+            interactiveAuthorizationKind: "authorization-services:system.privilege.admin"
+        )
+        #expect(owner.authorizationKind == "authorization-services:system.privilege.admin")
+        #expect(try await store.loadOwner()?.accountIdentifier == FixedLocalAccountResolver.firstIdentity)
+    }
+
     @Test("malformed proofs are rejected without mutating management ownership")
     func malformedProofsAreRejectedSafely() async throws {
         let root = try temporaryPolicyDirectory()

@@ -52,7 +52,7 @@ filesystem policy must produce:
 | `Library/Boot`, `Library/Boot/Generations` | `root:_pxestudio` | `0710` | known `Active` pointer traversal only |
 | Active generation directories/files | `root:_pxestudio` | `0550` / `0440` | HTTP read-only |
 | Previous/inactive generation root | `root:_pxestudio` | `0500` | daemon only; contents retained for rollback |
-| `TFTP` root | `root:_pxestudio` | `0510` | known-file traversal only |
+| `TFTP` root | `root:_pxestudio` | `0550` | read/execute for dnsmasq; never writable |
 | exact allowlisted TFTP bootstrap files | `root:_pxestudio` | `0440` | dnsmasq read-only |
 | `State`, `Logs` | `root:wheel` | `0700` | daemon only |
 | `Logs/dnsmasq.log` | `root:wheel` | `0600` | bounded redacted sink |
@@ -78,7 +78,9 @@ nested, symbolic-link, hard-link, or unrecognized temporary entries block
 startup. dnsmasq intentionally does not use `tftp-secure`: that option requires
 the unprivileged runtime UID to own each file, which would let a compromised
 child chmod and rewrite it. Root ownership plus `0440` files and a root-owned
-non-writable `0510` directory is the integrity boundary.
+non-writable `0550` directory is the integrity boundary. dnsmasq needs the
+service group’s read+execute directory capability to open the allowlisted
+bootstrap files after dropping privileges; it never receives write access.
 
 Only new opens are revoked when Active changes. A file descriptor already
 pinned for an in-flight transfer remains readable by design; absolute immediate

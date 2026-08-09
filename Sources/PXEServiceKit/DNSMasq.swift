@@ -197,6 +197,9 @@ struct DNSMasqOutputFramer: Sendable {
 public actor DNSMasqSupervisor {
     public let executableURL: URL
     public let configurationURL: URL
+    /// The system default lease path is not available to a bundled daemon
+    /// after it drops to `_pxestudio`; callers provide a managed path instead.
+    public let leaseFileURL: URL?
     private let runner: any CommandRunning
     private let ownershipLedgerURL: URL?
     private let logSink: PrivateBoundedLogSink?
@@ -215,6 +218,7 @@ public actor DNSMasqSupervisor {
     public init(
         executableURL: URL,
         configurationURL: URL,
+        leaseFileURL: URL? = nil,
         ownershipLedgerURL: URL? = nil,
         runner: any CommandRunning = FoundationCommandRunner(),
         logSink: PrivateBoundedLogSink? = nil,
@@ -222,6 +226,7 @@ public actor DNSMasqSupervisor {
     ) {
         self.executableURL = executableURL
         self.configurationURL = configurationURL
+        self.leaseFileURL = leaseFileURL?.standardizedFileURL
         self.ownershipLedgerURL = ownershipLedgerURL
         self.runner = runner
         self.logSink = logSink
@@ -299,7 +304,18 @@ public actor DNSMasqSupervisor {
         let pipe = Pipe()
         let newProcess = Process()
         newProcess.executableURL = executableURL
-        newProcess.arguments = ["--keep-in-foreground", "--conf-file=\(configurationURL.path)", "--pid-file="]
+        var arguments = ["--keep-in-foreground", "--conf-file=\(configurationURL.path)", "--pid-file="]
+        if let leaseFileURL {
+            guard leaseFileURL.path.hasPrefix("/"),
+                  leaseFileURL.path != "/",
+                  leaseFileURL.path != configurationURL.path else {
+                throw ServiceError.invalidConfiguration(
+                    "dnsmasq lease storage must be a separate absolute managed path."
+                )
+            }
+            arguments.append("--dhcp-leasefile=\(leaseFileURL.path)")
+        }
+        newProcess.arguments = arguments
         newProcess.standardOutput = pipe
         newProcess.standardError = pipe
         recentOutput = ""
@@ -481,7 +497,7 @@ public actor DNSMasqSupervisor {
         guard lstat(configuration.tftpRoot.path, &rootMetadata) == 0,
               rootMetadata.st_mode & S_IFMT == S_IFDIR,
               rootMetadata.st_uid == geteuid(),
-              rootMetadata.st_mode & mode_t(0o7777) == 0o510 else {
+              rootMetadata.st_mode & mode_t(0o7777) == 0o550 else {
             throw ServiceError.invalidConfiguration(
                 "The TFTP root must be a root-owned, read-only group capability."
             )
