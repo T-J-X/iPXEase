@@ -153,17 +153,17 @@ Active-menu, helper, and physical-PXE boundaries, is recorded in
 
 ## Latest iVentoy-plan alignment gate
 
-The source/test checkpoint is `e1469b8` (later branch tip changes are
-documentation-only) and passed the direct Xcode 27 arm64
+The source/test checkpoint is `b2e0d71` and passed the direct Xcode 27 arm64
 `ARCHS=arm64 ./Scripts/check.sh` gate: 19/162/364/77 test products
 (622 total), arm64 Debug build, production fixture guard, and Q2 workflow
 smoke. The retained log is
-`.build/validation/check-search-dock-e1469b8-20260809.log`. This checkpoint
-also proves CachyOS is classified as a detection-only custom derivative and
-that every ISO in a drag selection enters the existing ordered batch importer;
+`.build/validation/check-recipe-browser-b2e0d71-20260809.log`. This checkpoint
+also proves CachyOS is classified as a detection-only custom derivative,
+exposes the complete bundled recipe catalog in Settings, and confirms that
+every ISO in a drag selection enters the existing ordered batch importer;
 the focused logs are retained in the Settings ledger. The matching explicit
 arm64 Release build and production fixture verifier passed in
-`.build/validation/release-arm64-search-dock-e1469b8-20260809.log`; the Image
+`.build/validation/release-arm64-recipe-browser-b2e0d71-20260809.log`; the Image
 Library search field is now bounded in the page header rather than an expanding
 native toolbar item. This updates local
 evidence only; Q0/Q1/Q2 guest outcomes, physical PXE, Secure Boot,
