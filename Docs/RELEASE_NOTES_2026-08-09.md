@@ -4,8 +4,9 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
-- Current synchronized tip is `26f59c667dbcd1ebc61b4a7305f1d2462575e6a6`.
-  The pinned Xcode 27 arm64 gate at this tip passed 19/167/369/77 SwiftPM
+- Current synchronized tip is `e72cf76` (`git rev-parse HEAD` and
+  `origin/master` are authoritative). The pinned Xcode 27 arm64 source gate at
+  checkpoint `26f59c667dbcd1ebc61b4a7305f1d2462575e6a6` passed 19/167/369/77 SwiftPM
   tests (632 total), the Debug build, production fixture guard, and Q2
   workflow smoke; the retained log is
   `.build/validation/check-q0-probe-final.log`.
@@ -40,6 +41,12 @@ This is a development validation checkpoint, not a public release.
   embedded daemon, and embedded HTTP server are all arm64. The exact command
   and log are recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`;
   this remains local ad-hoc build evidence, not signed distribution.
+
+- A fresh direct Xcode 27 Release build of the synchronized source, with
+  `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES` passed as build settings, also completed
+  successfully; the retained log is
+  `.build/validation/release-arm64-explicit-current.log`. The unqualified
+  Release invocation remains a known Xcode 27 beta universal-lane failure.
 
 ## Included
 
