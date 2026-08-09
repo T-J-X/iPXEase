@@ -1,10 +1,9 @@
 # Current arm64 canonical gate — 2026-08-10
 
-This record is for synchronized checkout tip
-`0c69de1521db491a282f1bea402f24241a1f4c29`. The source implementation was
-unchanged after the previously recorded source gate; this exact rerun also
-includes the synchronized evidence-only documentation commit. It is local
-source/build evidence, not PXE client qualification.
+The validated source checkout is
+`0c69de1521db491a282f1bea402f24241a1f4c29`. The current documentation tip
+`14348931a602aa90abc2d42165ffbd51d372f08b` contains only the evidence update
+below. It is local source/build evidence, not PXE client qualification.
 
 Command:
 
