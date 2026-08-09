@@ -137,7 +137,7 @@ pending a stable runner session.
   test verified Ready metadata, extracted boot assets, catalog reopen, and
   detached cleanup. A regression test covers an unrelated ambiguous system
   attachment.
-- A fresh clone of the synchronized `master` at commit `7e4e5f4` passed the
+- A fresh clone of the synchronized `master` at commit `127594d` passed the
   same `DEVELOPER_DIR=... ARCHS=arm64 ./Scripts/check.sh` gate, including
   manifest validation, the serial SwiftPM matrix, Xcode project regeneration,
   arm64 Debug build, production fixture guard, and Q2 workflow smoke. This
