@@ -84,9 +84,13 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
 
 That path produces an arm64 ad-hoc app, a per-build root-owned pairing
 manifest, and an unsigned local package. It does not provide Gatekeeper,
-notarization, or public-distribution trust. Installation and helper approval
-remain explicit steps; the PXE data plane still starts only from the Start
-action.
+notarization, or public-distribution trust. The private package installs its
+helper as the exact root-owned legacy LaunchDaemon
+`/Library/LaunchDaemons/dev.pxestudio.daemon.plist` and bootstraps it during
+administrator-approved installation; it does not use Login Items approval.
+The app labels that lifecycle "Managed by local installer" and keeps
+SMAppService repair/remove controls unavailable. The PXE data plane still
+starts only from the Start action.
 
 Create a Developer ID archive:
 
@@ -161,13 +165,22 @@ evidence; afterward, every top-level enclosure must have one nonempty Ed25519
 signature. Manual checks remain disabled in builds without a valid feed and
 public key; automatic checks and automatic installation remain off.
 
-For removal, first Stop services and use Settings → Security → Remove Privileged
-Helper. Then run `sudo make uninstall` to retain the managed library for
-reinstall, or explicitly run
-`sudo ./Scripts/uninstall.sh --purge-managed-library` for a full purge. The purge
-refuses active helpers, processes, mounts, shares, unsafe links, or an identity
-that no longer matches the locked contract. A full purge also refuses to delete
-the service identity while any process still has its real or effective UID.
+For a private local-package removal, first Stop services, then remove the
+explicitly package-managed helper job and run
+`sudo ./Scripts/uninstall.sh` to retain the managed library for reinstall:
+
+```sh
+sudo /bin/launchctl bootout system /Library/LaunchDaemons/dev.pxestudio.daemon.plist
+sudo ./Scripts/uninstall.sh
+```
+
+The uninstall script also removes that exact plist after validating its owner,
+permissions, and contract. Use
+`sudo ./Scripts/uninstall.sh --purge-managed-library` for a full purge. The
+purge refuses active helpers, processes, mounts, shares, unsafe links, or an
+identity that no longer matches the locked contract. A full purge also refuses
+to delete the service identity while any process still has its real or
+effective UID.
 
 ## Runtime component integrity
 

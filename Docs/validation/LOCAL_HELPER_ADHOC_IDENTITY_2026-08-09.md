@@ -120,3 +120,29 @@ identifier, executable, Mach service, ownership, and permissions before
 bootstrapping or removing it. No such legacy plist was present during the
 package-5 registration attempt, and no live launchd job or XPC listener was
 accepted; the lane remains a local packaging preflight only.
+
+## Package-6 legacy LaunchDaemon preflight
+
+After the source-level lifecycle guard, the direct Xcode 27 beta arm64 builder
+produced:
+
+`/Users/terry/Documents/PXE/.build/validation/local-helper-legacy-20260809/PXEStudio-local-helper-0.1.0-6-20260809T123104Z.pkg`
+
+SHA-256:
+
+`aeda5fa2924c68200440065e521350dce64af0381c8f700d6a45d7ba9f0b74a7`
+
+The package is unsigned by design (`pkgutil --check-signature` reports no
+signature), contains the root-level
+`Library/LaunchDaemons/dev.pxestudio.daemon.plist` payload, and its expanded
+postinstall contains the escaped Mach-service lookup plus
+`launchctl bootstrap system`. The arm64 app CDHash is
+`a2e74ae1f2c0d07fd80782ce0c608559af42173b`; the helper CDHash remains
+`28f2ceede71d4b94e5b505d0aca624bfba90ff4d`. This is a package/payload
+preflight only: build 6 was not installed, so no live legacy launchd job, XPC
+negotiation, replacement, rollback, or uninstall acceptance is claimed.
+
+The matching canonical arm64 gate is retained at
+`.build/validation/check-final-local-legacy-20260809.log`: SwiftPM summaries
+are 19, 153, 359, and 75 tests; the arm64 Debug Xcode build, production fixture
+guard, and structural Q2 workflow smoke all passed.

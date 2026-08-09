@@ -45,7 +45,9 @@ must remain visible until the corresponding evidence is retained.
   the private ad-hoc package still cannot complete registration because macOS
   requires a containing LaunchDaemon app to be notarized. The local package
   lane also has a separately guarded administrator-approved legacy LaunchDaemon
-  contract, but no live job was accepted in this pass. Replacement, rollback,
+  contract, but no live job was accepted in this pass. The current source also
+  hides app-owned repair/remove controls when that contract is present, and
+  uninstall validates/removes only the exact plist. Replacement, rollback,
   installed-artifact rejection, full uninstall acceptance, and signed helper
   distribution remain open. The local lane uses a deliberately separate
   ad-hoc library-validation exception; Developer ID, notarization, Gatekeeper,

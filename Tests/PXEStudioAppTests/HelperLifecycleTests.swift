@@ -137,7 +137,7 @@ struct HelperLifecycleTests {
 
     @Test("installer-managed helpers do not expose app-owned lifecycle actions")
     func installerManagedLifecycleIsReadOnly() {
-        let helper = HelperServiceStub(status: .enabled)
+        let helper = HelperServiceStub(status: .notRegistered)
         helper.supportsAppManagedLifecycle = false
         let model = StudioAppModel(service: StudioServiceStub(), helperRegistration: helper)
 
@@ -146,7 +146,7 @@ struct HelperLifecycleTests {
         #expect(!model.canRepairHelper)
         #expect(!model.canUnregisterHelper)
 
-        model.unregisterHelper()
+        model.requestHelperRegistration()
 
         #expect(helper.calls.isEmpty)
         #expect(model.presentedError?.contains("managed by the local installer") == true)

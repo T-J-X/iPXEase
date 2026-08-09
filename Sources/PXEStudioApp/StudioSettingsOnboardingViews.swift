@@ -741,8 +741,15 @@ struct StudioHelperApprovalControl: View {
                 Button("Open System Settings") { model.openHelperApprovalSettings() }
                     .disabled(model.isMaintainingHelper)
             case .notRegistered:
-                Button("Register Helper") { model.requestHelperRegistration() }
-                    .disabled(!model.canRegisterHelper)
+                if model.helperRegistrationIsInstallerManaged {
+                    Text("Managed by installer")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help("Reinstall the administrator-approved local package to register or repair this helper.")
+                } else {
+                    Button("Register Helper") { model.requestHelperRegistration() }
+                        .disabled(!model.canRegisterHelper)
+                }
             case .notFound:
                 Text("Unavailable")
                     .font(.caption)

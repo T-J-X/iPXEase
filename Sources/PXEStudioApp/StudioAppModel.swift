@@ -2963,6 +2963,10 @@ final class StudioAppModel {
     }
 
     func requestHelperRegistration() {
+        guard helperRegistration.supportsAppManagedLifecycle else {
+            presentedError = "This helper is managed by the local installer. Reinstall the local package to register or repair it."
+            return
+        }
         guard canRegisterHelper else { return }
         helperOperationState = .registering
         do {
