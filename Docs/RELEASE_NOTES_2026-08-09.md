@@ -4,6 +4,12 @@ This is a development validation checkpoint, not a public release.
 
 ## Included
 
+- Mounted Windows metadata is now decoded from bounded UTF-8 or UTF-16 files,
+  so a renamed Windows 11 ISO with UTF-16 `idwbinfo.txt` is classified from
+  its build metadata instead of falling back to Windows 10. The focused
+  arm64 readiness run passed 11/11; publication and readiness gates remain
+  unchanged.
+
 - Settings now owns one native sidebar toggle through a local bridge to its
   actual `NSSplitViewController`; it no longer routes through the global
   responder chain. The control is a custom native navigation `ToolbarItem`, so
@@ -43,15 +49,13 @@ This is a development validation checkpoint, not a public release.
   installer-managed local helper is present so a stale or unpaired Debug build
   is not mistaken for the protected installed app. `Scripts/launch-installed-pxease.command`
   opens `/Applications/PXE Studio.app` for helper validation.
-- The canonical arm64 gate passes for this source checkpoint, including the
-  full serial SwiftPM matrix (19, 164, 365, and 77 tests; 625 total), generated
-  Xcode project, Debug app, production fixture guard, and Q2 workflow smoke.
-  The current checkpoint is `8e317d5` and the retained log is
-  `.build/validation/check-partition-layout-8e317d5-20260809.log`; its serial
-  summaries are 19/164/365/77 (625 total). The matching explicit arm64-only
-  Release build and production-content verifier passed in
-  `.build/validation/release-arm64-partition-layout-8e317d5-rerun-20260809.log`
-  and `.build/validation/release-arm64-partition-layout-8e317d5-verify-20260809.log`.
+- The canonical arm64 gate passes for source checkpoint `2f659fb`, including
+  the full serial SwiftPM matrix (19, 166, 366, and 77 tests; 628 total),
+  generated Xcode project, Debug app, production fixture guard, and Q2
+  workflow smoke. The retained log is
+  `.build/validation/check-windows-metadata-final-20260809.log`; its serial
+  summaries are 19/166/366/77 (628 total). This is build and workflow-smoke
+  evidence only; VM, physical PXE, and signed-distribution gates remain open.
 - The exact retained Windows LTSC media test passes local inspection, asset
   extraction, catalog reopen, and cleanup checks.
 - ISO source-folder handling now accepts multiple new folders in one picker

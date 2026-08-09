@@ -55,6 +55,12 @@ It is a worklist and truth boundary, not a qualification claim.
   idwbinfo.txt, and autorun.inf instead of trusting an ISO filename. CachyOS
   kernel/initramfs naming variants are recognized without changing the
   fail-closed recipe policy.
+- Windows metadata decoding now accepts bounded UTF-8 and UTF-16LE/BE files,
+  including UTF-16 `idwbinfo.txt` without relying on the source filename. The
+  focused arm64 readiness suite passed 11/11 in
+  `.build/validation/windows-metadata-focused-20260809.xcresult` and its log.
+  This corrects the Windows 11-versus-10 presentation fallback only; it does
+  not unlock Windows readiness, driver injection, or client publication.
 - Boot Profiles expose immutable Active client-menu metadata separately from
   the next eligible plan. Custom iPXE is editable only as a disabled draft;
   production publication continues to reject it.
@@ -95,7 +101,7 @@ It is a worklist and truth boundary, not a qualification claim.
 - Prepared media now receives a bounded, read-only partition-header inspection
   after its exact bytes are copied and hashed. GPT, MBR, Hybrid GPT/MBR, or Not
   detected is persisted through catalog schema 14 and shown in the Image
-  Library inspector. `PXEServiceKitTests` passed 365/365, including synthetic
+  Library inspector. `PXEServiceKitTests` passed 366/366, including synthetic
   header classification and referenced-image persistence. This is advisory
   metadata only: changing a partition table, firmware policy, Secure Boot
   qualification, or publication state remains impossible through this fact.
@@ -116,13 +122,13 @@ firmware restriction. No readiness, Secure Boot, partition, driver, or client
 publication claim is changed by this UI path.
 
 The direct arm64 Debug build-for-testing passed in
-`.build/validation/action-required-firmware-build-20260809.log`. The canonical
-arm64 gate passed 19/166/365/77 tests (627 total), the Debug build, fixture
-guard, and Q2 structural smoke in
-`.build/validation/check-action-required-firmware-final-20260809.log` (exit
-0). The explicit arm64 Release build and production-content verifier passed in
-`.build/validation/release-arm64-action-required-firmware-20260809.log` and
-`.build/validation/release-arm64-action-required-firmware-verify-20260809.log`.
+`.build/validation/action-required-firmware-build-20260809.log`. The current
+canonical arm64 gate passed 19/166/366/77 tests (628 total), the Debug build,
+fixture guard, and Q2 structural smoke in
+`.build/validation/check-windows-metadata-final-20260809.log` (exit 0). The
+Windows metadata focused suite is retained in
+`.build/validation/windows-metadata-focused-20260809.xcresult`; no publication
+qualification is implied.
 
 ## Still open and deliberately gated
 

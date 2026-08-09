@@ -346,7 +346,17 @@ public struct BundledISOClassifier: ISOClassifying {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 256 * 1_024) else { return nil }
-        return String(data: data, encoding: .utf8)
+        // Windows metadata files such as sources/idwbinfo.txt and
+        // sources/product.ini are frequently UTF-16LE (with or without a
+        // BOM). A failed UTF-8 decode must not silently turn mounted Windows
+        // 11 media into the filename-based Windows 10 fallback.
+        if let utf8 = String(data: data, encoding: .utf8), !utf8.contains("\0") {
+            return utf8
+        }
+        if let littleEndian = String(data: data, encoding: .utf16LittleEndian) {
+            return littleEndian
+        }
+        return String(data: data, encoding: .utf16BigEndian)
     }
 
     private func regularNonEmptyFile(_ relativePath: String, in root: URL) -> URL? {

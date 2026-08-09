@@ -54,6 +54,39 @@ struct ReadinessTests {
         #expect(classification.recommendation?.contains("disabled") == true)
     }
 
+    @Test("mounted Windows metadata decodes UTF-16 and preserves Windows 11 build identity")
+    func decodesUTF16WindowsBuildMetadata() async throws {
+        let root = try readinessTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (path, contents) in [
+            ("sources/boot.wim", "wim"),
+            ("boot/bcd", "bcd"),
+        ] {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data(contents.utf8).write(to: url)
+        }
+        let metadataURL = root.appendingPathComponent("sources/idwbinfo.txt")
+        let metadata = "BuildNumber = 26100\r\nProductName = Windows 11"
+        let metadataBytes = try #require(metadata.data(using: .utf16LittleEndian))
+        var encodedMetadata = Data([0xFF, 0xFE])
+        encodedMetadata.append(metadataBytes)
+        try encodedMetadata.write(to: metadataURL)
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "windows10-renamed.iso",
+            mountedAt: root
+        )
+
+        #expect(classification.family == .windows11)
+        #expect(classification.displayName == "Windows 11")
+        #expect(classification.supportedFirmware.isEmpty)
+        #expect(classification.recommendation?.contains("disabled") == true)
+    }
+
     @Test("CachyOS detection uses its derivative recipe without inventing readiness")
     func detectsCachyOSAsCustomDerivative() async throws {
         let root = try readinessTemporaryDirectory()
