@@ -66,11 +66,11 @@ must remain visible until the corresponding evidence is retained.
   `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md`.
 
 - The current canonical HEAD
-  source/test checkpoint `c607fc0` passed the complete arm64
+  source/test checkpoint `a0c2f0c` passed the complete arm64
   `Scripts/check.sh` gate with
-  19/161/363/77 test products (620 total), the
+  19/162/364/77 test products (622 total), the
   Xcode Debug build, production fixture guard, and Q2 structural smoke. The
-  retained final log is `.build/validation/check-pure-menu-policy-20260809.log`.
+  retained final log is `.build/validation/check-cachyos-batch-import-20260809.log`.
   This does not close the separately listed VM, physical, signed-distribution, or
   full UI-matrix limitations.
 - The attempted all-method production UI rerun on this host was interrupted

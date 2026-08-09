@@ -153,13 +153,14 @@ Active-menu, helper, and physical-PXE boundaries, is recorded in
 
 ## Latest iVentoy-plan alignment gate
 
-The source/test checkpoint is `c607fc0` (the subsequent branch tip changes are
-documentation-only) and passed the direct Xcode 27
-arm64 `ARCHS=arm64 ./Scripts/check.sh` gate: 19/161/363/77 test products
-(620 total), arm64 Debug build, production fixture guard, and Q2 workflow
+The source/test checkpoint is `a0c2f0c` (later branch tip changes are
+documentation-only) and passed the direct Xcode 27 arm64
+`ARCHS=arm64 ./Scripts/check.sh` gate: 19/162/364/77 test products
+(622 total), arm64 Debug build, production fixture guard, and Q2 workflow
 smoke. The retained log is
-`.build/validation/check-pure-menu-policy-20260809.log`. A focused 3/3 app
-test now directly proves that the pure client-menu projection excludes a Ready
-Windows snapshot. This updates local evidence only; Q0/Q1/Q2 guest outcomes,
-physical PXE, Secure Boot, unattended-install adapters, and signed helper
-distribution remain open.
+`.build/validation/check-cachyos-batch-import-20260809.log`. This checkpoint
+also proves CachyOS is classified as a detection-only custom derivative and
+that every ISO in a drag selection enters the existing ordered batch importer;
+the focused logs are retained in the Settings ledger. This updates local
+evidence only; Q0/Q1/Q2 guest outcomes, physical PXE, Secure Boot,
+unattended-install adapters, and signed helper distribution remain open.
