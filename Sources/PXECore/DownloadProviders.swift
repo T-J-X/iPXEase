@@ -1247,4 +1247,163 @@ public extension DownloadProviderManifest {
             )
         )
     }
+
+    /// Debian and Arch are intentionally offered as official download
+    /// sources even though their current bundled recipes remain
+    /// Action Required. Download provenance and image readiness are separate
+    /// gates: a verified download must never be mistaken for client-menu
+    /// qualification.
+    static let builtInDebian: DownloadProviderManifest = {
+        let releaseRoot = URL(string: "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/")!
+        return DownloadProviderManifest(
+            providerID: "org.pxestudio.debian-official",
+            version: SemanticVersion("1.0.0")!,
+            displayName: "Debian official images",
+            publisher: "The Debian Project",
+            provenance: URL(string: "https://www.debian.org/download.en.html")!,
+            trustTier: .officialBuiltIn,
+            createdAt: Date(timeIntervalSince1970: 1_780_000_000),
+            releaseNotes: "Debian 13.6.0 amd64 netinst media with publisher-signed checksum provenance. PXEase keeps Debian Action Required until its image-specific recipe and client qualification are retained.",
+            artifacts: [
+                DownloadProviderArtifact(
+                    id: "debian-13.6.0-netinst-amd64",
+                    displayName: "Debian 13.6.0 netinst (amd64)",
+                    product: "Debian",
+                    version: "13.6.0",
+                    edition: "netinst",
+                    variant: "stable",
+                    architecture: .x86_64,
+                    family: .debian,
+                    filename: "debian-13.6.0-amd64-netinst.iso",
+                    byteCount: 791_674_880,
+                    sha256: "65273beed27b2df543b68b65630ba525cfbad8df2b12035732b2dff87d6664e7",
+                    sources: [
+                        DownloadProviderSource(
+                            id: "debian-cdimage",
+                            displayName: "Debian CD image service",
+                            url: releaseRoot.appendingPathComponent("debian-13.6.0-amd64-netinst.iso"),
+                            allowedRedirectHosts: ["cdimage.debian.org"],
+                            priority: 0
+                        ),
+                    ],
+                    publisherVerification: DownloadPublisherVerification(
+                        kind: .signedChecksumDigestPinnedByApplication,
+                        checksumDocumentURL: releaseRoot.appendingPathComponent("SHA256SUMS"),
+                        checksumSignatureURL: releaseRoot.appendingPathComponent("SHA256SUMS.sign"),
+                        signingKeyFingerprint: "10460DAD76165AD81FBC0CE9988021A964E6EA7D"
+                    ),
+                    compatibleRecipeID: "org.pxestudio.debian.stable",
+                    releaseNotes: "Debian 13.6.0 stable amd64 network installer. The media is download-verifiable; PXEase does not advertise it until the Debian recipe and client qualification gates pass.",
+                    licenseURL: URL(string: "https://www.debian.org/legal/licenses/")!,
+                    supportsRangeRequests: true
+                ),
+            ]
+        )
+    }()
+
+    static let builtInArchLinux: DownloadProviderManifest = {
+        let releaseRoot = URL(string: "https://geo.mirror.pkgbuild.com/iso/2026.07.01/")!
+        return DownloadProviderManifest(
+            providerID: "org.pxestudio.archlinux-official",
+            version: SemanticVersion("1.0.0")!,
+            displayName: "Arch Linux official images",
+            publisher: "Arch Linux",
+            provenance: URL(string: "https://archlinux.org/download/")!,
+            trustTier: .officialBuiltIn,
+            createdAt: Date(timeIntervalSince1970: 1_780_000_000),
+            releaseNotes: "Arch Linux 2026.07.01 x86-64 installation media with publisher-signed checksum provenance. PXEase keeps Arch Linux Action Required until its complete archiso payload strategy and client qualification are retained.",
+            artifacts: [
+                DownloadProviderArtifact(
+                    id: "archlinux-2026.07.01-x86_64",
+                    displayName: "Arch Linux 2026.07.01 (x86-64)",
+                    product: "Arch Linux",
+                    version: "2026.07.01",
+                    edition: "Install media",
+                    variant: "x86-64",
+                    architecture: .x86_64,
+                    family: .archLinux,
+                    filename: "archlinux-2026.07.01-x86_64.iso",
+                    byteCount: 1_583_022_080,
+                    sha256: "e86295dc0bdf9b85a5a9256810c553239689d2ae8e80eeec81b4e2e910d8a6c0",
+                    sources: [
+                        DownloadProviderSource(
+                            id: "arch-geo-mirror",
+                            displayName: "Arch geo mirror",
+                            url: releaseRoot.appendingPathComponent("archlinux-2026.07.01-x86_64.iso"),
+                            allowedRedirectHosts: ["geo.mirror.pkgbuild.com"],
+                            priority: 0
+                        ),
+                    ],
+                    publisherVerification: DownloadPublisherVerification(
+                        kind: .signedChecksumDigestPinnedByApplication,
+                        checksumDocumentURL: releaseRoot.appendingPathComponent("sha256sums.txt"),
+                        checksumSignatureURL: releaseRoot.appendingPathComponent("sha256sums.txt.sig"),
+                        signingKeyFingerprint: "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C"
+                    ),
+                    compatibleRecipeID: "org.pxestudio.archlinux",
+                    releaseNotes: "Arch Linux 2026.07.01 x86-64 install media. The ISO digest is pinned to official checksum metadata; PXEase does not claim a publishable archiso payload.",
+                    licenseURL: URL(string: "https://wiki.archlinux.org/title/License")!,
+                    supportsRangeRequests: true
+                ),
+            ]
+        )
+    }()
+
+    static func builtInDebianArchive() throws -> DownloadProviderArchive {
+        let canonical = try DownloadProviderCanonicalizer.encode(.builtInDebian)
+        return DownloadProviderArchive(
+            canonicalManifest: canonical,
+            manifestSHA256: DownloadProviderVerifier.sha256(canonical),
+            signatureAlgorithm: .applicationBundleSeal,
+            keyID: "application-bundle",
+            signature: Data()
+        )
+    }
+
+    static func builtInArchLinuxArchive() throws -> DownloadProviderArchive {
+        let canonical = try DownloadProviderCanonicalizer.encode(.builtInArchLinux)
+        return DownloadProviderArchive(
+            canonicalManifest: canonical,
+            manifestSHA256: DownloadProviderVerifier.sha256(canonical),
+            signatureAlgorithm: .applicationBundleSeal,
+            keyID: "application-bundle",
+            signature: Data()
+        )
+    }
+
+    static func verifiedBuiltInDebian(
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+    ) throws -> VerifiedDownloadProvider {
+        let archive = try builtInDebianArchive()
+        return try DownloadProviderVerifier.verify(
+            archive,
+            context: DownloadProviderVerificationContext(
+                appVersion: appVersion,
+                bundledManifestDigests: [builtInDebian.providerID: archive.manifestSHA256]
+            )
+        )
+    }
+
+    static func verifiedBuiltInArchLinux(
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+    ) throws -> VerifiedDownloadProvider {
+        let archive = try builtInArchLinuxArchive()
+        return try DownloadProviderVerifier.verify(
+            archive,
+            context: DownloadProviderVerificationContext(
+                appVersion: appVersion,
+                bundledManifestDigests: [builtInArchLinux.providerID: archive.manifestSHA256]
+            )
+        )
+    }
+
+    static func verifiedBuiltInOfficialCatalog(
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+    ) throws -> [VerifiedDownloadProvider] {
+        try [
+            verifiedBuiltInUbuntu(appVersion: appVersion),
+            verifiedBuiltInDebian(appVersion: appVersion),
+            verifiedBuiltInArchLinux(appVersion: appVersion),
+        ]
+    }
 }

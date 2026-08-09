@@ -28,6 +28,31 @@ struct DownloadProviderTests {
         #expect(older.sources.allSatisfy { $0.url.scheme == "https" })
     }
 
+    @Test("bundled Debian and Arch providers are exact, official, and remain qualification-gated")
+    func bundledDebianAndArchProviders() throws {
+        let providers = try DownloadProviderManifest.verifiedBuiltInOfficialCatalog()
+        #expect(providers.map(\.manifest.providerID) == [
+            DownloadProviderManifest.builtInUbuntu.providerID,
+            DownloadProviderManifest.builtInDebian.providerID,
+            DownloadProviderManifest.builtInArchLinux.providerID,
+        ])
+
+        let debian = try #require(providers[1].manifest.artifacts.first)
+        #expect(debian.version == "13.6.0")
+        #expect(debian.byteCount == 791_674_880)
+        #expect(debian.sha256 == "65273beed27b2df543b68b65630ba525cfbad8df2b12035732b2dff87d6664e7")
+        #expect(debian.compatibleRecipeID == "org.pxestudio.debian.stable")
+        #expect(debian.publisherVerification.signingKeyFingerprint == "10460DAD76165AD81FBC0CE9988021A964E6EA7D")
+
+        let arch = try #require(providers[2].manifest.artifacts.first)
+        #expect(arch.version == "2026.07.01")
+        #expect(arch.byteCount == 1_583_022_080)
+        #expect(arch.sha256 == "e86295dc0bdf9b85a5a9256810c553239689d2ae8e80eeec81b4e2e910d8a6c0")
+        #expect(arch.compatibleRecipeID == "org.pxestudio.archlinux")
+        #expect(arch.publisherVerification.signingKeyFingerprint == "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C")
+        #expect(providers.dropFirst().allSatisfy { $0.manifest.trustTier == .officialBuiltIn })
+    }
+
     @Test("pinned Ed25519 provider verifies exact bytes and rejects altered manifests")
     func signedProvider() throws {
         let privateKey = Curve25519.Signing.PrivateKey()

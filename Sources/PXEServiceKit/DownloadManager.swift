@@ -33,7 +33,7 @@ public actor DownloadManager {
     private let catalogStore: CatalogStore
     private let transport: any DownloadTransport
     private let verifiedImporter: VerifiedImporter
-    private let seedProvider: VerifiedDownloadProvider
+    private let seedProviders: [VerifiedDownloadProvider]
     private let availableCapacity: CapacityProvider
     private let managedFileRemover: ManagedFileRemover
     private let minimumFreeSpaceReserve: Int64
@@ -68,7 +68,8 @@ public actor DownloadManager {
         self.library = library
         self.catalogStore = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
         self.transport = transport
-        self.seedProvider = try seedProvider ?? DownloadProviderManifest.verifiedBuiltInUbuntu()
+        self.seedProviders = try seedProvider.map { [$0] }
+            ?? DownloadProviderManifest.verifiedBuiltInOfficialCatalog()
         self.minimumFreeSpaceReserve = minimumFreeSpaceReserve
         self.availableCapacity = availableCapacity
         self.managedFileRemover = managedFileRemover
@@ -259,7 +260,7 @@ public actor DownloadManager {
         recovered = true
         do {
             var listing = try await catalogStore.downloadListing()
-            if !listing.providers.contains(where: {
+            for seedProvider in seedProviders where !listing.providers.contains(where: {
                 $0.providerID == seedProvider.manifest.providerID && $0.version == seedProvider.manifest.version
             }) {
                 listing = try await catalogStore.installDownloadProvider(

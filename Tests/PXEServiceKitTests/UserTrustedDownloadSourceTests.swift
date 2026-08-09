@@ -12,7 +12,7 @@ struct UserTrustedDownloadSourceTests {
         defer { fixture.cleanup() }
         let manager = try fixture.manager()
         let initial = try await manager.listing()
-        #expect(initial.providers.count == 1)
+        #expect(initial.providers.count == 3)
 
         var request = fixture.installRequest
         request.expectedRevision = initial.revision

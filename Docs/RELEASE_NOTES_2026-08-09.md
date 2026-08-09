@@ -11,6 +11,18 @@ This is a development validation checkpoint, not a public release.
   `Docs/validation/ARM64_CANONICAL_GATE_FINAL_2026-08-09.md` and
   `.build/validation/check-final-33d8c85-20260809.log`.
 
+- The built-in download catalog now seeds official Debian 13.6.0 amd64
+  netinst and Arch Linux 2026.07.01 x86-64 entries alongside Ubuntu. Exact
+  sizes, SHA-256 values, HTTPS sources, and publisher key fingerprints are
+  pinned in immutable manifests; Debian and Arch remain Action Required for
+  client publication. Focused provider/user-source coverage passed 6/6 and
+  4/4 on arm64. See
+  `Docs/validation/OFFICIAL_DOWNLOAD_CATALOG_2026-08-09.md` and
+  `.build/validation/official-provider-catalog-focused-20260809.log`.
+  The follow-up canonical gate for this code slice passed 20/167/369/78
+  (634 total) plus the arm64 Debug build and Q2 structural smoke; see
+  `.build/validation/check-official-download-catalog-20260809.log`.
+
 ## Latest local helper preflight
 
 - Package 18 was rebuilt from synchronized source tip `bc271d7` with the
