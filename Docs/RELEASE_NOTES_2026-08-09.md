@@ -11,8 +11,8 @@ This is a development validation checkpoint, not a public release.
   production fixture guard, and Q2 structural smoke. The exact retained log
   is `.build/validation/check-import-rebase.log`.
 - A no-hardlink fresh clone detached at the exact synchronized checkpoint
-  repeated the same gate successfully: 19/167/367/77 SwiftPM tests (630
-  total), arm64 Debug build, production fixture guard, and Q2 structural
+  `89831b6` repeated the same gate successfully: 19/167/369/77 SwiftPM tests
+  (632 total), arm64 Debug build, production fixture guard, and Q2 structural
   smoke. The retained command and result are in
   `Docs/validation/FRESH_CLONE_ARM64_GATE_2026-08-09.md`.
 - A fresh non-privileged Q0 emulator probe reached SeaBIOS/iPXE and the

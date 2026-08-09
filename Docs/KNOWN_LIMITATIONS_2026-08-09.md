@@ -115,8 +115,8 @@ must remain visible until the corresponding evidence is retained.
   is the installed local helper lane described above; this still does not
   prove signed distribution, helper replacement/rollback beyond this package,
   or physical PXE qualification.
-- A no-hardlink fresh clone at exact `188d66abb734596f4b104a38106f56ceedffc82d`
-  reran the same arm64 gate successfully (19/167/367/77, 630 tests, Debug
+- A no-hardlink fresh clone at exact `89831b6c41a6a3d5e56f8cc8b80fc7d8d3497977`
+  reran the same arm64 gate successfully (19/167/369/77, 632 tests, Debug
   build, fixture guard, and Q2 workflow smoke). The retained result is
   `Docs/validation/FRESH_CLONE_ARM64_GATE_2026-08-09.md`; this confirms
   checkout reproducibility only and is not guest, physical-PXE, or
