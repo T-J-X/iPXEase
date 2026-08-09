@@ -104,12 +104,13 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- The prior source/test checkpoint `8b80a1b` (with later documentation-only
-  commits on top) passed the complete arm64 `Scripts/check.sh` gate with
+- The current source/test checkpoint `26f59c6` passed the complete arm64
+  `Scripts/check.sh` gate with
   19/167/369/77 test
   products (632 total), the Xcode Debug build, production fixture guard, and
   Q2 structural smoke. The exact command and retained output are in
-  `.build/validation/check-import-rebase.log`.
+  `.build/validation/check-q0-probe-final.log`. This remains local
+  build/workflow evidence rather than PXE client qualification.
 - ISO import now retries one optimistic catalog revision conflict against the
   authoritative catalog, preserving concurrent images. Repeated conflicts,
   duplicate content, and capacity failures remain fail-closed; durable

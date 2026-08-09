@@ -4,6 +4,18 @@ This is a development validation checkpoint, not a public release.
 
 ## Current synchronized verification
 
+- Current synchronized tip is `26f59c667dbcd1ebc61b4a7305f1d2462575e6a6`.
+  The pinned Xcode 27 arm64 gate at this tip passed 19/167/369/77 SwiftPM
+  tests (632 total), the Debug build, production fixture guard, and Q2
+  workflow smoke; the retained log is
+  `.build/validation/check-q0-probe-final.log`.
+- The bounded Q0 firmware/ISO rerun at this tip reached SeaBIOS/iPXE and the
+  Ubuntu GRUB menu. OVMF reached its EFI shell/CD mapping but not an Ubuntu
+  boot entry before timeout. The retained bundle is
+  `/Users/terry/Documents/PXE-Evidence/2026-08-09/q0-vm-readiness-local-final/`;
+  it remains readiness-only and does not claim PXEase menu delivery, guest
+  installation, physical PXE, or Q0/Q1/Q2 acceptance.
+
 - Prior source checkpoint `8b80a1b` was clean and passed the source/build gate;
   later documentation-only commits have advanced the synchronized tip while
   preserving that source result. `git rev-parse HEAD` and `origin/master` are

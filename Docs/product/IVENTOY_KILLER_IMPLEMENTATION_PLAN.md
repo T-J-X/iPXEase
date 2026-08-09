@@ -114,17 +114,17 @@ media; it is shown in Image Library but never changes readiness or publication.
 
 The original branch ledger above is retained as historical provenance. The
 PXEase integration has since completed the locally verifiable portions of the
-plan through source/test checkpoint `b1cf2e9`.
+plan through source/test checkpoint `26f59c6`.
 
 | Area | Current local status | Evidence / boundary |
 |---|---|---|
-| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Current canonical arm64 gate at `b1cf2e9`: 19 + 167 + 369 + 77 test products (632 total), arm64 Debug build, fixture guard, and Q2 workflow smoke; retained at `.build/validation/check-dnsmasq-lease-parent.log`. |
+| Management, readiness, lifecycle, source discovery, reconciliation | Complete locally | Current canonical arm64 gate at `26f59c6`: 19 + 167 + 369 + 77 test products (632 total), arm64 Debug build, fixture guard, and Q2 workflow smoke; retained at `.build/validation/check-q0-probe-final.log`. |
 | Trusted recipes, downloads, immutable menus, Windows staging | Complete as fail-closed local foundations | Focused Stage-4 download/source gate, exact Windows orchestration, CachyOS derivative metadata, and multi-ISO batch/drop import tests are retained in `Docs/validation/ISO_IMPORT_BOOT_CONFIGURATION_SCOPE_2026-08-09.md` and the focused logs; Windows/Ubuntu client publication remains policy-blocked until its required evidence tiers are retained. |
 | Action Required image configuration | Partial, fail-closed | Image Library can create and edit a disabled draft for an unpublished image, including validated firmware where available, draft-only BIOS/UEFI intent for unvalidated media, kernel arguments, and custom iPXE text. It now also presents a persisted, advisory GPT/MBR/Hybrid header fact. It never changes digest-bound identity/readiness or enables publication; GPT/MBR mutation, VMD/driver injection, unattended seeds, and arbitrary signed recipe authoring remain open. Focused ProfileMutation coverage passed 8/8 in `action-required-firmware-focused-20260809.xcresult`; the canonical arm64 gate is `check-action-required-firmware-final-20260809.log`. |
 | Active client menu | Generation-bound and truthful | Active entries are read from the immutable generation metadata; mutable desired profiles are presented separately and never substituted when Active metadata is missing or legacy. |
 | Helper packaging and local identity | Preflight only | Arm64 local package 17 and exact ad-hoc peer identity checks are retained in `Docs/validation/LOCAL_HELPER_PACKAGE17_PREFLIGHT_2026-08-09.md`; package 16 remains the installed local lane. No SMAppService approval, replacement, rollback, or signed distribution is claimed. |
 | Unattended installation, driver/VMD injection, custom boot adapters | Open | Multiple-source/batch import, exact Windows presentation metadata, and disabled custom iPXE drafts are implemented. Typed manual/automated profile contracts remain fail-closed; no adapter or driver bundle is advertised as publishable without end-to-end validation and recovery evidence. |
-| Q0/Q1/Q2, physical PXE, Secure Boot, Windows qualification | Open external gates | The visible Ubuntu VM run proved transport/firmware reachability only; no guest marker/reboot or PXEase Q0/Q1 verdict was retained. Physical ASUS/LAN, bridged capture, and signed firmware paths remain required. |
+| Q0/Q1/Q2, physical PXE, Secure Boot, Windows qualification | Open external gates | The bounded Ubuntu firmware/ISO rerun reached SeaBIOS/iPXE and GRUB, while OVMF reached its EFI shell/CD mapping; no guest marker/reboot or PXEase Q0/Q1 verdict was retained. Physical ASUS/LAN, bridged capture, and signed firmware paths remain required. |
 
 The plan therefore tracks the implemented local backend and its explicit
 boundaries without converting fixture, user-net, or workflow-scaffold results
