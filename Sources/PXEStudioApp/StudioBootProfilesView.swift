@@ -124,7 +124,7 @@ struct StudioBootProfilesView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
-            .background(StudioSurfaceBackground(surface: .grouped))
+            .background { StudioSurfaceBackground(surface: .grouped) }
             .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
 
             HStack {

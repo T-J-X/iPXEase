@@ -32,7 +32,7 @@ struct StudioImageLibraryView: View {
 
             content
         }
-        .background(dropBackground)
+        .background { dropBackground }
         .overlay { dropOverlay }
         .dropDestination(for: URL.self) { urls, _ in
             guard model.canImportImage,

@@ -518,7 +518,7 @@ struct StudioMenuBarView: View {
         } else {
             openWindow(id: "main")
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     private func menuMetric(_ title: String, _ value: String) -> some View {

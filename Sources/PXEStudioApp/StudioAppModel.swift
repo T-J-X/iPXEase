@@ -193,13 +193,13 @@ final class StudioAppModel {
     var librarySourceFailure: StudioLibrarySourceFailure?
     var librarySourcesAreStale: Bool { librarySourceState.failure != nil }
     private var libraryTaxonomyState = StudioLoadableState(value: StudioLibraryTaxonomy.empty)
-    var libraryTaxonomy: StudioLibraryTaxonomy {
-        get { libraryTaxonomyState.value }
-        set { libraryTaxonomyState.value = newValue }
-    }
+    var libraryTaxonomy: StudioLibraryTaxonomy { libraryTaxonomyState.value }
     var isRefreshingLibraryTaxonomy: Bool { libraryTaxonomyState.phase.isLoading }
     var libraryTaxonomyFailure: String? { libraryTaxonomyState.failure?.message }
     var libraryTaxonomyIsStale: Bool { libraryTaxonomyState.freshness == .stale }
+    var libraryTaxonomyHasUsableSnapshot: Bool {
+        libraryTaxonomyState.freshness != .unavailable
+    }
     var isShowingBulkOrganizer = false
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
@@ -1781,7 +1781,7 @@ final class StudioAppModel {
         }
     }
 
-    func refreshLibraryTaxonomy() async {
+    func refreshLibraryTaxonomy(presentsError: Bool = false) async {
         guard !isRefreshingLibraryTaxonomy,
               !isTaxonomyOperationRunning,
               !isImageMetadataOperationRunning else { return }
@@ -1791,12 +1791,14 @@ final class StudioAppModel {
         } catch {
             let message = mapServiceError(error, action: "load library categories and tags")
             libraryTaxonomyState.fail(message)
-            presentedError = message
+            if presentsError {
+                presentedError = message
+            }
         }
     }
 
-    func refreshLibraryTaxonomy() {
-        Task { await refreshLibraryTaxonomy() }
+    func refreshLibraryTaxonomy(presentsError: Bool = false) {
+        Task { await refreshLibraryTaxonomy(presentsError: presentsError) }
     }
 
     func claimManagementOwner() {

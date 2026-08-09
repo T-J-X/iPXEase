@@ -6,6 +6,63 @@ import Testing
 @Suite("Library organization")
 @MainActor
 struct LibraryOrganizationTests {
+    @Test("passive first taxonomy refresh keeps helper failure inline")
+    func passiveFirstTaxonomyRefreshKeepsFailureInline() async {
+        let service = StudioServiceStub()
+        service.libraryTaxonomyResults = [
+            .failure(StudioServiceError.helperUnavailable),
+        ]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshLibraryTaxonomy()
+
+        #expect(!model.libraryTaxonomyIsStale)
+        #expect(!model.libraryTaxonomyHasUsableSnapshot)
+        #expect(model.libraryTaxonomyFailure == "PXE Studio could not reach its privileged helper.")
+        #expect(model.presentedError == nil)
+    }
+
+    @Test("passive taxonomy reload preserves last-known data without a modal")
+    func passiveTaxonomyReloadPreservesLastKnownData() async {
+        let category = ImageCategory(name: "Linux")
+        let taxonomy = StudioLibraryTaxonomy(
+            categories: [category],
+            tags: [],
+            categoryMemberships: [],
+            tagMemberships: []
+        )
+        let service = StudioServiceStub()
+        service.libraryTaxonomyResults = [
+            .success(taxonomy),
+            .failure(StudioServiceError.helperUnavailable),
+        ]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshLibraryTaxonomy()
+        await model.refreshLibraryTaxonomy()
+
+        #expect(model.libraryTaxonomyIsStale)
+        #expect(model.libraryTaxonomyHasUsableSnapshot)
+        #expect(model.libraryTaxonomy.categories == [category])
+        #expect(model.libraryTaxonomyFailure == "PXE Studio could not reach its privileged helper.")
+        #expect(model.presentedError == nil)
+    }
+
+    @Test("explicit taxonomy retry presents helper failure")
+    func explicitTaxonomyRetryPresentsFailure() async {
+        let service = StudioServiceStub()
+        service.libraryTaxonomyResults = [
+            .failure(StudioServiceError.helperUnavailable),
+        ]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshLibraryTaxonomy(presentsError: true)
+
+        #expect(!model.libraryTaxonomyIsStale)
+        #expect(!model.libraryTaxonomyHasUsableSnapshot)
+        #expect(model.presentedError == "PXE Studio could not reach its privileged helper.")
+    }
+
     @Test("bulk organization preserves selection and exposes every target outcome")
     func bulkOrganizationPreservesSelection() async throws {
         let firstID = UUID()

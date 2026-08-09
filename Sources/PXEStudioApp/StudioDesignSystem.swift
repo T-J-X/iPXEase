@@ -271,7 +271,7 @@ struct StudioCard<Content: View>: View {
     var body: some View {
         content
             .padding(padding)
-            .background(StudioSurfaceBackground(surface: surface))
+            .background { StudioSurfaceBackground(surface: surface) }
     }
 }
 
@@ -463,6 +463,7 @@ struct StudioNotice: View {
     var actionTitle: String?
     var action: (() -> Void)?
     var actionAccessibilityIdentifier: String? = nil
+    var actionDisabled = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -507,8 +508,10 @@ struct StudioNotice: View {
             if let actionAccessibilityIdentifier {
                 Button(actionTitle, action: action)
                     .accessibilityIdentifier(actionAccessibilityIdentifier)
+                    .disabled(actionDisabled)
             } else {
                 Button(actionTitle, action: action)
+                    .disabled(actionDisabled)
             }
         }
     }

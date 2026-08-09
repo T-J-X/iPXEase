@@ -47,7 +47,7 @@ struct StudioDownloadsSettingsView: View {
         } else {
             openWindow(id: "main")
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 }
 

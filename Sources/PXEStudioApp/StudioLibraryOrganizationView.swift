@@ -10,12 +10,14 @@ struct StudioLibraryOrganizationSettings: View {
 
     var body: some View {
         Section("Categories") {
-            if model.libraryTaxonomyIsStale, let failure = model.libraryTaxonomyFailure {
-                Label("Showing last-known categories: \(failure)", systemImage: "clock.badge.exclamationmark")
-                    .font(.caption)
-                    .foregroundStyle(StudioPalette.amber)
+            if let failure = model.libraryTaxonomyFailure {
+                StudioLibraryMetadataFailureNotice(
+                    failure: failure,
+                    isStale: model.libraryTaxonomyIsStale
+                )
             }
-            if model.libraryTaxonomy.categories.isEmpty {
+            if model.libraryTaxonomy.categories.isEmpty,
+               model.libraryTaxonomyFailure == nil {
                 Text("No image categories yet.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -50,7 +52,8 @@ struct StudioLibraryOrganizationSettings: View {
         }
 
         Section("Tags") {
-            if model.libraryTaxonomy.tags.isEmpty {
+            if model.libraryTaxonomy.tags.isEmpty,
+               model.libraryTaxonomyFailure == nil {
                 Text("No image tags yet.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -294,13 +297,23 @@ struct StudioBulkOrganizationSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if let failure = model.libraryTaxonomyFailure {
+                    Section("Library metadata") {
+                        StudioLibraryMetadataFailureNotice(
+                            failure: failure,
+                            isStale: model.libraryTaxonomyIsStale
+                        )
+                    }
+                }
+
                 Section {
                     Toggle("Change categories", isOn: $applyCategories)
                     Picker("Category action", selection: $categoryMode) {
                         ForEach(ImageMetadataBulkMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(!applyCategories)
-                    if model.libraryTaxonomy.categories.isEmpty {
+                    if model.libraryTaxonomy.categories.isEmpty,
+                       model.libraryTaxonomyFailure == nil {
                         Text("Create a category in Library settings first.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -319,7 +332,8 @@ struct StudioBulkOrganizationSheet: View {
                         ForEach(ImageMetadataBulkMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .disabled(!applyTags)
-                    if model.libraryTaxonomy.tags.isEmpty {
+                    if model.libraryTaxonomy.tags.isEmpty,
+                       model.libraryTaxonomyFailure == nil {
                         Text("Create a tag in Library settings first.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -375,7 +389,7 @@ struct StudioBulkOrganizationSheet: View {
                     ))
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!canApply || model.isImageMetadataOperationRunning)
+                .disabled(!canApply)
             }
             .padding()
         }
@@ -389,7 +403,10 @@ struct StudioBulkOrganizationSheet: View {
     }
 
     private var canApply: Bool {
-        !orderedImageIDs.isEmpty && (applyCategories || applyTags)
+        !model.isLibraryMetadataOperationRunning
+            && model.libraryTaxonomyHasUsableSnapshot
+            && !orderedImageIDs.isEmpty
+            && (applyCategories || applyTags)
     }
 
     private func membershipBinding(_ id: UUID, in selection: Binding<Set<UUID>>) -> Binding<Bool> {
@@ -408,6 +425,29 @@ struct StudioBulkOrganizationSheet: View {
 
     private func uuidOrder(_ first: UUID, _ second: UUID) -> Bool {
         first.uuidString < second.uuidString
+    }
+}
+
+struct StudioLibraryMetadataFailureNotice: View {
+    @Environment(StudioAppModel.self) private var model
+
+    let failure: String
+    let isStale: Bool
+    var unavailableTitle = "Library metadata is unavailable"
+    var staleTitle = "Showing last-known library metadata"
+
+    var body: some View {
+        StudioNotice(
+            title: isStale ? staleTitle : unavailableTitle,
+            detail: failure,
+            symbol: isStale ? "clock.badge.exclamationmark" : "exclamationmark.triangle",
+            tint: StudioPalette.amber,
+            actionTitle: "Retry library metadata refresh",
+            action: { model.refreshLibraryTaxonomy(presentsError: true) },
+            actionAccessibilityIdentifier: "libraryTaxonomy.retry",
+            actionDisabled: model.isLibraryMetadataOperationRunning
+        )
+        .accessibilityIdentifier("libraryTaxonomy.failure")
     }
 }
 

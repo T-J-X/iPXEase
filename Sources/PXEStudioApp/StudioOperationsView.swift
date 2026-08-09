@@ -53,6 +53,17 @@ struct StudioOperationsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let failure = model.libraryTaxonomyFailure {
+                    Section("Catalog data status") {
+                        StudioLibraryMetadataFailureNotice(
+                            failure: failure,
+                            isStale: model.libraryTaxonomyIsStale,
+                            unavailableTitle: "Catalog operation history is unavailable",
+                            staleTitle: "Showing last-known catalog operation history"
+                        )
+                    }
+                }
+
                 if !activeCatalogOperations.isEmpty {
                     Section("Active durable operations") {
                         ForEach(activeCatalogOperations) { operation in
@@ -122,6 +133,7 @@ struct StudioOperationsView: View {
                    durableDownloads.isEmpty,
                    model.operations.history.isEmpty,
                    model.libraryTaxonomy.operations.isEmpty,
+                   model.libraryTaxonomyFailure == nil,
                    daemonImportJobs.isEmpty {
                     ContentUnavailableView(
                         "No operations yet",

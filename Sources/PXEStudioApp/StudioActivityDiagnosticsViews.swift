@@ -101,7 +101,7 @@ struct StudioActivityView: View {
                                 Divider().padding(.leading, 52)
                             }
                         }
-                        .background(StudioSurfaceBackground(surface: .grouped))
+                        .background { StudioSurfaceBackground(surface: .grouped) }
                         .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
                         .padding(.horizontal, StudioSpacing.xLarge)
                         .padding(.bottom, StudioSpacing.xLarge)
