@@ -16,6 +16,12 @@ round-trip preservation. This is metadata groundwork for future recipe and
 firmware qualification; it does not close Q0/Q1/Q2, Secure Boot, driver/VMD,
 custom signed adapters, or physical PXE gates.
 
+The companion Windows driver inventory slice is documented in
+`WINDOWS_DRIVER_INVENTORY_2026-08-10.md`. It safely inventories extracted INF
+metadata and recognizes (but does not execute) user-supplied RST/VMD
+executables. It does not inject drivers, modify an ISO, or enable unattended
+installation.
+
 Validation retained for this slice:
 
 - Direct Xcode 27 arm64 Debug build-for-testing: `.build/xcode-observed-firmware-20260810`
