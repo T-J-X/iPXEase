@@ -34,14 +34,15 @@ Validation retained:
   result at `.build/xcode-driver-inventory-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-21-34-+0100.xcresult`.
 - The matching SwiftPM-focused run passed 3/3 in
   `.build/validation/windows-driver-inventory-swift-20260810.log`.
-- The expanded SwiftPM-focused run passed 5/5, including architecture and
+- The expanded SwiftPM-focused run passed 6/6, including architecture,
+  complete hardware-ID coverage, and
   hardware-ID selection plus executable-source blocking, in
-  `.build/validation/windows-driver-selection-swift-20260810.log`.
-- The matching direct Xcode focused run passed 5/5 in
-  `.build/xcode-driver-selection-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-27-02-+0100.xcresult`.
+  `.build/validation/windows-driver-selection-safety-swift-20260810.log`.
+- The matching direct Xcode focused run passed 6/6 in
+  `.build/xcode-driver-selection-safety-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-30-23-+0100.xcresult`.
 - Canonical `ARCHS=arm64 ./Scripts/check.sh` passed in
-  `.build/validation/check-arm64-driver-selection-20260810.log`: 20 + 174 +
-  384 + 79 = 657 tests, followed by the arm64 Debug build, production fixture
+  `.build/validation/check-arm64-driver-selection-safety-20260810.log`: 20 +
+  174 + 385 + 79 = 658 tests, followed by the arm64 Debug build, production fixture
   guard, and Q2 workflow smoke.
 
 The Q2 line above is the repository's workflow smoke only. It does not close

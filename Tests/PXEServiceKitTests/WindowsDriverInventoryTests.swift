@@ -113,6 +113,35 @@ struct WindowsDriverInventoryTests {
         #expect(plan.matchingRecords.isEmpty)
     }
 
+    @Test("partially covered hardware requests remain blocked")
+    func blocksPartialHardwareCoverage() {
+        let inspection = WindowsDriverSourceInspection(
+            sourceKind: .extractedDirectory,
+            sourceName: "Intel RST",
+            sourceSHA256: String(repeating: "c", count: 64),
+            sourceByteCount: 100,
+            disposition: .inventoryReady,
+            records: [
+                .init(
+                    relativePath: "iaStor.inf",
+                    architectures: [.x86_64],
+                    hardwareIDs: ["PCI\\VEN_8086&DEV_9A0B"]
+                ),
+            ]
+        )
+        let plan = WindowsDriverInventory.planSelection(
+            from: inspection,
+            targetArchitecture: .x86_64,
+            hardwareIDs: [
+                "PCI\\VEN_8086&DEV_9A0B",
+                "PCI\\VEN_8086&DEV_FFFF",
+            ]
+        )
+        #expect(!plan.isReadyForReview)
+        #expect(plan.blockReason == .noMatchingHardwareID)
+        #expect(plan.unmatchedHardwareIDs == ["PCI\\VEN_8086&DEV_FFFF"])
+    }
+
     @Test("symlinked driver sources fail closed")
     func rejectsSymlinkSource() throws {
         let target = FileManager.default.temporaryDirectory

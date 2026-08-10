@@ -86,7 +86,7 @@ public struct WindowsDriverSelectionPlan: Codable, Equatable, Sendable {
     public var blockReason: BlockReason?
 
     public var isReadyForReview: Bool {
-        blockReason == nil && !matchingRecords.isEmpty
+        blockReason == nil && !matchingRecords.isEmpty && unmatchedHardwareIDs.isEmpty
     }
 }
 
@@ -191,7 +191,7 @@ public enum WindowsDriverInventory {
             requestedHardwareIDs: requested,
             matchingRecords: matching,
             unmatchedHardwareIDs: unmatched,
-            blockReason: matching.isEmpty ? .noMatchingHardwareID : nil
+            blockReason: matching.isEmpty || !unmatched.isEmpty ? .noMatchingHardwareID : nil
         )
     }
 
