@@ -2,6 +2,14 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 arm64 Release artifact gate (`3c7ff12`)
+
+- The exact synchronized tree produced a successful constrained arm64 Release
+  app with arm64 PXEase, daemon, and HTTP binaries. The unconstrained universal
+  attempt still hits Xcode 27 beta’s x86_64 Swift compatibility-link failure;
+  universal Release support remains unclaimed. See
+  `Docs/validation/RELEASE_ARM64_3C7FF12_2026-08-10.md`.
+
 ## 2026-08-10 exact-tip fresh-clone gate (`6e87b24`)
 
 - A no-hardlink fresh clone of the exact pushed Windows identity checkpoint
