@@ -2,6 +2,14 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 Q0 VM smoke refresh (`cad9ca2`)
+
+- The bounded non-vmnet Ubuntu ISO probe reached the SeaBIOS/iPXE/GRUB menu;
+  the UEFI probe entered its internal shell after failing to find the virtual
+  DVD. No PXEase menu or guest install marker was observed. See
+  `Docs/validation/Q0_VM_READINESS_CAD9_2026-08-10.md` for the exact ISO hash,
+  logs, and non-claim.
+
 ## 2026-08-10 arm64 Release artifact gate (`3c7ff12`)
 
 - The exact synchronized tree produced a successful constrained arm64 Release
