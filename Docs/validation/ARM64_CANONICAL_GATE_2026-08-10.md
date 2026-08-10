@@ -1,5 +1,34 @@
 # Current arm64 canonical gate — 2026-08-10
 
+## Current checkpoint — `2fc95d2`
+
+The synchronized source checkout is `2fc95d2` (`open the newest direct Xcode
+product`), pushed to `origin/master`. The local launcher now considers direct
+Xcode products under `.build/xcode-*/Build/Products/*/PXE Studio.app` in
+addition to validation and distribution artifacts, and rejects incomplete app
+bundles before choosing the newest artifact. `Scripts/open-latest-local-app.sh
+--print` selected the newest valid direct Xcode product during this run.
+
+The canonical arm64 gate completed successfully in
+`.build/validation/check-arm64-launcher-2fc95d2-20260810.log` (local, ignored):
+exit 0, serial SwiftPM summaries of 21 + 178 + 389 + 79 = **667 tests**, an
+arm64 Debug `** BUILD SUCCEEDED **`, the production-content fixture guard, and
+Q2 compatibility workflow smoke. The final line is `All manifest, SwiftPM, and
+Xcode checks passed (validated architectures: arm64).`
+
+The direct Xcode ReleaseTooling run also executed the new launcher assertion
+successfully. The surrounding 19-test suite is not a clean focused pass: 12
+pre-existing archive/tooling tests fail inside the app-container sandbox when
+their shell fixtures attempt temporary files. An attempted method-name filter
+completed with zero tests, so neither result is counted as a standalone focused
+pass. The canonical SwiftPM gate above is the authoritative validation for this
+change.
+
+This remains local build/tooling evidence only. Ubuntu and Windows client
+qualification, Secure Boot, unattended installation, Q0/Q1/Q2 client evidence,
+physical PXE, helper replacement/rollback, notarization, and signed
+distribution remain open gates.
+
 ## Current checkpoint — `38a7c07`
 
 The synchronized source checkout used for the latest local verification is
