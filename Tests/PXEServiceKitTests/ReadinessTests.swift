@@ -133,6 +133,32 @@ struct ReadinessTests {
         }
     }
 
+    @Test("derivative filename hints expose metadata without boot evidence")
+    func detectsDerivativeFilenameHintsWithoutBootEvidence() async throws {
+        let cases: [(filename: String, name: String, base: PXEServiceKit.OperatingSystemFamily)] = [
+            ("cachyos-desktop-linux-260628.iso", "CachyOS", .archLinux),
+            ("Nobara-43-Official.iso", "Nobara", .fedora),
+            ("bazzite-nvidia-open-stable-live-amd64.iso", "Bazzite", .fedora),
+            ("pop-os_22.04_amd64.iso", "Pop!_OS", .ubuntu)
+        ]
+
+        for item in cases {
+            let classification = try await BundledISOClassifier().classify(
+                sourceFilename: item.filename,
+                mountedAt: nil
+            )
+
+            #expect(classification.family == .custom)
+            #expect(classification.displayName == item.name)
+            #expect(classification.detectedBaseFamily == item.base)
+            #expect(classification.architecture == .unknown)
+            #expect(classification.supportedFirmware.isEmpty)
+            #expect(classification.requiredRelativePaths.isEmpty)
+            #expect(classification.recipeID == nil)
+            #expect(classification.recommendation?.contains("filename only") == true)
+        }
+    }
+
     @Test("Windows inspection stays action-required and stages no boot assets")
     func quarantinesWindowsMedia() async throws {
         let root = try readinessTemporaryDirectory()
@@ -248,6 +274,7 @@ struct ReadinessTests {
         #expect(classification.family == .custom)
         #expect(classification.displayName == "CachyOS")
         #expect(classification.recipeID == "org.pxestudio.cachyos")
+        #expect(classification.detectedBaseFamily == .archLinux)
         #expect(classification.architecture == .x86_64)
         #expect(classification.supportedFirmware == [.bios, .uefiX64])
         #expect(classification.recommendation?.contains("detection-only") == true)

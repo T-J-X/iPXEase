@@ -201,6 +201,7 @@ public struct BundledISOClassifier: ISOClassifying {
                 return unsupported(named: "CachyOS", reason: "CachyOS boot assets are missing.")
             }
             var result = linux(.custom, name: "CachyOS", filename: lowerName, info: "", paths: paths)
+            result.detectedBaseFamily = .archLinux
             result.recommendation = "CachyOS is detection-only until its derivative payload, microcode ordering, and release-specific source are qualified."
             return validateLinuxRecipe(
                 result,
@@ -231,10 +232,29 @@ public struct BundledISOClassifier: ISOClassifying {
                 volumeLabel: mountedVolumeLabel(root) ?? filenameLabel(lowerName)
             )
         }
-        return .unknown
+        return classificationFromFilename(lowerName)
     }
 
-    private func classificationFromFilename(_: String) -> ISOClassification {
+    private func classificationFromFilename(_ lowerName: String) -> ISOClassification {
+        let derivative: (name: String, base: OperatingSystemFamily)? = if lowerName.contains("cachyos") {
+            ("CachyOS", .archLinux)
+        } else if lowerName.contains("nobara") {
+            ("Nobara", .fedora)
+        } else if lowerName.contains("bazzite") {
+            ("Bazzite", .fedora)
+        } else if lowerName.contains("pop!_os") || lowerName.contains("pop-os") || lowerName.contains("pop_os") {
+            ("Pop!_OS", .ubuntu)
+        } else {
+            nil
+        }
+        if let derivative {
+            return ISOClassification(
+                family: .custom,
+                displayName: derivative.name,
+                recommendation: "\(derivative.name) was detected from its filename only. Mount inspection and a complete derivative payload are required before firmware or client-publication claims.",
+                detectedBaseFamily: derivative.base
+            )
+        }
         return ISOClassification(
             family: .unknown,
             displayName: "Unverified ISO",

@@ -182,6 +182,10 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     /// readiness. Nil means the bytes were not inspected (legacy records or a
     /// referenced-only observation before preparation).
     public var partitionLayout: ISOPartitionLayout?
+    /// A bounded derivative relationship detected from mounted layout or an
+    /// explicit derivative filename hint. This is presentation metadata only;
+    /// it never supplies a recipe, firmware evidence, or client qualification.
+    public var detectedBaseFamily: OperatingSystemFamily?
 
     public init(
         family: OperatingSystemFamily,
@@ -197,7 +201,8 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         recipePackVersion: String? = nil,
         recipePackManifestSHA256: String? = nil,
         windowsMedia: WindowsMediaMetadata? = nil,
-        partitionLayout: ISOPartitionLayout? = nil
+        partitionLayout: ISOPartitionLayout? = nil,
+        detectedBaseFamily: OperatingSystemFamily? = nil
     ) {
         self.family = family
         self.displayName = displayName
@@ -213,6 +218,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         self.recipePackManifestSHA256 = recipePackManifestSHA256
         self.windowsMedia = windowsMedia
         self.partitionLayout = partitionLayout
+        self.detectedBaseFamily = detectedBaseFamily
     }
 
     public static let unknown = ISOClassification(

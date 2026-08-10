@@ -3115,11 +3115,23 @@ public actor DaemonServiceRuntime {
         if let layout = image.classification.partitionLayout {
             metadata["partition.layout"] = layout.displayName
         }
-        if image.classification.recipeID == "org.pxestudio.cachyos" {
-            // CachyOS is a detected Arch derivative, not a qualified Arch
-            // publication. Keep the relationship visible as bounded
-            // presentation metadata while preserving the custom family and
-            // detection-only readiness policy.
+        if let detectedBaseFamily = image.classification.detectedBaseFamily {
+            // Derivative relationships are bounded presentation metadata only.
+            // They do not grant a recipe, firmware support, readiness, or
+            // client-publication qualification.
+            metadata["os.baseFamily"] = switch detectedBaseFamily {
+            case .ubuntu: "Ubuntu"
+            case .debian: "Debian"
+            case .fedora: "Fedora"
+            case .archLinux: "Arch Linux"
+            case .custom: "Custom"
+            case .windows10, .windows11: "Windows"
+            case .unknown: "Unknown"
+            }
+            metadata["os.derivative"] = image.classification.displayName
+        } else if image.classification.recipeID == "org.pxestudio.cachyos" {
+            // Preserve metadata for legacy CachyOS rows written before the
+            // explicit detectedBaseFamily field was introduced.
             metadata["os.baseFamily"] = "Arch Linux"
             metadata["os.derivative"] = "CachyOS"
         }
