@@ -36,6 +36,16 @@ toolchain: SwiftPM/XCTest products 20 + 169 + 372 + 79 (640 tests total),
 arm64 Debug build, fixture guard, and Q2 workflow smoke. The retained log is
 `.build/validation/check-arm64-family-qualification-20260810-final2.log`.
 
+As an additional packaging/build check, a direct Xcode 27 arm64 Release build
+also passed with `ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`. The app, embedded daemon,
+and HTTP server are all arm64, and the production-content guard passed. The
+retained build log is
+`.build/validation/release-arm64-family-qualification-20260810-final2.log`;
+the artifact was produced under
+`/tmp/pxease-release-arm64-family-qualification-20260810-final/Build/Products/Release/PXE Studio.app`.
+This is unsigned/local build evidence only; it is not Developer ID signing,
+notarization, helper registration, or physical install evidence.
+
 This does not advance any family to qualified. Ubuntu, Windows, Fedora,
 Debian, Arch derivatives, custom adapters, Q0/Q1/Q2, physical PXE, Secure
 Boot, unattended delivery, and signed helper/distribution gates remain open.
