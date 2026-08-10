@@ -85,6 +85,11 @@ It is a worklist and truth boundary, not a qualification claim.
   `.build/validation/windows-metadata-focused-20260809.xcresult` and its log.
   This corrects the Windows 11-versus-10 presentation fallback only; it does
   not unlock Windows readiness, driver injection, or client publication.
+- Import and verified-download provider labels are now treated as presentation
+  hints. If mounted/build metadata has established Windows 10 or Windows 11,
+  a contradictory provider label cannot overwrite that family; a consistent
+  label may still add edition detail. The focused `ReadinessTests` run passed
+  13/13 after this regression was added.
 - The current parser follow-up additionally handles `CurrentBuildNumber`,
   `BuildLabEx`, and dotted NT build metadata and stores the bounded detected
   build as the classification version. Ordinary and UTF-16LE mounted-media

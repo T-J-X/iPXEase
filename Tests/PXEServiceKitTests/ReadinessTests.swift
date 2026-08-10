@@ -6,6 +6,28 @@ import Testing
 
 @Suite("Boot readiness truth")
 struct ReadinessTests {
+    @Test("provider display hints cannot contradict mounted Windows family")
+    func providerDisplayHintPreservesWindowsIdentity() {
+        var windows11 = ISOClassification(
+            family: .windows11,
+            displayName: "Windows 11",
+            version: "26100"
+        )
+        windows11.applyImportDisplayName("Windows 10 consumer editions")
+        #expect(windows11.displayName == "Windows 11")
+
+        windows11.applyImportDisplayName("Windows 11 IoT Enterprise LTSC 2024")
+        #expect(windows11.displayName == "Windows 11 IoT Enterprise LTSC 2024")
+
+        var windows10 = ISOClassification(
+            family: .windows10,
+            displayName: "Windows 10",
+            version: "19045"
+        )
+        windows10.applyImportDisplayName("Windows 11")
+        #expect(windows10.displayName == "Windows 10")
+    }
+
     @Test("filename-only classification stays unknown")
     func rejectsFilenameOnlyClassification() async throws {
         for filename in ["ubuntu-24.04.4.iso", "windows11.iso"] {

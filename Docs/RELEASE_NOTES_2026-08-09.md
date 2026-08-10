@@ -14,6 +14,14 @@ This is a development validation checkpoint, not a public release.
   physical PXE, unattended installation, Secure Boot, helper lifecycle, or
   signed distribution.
 
+## 2026-08-10 authoritative Windows display identity
+
+- Mounted/build-derived Windows 10/11 classification now wins over a
+  contradictory provider `preferredDisplayName` (such as a stale “Windows 10”
+  artifact label), while a consistent label may add edition detail. The
+  focused arm64 `ReadinessTests` run passed 13/13. This corrects presentation
+  metadata only; Windows publication remains Q2-gated.
+
 ## 2026-08-10 exact pushed-tip canonical gate
 
 - The synchronized pushed tip `84beb74` passed the pinned Xcode 27 arm64

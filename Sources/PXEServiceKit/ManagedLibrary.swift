@@ -1063,9 +1063,7 @@ public actor ManagedLibrary {
             try faultInjector(.validatedPersisted)
             try Task.checkCancellation()
 
-            if let preferredName = request.preferredDisplayName {
-                classification.displayName = preferredName
-            }
+            classification.applyImportDisplayName(request.preferredDisplayName)
             // The ISO bytes were already copied and hashed above. Read only
             // the bounded header region for a truthful GPT/MBR fact; this
             // never changes readiness or publication policy.
@@ -1980,10 +1978,7 @@ public actor ManagedLibrary {
         try faultInjector(.validatedPersisted)
         try Task.checkCancellation()
 
-        if let preferredName = options.preferredDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !preferredName.isEmpty {
-            classification.displayName = String(preferredName.prefix(120))
-        }
+        classification.applyImportDisplayName(options.preferredDisplayName)
         // Keep layout metadata bounded and advisory. The exact ISO digest and
         // readiness result remain the only publication authorities.
         classification.partitionLayout = try? ISOPartitionLayoutInspector.inspect(

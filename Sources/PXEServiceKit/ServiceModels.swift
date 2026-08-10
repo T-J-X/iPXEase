@@ -222,6 +222,30 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     )
 }
 
+extension ISOClassification {
+    /// Provider labels are presentation hints only. Once mounted inspection
+    /// has established a Windows family, never let a stale artifact label
+    /// change Windows 10 into Windows 11 (or the reverse). A consistent
+    /// provider label may still add edition/channel detail to the title.
+    mutating func applyImportDisplayName(_ preferredName: String?) {
+        guard let preferredName = preferredName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !preferredName.isEmpty else { return }
+        let boundedName = String(preferredName.prefix(120))
+        switch family {
+        case .windows10, .windows11:
+            let normalized = boundedName.lowercased()
+            let expectedToken = family == .windows11 ? "windows 11" : "windows 10"
+            let oppositeToken = family == .windows11 ? "windows 10" : "windows 11"
+            guard normalized.contains(expectedToken), !normalized.contains(oppositeToken) else {
+                return
+            }
+            displayName = boundedName
+        default:
+            displayName = boundedName
+        }
+    }
+}
+
 public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public var originalFilename: String
