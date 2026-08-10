@@ -34,6 +34,14 @@ Secure Boot, unattended installation, Q0/Q1/Q2 client evidence, physical PXE,
 helper replacement/rollback, notarization, and signed distribution remain
 open gates.
 
+The final canonical arm64 gate for this pushed tip is retained at
+`.build/validation/check-arm64-release-evidence-19d1d0b.log` (local, ignored).
+It exited 0 with serial SwiftPM summaries of 20 + 178 + 389 + 79 = 666 tests,
+an arm64 Debug `** BUILD SUCCEEDED **`, the production fixture guard, and Q2
+compatibility workflow smoke. The final line is `All manifest, SwiftPM, and
+Xcode checks passed (validated architectures: arm64).` This remains local
+verification, not client boot or distribution evidence.
+
 The synchronized source checkout used for the latest source-change run was
 `8e91ea2` (the exact pushed Windows import-identity fix). This is local
 source/build evidence, not PXE client qualification.
