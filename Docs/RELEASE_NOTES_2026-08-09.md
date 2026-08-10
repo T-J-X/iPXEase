@@ -22,6 +22,20 @@ This is a development validation checkpoint, not a public release.
   focused arm64 `ReadinessTests` run passed 13/13. This corrects presentation
   metadata only; Windows publication remains Q2-gated.
 
+## 2026-08-10 exact source-change fresh-clone gate
+
+- The pushed source change `8e91ea20b9c7d26412c9d2908bf373def8c412f4` passed
+  `Scripts/check.sh` from a local `--no-hardlinks` fresh clone with the pinned
+  Xcode 27 arm64 lane: 20/168/370/79 SwiftPM products (637 tests), generated
+  arm64 Debug build, production-content fixture guard, and Q2 structural
+  workflow smoke. The retained log is
+  `.build/validation/fresh-check-8e91ea2-20260810.log`. The outer shell wrapper
+  reported a zsh variable-name error only after `check.sh` completed; the
+  retained log's final success line is authoritative. This remains local
+  reproducibility evidence and does not close Q0/Q1/Q2 client evidence,
+  physical PXE, unattended installation, Secure Boot, helper replacement or
+  rollback, or signed distribution.
+
 ## 2026-08-10 exact pushed-tip canonical gate
 
 - The synchronized pushed tip `84beb74` passed the pinned Xcode 27 arm64

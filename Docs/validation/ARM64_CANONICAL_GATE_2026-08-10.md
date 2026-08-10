@@ -1,9 +1,8 @@
 # Current arm64 canonical gate — 2026-08-10
 
-The synchronized source checkout used for this run was
-`84beb74` (the exact pushed documentation checkpoint over the already-tested
-source). This is local source/build
-evidence, not PXE client qualification.
+The synchronized source checkout used for the latest source-change run was
+`8e91ea2` (the exact pushed Windows import-identity fix). This is local
+source/build evidence, not PXE client qualification.
 
 Command:
 
@@ -12,11 +11,11 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
   ARCHS=arm64 ./Scripts/check.sh
 ```
 
-Retained log: `.build/validation/check-current-84beb74-20260810.log`
+Retained log: `.build/validation/check-windows-display-identity-20260810.log`
 (local, ignored).
 
-Result: exit 0. The serial SwiftPM products passed 20 + 168 + 369 + 79 =
-636 tests. The same run completed the generated Xcode arm64 Debug build,
+Result: exit 0. The serial SwiftPM products passed 20 + 168 + 370 + 79 =
+637 tests. The same run completed the generated Xcode arm64 Debug build,
 production-content fixture guard, and Q2 workflow structural smoke. Direct
 Xcode 27 arm64 build-for-testing also passed in
 `.build/validation/menu-freshness-build-20260810.log`.
@@ -38,7 +37,23 @@ The Q2 result is structural workflow smoke only. Q0/Q1/Q2 client evidence,
 physical ASUS PXE, unattended installation, Secure Boot, helper replacement or
 rollback, and signed distribution remain open.
 
-## Exact pushed-tip fresh-clone confirmation — `a21a8cb`
+## Exact source-change fresh-clone confirmation — `8e91ea2`
+
+The pushed source change `8e91ea20b9c7d26412c9d2908bf373def8c412f4` was
+validated from a local `--no-hardlinks` fresh clone. The gate log itself
+completed successfully with 20 + 168 + 370 + 79 = 637 serial SwiftPM tests,
+the generated arm64 Debug build, production-content fixture guard, and Q2
+structural workflow smoke. The retained log is
+`.build/validation/fresh-check-8e91ea2-20260810.log` (local, ignored).
+
+The shell wrapper used to launch the clone gate returned a separate zsh
+variable-name error after `check.sh` had completed; the retained log's final
+`All manifest, SwiftPM, and Xcode checks passed` line is the authoritative gate
+result. This does not close Q0/Q1/Q2 client evidence, physical PXE,
+unattended installation, Secure Boot, helper replacement/rollback, or signed
+distribution.
+
+## Historical exact pushed-tip fresh-clone confirmation — `a21a8cb`
 
 The final synchronized tip `a21a8cb48b1c5d9b7cd4cb0318f93d5664c90c68` was
 validated from a local `--no-hardlinks` fresh clone. The arm64 gate exited 0
