@@ -63,6 +63,34 @@ struct ImageLibraryPresentationTests {
         #expect(managed.metadataSummary == "ISO metadata unavailable")
     }
 
+    @Test("referenced attention media exposes preparation without implying publication")
+    func referencedPreparationAction() {
+        let referenced = image(
+            id: UUID(),
+            name: "Referenced CachyOS",
+            family: .custom,
+            readiness: .actionRequired,
+            isReferencedOnly: true
+        )
+        let readyReferenced = image(
+            id: UUID(),
+            name: "Prepared media",
+            readiness: .ready,
+            isReferencedOnly: true
+        )
+        let managed = image(
+            id: UUID(),
+            name: "Managed review",
+            readiness: .actionRequired
+        )
+
+        #expect(StudioImagePreparationPresentation.actionTitle == "Review locations & Prepare…")
+        #expect(StudioImagePreparationPresentation.detail(for: referenced)?.contains("managed copy") == true)
+        #expect(StudioImagePreparationPresentation.detail(for: readyReferenced) == nil)
+        #expect(StudioImagePreparationPresentation.detail(for: managed) == nil)
+        #expect(referenced.readiness == .actionRequired)
+    }
+
     @Test("inspected partition layout is visible without becoming a readiness claim")
     func partitionLayoutMetadata() {
         let image = image(

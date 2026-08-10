@@ -947,6 +947,22 @@ struct StudioImageInspector: View {
                     )
                 }
 
+                if let preparationDetail = StudioImagePreparationPresentation.detail(for: image) {
+                    StudioNotice(
+                        title: "Metadata pending preparation",
+                        detail: preparationDetail,
+                        symbol: "shippingbox.and.arrow.backward",
+                        tint: StudioPalette.indigo
+                    )
+                    Button(StudioImagePreparationPresentation.actionTitle, systemImage: "internaldrive") {
+                        model.openImageLocationManager(for: image.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.canManageImageLocations)
+                    .help(model.imagePreparationHelp(for: image.id))
+                    .accessibilityIdentifier("images.locations.prepare")
+                }
+
                 Divider()
                 StudioPropertyRow(title: "Operating system", value: image.family.rawValue)
                 if let baseFamily = image.metadata["os.baseFamily"] {
@@ -1014,6 +1030,15 @@ struct StudioImageInspector: View {
                 model.saveProfile(profile, completion: completion)
             }
         }
+    }
+}
+
+enum StudioImagePreparationPresentation {
+    static let actionTitle = "Review locations & Prepare…"
+
+    static func detail(for image: StudioBootImage) -> String? {
+        guard image.isReferencedOnly, image.readiness != .ready else { return nil }
+        return "This user-owned ISO stays in its original folder. PXEase must verify the exact source and create a managed copy before inspecting boot assets or offering firmware-specific profile choices."
     }
 }
 
