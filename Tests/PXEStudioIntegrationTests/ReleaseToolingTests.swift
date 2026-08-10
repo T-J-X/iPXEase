@@ -30,6 +30,16 @@ struct ReleaseToolingTests {
         #expect(result.status == 0, Comment(rawValue: result.output))
     }
 
+    @Test("latest local launcher includes direct Xcode products")
+    func latestLocalLauncherIncludesXcodeProducts() throws {
+        let source = try scriptSource("Scripts/open-latest-local-app.sh")
+
+        #expect(source.contains(".build/xcode-*/Build/Products/*/'PXE Studio.app'"))
+        #expect(source.contains("Contents/Info.plist"))
+        #expect(source.contains("Contents/MacOS/PXE Studio"))
+        #expect(source.contains("setopt null_glob"))
+    }
+
     @Test("full uninstall is explicit and refuses an active helper")
     func uninstallSafetyContract() throws {
         let script = repositoryRoot.appendingPathComponent("Scripts/uninstall.sh")

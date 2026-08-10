@@ -1,5 +1,6 @@
 #!/bin/zsh
 set -euo pipefail
+setopt null_glob
 
 repo_root="${0:A:h:h}"
 typeset -a candidates
@@ -10,8 +11,14 @@ else
     print_only=0
 fi
 
-for app in "$repo_root"/.build/validation/*/'PXE Studio.app' "$repo_root"/dist/local-helper/'PXE Studio.app'; do
+for app in \
+    "$repo_root"/.build/validation/*/'PXE Studio.app' \
+    "$repo_root"/.build/xcode-*/Build/Products/*/'PXE Studio.app' \
+    "$repo_root"/dist/'PXE Studio.app' \
+    "$repo_root"/dist/local-helper/'PXE Studio.app'; do
     [[ -d "$app" ]] || continue
+    [[ -f "$app/Contents/Info.plist" ]] || continue
+    [[ -x "$app/Contents/MacOS/PXE Studio" ]] || continue
     candidates+=("$app")
 done
 
