@@ -114,8 +114,8 @@ media; it is shown in Image Library but never changes readiness or publication.
 
 The original branch ledger above is retained as historical provenance. The
 PXEase integration has since completed the locally verifiable portions of the
-plan through source/test checkpoint `26f59c6`; later commits on the synchronized
-branch are documentation-only checkpoint updates.
+plan through the synchronized source/test checkpoint `5254f73`; subsequent
+commits are documentation-only checkpoint updates.
 
 | Area | Current local status | Evidence / boundary |
 |---|---|---|
