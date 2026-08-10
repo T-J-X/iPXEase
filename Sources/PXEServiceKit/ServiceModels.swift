@@ -163,6 +163,10 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     public var version: String?
     public var architecture: ImageArchitecture
     public var supportedFirmware: Set<FirmwareKind>
+    /// Firmware loaders observed in the mounted media layout. This is a
+    /// bounded presentation fact only; it never grants validated firmware
+    /// support or client-publication eligibility.
+    public var observedFirmware: Set<FirmwareKind>?
     public var requiredRelativePaths: [String]
     public var recommendation: String?
     /// Present only after a bundled PXECore recipe, release range, and asset
@@ -193,6 +197,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         version: String? = nil,
         architecture: ImageArchitecture = .unknown,
         supportedFirmware: Set<FirmwareKind> = [],
+        observedFirmware: Set<FirmwareKind>? = nil,
         requiredRelativePaths: [String] = [],
         recommendation: String? = nil,
         recipeID: String? = nil,
@@ -209,6 +214,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         self.version = version
         self.architecture = architecture
         self.supportedFirmware = supportedFirmware
+        self.observedFirmware = observedFirmware
         self.requiredRelativePaths = requiredRelativePaths
         self.recommendation = recommendation
         self.recipeID = recipeID

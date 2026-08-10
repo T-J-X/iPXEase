@@ -3115,6 +3115,19 @@ public actor DaemonServiceRuntime {
         if let layout = image.classification.partitionLayout {
             metadata["partition.layout"] = layout.displayName
         }
+        if let observedFirmware = image.classification.observedFirmware,
+           !observedFirmware.isEmpty {
+            metadata["firmware.observed"] = observedFirmware
+                .sorted { $0.rawValue < $1.rawValue }
+                .map {
+                    switch $0 {
+                    case .bios: "Legacy BIOS"
+                    case .uefiX64: "UEFI x86-64"
+                    case .secureBootX64: "Secure Boot loader"
+                    }
+                }
+                .joined(separator: ", ")
+        }
         if let detectedBaseFamily = image.classification.detectedBaseFamily {
             // Derivative relationships are bounded presentation metadata only.
             // They do not grant a recipe, firmware support, readiness, or

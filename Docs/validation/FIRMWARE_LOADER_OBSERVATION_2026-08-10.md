@@ -1,0 +1,31 @@
+# Firmware loader observation — 2026-08-10
+
+PXEase now records a small, bounded observation when a mounted ISO contains a
+standard BIOS or UEFI x86-64 loader path. The observation is kept separate from
+validated `supportedFirmware`: loader presence alone does not prove a signed
+chain, firmware compatibility, PXE entrypoint, or client-publication readiness.
+
+The normalized catalog stores the observation in `image_observed_firmware`
+(schema 15). Existing rows migrate additively; missing observations remain
+unknown. The Image Library presents observed modes as “Observed … · Not
+validated”, while publication and profile eligibility continue to use only
+validated recipe firmware.
+
+Focused coverage includes mounted BIOS+UEFI observation and normalized
+round-trip preservation. This is metadata groundwork for future recipe and
+firmware qualification; it does not close Q0/Q1/Q2, Secure Boot, driver/VMD,
+custom signed adapters, or physical PXE gates.
+
+Validation retained for this slice:
+
+- Direct Xcode 27 arm64 Debug build-for-testing: `.build/xcode-observed-firmware-20260810`
+  (`** TEST BUILD SUCCEEDED **`).
+- `PXEServiceKitTests/ReadinessTests` selector: 19/19 passed in the matching
+  arm64 test session.
+- Full `PXEServiceKitTests`: 379/379 passed in
+  `.build/validation/observed-firmware-service-tests-20260810.log` and
+  `.build/xcode-observed-firmware-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-01-53-+0100.xcresult`.
+- Canonical `ARCHS=arm64 ./Scripts/check.sh`: passed in
+  `.build/validation/check-arm64-observed-firmware-20260810.log`; this run
+  retained Swift test summaries of 20 + 173 + 379 + 79 = 651 tests, followed by the
+  arm64 Debug build, production fixture guard, and Q2 workflow smoke.

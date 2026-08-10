@@ -99,6 +99,14 @@ public struct BundledISOClassifier: ISOClassifying {
     }
 
     public func classify(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
+        var result = try await classifyMounted(sourceFilename: sourceFilename, mountedAt: root)
+        if let root {
+            result.observedFirmware = Self.observedFirmware(in: root)
+        }
+        return result
+    }
+
+    private func classifyMounted(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
         let lowerName = sourceFilename.lowercased()
         guard let root else { return classificationFromFilename(lowerName) }
 
@@ -233,6 +241,38 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
         return classificationFromFilename(lowerName)
+    }
+
+    /// Reports only standard BIOS/UEFI loader files found in a mounted ISO.
+    /// This is intentionally separate from `supportedFirmware`: seeing a
+    /// loader does not prove its firmware chain, signatures, or PXE readiness.
+    public static func observedFirmware(in root: URL) -> Set<FirmwareKind> {
+        var result = Set<FirmwareKind>()
+        let uefiCandidates = [
+            "efi/boot/bootx64.efi", "EFI/BOOT/BOOTX64.EFI",
+            "efi/microsoft/boot/bootmgfw.efi", "EFI/Microsoft/Boot/bootmgfw.efi",
+        ]
+        if uefiCandidates.contains(where: { observedRegularNonEmptyFile($0, in: root) }) {
+            result.insert(.uefiX64)
+        }
+
+        let biosCandidates = [
+            "isolinux/isolinux.bin", "isolinux/ldlinux.c32",
+            "syslinux/syslinux.cfg", "boot/grub/i386-pc/core.img",
+        ]
+        if biosCandidates.contains(where: { observedRegularNonEmptyFile($0, in: root) }) {
+            result.insert(.bios)
+        }
+        return result
+    }
+
+    private static func observedRegularNonEmptyFile(_ relativePath: String, in root: URL) -> Bool {
+        let url = root.appendingPathComponent(relativePath)
+        var info = stat()
+        guard lstat(url.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG,
+              info.st_size > 0 else { return false }
+        return true
     }
 
     private func classificationFromFilename(_ lowerName: String) -> ISOClassification {

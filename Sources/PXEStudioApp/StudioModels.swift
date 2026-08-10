@@ -240,6 +240,9 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
 
     var firmwareSummary: String {
         if !firmwareModes.isEmpty { return firmwareModes.joined(separator: " + ") }
+        if let observed = meaningfulMetadataValue(metadata["firmware.observed"]) {
+            return "Observed: \(observed) · Not validated"
+        }
         return secureBoot ? "UEFI + Secure Boot" : "Firmware not declared"
     }
 

@@ -151,11 +151,13 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// Action Required canonical image while binding that intent and its prior
 /// evidence into the same durable command namespace. Schema 13 adds a stable,
 /// user-controlled order for watched ISO source folders. Schema 14 persists the
-/// bounded, advisory partition-layout inspection for canonical media.
+/// bounded, advisory partition-layout inspection for canonical media. Schema 15
+/// persists bounded observed BIOS/UEFI loader facts separately from validated
+/// firmware support.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 14
+    static let databaseSchemaVersion: Int32 = 15
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -899,6 +901,7 @@ public actor CatalogStore {
               classification.version == nil,
               classification.architecture == .unknown,
               classification.supportedFirmware.isEmpty,
+              classification.observedFirmware?.isEmpty != false,
               classification.requiredRelativePaths.isEmpty,
               classification.recipeID == nil,
               classification.kernelArguments == nil,
@@ -917,6 +920,7 @@ public actor CatalogStore {
         let sql = """
             SELECT
                 (SELECT count(*) FROM image_firmware WHERE canonical_image_id = ?) +
+                (SELECT count(*) FROM image_observed_firmware WHERE canonical_image_id = ?) +
                 (SELECT count(*) FROM image_required_path WHERE canonical_image_id = ?) +
                 (SELECT count(*) FROM image_kernel_argument WHERE canonical_image_id = ?) +
                 (SELECT count(*) FROM image_asset_integrity WHERE canonical_image_id = ?)
@@ -931,7 +935,7 @@ public actor CatalogStore {
             )
         }
         defer { sqlite3_finalize(statement) }
-        for index in 1...4 {
+        for index in 1...5 {
             guard bind(image.id.uuidString, at: Int32(index), to: statement) == SQLITE_OK else {
                 throw currentSQLiteError(
                     database,
@@ -4927,6 +4931,10 @@ public actor CatalogStore {
             try migrateFromVersionThirteen(database, operation: operation)
             migratedVersion = 14
         }
+        if migratedVersion == 14 {
+            try migrateFromVersionFourteen(database, operation: operation)
+            migratedVersion = 15
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -5262,6 +5270,14 @@ public actor CatalogStore {
             CREATE TABLE image_firmware (
                 canonical_image_id TEXT NOT NULL,
                 firmware TEXT NOT NULL,
+                PRIMARY KEY(canonical_image_id, firmware),
+                FOREIGN KEY(canonical_image_id) REFERENCES canonical_image(id) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """,
+            """
+            CREATE TABLE image_observed_firmware (
+                canonical_image_id TEXT NOT NULL,
+                firmware TEXT NOT NULL CHECK (firmware IN ('bios', 'uefiX64')),
                 PRIMARY KEY(canonical_image_id, firmware),
                 FOREIGN KEY(canonical_image_id) REFERENCES canonical_image(id) ON DELETE CASCADE
             ) WITHOUT ROWID
@@ -6250,6 +6266,35 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionFourteen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS image_observed_firmware (
+                canonical_image_id TEXT NOT NULL,
+                firmware TEXT NOT NULL CHECK (firmware IN ('bios', 'uefiX64')),
+                PRIMARY KEY(canonical_image_id, firmware),
+                FOREIGN KEY(canonical_image_id) REFERENCES canonical_image(id) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """,
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 15 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 15", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -6446,12 +6491,17 @@ public actor CatalogStore {
             } else {
                 partitionLayout = nil
             }
+            let observedFirmwareRows = try readObservedFirmware(for: id, from: database)
+            let observedFirmware: Set<FirmwareKind>? = observedFirmwareRows.isEmpty
+                ? nil
+                : Set(observedFirmwareRows)
             var classification = ISOClassification(
                 family: family,
                 displayName: displayName,
                 version: text(at: 8, from: statement),
                 architecture: architecture,
                 supportedFirmware: Set(try readFirmware(for: id, from: database)),
+                observedFirmware: observedFirmware,
                 requiredRelativePaths: try readOrderedStrings(
                     table: "image_required_path",
                     valueColumn: "relative_path",
@@ -6660,6 +6710,7 @@ public actor CatalogStore {
                     && image.classification.family == .unknown
                     && image.classification.architecture == .unknown
                     && image.classification.supportedFirmware.isEmpty
+                    && image.classification.observedFirmware?.isEmpty != false
                     && image.classification.requiredRelativePaths.isEmpty
                     && image.classification.recipeID == nil
                     && image.classification.kernelArguments == nil
@@ -6674,6 +6725,7 @@ public actor CatalogStore {
             }
             let childCounts = [
                 image.classification.supportedFirmware.count,
+                image.classification.observedFirmware?.count ?? 0,
                 image.classification.requiredRelativePaths.count,
                 image.classification.kernelArguments?.count ?? 0,
                 image.extractedAssetIntegrity?.count ?? 0,
@@ -7132,6 +7184,7 @@ public actor CatalogStore {
 
     private func replaceImageChildren(for image: ManagedBootImage, in database: OpaquePointer) throws {
         try replaceFirmware(image.classification.supportedFirmware, for: image.id, in: database)
+        try replaceObservedFirmware(image.classification.observedFirmware ?? [], for: image.id, in: database)
         try replaceOrderedStrings(
             image.classification.requiredRelativePaths,
             table: "image_required_path",
@@ -7168,6 +7221,29 @@ public actor CatalogStore {
                   sqlite3_bind_text(statement, 2, value.rawValue, -1, sqliteTransient) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write image firmware", operation: .write)
+            }
+        }
+    }
+
+    private func replaceObservedFirmware(
+        _ firmware: Set<FirmwareKind>,
+        for imageID: UUID,
+        in database: OpaquePointer
+    ) throws {
+        try deleteChildren(table: "image_observed_firmware", imageID: imageID, from: database)
+        let sql = "INSERT INTO image_observed_firmware(canonical_image_id, firmware) VALUES(?, ?)"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare observed image firmware", operation: .write)
+        }
+        defer { sqlite3_finalize(statement) }
+        for value in firmware where value == .bios || value == .uefiX64 {
+            guard sqlite3_reset(statement) == SQLITE_OK,
+                  sqlite3_clear_bindings(statement) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 1, imageID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 2, value.rawValue, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "write observed image firmware", operation: .write)
             }
         }
     }
@@ -7241,6 +7317,32 @@ public actor CatalogStore {
             }
             guard let rawValue = text(at: 0, from: statement), let value = FirmwareKind(rawValue: rawValue) else {
                 throw ServiceError.catalogCorrupt("A normalized image firmware record is invalid.")
+            }
+            result.append(value)
+        }
+        return result
+    }
+
+    private func readObservedFirmware(for imageID: UUID, from database: OpaquePointer) throws -> [FirmwareKind] {
+        var statement: OpaquePointer?
+        let sql = "SELECT firmware FROM image_observed_firmware WHERE canonical_image_id = ? ORDER BY firmware " +
+            "LIMIT \(Self.maximumChildRecordsPerImage + 1)"
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "read observed image firmware", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, imageID.uuidString, -1, sqliteTransient) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind observed image firmware", operation: .read)
+        }
+        var result: [FirmwareKind] = []
+        try readRows(from: statement, database: database, context: "read observed image firmware") {
+            guard result.count < Self.maximumChildRecordsPerImage else {
+                throw ServiceError.catalogCorrupt("Observed image firmware exceeds the child-record safety limit.")
+            }
+            guard let rawValue = text(at: 0, from: statement),
+                  let value = FirmwareKind(rawValue: rawValue),
+                  value == .bios || value == .uefiX64 else {
+                throw ServiceError.catalogCorrupt("A normalized observed image firmware record is invalid.")
             }
             result.append(value)
         }
@@ -7446,6 +7548,7 @@ public actor CatalogStore {
                 "volume_identifier_hint", "availability", "is_primary", "verified_at", "created_at",
             ],
             "image_firmware": ["canonical_image_id", "firmware"],
+            "image_observed_firmware": ["canonical_image_id", "firmware"],
             "image_required_path": ["canonical_image_id", "ordinal", "relative_path"],
             "image_kernel_argument": ["canonical_image_id", "ordinal", "argument"],
             "image_asset_integrity": ["canonical_image_id", "relative_path", "byte_count", "sha256"],
@@ -7647,6 +7750,7 @@ public actor CatalogStore {
                 OR image.extracted_integrity_present != 0
                 OR image.kernel_arguments_present != 0
                 OR EXISTS (SELECT 1 FROM image_firmware WHERE canonical_image_id = image.id)
+                OR EXISTS (SELECT 1 FROM image_observed_firmware WHERE canonical_image_id = image.id)
                 OR EXISTS (SELECT 1 FROM image_required_path WHERE canonical_image_id = image.id)
                 OR EXISTS (SELECT 1 FROM image_kernel_argument WHERE canonical_image_id = image.id)
                 OR EXISTS (SELECT 1 FROM image_asset_integrity WHERE canonical_image_id = image.id)

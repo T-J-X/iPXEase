@@ -159,6 +159,29 @@ struct ReadinessTests {
         }
     }
 
+    @Test("mounted loader facts are reported separately from validated firmware")
+    func observesMountedFirmwareLoadersWithoutReadinessClaims() async throws {
+        let root = try readinessTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for path in ["EFI/BOOT/BOOTX64.EFI", "isolinux/isolinux.bin"] {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try Data("loader".utf8).write(to: url)
+        }
+
+        let classification = try await BundledISOClassifier().classify(
+            sourceFilename: "cachyos-desktop.iso",
+            mountedAt: root
+        )
+
+        #expect(classification.observedFirmware == [.bios, .uefiX64])
+        #expect(classification.supportedFirmware.isEmpty)
+        #expect(classification.recipeID == nil)
+    }
+
     @Test("catalog reconciliation repairs imported derivative hints without readiness")
     func reconcilesPersistedDerivativeFilenameHints() async throws {
         let fixture = try makeReadyFixture()
