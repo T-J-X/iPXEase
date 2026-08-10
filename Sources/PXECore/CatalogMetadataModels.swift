@@ -305,6 +305,119 @@ public struct CompatibilityEvidence: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A durable, owner-gated summary of a user-selected Windows driver source.
+/// It records only bounded inventory facts and a presentation hint. The helper
+/// never treats this record as permission to extract, inject, or publish a
+/// driver; a future qualified WinPE pipeline must re-open the source and bind
+/// every selected payload to fresh evidence.
+public enum WindowsDriverSourceKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case extractedDirectory
+    case selfExtractingExecutable
+}
+
+public enum WindowsDriverSourceDisposition: String, Codable, CaseIterable, Hashable, Sendable {
+    case inventoryReady
+    case requiresExtraction
+    case noDriverINF
+}
+
+public struct WindowsDriverSourceRecord: Codable, Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var sourceKind: WindowsDriverSourceKind
+    public var sourceName: String
+    public var displayHint: String
+    public var sourceSHA256: String
+    public var sourceByteCount: Int64
+    public var disposition: WindowsDriverSourceDisposition
+    public var infRecordCount: Int
+    public var executableRecordCount: Int
+    public var architectureCount: Int
+    public var hardwareIDCount: Int
+    public var inspectedAt: Date
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var revision: UInt64
+
+    public init(
+        id: UUID = UUID(),
+        sourceKind: WindowsDriverSourceKind,
+        sourceName: String,
+        displayHint: String,
+        sourceSHA256: String,
+        sourceByteCount: Int64,
+        disposition: WindowsDriverSourceDisposition,
+        infRecordCount: Int,
+        executableRecordCount: Int = 0,
+        architectureCount: Int,
+        hardwareIDCount: Int,
+        inspectedAt: Date = Date(),
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        revision: UInt64 = 1
+    ) {
+        self.id = id
+        self.sourceKind = sourceKind
+        self.sourceName = sourceName
+        self.displayHint = displayHint
+        self.sourceSHA256 = sourceSHA256
+        self.sourceByteCount = sourceByteCount
+        self.disposition = disposition
+        self.infRecordCount = infRecordCount
+        self.executableRecordCount = executableRecordCount
+        self.architectureCount = architectureCount
+        self.hardwareIDCount = hardwareIDCount
+        self.inspectedAt = inspectedAt
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.revision = revision
+    }
+
+    public func validateForPersistence() throws {
+        try CatalogMetadataValidation.text(sourceName, field: "driver source name", maximumBytes: 255)
+        try CatalogMetadataValidation.text(displayHint, field: "driver source display hint", maximumBytes: 512)
+        try CatalogMetadataValidation.digest(sourceSHA256, field: "driver source digest")
+        guard sourceByteCount > 0,
+              infRecordCount >= 0, infRecordCount <= 1_024,
+              executableRecordCount >= 0, executableRecordCount <= 1_024,
+              architectureCount >= 0, architectureCount <= 64,
+              hardwareIDCount >= 0, hardwareIDCount <= 16_384,
+              (1...UInt64(Int64.max)).contains(revision) else {
+            throw CatalogMetadataContractError.invalid("The Windows driver source record exceeds its safety bounds.")
+        }
+        try CatalogMetadataValidation.date(inspectedAt, field: "driver source inspection time")
+        try CatalogMetadataValidation.timestampPair(createdAt: createdAt, updatedAt: updatedAt, field: "driver source")
+        guard inspectedAt <= updatedAt else {
+            throw CatalogMetadataContractError.invalid("The driver source inspection time cannot follow the record update.")
+        }
+        if sourceKind == .selfExtractingExecutable {
+            guard disposition == .requiresExtraction else {
+                throw CatalogMetadataContractError.invalid("A self-extracting driver source must remain extraction-gated.")
+            }
+        }
+        if disposition == .noDriverINF {
+            guard infRecordCount == 0 else {
+                throw CatalogMetadataContractError.invalid("A no-INF driver source cannot report INF records.")
+            }
+        }
+    }
+}
+
+public struct WindowsDriverSourceDeletion: Codable, Hashable, Sendable {
+    public var id: UUID
+    public var expectedRevision: UInt64
+
+    public init(id: UUID, expectedRevision: UInt64) {
+        self.id = id
+        self.expectedRevision = expectedRevision
+    }
+
+    public func validateForPersistence() throws {
+        guard (1...UInt64(Int64.max)).contains(expectedRevision) else {
+            throw CatalogMetadataContractError.invalid("The driver source deletion revision is invalid.")
+        }
+    }
+}
+
 public struct ImageCategory: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var parentID: UUID?
@@ -392,6 +505,7 @@ public struct CatalogMetadataSnapshot: Codable, Hashable, Sendable {
     public var tags: [ImageTag]
     public var categoryMemberships: [ImageCategoryMembership]
     public var tagMemberships: [ImageTagMembership]
+    public var windowsDriverSources: [WindowsDriverSourceRecord]
 
     public init(
         operations: [CatalogOperation] = [],
@@ -403,7 +517,8 @@ public struct CatalogMetadataSnapshot: Codable, Hashable, Sendable {
         categories: [ImageCategory] = [],
         tags: [ImageTag] = [],
         categoryMemberships: [ImageCategoryMembership] = [],
-        tagMemberships: [ImageTagMembership] = []
+        tagMemberships: [ImageTagMembership] = [],
+        windowsDriverSources: [WindowsDriverSourceRecord] = []
     ) {
         self.operations = operations
         self.profiles = profiles
@@ -415,6 +530,7 @@ public struct CatalogMetadataSnapshot: Codable, Hashable, Sendable {
         self.tags = tags
         self.categoryMemberships = categoryMemberships
         self.tagMemberships = tagMemberships
+        self.windowsDriverSources = windowsDriverSources
     }
 }
 
@@ -430,6 +546,7 @@ public enum CatalogMetadataKind: String, Codable, CaseIterable, Hashable, Sendab
     case tags
     case categoryMemberships
     case tagMemberships
+    case windowsDriverSources
 }
 
 public struct CatalogMetadataCursor: Codable, Hashable, Sendable {
@@ -482,6 +599,7 @@ public enum CatalogMetadataPageValues: Codable, Hashable, Sendable {
     case tags([ImageTag])
     case categoryMemberships([ImageCategoryMembership])
     case tagMemberships([ImageTagMembership])
+    case windowsDriverSources([WindowsDriverSourceRecord])
 
     public var kind: CatalogMetadataKind {
         switch self {
@@ -496,6 +614,7 @@ public enum CatalogMetadataPageValues: Codable, Hashable, Sendable {
         case .tags: .tags
         case .categoryMemberships: .categoryMemberships
         case .tagMemberships: .tagMemberships
+        case .windowsDriverSources: .windowsDriverSources
         }
     }
 
@@ -512,6 +631,7 @@ public enum CatalogMetadataPageValues: Codable, Hashable, Sendable {
         case .tags(let values): values.count
         case .categoryMemberships(let values): values.count
         case .tagMemberships(let values): values.count
+        case .windowsDriverSources(let values): values.count
         }
     }
 
@@ -528,6 +648,7 @@ public enum CatalogMetadataPageValues: Codable, Hashable, Sendable {
         case .tags(let values): .tags(Array(values.prefix(maximumCount)))
         case .categoryMemberships(let values): .categoryMemberships(Array(values.prefix(maximumCount)))
         case .tagMemberships(let values): .tagMemberships(Array(values.prefix(maximumCount)))
+        case .windowsDriverSources(let values): .windowsDriverSources(Array(values.prefix(maximumCount)))
         }
     }
 }
@@ -658,6 +779,8 @@ public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
     case upsertTag(ImageTag)
     case removeTag(UUID)
     case setImageTags(imageID: UUID, tagIDs: [UUID])
+    case upsertWindowsDriverSource(WindowsDriverSourceRecord)
+    case removeWindowsDriverSource(WindowsDriverSourceDeletion)
 
     public func validateForPersistence() throws {
         switch self {
@@ -677,6 +800,8 @@ public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
                     "Image metadata membership is duplicated or exceeds its bound."
                 )
             }
+        case .upsertWindowsDriverSource(let record): try record.validateForPersistence()
+        case .removeWindowsDriverSource(let deletion): try deletion.validateForPersistence()
         case .removeRecipe(let id), .removeProvider(let id):
             try CatalogMetadataValidation.text(id, field: "catalog record identifier", maximumBytes: 255)
         case .removeOperation, .removeSession,
@@ -706,6 +831,8 @@ public enum CatalogMetadataMutation: Codable, Hashable, Sendable {
         case .upsertTag(let value): (.tags, value.id.uuidString, .upsert)
         case .removeTag(let id): (.tags, id.uuidString, .remove)
         case .setImageTags(let imageID, _): (.tagMemberships, imageID.uuidString, .replace)
+        case .upsertWindowsDriverSource(let value): (.windowsDriverSources, value.id.uuidString, .upsert)
+        case .removeWindowsDriverSource(let value): (.windowsDriverSources, value.id.uuidString, .remove)
         }
     }
 }

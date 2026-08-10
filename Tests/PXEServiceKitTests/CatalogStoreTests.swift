@@ -31,6 +31,7 @@ func SQLiteCatalogRoundTrip() async throws {
         "recipe_pack_state", "recipe_pack", "recipe_pack_asset",
         "discovered_library_image", "source_observation_identity",
         "source_observation_reconciliation_receipt", "image_observed_firmware",
+        "windows_driver_source",
     ] {
         #expect(try SQLiteCatalogProbe.int(
             at: databaseURL,
@@ -55,6 +56,35 @@ func observedFirmwareRoundTrip() async throws {
     let loaded = try #require(try await store.load().images.first)
     #expect(loaded.classification.observedFirmware == [.bios, .uefiX64])
     #expect(loaded.classification.supportedFirmware.isEmpty)
+}
+
+@Test("schema 16 driver-source migration rolls back and recovers")
+func catalogSchemaSixteenDriverSourceMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 16, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let failing = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 16)
+    await #expect(throws: ServiceError.self) { _ = try await failing.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 15)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'windows_driver_source'"
+    ) == 0)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    #expect(try await recovered.load() == expected)
+    try expectCurrentCatalogSchema(at: databaseURL)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'windows_driver_source'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'windows_driver_source_updated'"
+    ) == 1)
 }
 
 @Test("schema 15 observed firmware migration rolls back and recovers")

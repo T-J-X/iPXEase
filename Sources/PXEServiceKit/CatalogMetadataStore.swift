@@ -16,6 +16,7 @@ extension CatalogStore {
         case .tags: .tags([])
         case .categoryMemberships: .categoryMemberships([])
         case .tagMemberships: .tagMemberships([])
+        case .windowsDriverSources: .windowsDriverSources([])
         }
     }
 
@@ -63,6 +64,8 @@ extension CatalogStore {
             .categoryMemberships(try readCategoryMemberships(from: database, limit: limit, offset: offset))
         case .tagMemberships:
             .tagMemberships(try readTagMemberships(from: database, limit: limit, offset: offset))
+        case .windowsDriverSources:
+            .windowsDriverSources(try readWindowsDriverSources(from: database, limit: limit, offset: offset))
         }
     }
 
@@ -404,6 +407,10 @@ extension CatalogStore {
                 relatedColumn: "tag_id",
                 database: database
             )
+        case .upsertWindowsDriverSource(let record):
+            try upsertWindowsDriverSource(record, into: database)
+        case .removeWindowsDriverSource(let deletion):
+            try removeWindowsDriverSource(deletion, from: database)
         }
     }
 }
@@ -1391,6 +1398,90 @@ extension CatalogStore {
             }
         }
     }
+
+    private func upsertWindowsDriverSource(
+        _ record: PXECore.WindowsDriverSourceRecord,
+        into database: OpaquePointer
+    ) throws {
+        try record.validateForPersistence()
+        try enforceInsertCapacity(table: "windows_driver_source", id: record.id.uuidString, database: database)
+        let currentRevision = try boundScalarInt64(
+            "SELECT COALESCE((SELECT revision FROM windows_driver_source WHERE id = ?), 0)",
+            value: record.id.uuidString,
+            database: database
+        )
+        if currentRevision > 0 {
+            guard UInt64(currentRevision) == record.revision else {
+                throw ServiceError.invalidConfiguration(
+                    "The Windows driver source changed before this edit was committed. Refresh and try again."
+                )
+            }
+            guard currentRevision < Int64.max else {
+                throw ServiceError.invalidConfiguration("The Windows driver source revision cannot advance further.")
+            }
+        } else {
+            guard record.revision == 1 else {
+                throw ServiceError.invalidConfiguration("A new Windows driver source must begin at revision 1.")
+            }
+        }
+        let storedRevision = currentRevision > 0 ? currentRevision + 1 : 1
+        let sql = """
+            INSERT INTO windows_driver_source(
+                id, source_kind, source_name, display_hint, source_sha256, source_byte_count,
+                disposition, inf_record_count, executable_record_count, architecture_count,
+                hardware_id_count, inspected_at, created_at, updated_at, revision
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                source_kind = excluded.source_kind, source_name = excluded.source_name,
+                display_hint = excluded.display_hint, source_sha256 = excluded.source_sha256,
+                source_byte_count = excluded.source_byte_count, disposition = excluded.disposition,
+                inf_record_count = excluded.inf_record_count,
+                executable_record_count = excluded.executable_record_count,
+                architecture_count = excluded.architecture_count,
+                hardware_id_count = excluded.hardware_id_count,
+                inspected_at = excluded.inspected_at, updated_at = excluded.updated_at,
+                revision = excluded.revision
+            """
+        try withStatement(sql, database: database, context: "write a Windows driver source", operation: .write) { statement in
+            guard sqlite3_bind_text(statement, 1, record.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 2, record.sourceKind.rawValue, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 3, record.sourceName, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 4, record.displayHint, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 5, record.sourceSHA256, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 6, record.sourceByteCount) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 7, record.disposition.rawValue, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 8, Int32(record.infRecordCount)) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 9, Int32(record.executableRecordCount)) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 10, Int32(record.architectureCount)) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 11, Int32(record.hardwareIDCount)) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 12, record.inspectedAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 13, record.createdAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 14, record.updatedAt.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 15, storedRevision) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "write a Windows driver source", operation: .write)
+            }
+        }
+    }
+
+    private func removeWindowsDriverSource(
+        _ deletion: PXECore.WindowsDriverSourceDeletion,
+        from database: OpaquePointer
+    ) throws {
+        try deletion.validateForPersistence()
+        let currentRevision = try boundScalarInt64(
+            "SELECT COALESCE((SELECT revision FROM windows_driver_source WHERE id = ?), 0)",
+            value: deletion.id.uuidString,
+            database: database
+        )
+        guard currentRevision > 0 else {
+            throw ServiceError.invalidConfiguration("The Windows driver source no longer exists.")
+        }
+        guard UInt64(currentRevision) == deletion.expectedRevision else {
+            throw ServiceError.invalidConfiguration("The Windows driver source changed before removal. Refresh and try again.")
+        }
+        try deleteID(deletion.id.uuidString, from: "windows_driver_source", database: database)
+    }
 }
 
 extension CatalogStore {
@@ -1408,7 +1499,8 @@ extension CatalogStore {
             categories: try readCategories(from: database),
             tags: try readTags(from: database),
             categoryMemberships: try readCategoryMemberships(from: database),
-            tagMemberships: try readTagMemberships(from: database)
+            tagMemberships: try readTagMemberships(from: database),
+            windowsDriverSources: try readWindowsDriverSources(from: database)
         )
         let providerIDs = Set(snapshot.providers.map(\.id))
         guard snapshot.recipes.allSatisfy({ $0.providerID.map(providerIDs.contains) ?? true }) else {
@@ -1878,6 +1970,63 @@ extension CatalogStore {
         return result
     }
 
+    private func readWindowsDriverSources(
+        from database: OpaquePointer,
+        limit: Int? = nil,
+        offset: Int = 0
+    ) throws -> [PXECore.WindowsDriverSourceRecord] {
+        let sql = """
+            SELECT id, source_kind, source_name, display_hint, source_sha256, source_byte_count,
+                   disposition, inf_record_count, executable_record_count, architecture_count,
+                   hardware_id_count, inspected_at, created_at, updated_at, revision
+            FROM windows_driver_source ORDER BY updated_at DESC, id
+            """
+        var result: [PXECore.WindowsDriverSourceRecord] = []
+        try withPageStatement(sql, limit: limit, offset: offset, database: database, context: "read Windows driver sources") { statement in
+            try readRows(from: statement, database: database, context: "read Windows driver sources") {
+                guard let id = requiredUUID(at: 0, from: statement),
+                      let kindText = text(at: 1, from: statement),
+                      let kind = PXECore.WindowsDriverSourceKind(rawValue: kindText),
+                      let sourceName = text(at: 2, from: statement),
+                      let displayHint = text(at: 3, from: statement),
+                      let sourceSHA256 = text(at: 4, from: statement),
+                      let dispositionText = text(at: 6, from: statement),
+                      let disposition = PXECore.WindowsDriverSourceDisposition(rawValue: dispositionText),
+                      let inspectedAt = requiredDate(at: 11, from: statement),
+                      let createdAt = requiredDate(at: 12, from: statement),
+                      let updatedAt = requiredDate(at: 13, from: statement),
+                      sqlite3_column_int64(statement, 5) > 0,
+                      sqlite3_column_int64(statement, 7) >= 0,
+                      sqlite3_column_int64(statement, 8) >= 0,
+                      sqlite3_column_int64(statement, 9) >= 0,
+                      sqlite3_column_int64(statement, 10) >= 0,
+                      sqlite3_column_int64(statement, 14) > 0 else {
+                    throw corrupt("A Windows driver source row is invalid.")
+                }
+                let record = PXECore.WindowsDriverSourceRecord(
+                    id: id,
+                    sourceKind: kind,
+                    sourceName: sourceName,
+                    displayHint: displayHint,
+                    sourceSHA256: sourceSHA256,
+                    sourceByteCount: sqlite3_column_int64(statement, 5),
+                    disposition: disposition,
+                    infRecordCount: Int(sqlite3_column_int64(statement, 7)),
+                    executableRecordCount: Int(sqlite3_column_int64(statement, 8)),
+                    architectureCount: Int(sqlite3_column_int64(statement, 9)),
+                    hardwareIDCount: Int(sqlite3_column_int64(statement, 10)),
+                    inspectedAt: inspectedAt,
+                    createdAt: createdAt,
+                    updatedAt: updatedAt,
+                    revision: UInt64(sqlite3_column_int64(statement, 14))
+                )
+                try validateDecoded(record)
+                result.append(record)
+            }
+        }
+        return result
+    }
+
     private func readCategories(
         from database: OpaquePointer,
         limit: Int? = nil,
@@ -1992,6 +2141,7 @@ extension CatalogStore {
         let boundedTables = [
             "catalog_operation", "boot_profile", "client_session", "boot_recipe",
             "media_provider", "compatibility_evidence", "image_category", "image_tag",
+            "windows_driver_source",
         ]
         for table in boundedTables {
             let count = try scalarInt64("SELECT count(*) FROM \(table)", on: database, operation: operation)
@@ -2014,7 +2164,8 @@ extension CatalogStore {
                 (SELECT count(*) FROM image_category) +
                 (SELECT count(*) FROM image_category_membership) +
                 (SELECT count(*) FROM image_tag) +
-                (SELECT count(*) FROM image_tag_membership)
+                (SELECT count(*) FROM image_tag_membership) +
+                (SELECT count(*) FROM windows_driver_source)
             """,
             on: database,
             operation: operation
@@ -2227,6 +2378,10 @@ extension CatalogStore {
         try mapDecodedValidation { try value.validateForPersistence() }
     }
 
+    private func validateDecoded(_ value: PXECore.WindowsDriverSourceRecord) throws {
+        try mapDecodedValidation { try value.validateForPersistence() }
+    }
+
     private func mapDecodedValidation(_ body: () throws -> Void) throws {
         do { try body() }
         catch { throw corrupt("Catalog metadata violates its persisted contract: \(error.localizedDescription)") }
@@ -2378,6 +2533,7 @@ extension CatalogStore {
         let allowed: Set<String> = [
             "canonical_image", "catalog_operation", "boot_profile", "client_session",
             "boot_recipe", "media_provider", "compatibility_evidence", "image_category", "image_tag",
+            "windows_driver_source",
         ]
         guard allowed.contains(table) else {
             throw ServiceError.invalidConfiguration("An invalid catalog table was requested.")

@@ -66,6 +66,42 @@ public struct WindowsDriverSourceInspection: Codable, Equatable, Sendable {
         self.disposition = disposition
         self.records = records
     }
+
+    /// Converts the bounded inventory into a persistable review record. The
+    /// display hint is presentation-only; no bookmark or absolute-path
+    /// authority crosses into the catalog.
+    public func reviewRecord(
+        displayHint: String,
+        id: UUID = UUID(),
+        inspectedAt: Date = Date(),
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        revision: UInt64 = 1
+    ) -> PXECore.WindowsDriverSourceRecord {
+        PXECore.WindowsDriverSourceRecord(
+            id: id,
+            sourceKind: sourceKind == .extractedDirectory ? .extractedDirectory : .selfExtractingExecutable,
+            sourceName: sourceName,
+            displayHint: displayHint,
+            sourceSHA256: sourceSHA256,
+            sourceByteCount: sourceByteCount,
+            disposition: disposition == .inventoryReady
+                ? .inventoryReady
+                : disposition == .requiresExtraction ? .requiresExtraction : .noDriverINF,
+            infRecordCount: records.count,
+            executableRecordCount: sourceKind == .selfExtractingExecutable ? 1 : 0,
+            architectureCount: Set(records.flatMap { $0.architectures }).count,
+            hardwareIDCount: Set(records.flatMap(\.hardwareIDs).map(Self.normalizedHardwareID)).count,
+            inspectedAt: inspectedAt,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            revision: revision
+        )
+    }
+
+    private static func normalizedHardwareID(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
 }
 
 /// A deterministic review plan for a target WinPE architecture and device set.

@@ -153,11 +153,13 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// user-controlled order for watched ISO source folders. Schema 14 persists the
 /// bounded, advisory partition-layout inspection for canonical media. Schema 15
 /// persists bounded observed BIOS/UEFI loader facts separately from validated
-/// firmware support.
+/// firmware support. Schema 16 persists owner-gated, bounded Windows
+/// driver-source inventory summaries without retaining source authority or
+/// enabling extraction/injection.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 15
+    static let databaseSchemaVersion: Int32 = 16
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -4935,6 +4937,10 @@ public actor CatalogStore {
             try migrateFromVersionFourteen(database, operation: operation)
             migratedVersion = 15
         }
+        if migratedVersion == 15 {
+            try migrateFromVersionFifteen(database, operation: operation)
+            migratedVersion = 16
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -6295,6 +6301,58 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionFifteen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            """
+            CREATE TABLE IF NOT EXISTS windows_driver_source (
+                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+                source_kind TEXT NOT NULL CHECK (source_kind IN ('extractedDirectory', 'selfExtractingExecutable')),
+                source_name TEXT NOT NULL CHECK (length(source_name) BETWEEN 1 AND 255),
+                display_hint TEXT NOT NULL CHECK (length(display_hint) BETWEEN 1 AND 512),
+                source_sha256 TEXT NOT NULL CHECK (
+                    length(source_sha256) = 64
+                    AND lower(source_sha256) = source_sha256
+                    AND source_sha256 NOT GLOB '*[^0-9a-f]*'
+                ),
+                source_byte_count INTEGER NOT NULL CHECK (source_byte_count > 0),
+                disposition TEXT NOT NULL CHECK (disposition IN ('inventoryReady', 'requiresExtraction', 'noDriverINF')),
+                inf_record_count INTEGER NOT NULL CHECK (inf_record_count BETWEEN 0 AND 1024),
+                executable_record_count INTEGER NOT NULL CHECK (executable_record_count BETWEEN 0 AND 1024),
+                architecture_count INTEGER NOT NULL CHECK (architecture_count BETWEEN 0 AND 64),
+                hardware_id_count INTEGER NOT NULL CHECK (hardware_id_count BETWEEN 0 AND 16384),
+                inspected_at REAL NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                CHECK (source_kind != 'selfExtractingExecutable' OR disposition = 'requiresExtraction'),
+                CHECK (disposition != 'noDriverINF' OR inf_record_count = 0),
+                CHECK (inspected_at <= updated_at)
+            ) WITHOUT ROWID
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE INDEX windows_driver_source_updated ON windows_driver_source(updated_at DESC, id)",
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 16 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 16", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -7633,6 +7691,12 @@ public actor CatalogStore {
                 "expected_observation_fingerprint_sha256", "expected_content_sha256",
                 "expected_verified_byte_count",
             ],
+            "windows_driver_source": [
+                "id", "source_kind", "source_name", "display_hint", "source_sha256",
+                "source_byte_count", "disposition", "inf_record_count", "executable_record_count",
+                "architecture_count", "hardware_id_count", "inspected_at", "created_at", "updated_at",
+                "revision",
+            ],
         ]
         for (table, columns) in expectedColumns {
             guard try tableExists(table, in: database), try columnNames(table, in: database) == columns else {
@@ -7652,6 +7716,7 @@ public actor CatalogStore {
               try indexExists("source_observation_identity_content_match", in: database),
               try indexExists("source_observation_identity_canonical", in: database),
               try indexExists("source_observation_reconciliation_receipt_time", in: database),
+              try indexExists("windows_driver_source_updated", in: database),
               try triggerExists("source_observation_identity_location_delete", in: database),
               try triggerExists("source_observation_identity_canonical_delete", in: database),
               try indexExists("recipe_pack_manifest_digest", in: database),
@@ -7972,7 +8037,7 @@ public actor CatalogStore {
             on: database,
             operation: .read
         ) <= 1 else {
-            throw ServiceError.catalogCorrupt("SQLite schema 13 contains inconsistent recipe-pack lifecycle state.")
+                throw ServiceError.catalogCorrupt("SQLite catalog contains inconsistent recipe-pack lifecycle state.")
         }
         guard try scalarInt32("SELECT count(*) FROM download_state", on: database, operation: .read) == 1,
               try scalarInt32(
@@ -8046,6 +8111,33 @@ public actor CatalogStore {
             operation: .read
         ) <= Int64(Self.maximumCatalogImages) else {
             throw ServiceError.catalogCorrupt("The normalized catalog exceeds the image-count safety limit.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*) FROM windows_driver_source
+            WHERE length(source_sha256) != 64
+               OR lower(source_sha256) != source_sha256
+               OR source_sha256 GLOB '*[^0-9a-f]*'
+               OR source_byte_count <= 0
+               OR inf_record_count NOT BETWEEN 0 AND 1024
+               OR executable_record_count NOT BETWEEN 0 AND 1024
+               OR architecture_count NOT BETWEEN 0 AND 64
+               OR hardware_id_count NOT BETWEEN 0 AND 16384
+               OR revision <= 0
+               OR inspected_at < created_at
+               OR inspected_at > updated_at
+               OR (source_kind = 'selfExtractingExecutable' AND disposition != 'requiresExtraction')
+               OR (disposition = 'noDriverINF' AND inf_record_count != 0)
+            """,
+            on: database,
+            operation: .read
+        ) == 0,
+        try scalarInt64(
+            "SELECT count(*) FROM windows_driver_source",
+            on: database,
+            operation: .read
+        ) <= Int64(Self.maximumNormalizedRecords) else {
+            throw ServiceError.catalogCorrupt("SQLite contains an invalid or excessive Windows driver-source inventory.")
         }
         guard try scalarInt32(
             """

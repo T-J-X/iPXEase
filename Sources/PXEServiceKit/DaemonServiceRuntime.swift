@@ -1515,6 +1515,7 @@ public actor DaemonServiceRuntime {
             case .tags: .tags([])
             case .categoryMemberships: .categoryMemberships([])
             case .tagMemberships: .tagMemberships([])
+            case .windowsDriverSources: .windowsDriverSources([])
             }
             return PXECore.CatalogMetadataPage(revision: 0, values: values)
         }
@@ -1706,6 +1707,8 @@ public actor DaemonServiceRuntime {
         case .upsertTag(let value): "image-tag:\(value.id.uuidString)"
         case .removeTag(let id): "image-tag:\(id.uuidString)"
         case .setImageTags(let imageID, _): "image-tags:\(imageID.uuidString)"
+        case .upsertWindowsDriverSource(let value): "windows-driver-source:\(value.id.uuidString)"
+        case .removeWindowsDriverSource(let value): "windows-driver-source:\(value.id.uuidString)"
         }
     }
 

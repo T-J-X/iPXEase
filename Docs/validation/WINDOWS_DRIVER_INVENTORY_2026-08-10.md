@@ -62,3 +62,11 @@ reported as a confirmed disconnect.
 
 The Q2 line above is the repository's workflow smoke only. It does not close
 Ubuntu/Windows Q0 or Q1, physical PXE, Secure Boot, or signed helper gates.
+
+## Subsequent durable-record checkpoint
+
+The follow-on schema-16, owner-gated source-record slice is documented in
+`Docs/validation/WINDOWS_DRIVER_SOURCE_RECORDS_2026-08-10.md`. Its final
+canonical gate passed 20 + 175 + 389 + 79 = 663 tests. The record persists
+bounded inventory facts and revisioned review state only; extraction,
+injection, unattended options, and Q0/Q1/Q2 qualification remain open.
