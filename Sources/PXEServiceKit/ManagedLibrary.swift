@@ -177,6 +177,24 @@ public actor ManagedLibrary {
         if let cachedCatalog { return cachedCatalog }
         var catalog = try await catalogStore.load()
         var changed = false
+        // Older managed rows predate the bounded partition-layout metadata.
+        // Repair that presentation fact from the exact managed ISO without
+        // hashing or mounting the payload. The managed-root resolver keeps a
+        // malformed or replaced filename out of this read-only repair path.
+        let managedRoot = try ManagedContentRoot(url: root)
+        for index in catalog.images.indices where catalog.images[index].classification.partitionLayout == nil {
+            guard let storedFilename = catalog.images[index].storedFilename,
+                  let relativePath = try? ManagedRelativePath(
+                      rawValue: "Images/\(storedFilename)",
+                      allowHiddenComponents: true
+                  ),
+                  let isoURL = try? managedRoot.resolve(relativePath),
+                  let layout = try? ISOPartitionLayoutInspector.inspect(fileURL: isoURL) else {
+                continue
+            }
+            catalog.images[index].classification.partitionLayout = layout
+            changed = true
+        }
         let activePack = try await requireActiveRecipePack()
         let recipeManifest = BootRecipeManifest(recipes: activePack.manifest.recipes)
         let legacyValidator = BootReadinessValidator(manifest: recipeManifest)

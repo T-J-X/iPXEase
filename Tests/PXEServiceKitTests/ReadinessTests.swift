@@ -83,6 +83,39 @@ struct ReadinessTests {
         #expect(image.state == .ready)
     }
 
+    @Test("catalog load repairs missing partition metadata from the managed ISO header")
+    func catalogLoadRepairsPartitionLayout() async throws {
+        let fixture = try makeReadyFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        var header = Data(repeating: 0, count: 1_024)
+        header[510] = 0x55
+        header[511] = 0xAA
+        header[446 + 4] = 0x83
+        header[446 + 8] = 1
+        header[446 + 12] = 32
+        let isoURL = fixture.root.appendingPathComponent("Images/\(fixture.image.storedFilename!)")
+        try header.write(to: isoURL)
+
+        var legacy = fixture.image
+        legacy.byteCount = Int64(header.count)
+        legacy.sha256 = readinessSHA256(header)
+        legacy.sourceIntegrity = SourceIntegrityRecord(
+            byteCount: Int64(header.count),
+            sha256: legacy.sha256
+        )
+        legacy.classification.partitionLayout = nil
+
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        try await store.save(ImageCatalog(revision: 1, images: [legacy]))
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let snapshot = try await library.catalogSnapshot()
+        let repaired = try #require(snapshot.images.first)
+
+        #expect(repaired.classification.partitionLayout == .mbr)
+        #expect(repaired.classification.supportedFirmware == legacy.classification.supportedFirmware)
+    }
+
     @Test("filename-only classification stays unknown")
     func rejectsFilenameOnlyClassification() async throws {
         for filename in ["ubuntu-24.04.4.iso", "windows11.iso"] {
