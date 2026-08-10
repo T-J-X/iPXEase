@@ -2,6 +2,16 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 current-tip fresh-clone gate
+
+- A no-hardlink fresh clone at synchronized tip `39275db` passed the pinned
+  Xcode 27 arm64 `Scripts/check.sh` gate: 20/168/369/79 SwiftPM products
+  (636 tests), generated arm64 Debug build, production-content fixture guard,
+  and Q2 structural workflow smoke. The retained log is
+  `.build/validation/fresh-check-39275db-39275db-20260810.log`; this verifies
+  checkout reproducibility only and does not claim Q0/Q1/Q2 client evidence.
+  See `Docs/validation/FRESH_CLONE_ARM64_GATE_2026-08-10.md`.
+
 ## 2026-08-10 synchronized arm64 gate
 
 - Source checkout `0c69de1` passed a fresh pinned Xcode 27 arm64 canonical

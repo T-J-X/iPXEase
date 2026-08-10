@@ -36,3 +36,15 @@ SMAppService approval, notarization, or signed distribution is claimed.
 The Q2 result is structural workflow smoke only. Q0/Q1/Q2 client evidence,
 physical ASUS PXE, unattended installation, Secure Boot, helper replacement or
 rollback, and signed distribution remain open.
+
+## Current synchronized fresh-clone confirmation
+
+The current synchronized tip `39275db17fc9a612faa8dbaacc4cbd487b25668c` was
+also validated from a local no-hardlink fresh clone. The arm64 gate exited 0
+with 20 + 168 + 369 + 79 = 636 serial SwiftPM tests, the generated arm64
+Debug build, production-content fixture guard, and Q2 structural workflow
+smoke. The retained log is
+`.build/validation/fresh-check-39275db-39275db-20260810.log`.
+
+This is reproducibility/build evidence; it does not close client, physical,
+unattended, Secure Boot, helper lifecycle, or signed-distribution gates.
