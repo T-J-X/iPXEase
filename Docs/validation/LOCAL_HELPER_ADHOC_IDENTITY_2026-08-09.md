@@ -226,3 +226,33 @@ could not acquire credentials (`sudo: a password is required`), so package 9
 was not installed. Receipt version 7, its root-owned pair manifest, and the
 running legacy LaunchDaemon remain active. Installed-artifact upgrade,
 downgrade, rollback, and uninstall acceptance therefore remain open.
+
+## Package-1 local helper repair — 2026-08-10
+
+The stale `/Applications/PXE Studio.app` copy was removed and replaced with the
+fresh arm64 Release local-helper package produced by the current source:
+
+`/Users/terry/Documents/PXE/.build/validation/local-helper-rebuild-20260810/PXEStudio-local-helper-0.1.0-1-20260810T013524Z.pkg`
+
+SHA-256:
+
+`8f796ab7e5730fb90a4a8c7071d547ae55a5bcd1b7e90228c1d9b9885e037244`
+
+Installer completed with administrator authorization. Receipt
+`dev.pxestudio.local-helper.component` version `1` is present. The installed
+app and helper are root-owned, arm64, ad-hoc runtime signatures with no Team
+ID, and the protected pair manifest matches the exact identifiers and
+CDHashes:
+
+| Artifact | Identifier | CDHash |
+| --- | --- | --- |
+| Installed PXEase app | `dev.pxestudio.app` | `5acdf1728510e8b1990cc62f4769557c893081f5` |
+| Installed helper | `dev.pxestudio.daemon` | `e2c222b090f5067631fa27da59edf33912c8ca1f` |
+
+`launchctl print system/dev.pxestudio.daemon` reports the expected
+`/Applications/PXE Studio.app` executable and `state = running`. Launching
+the installed app reaches the main window; it correctly remains Offline until
+the user explicitly starts PXE. No TCP 8080 or UDP 67/69/4011 listeners were
+observed during this check. This confirms the local package repair and exact
+pairing on this machine, but does not claim SMAppService approval, notarized
+distribution, physical PXE qualification, or Q0/Q1/Q2 client evidence.
