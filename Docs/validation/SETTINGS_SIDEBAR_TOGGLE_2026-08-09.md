@@ -166,6 +166,22 @@ exercised the persisted main-inspector state without assuming a clean
 preferences payload, so the Settings result is independent of the host's
 previous inspector choice.
 
+## 2026-08-10 current-tip rerun
+
+The exact current-tip source rerun is retained as
+`.build/validation/settings-current-tip-dbf592b.xcresult` with the matching
+`.build/validation/settings-current-tip-dbf592b.log`. Direct Xcode 27 Debug
+`xcodebuild test` on macOS 27 arm64 passed
+`testSettingsUsesOneNativeSidebarToggleInTheNavigationPane` 1/1 in 250.551
+seconds, with 0 failures and 0 skips. The result bundle reports arm64
+MacBook Pro/macOS 27 and no runtime warnings. The log ends with
+`** TEST SUCCEEDED **`.
+
+This run again covered all Settings tabs, repeated hide/show transitions,
+close/reopen persistence, singleton label/count checks, and isolation from the
+main inspector and navigation sidebar. It supersedes the older retained pass
+as the newest focused arm64 Debug evidence; no product UI assertion failed.
+
 ## Repository gates and stage audit
 
 - The focused Release lifecycle suite passed after its two stale assertions

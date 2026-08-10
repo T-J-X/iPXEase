@@ -50,6 +50,15 @@ This is a development validation checkpoint, not a public release.
   mode resolved the package-19 arm64 artifact. It does not install or replace
   the privileged helper.
 
+## 2026-08-10 current-tip Settings regression
+
+- The focused native Settings sidebar regression passed 1/1 on macOS 27
+  arm64 in 250.551 seconds after exercising every Settings tab, repeated
+  Hide/Show transitions, close/reopen persistence, and main-sidebar/inspector
+  isolation. See
+  `Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md` and
+  `.build/validation/settings-current-tip-dbf592b.xcresult`.
+
 ## 2026-08-10 demoted-profile publication recovery
 
 - Boot publication retries now omit profiles whose images were demoted after
