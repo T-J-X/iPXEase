@@ -293,7 +293,14 @@ struct BootPublicationTests {
             allowedFirmware: [.legacyBIOS, .uefiX64],
             kernelArguments: eligible.classification.kernelArguments ?? []
         )
-        let publisher = fixture.publisher()
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            recipeManifest: PublicationFixture.recipeManifest,
+            publicationBlockReasonForFamily: { family in
+                family == .debian ? nil : PXECore.BootClientPublicationPolicy.blockReason(for: family)
+            }
+        )
 
         let mixed = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [windows, ubuntu, eligible]),
@@ -325,7 +332,10 @@ struct BootPublicationTests {
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
             availableCapacity: { _ in 0 },
-            recipeManifest: PublicationFixture.recipeManifest
+            recipeManifest: PublicationFixture.recipeManifest,
+            publicationBlockReasonForFamily: { family in
+                family == .debian ? nil : PXECore.BootClientPublicationPolicy.blockReason(for: family)
+            }
         )
         let empty = try await constrainedPublisher.publish(
             catalog: ImageCatalog(revision: 2, images: [windows, ubuntu]),
@@ -575,7 +585,8 @@ struct BootPublicationTests {
                 faultInjector: { point, _ in
                     if point == faultPoint { throw InjectedPublicationFailure() }
                 },
-                recipeManifest: PublicationFixture.recipeManifest
+                recipeManifest: PublicationFixture.recipeManifest,
+                publicationBlockReasonForFamily: { _ in nil }
             )
 
             await #expect(throws: InjectedPublicationFailure.self) {
@@ -645,7 +656,8 @@ struct BootPublicationTests {
                         break
                     }
                 },
-                recipeManifest: PublicationFixture.recipeManifest
+                recipeManifest: PublicationFixture.recipeManifest,
+                publicationBlockReasonForFamily: { _ in nil }
             )
 
             await #expect(throws: ServiceError.self) {
@@ -785,7 +797,8 @@ struct BootPublicationTests {
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
             forceSnapshotCopyFallback: true,
-            recipeManifest: PublicationFixture.recipeManifest
+            recipeManifest: PublicationFixture.recipeManifest,
+            publicationBlockReasonForFamily: { _ in nil }
         )
         let publication = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
@@ -889,7 +902,8 @@ struct BootPublicationTests {
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
             availableCapacity: { _ in 0 },
-            recipeManifest: PublicationFixture.recipeManifest
+            recipeManifest: PublicationFixture.recipeManifest,
+            publicationBlockReasonForFamily: { _ in nil }
         )
         let replay = try await lowCapacityPublisher.publish(
             catalog: catalog,
@@ -1192,7 +1206,9 @@ private final class PublicationFixture: @unchecked Sendable {
     func publisher() -> BootScriptPublisher {
         BootScriptPublisher(
             libraryRoot: root,
-            recipeManifest: Self.recipeManifest
+            faultInjector: { _, _ in },
+            recipeManifest: Self.recipeManifest,
+            publicationBlockReasonForFamily: { _ in nil }
         )
     }
 

@@ -81,11 +81,20 @@ struct AutomatedInstallModelTests {
     func clientPublicationQualification() {
         #expect(BootClientPublicationPolicy.blockReason(for: .ubuntu) == .ubuntuQ0Q1EvidenceRequired)
         #expect(BootClientPublicationPolicy.blockReason(for: .windows) == .windowsQ2EvidenceRequired)
+        for family in [OperatingSystemFamily.debian, .fedora, .archLinux, .custom, .unknown] {
+            #expect(
+                BootClientPublicationPolicy.blockReason(for: family)
+                    == .familyQualificationEvidenceRequired
+            )
+        }
         #expect(
             BootClientPublicationPolicy.blockReason(for: .ubuntu)?.serviceMessage.contains("Q0/Q1") == true
         )
         #expect(
             BootClientPublicationPolicy.blockReason(for: .windows)?.serviceMessage.contains("Q2") == true
+        )
+        #expect(
+            BootClientPublicationPolicy.blockReason(for: .archLinux)?.serviceMessage.contains("qualification") == true
         )
     }
 

@@ -127,4 +127,44 @@ struct CapabilityClaimPresentationTests {
         #expect(projection.effectiveDefaultProfileID == nil)
         #expect(projection.unavailableReason(for: profileID)?.contains("Q2") == true)
     }
+
+    @Test("pure client-menu projection blocks a stale Ready derivative snapshot")
+    func pureMenuProjectionBlocksReadyDerivative() {
+        let imageID = UUID()
+        let profileID = UUID()
+        let derivative = StudioBootImage(
+            id: imageID,
+            name: "CachyOS",
+            release: "rolling",
+            family: .arch,
+            architecture: "x86_64",
+            sizeBytes: 1,
+            readiness: .ready,
+            secureBoot: false,
+            firmwareModes: ["UEFI"],
+            supportedFirmware: [.uefiX64],
+            checksum: String(repeating: "d", count: 64),
+            importedAt: Date(),
+            sourceFilename: "cachyos.iso"
+        )
+        let profile = StudioBootProfile(
+            id: profileID,
+            name: "CachyOS",
+            subtitle: "rolling",
+            imageID: imageID,
+            isEnabled: true,
+            isDefault: true,
+            timeoutSeconds: 8,
+            firmware: "uefiX64"
+        )
+
+        let projection = StudioBootMenuPresentation.projection(
+            profiles: [profile],
+            images: [derivative]
+        )
+
+        #expect(projection.entries.isEmpty)
+        #expect(projection.effectiveDefaultProfileID == nil)
+        #expect(projection.unavailableReason(for: profileID)?.contains("qualification") == true)
+    }
 }

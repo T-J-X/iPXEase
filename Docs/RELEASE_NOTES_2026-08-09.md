@@ -2,6 +2,19 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 family qualification fail-closed slice
+
+- The shared client-publication policy now blocks every image family without
+  retained firmware-to-client qualification evidence. Ubuntu and Windows keep
+  their specific Q0/Q1 and Q2 reasons; Debian, Fedora, Arch/derivatives,
+  custom, and unknown Ready fixtures are blocked by the generic qualification
+  reason. The pure Studio menu projection has a Ready CachyOS regression and
+  the focused arm64 run passed 8/8; the follow-up atomic publication suite
+  passed 22/22, including empty replacement and old-route revocation after
+  demotion. The corrected canonical arm64 gate passed 20/169/372/79 (640
+  tests), Debug build, fixture guard, and Q2 workflow smoke. See
+  `Docs/validation/STAGE5_FAMILY_QUALIFICATION_2026-08-10.md`.
+
 ## 2026-08-10 Q0 VM smoke refresh (`cad9ca2`)
 
 - The bounded non-vmnet Ubuntu ISO probe reached the SeaBIOS/iPXE/GRUB menu;

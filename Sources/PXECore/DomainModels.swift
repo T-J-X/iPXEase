@@ -120,6 +120,7 @@ public enum BootInstallPublicationPolicy {
 public enum BootClientPublicationBlockReason: String, Codable, Hashable, Sendable {
     case ubuntuQ0Q1EvidenceRequired
     case windowsQ2EvidenceRequired
+    case familyQualificationEvidenceRequired
 
     public var serviceMessage: String {
         switch self {
@@ -127,6 +128,8 @@ public enum BootClientPublicationBlockReason: String, Codable, Hashable, Sendabl
             "Ubuntu client publication remains unavailable until the firmware-to-iPXE menu path and declared installer or live entrypoint have retained Q0/Q1 evidence."
         case .windowsQ2EvidenceRequired:
             "Windows client publication remains unavailable until the complete wimboot, WinPE, and session-scoped install-source path has retained Q2 evidence."
+        case .familyQualificationEvidenceRequired:
+            "Client publication remains unavailable until this image family has a reviewed firmware-to-client qualification record and retained recovery evidence."
         }
     }
 }
@@ -141,7 +144,7 @@ public enum BootClientPublicationPolicy {
         case .windows:
             .windowsQ2EvidenceRequired
         case .debian, .fedora, .archLinux, .custom, .unknown:
-            nil
+            .familyQualificationEvidenceRequired
         }
     }
 }

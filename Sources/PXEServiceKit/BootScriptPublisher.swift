@@ -17,6 +17,7 @@ public actor BootScriptPublisher {
     private let windowsWimbootURL: URL?
     private let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
     private let windowsMediaQualifications: [WindowsMediaQualification]
+    private let publicationBlockReasonForFamily: @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason?
 
     public init(
         libraryRoot: URL,
@@ -50,6 +51,7 @@ public actor BootScriptPublisher {
         self.windowsWimbootURL = windowsWimbootURL?.standardizedFileURL
         self.windowsPublicationContexts = windowsPublicationContexts
         self.windowsMediaQualifications = windowsMediaQualifications
+        self.publicationBlockReasonForFamily = PXECore.BootClientPublicationPolicy.blockReason
     }
 
     init(
@@ -65,7 +67,8 @@ public actor BootScriptPublisher {
         requireRecipePackBinding: Bool = false,
         windowsWimbootURL: URL? = nil,
         windowsPublicationContexts: [UUID: WindowsBootPublicationContext] = [:],
-        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
+        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
+        publicationBlockReasonForFamily: @escaping @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason? = PXECore.BootClientPublicationPolicy.blockReason
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
@@ -80,6 +83,7 @@ public actor BootScriptPublisher {
         self.windowsWimbootURL = windowsWimbootURL?.standardizedFileURL
         self.windowsPublicationContexts = windowsPublicationContexts
         self.windowsMediaQualifications = windowsMediaQualifications
+        self.publicationBlockReasonForFamily = publicationBlockReasonForFamily
     }
 
     private nonisolated func readinessValidator() -> BootReadinessValidator {
@@ -623,7 +627,7 @@ public actor BootScriptPublisher {
             }
         } else {
             for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
-                guard image.clientPublicationBlockReason == nil else { continue }
+                guard publicationBlockReason(for: image) == nil else { continue }
                 let readiness = readinessValidator().assess(
                     image: image,
                     libraryRoot: libraryRoot,
@@ -788,7 +792,7 @@ public actor BootScriptPublisher {
             // enabled non-Ready mutations are rejected by CatalogMetadataStore,
             // but an already-active profile must be omitted here so a retry can
             // publish a reduced (or empty) generation and revoke its old route.
-            guard image.clientPublicationBlockReason == nil, image.state == .ready else { continue }
+            guard publicationBlockReason(for: image) == nil, image.state == .ready else { continue }
             let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
                 switch firmware {
                 case .bios: .legacyBIOS
@@ -817,7 +821,7 @@ public actor BootScriptPublisher {
             imageIDs = Set(try validatedProfilePlan(profiles, catalog: catalog).map(\.imageID))
         } else {
             imageIDs = Set(catalog.images.lazy.filter {
-                $0.state == .ready && $0.clientPublicationBlockReason == nil
+                $0.state == .ready && self.publicationBlockReason(for: $0) == nil
             }.map(\.id))
         }
         return ImageCatalog(
@@ -825,6 +829,12 @@ public actor BootScriptPublisher {
             revision: catalog.revision,
             images: catalog.images.filter { imageIDs.contains($0.id) }
         )
+    }
+
+    private func publicationBlockReason(
+        for image: ManagedBootImage
+    ) -> PXECore.BootClientPublicationBlockReason? {
+        publicationBlockReasonForFamily(image.classification.family.coreFamily)
     }
 
     private func ensureSnapshotCapacity(

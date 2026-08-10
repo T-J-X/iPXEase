@@ -306,7 +306,7 @@ struct ProfileMutationTests {
         }
     }
 
-    @Test("next client menu excludes backend-ready unqualified profiles and selects an eligible default")
+    @Test("next client menu excludes backend-ready unqualified profiles across every family")
     func clientMenuEligibilityProjection() {
         let windowsID = UUID(uuidString: "8A000000-0000-0000-0000-000000000001")!
         let ubuntuID = UUID(uuidString: "8A000000-0000-0000-0000-000000000002")!
@@ -395,10 +395,8 @@ struct ProfileMutationTests {
         )
         let entries = projection.entries
 
-        #expect(entries.map(\.profile.id) == [eligibleProfile.id])
-        #expect(entries.first?.isDefault == true)
-        #expect(entries.first?.profile.timeoutSeconds == 7)
-        #expect(projection.effectiveDefaultProfileID == eligibleProfile.id)
+        #expect(entries.isEmpty)
+        #expect(projection.effectiveDefaultProfileID == nil)
         #expect(images.first?.readiness == .ready)
         #expect(StudioBootMenuPresentation.publicationUnavailableReason(
             for: windowsProfile,
@@ -411,7 +409,7 @@ struct ProfileMutationTests {
         #expect(StudioBootMenuPresentation.publicationUnavailableReason(
             for: eligibleProfile,
             images: images
-        ) == nil)
+        )?.contains("qualification") == true)
     }
 }
 
