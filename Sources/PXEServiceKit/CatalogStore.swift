@@ -6289,7 +6289,7 @@ public actor CatalogStore {
             throw ServiceError.catalogCorrupt("The catalog contains more than one state record.")
         }
 
-        let catalog: ImageCatalog
+        var catalog: ImageCatalog
         do {
             catalog = try decoder.decode(ImageCatalog.self, from: payload)
         } catch {
@@ -6303,6 +6303,9 @@ public actor CatalogStore {
         }
         guard catalog.revision == storedRevision else {
             throw ServiceError.catalogCorrupt("The catalog revision metadata does not match its payload.")
+        }
+        for index in catalog.images.indices {
+            catalog.images[index].classification.normalizeMountedWindowsIdentity()
         }
         return catalog
     }
@@ -6443,7 +6446,7 @@ public actor CatalogStore {
             } else {
                 partitionLayout = nil
             }
-            let classification = ISOClassification(
+            var classification = ISOClassification(
                 family: family,
                 displayName: displayName,
                 version: text(at: 8, from: statement),
@@ -6464,6 +6467,7 @@ public actor CatalogStore {
                 windowsMedia: windowsMedia,
                 partitionLayout: partitionLayout
             )
+            classification.normalizeMountedWindowsIdentity()
             images.append(ManagedBootImage(
                 id: id,
                 originalFilename: originalFilename,
@@ -7373,7 +7377,7 @@ public actor CatalogStore {
                 )
             }
             let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-            let catalog = try decoder.decode(ImageCatalog.self, from: data)
+            var catalog = try decoder.decode(ImageCatalog.self, from: data)
             guard catalog.schemaVersion == ImageCatalog.currentSchemaVersion else {
                 throw ServiceError.catalogCorrupt(
                     "Unsupported legacy catalog schema version \(catalog.schemaVersion)."
@@ -7383,6 +7387,9 @@ public actor CatalogStore {
                 try validateCatalogForPersistence(catalog, allowDuplicateContent: true)
             } catch {
                 throw ServiceError.catalogCorrupt("The legacy JSON catalog violates catalog safety limits.")
+            }
+            for index in catalog.images.indices {
+                catalog.images[index].classification.normalizeMountedWindowsIdentity()
             }
             return catalog
         } catch let error as ServiceError {

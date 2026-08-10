@@ -2,6 +2,15 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 persisted Windows identity reconciliation
+
+- Catalog loading now repairs stale Windows 10/11 family and display tokens
+  only when an explicit mounted-media build is retained. Filename-only and
+  generic provider metadata remain insufficient evidence, and readiness/client
+  publication gates are unchanged. The focused arm64 readiness suite passed
+  15/15; the canonical arm64 gate passed 20/168/372/79 products (639 tests).
+  See `Docs/validation/WINDOWS_IDENTITY_NORMALIZATION_2026-08-10.md`.
+
 ## 2026-08-10 final exact-tip fresh-clone gate
 
 - The synchronized pushed tip `a21a8cb48b1c5d9b7cd4cb0318f93d5664c90c68`

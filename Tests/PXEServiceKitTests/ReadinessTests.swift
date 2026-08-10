@@ -28,6 +28,61 @@ struct ReadinessTests {
         #expect(windows10.displayName == "Windows 10")
     }
 
+    @Test("retained mounted Windows build repairs a stale legacy family and label")
+    func normalizesLegacyWindowsIdentityFromBuildEvidence() {
+        var windows11 = ISOClassification(
+            family: .windows10,
+            displayName: "Windows 10 IoT Enterprise LTSC 2024",
+            version: "26100"
+        )
+        windows11.normalizeMountedWindowsIdentity()
+        #expect(windows11.family == .windows11)
+        #expect(windows11.displayName == "Windows 11 IoT Enterprise LTSC 2024")
+
+        var windows10 = ISOClassification(
+            family: .windows11,
+            displayName: "Windows 11",
+            windowsMedia: WindowsMediaMetadata(
+                qualificationID: "fixture",
+                build: 19_045,
+                servicingBuild: 1,
+                language: "en-US",
+                bootIndex: 1,
+                editions: ["Enterprise"]
+            )
+        )
+        windows10.normalizeMountedWindowsIdentity()
+        #expect(windows10.family == .windows10)
+        #expect(windows10.displayName == "Windows 10")
+
+        var unverified = ISOClassification(
+            family: .windows10,
+            displayName: "Windows 10",
+            version: "unknown"
+        )
+        unverified.normalizeMountedWindowsIdentity()
+        #expect(unverified.family == .windows10)
+        #expect(unverified.displayName == "Windows 10")
+    }
+
+    @Test("catalog load applies evidence-bound Windows normalization to legacy rows")
+    func catalogLoadNormalizesLegacyWindowsIdentity() async throws {
+        let fixture = try makeReadyFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var legacy = fixture.image
+        legacy.classification.family = .windows10
+        legacy.classification.displayName = "Windows 10 IoT Enterprise LTSC 2024"
+        legacy.classification.version = "26100"
+
+        let store = CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+        try await store.save(ImageCatalog(revision: 1, images: [legacy]))
+        let loaded = try await store.load()
+        let image = try #require(loaded.images.first)
+        #expect(image.classification.family == .windows11)
+        #expect(image.classification.displayName == "Windows 11 IoT Enterprise LTSC 2024")
+        #expect(image.state == .ready)
+    }
+
     @Test("filename-only classification stays unknown")
     func rejectsFilenameOnlyClassification() async throws {
         for filename in ["ubuntu-24.04.4.iso", "windows11.iso"] {

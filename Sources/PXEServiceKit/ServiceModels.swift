@@ -244,6 +244,41 @@ extension ISOClassification {
             displayName = boundedName
         }
     }
+
+    /// Repairs legacy Windows presentation metadata only when the catalog
+    /// retains an explicit mounted-media build. A provider filename or a
+    /// generic display hint is never sufficient evidence for this change.
+    /// The readiness and client-publication gates remain independent.
+    mutating func normalizeMountedWindowsIdentity() {
+        guard family == .windows10 || family == .windows11,
+              let build = windowsMedia?.build ?? Self.windowsBuildNumber(from: version),
+              build > 0 else { return }
+
+        let evidenceFamily: OperatingSystemFamily = build >= 22_000 ? .windows11 : .windows10
+        let expectedToken = evidenceFamily == .windows11 ? "Windows 11" : "Windows 10"
+        let oppositeToken = evidenceFamily == .windows11 ? "Windows 10" : "Windows 11"
+        family = evidenceFamily
+
+        let normalizedName = displayName.lowercased()
+        guard normalizedName.contains("windows") else { return }
+        if normalizedName.contains(oppositeToken.lowercased()) {
+            displayName = displayName.replacingOccurrences(
+                of: oppositeToken,
+                with: expectedToken,
+                options: [.caseInsensitive]
+            )
+        } else if normalizedName == "windows" {
+            displayName = expectedToken
+        }
+    }
+
+    private static func windowsBuildNumber(from version: String?) -> Int? {
+        guard let version else { return nil }
+        let candidates = version.split(whereSeparator: { !$0.isNumber })
+        return candidates
+            .compactMap { Int($0) }
+            .first(where: { $0 >= 10_000 })
+    }
 }
 
 public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
