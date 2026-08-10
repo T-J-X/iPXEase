@@ -1,5 +1,39 @@
 # Current arm64 canonical gate — 2026-08-10
 
+## Current checkpoint — `38a7c07`
+
+The synchronized source checkout used for the latest local verification is
+`38a7c07ad2ea7ed19c612e5ca32567239b1f8a87` (`add read-only Windows driver
+source review`). This checkpoint is clean and pushed. The explicit arm64
+Release build completed with the direct Xcode 27 beta toolchain:
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
+  xcodebuild -project PXEStudio.xcodeproj -scheme 'PXE Studio' \
+  -configuration Release -destination 'platform=macOS,arch=arm64' \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+```
+
+Retained log: `.build/validation/release-arm64-38a7c07-corrected.log`
+(local, ignored). The result ended with `** BUILD SUCCEEDED **`; the app,
+embedded `PXEStudioDaemon`, embedded `PXEHTTPServer`, and bundled `dnsmasq`
+were verified as arm64. `Scripts/verify-production-app-content.sh` passed for
+the resulting app bundle. The first unqualified Release invocation is retained
+separately as a diagnostic: Xcode 27 beta attempted an x86_64 slice and failed
+against arm64-only Swift compatibility libraries, so the explicit arm64 lane is
+the supported Apple-silicon command.
+
+The full `PXEServiceKitTests/BootPublicationTests` suite passed 22/22 on arm64
+in `.build/validation/boot-publication-suite-38a7c07.log`, including the
+qualification-filter and demoted-profile route-revocation coverage. The
+single Swift Testing name filter was not counted because Xcode's test-plan
+filter matched no XCTest symbol; it is not presented as a pass.
+
+These are local build/publication-contract results only. Ubuntu, Windows,
+Secure Boot, unattended installation, Q0/Q1/Q2 client evidence, physical PXE,
+helper replacement/rollback, notarization, and signed distribution remain
+open gates.
+
 The synchronized source checkout used for the latest source-change run was
 `8e91ea2` (the exact pushed Windows import-identity fix). This is local
 source/build evidence, not PXE client qualification.
