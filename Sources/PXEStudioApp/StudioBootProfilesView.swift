@@ -400,8 +400,7 @@ struct StudioBootProfilesView: View {
     }
 
     private func nextEligiblePlanCard(_ projection: StudioBootMenuProjection) -> some View {
-        let entries = projection.entries
-        let timeout = entries.first(where: \.isDefault)?.profile.timeoutSeconds ?? 8
+        let timeout = projection.entries.first(where: \.isDefault)?.profile.timeoutSeconds ?? 8
         return StudioCard {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 HStack {
@@ -425,29 +424,36 @@ struct StudioBootProfilesView: View {
                         .foregroundStyle(.white.opacity(0.56))
                         .padding(.bottom, StudioSpacing.xSmall)
 
-                    if entries.isEmpty {
-                        Text("No eligible entries")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(StudioPalette.amber)
-                            .padding(.vertical, StudioSpacing.medium)
-                    } else {
-                        ForEach(entries) { entry in
-                            HStack(spacing: StudioSpacing.small) {
-                                Image(systemName: entry.isDefault ? "chevron.right" : "circle.fill")
-                                    .font(.system(size: entry.isDefault ? 10 : 4, weight: .bold))
-                                Text(entry.profile.name)
-                                    .font(.system(size: 11, weight: entry.isDefault ? .bold : .regular, design: .monospaced))
-                                Spacer()
+                    ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
+                        let entries = projection.entries(for: mode)
+                        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                            Text(mode == .legacyBIOS ? "LEGACY BIOS" : "UEFI X86-64")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.58))
+                            if entries.isEmpty {
+                                Text("No compatible entry · local boot fallback")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(StudioPalette.amber)
+                            } else {
+                                ForEach(entries) { entry in
+                                    HStack(spacing: StudioSpacing.small) {
+                                        Image(systemName: entry.isDefault ? "chevron.right" : "circle.fill")
+                                            .font(.system(size: entry.isDefault ? 10 : 4, weight: .bold))
+                                        Text(entry.profile.name)
+                                            .font(.system(size: 11, weight: entry.isDefault ? .bold : .regular, design: .monospaced))
+                                        Spacer()
+                                    }
+                                    .foregroundStyle(entry.isDefault ? StudioPalette.cyan : .white.opacity(0.76))
+                                    .padding(.horizontal, StudioSpacing.small)
+                                    .padding(.vertical, 6)
+                                    .background(entry.isDefault ? StudioPalette.cyan.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                }
                             }
-                            .foregroundStyle(entry.isDefault ? StudioPalette.cyan : .white.opacity(0.76))
-                            .padding(.horizontal, StudioSpacing.small)
-                            .padding(.vertical, 6)
-                            .background(entry.isDefault ? StudioPalette.cyan.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 6))
                         }
                     }
 
                     Text(
-                        entries.isEmpty
+                        projection.entries.isEmpty
                             ? "Returning to local boot in \(timeout) seconds…"
                             : "Preferred default in \(timeout) seconds…"
                     )
@@ -463,7 +469,7 @@ struct StudioBootProfilesView: View {
                         .strokeBorder(StudioPalette.cyan.opacity(0.22))
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Eligible entries planned for the next iPXE publication")
+                .accessibilityLabel("Eligible entries planned for the next iPXE publication, separated by firmware")
 
                 Label(
                     model.canEditProfiles
@@ -556,6 +562,18 @@ struct StudioBootMenuProjection: Hashable, Sendable {
 
     func unavailableReason(for profileID: UUID) -> String? {
         unavailableReasons[profileID]
+    }
+
+    /// Returns the deterministic menu branch for one firmware family. The
+    /// renderer applies this same compatibility filter at publication time;
+    /// keeping the preview branch-specific prevents a configured default from
+    /// being presented as valid to an incompatible client.
+    func entries(for firmware: PXECore.FirmwareMode) -> [StudioBootMenuEntry] {
+        let compatible = entries.filter { $0.profile.allowedFirmware.contains(firmware) }
+        let defaultID = compatible.first(where: { $0.profile.isDefault })?.id ?? compatible.first?.id
+        return compatible.map {
+            StudioBootMenuEntry(profile: $0.profile, isDefault: $0.id == defaultID)
+        }
     }
 }
 

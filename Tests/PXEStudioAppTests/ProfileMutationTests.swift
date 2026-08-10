@@ -411,6 +411,67 @@ struct ProfileMutationTests {
             images: images
         )?.contains("qualification") == true)
     }
+
+    @Test("next client menu keeps BIOS and UEFI defaults independent")
+    func clientMenuFirmwareBranches() {
+        let biosID = UUID(uuidString: "8A000000-0000-0000-0000-000000000010")!
+        let uefiID = UUID(uuidString: "8A000000-0000-0000-0000-000000000011")!
+        let sharedID = UUID(uuidString: "8A000000-0000-0000-0000-000000000012")!
+        let bios = StudioBootProfile(
+            id: biosID,
+            name: "Legacy recovery",
+            subtitle: "BIOS",
+            imageID: UUID(),
+            isEnabled: true,
+            isDefault: true,
+            timeoutSeconds: 8,
+            firmware: "legacyBIOS",
+            allowedFirmware: [.legacyBIOS]
+        )
+        let uefi = StudioBootProfile(
+            id: uefiID,
+            name: "UEFI installer",
+            subtitle: "UEFI",
+            imageID: UUID(),
+            isEnabled: true,
+            isDefault: true,
+            timeoutSeconds: 8,
+            firmware: "uefiX64",
+            sortOrder: 1,
+            allowedFirmware: [.uefiX64]
+        )
+        let shared = StudioBootProfile(
+            id: sharedID,
+            name: "Fallback",
+            subtitle: "Both",
+            imageID: UUID(),
+            isEnabled: true,
+            isDefault: false,
+            timeoutSeconds: 8,
+            firmware: "legacyBIOS + uefiX64",
+            sortOrder: 2,
+            allowedFirmware: [.legacyBIOS, .uefiX64]
+        )
+        let projection = StudioBootMenuProjection(
+            entries: [
+                StudioBootMenuEntry(profile: bios, isDefault: true),
+                StudioBootMenuEntry(profile: uefi, isDefault: true),
+                StudioBootMenuEntry(profile: shared, isDefault: false),
+            ],
+            unavailableReasons: [:],
+            effectiveDefaultProfileID: biosID
+        )
+
+        let biosEntries = projection.entries(for: .legacyBIOS)
+        let uefiEntries = projection.entries(for: .uefiX64)
+
+        #expect(biosEntries.map { $0.id } == [biosID, sharedID])
+        #expect(uefiEntries.map { $0.id } == [uefiID, sharedID])
+        #expect(biosEntries.first?.isDefault == true)
+        #expect(uefiEntries.first?.isDefault == true)
+        #expect(biosEntries.first?.id == biosID)
+        #expect(uefiEntries.first?.id == uefiID)
+    }
 }
 
 @MainActor
