@@ -177,6 +177,42 @@ public actor ManagedLibrary {
         if let cachedCatalog { return cachedCatalog }
         var catalog = try await catalogStore.load()
         var changed = false
+        // Normalized catalog rows intentionally do not persist presentation
+        // hints that can be deterministically re-derived from the immutable
+        // source filename. Repair explicit derivative hints for older imports,
+        // and move only previously unverified rows from Unsupported to Action
+        // Required. No recipe, firmware mode, asset path, or Ready state is
+        // inferred by this reconciliation.
+        for index in catalog.images.indices {
+            guard let hint = BundledISOClassifier.derivativeFilenameHint(
+                for: catalog.images[index].originalFilename
+            ) else { continue }
+            let classification = catalog.images[index].classification
+            let hasBootEvidence = classification.recipeID != nil
+                || !classification.supportedFirmware.isEmpty
+                || !classification.requiredRelativePaths.isEmpty
+                || classification.kernelArguments != nil
+                || classification.recipePackID != nil
+                || classification.recipePackVersion != nil
+                || classification.recipePackManifestSHA256 != nil
+            guard !hasBootEvidence else { continue }
+
+            if classification.family == .unknown {
+                catalog.images[index].classification.family = hint.family
+                catalog.images[index].classification.displayName = hint.displayName
+                catalog.images[index].classification.recommendation = hint.recommendation
+                if catalog.images[index].state == .unsupported {
+                    catalog.images[index].state = .actionRequired
+                    catalog.images[index].statusMessage = hint.recommendation
+                }
+                changed = true
+            }
+            if catalog.images[index].classification.family == .custom,
+               catalog.images[index].classification.detectedBaseFamily == nil {
+                catalog.images[index].classification.detectedBaseFamily = hint.detectedBaseFamily
+                changed = true
+            }
+        }
         // Older managed rows predate the bounded partition-layout metadata.
         // Repair that presentation fact from the exact managed ISO without
         // hashing or mounting the payload. The managed-root resolver keeps a

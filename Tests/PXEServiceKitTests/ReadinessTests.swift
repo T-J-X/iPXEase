@@ -159,6 +159,35 @@ struct ReadinessTests {
         }
     }
 
+    @Test("catalog reconciliation repairs imported derivative hints without readiness")
+    func reconcilesPersistedDerivativeFilenameHints() async throws {
+        let fixture = try makeReadyFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var legacy = fixture.image
+        legacy.originalFilename = "cachyos-desktop-linux-260628.iso"
+        legacy.classification = ISOClassification(
+            family: .unknown,
+            displayName: "Unverified ISO",
+            recommendation: "Filename text is not boot-readiness evidence."
+        )
+        legacy.state = .unsupported
+        legacy.statusMessage = "Metadata unavailable"
+
+        try await CatalogStore(catalogURL: fixture.root.appendingPathComponent("catalog.sqlite3"))
+            .save(ImageCatalog(revision: 1, images: [legacy]))
+        let library = try ManagedLibrary(root: fixture.root, mounter: nil)
+        let repaired = try #require(try await library.catalogSnapshot().images.first)
+
+        #expect(repaired.classification.family == .custom)
+        #expect(repaired.classification.displayName == "CachyOS")
+        #expect(repaired.classification.detectedBaseFamily == .archLinux)
+        #expect(repaired.state == .actionRequired)
+        #expect(repaired.classification.recipeID == nil)
+        #expect(repaired.classification.supportedFirmware.isEmpty)
+        #expect(repaired.classification.requiredRelativePaths.isEmpty)
+        #expect(repaired.statusMessage?.contains("filename only") == true)
+    }
+
     @Test("Windows inspection stays action-required and stages no boot assets")
     func quarantinesWindowsMedia() async throws {
         let root = try readinessTemporaryDirectory()

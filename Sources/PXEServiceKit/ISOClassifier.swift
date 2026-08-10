@@ -236,6 +236,22 @@ public struct BundledISOClassifier: ISOClassifying {
     }
 
     private func classificationFromFilename(_ lowerName: String) -> ISOClassification {
+        if let derivative = Self.derivativeFilenameHint(forLowercased: lowerName) { return derivative }
+        return ISOClassification(
+            family: .unknown,
+            displayName: "Unverified ISO",
+            recommendation: "Filename text is not boot-readiness evidence. Mount inspection and a qualified recipe are required before advertising this image."
+        )
+    }
+
+    /// Returns only the bounded metadata implied by an explicit derivative
+    /// filename. Callers must keep the result unqualified: it has no recipe,
+    /// firmware modes, or boot-critical paths.
+    static func derivativeFilenameHint(for sourceFilename: String) -> ISOClassification? {
+        derivativeFilenameHint(forLowercased: sourceFilename.lowercased())
+    }
+
+    private static func derivativeFilenameHint(forLowercased lowerName: String) -> ISOClassification? {
         let derivative: (name: String, base: OperatingSystemFamily)? = if lowerName.contains("cachyos") {
             ("CachyOS", .archLinux)
         } else if lowerName.contains("nobara") {
@@ -247,18 +263,12 @@ public struct BundledISOClassifier: ISOClassifying {
         } else {
             nil
         }
-        if let derivative {
-            return ISOClassification(
-                family: .custom,
-                displayName: derivative.name,
-                recommendation: "\(derivative.name) was detected from its filename only. Mount inspection and a complete derivative payload are required before firmware or client-publication claims.",
-                detectedBaseFamily: derivative.base
-            )
-        }
+        guard let derivative else { return nil }
         return ISOClassification(
-            family: .unknown,
-            displayName: "Unverified ISO",
-            recommendation: "Filename text is not boot-readiness evidence. Mount inspection and a qualified recipe are required before advertising this image."
+            family: .custom,
+            displayName: derivative.name,
+            recommendation: "\(derivative.name) was detected from its filename only. Mount inspection and a complete derivative payload are required before firmware or client-publication claims.",
+            detectedBaseFamily: derivative.base
         )
     }
 

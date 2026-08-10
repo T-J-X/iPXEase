@@ -3,7 +3,9 @@
 This slice improves the imported-image explanation without promoting an
 unverified ISO. When mount inspection is unavailable, bounded filename hints
 now identify CachyOS, Nobara, Bazzite, and Pop!_OS as custom derivatives and
-record their likely base family for presentation. The classification still has
+record their likely base family for presentation. A catalog-load reconciliation
+also repairs those hints for older normalized rows and changes only an
+unverified `Unsupported` row to `Action Required`. The classification still has
 no recipe ID, firmware modes, boot-critical paths, or client-publication
 qualification. Mounted CachyOS receives the same Arch Linux relationship while
 remaining detection-only.
@@ -11,12 +13,12 @@ remaining detection-only.
 ## Evidence
 
 - Direct Xcode 27 arm64 Debug build-for-testing: `** TEST BUILD SUCCEEDED **`
-  in `.build/xcode-derivative-metadata-20260810`.
-- Focused `PXEServiceKitTests/ReadinessTests`: 17/17 passed in
-  `.build/validation/derivative-metadata-readiness-20260810.xcresult`.
+  in `.build/xcode-derivative-reconcile-20260810`.
+- Focused `PXEServiceKitTests/ReadinessTests`: 18/18 passed in
+  `.build/validation/derivative-reconcile-readiness-20260810.xcresult`.
 - Canonical `ARCHS=arm64 ./Scripts/check.sh`: exit 0 in
-  `.build/validation/check-arm64-derivative-metadata-20260810.log`.
-  The serial summaries were 20 + 173 + 375 + 79 = 647 tests; the arm64 Debug
+  `.build/validation/check-arm64-derivative-reconcile-20260810.log`.
+  The serial summaries were 20 + 173 + 376 + 79 = 648 tests; the arm64 Debug
   build, production fixture guard, and Q2 compatibility workflow smoke also
   passed.
 
