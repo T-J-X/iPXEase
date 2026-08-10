@@ -633,6 +633,7 @@ struct StudioSnapshot: Sendable {
     mutating func markConnectionStale(at date: Date) {
         connectionState = .stale
         if phase != .offline { phase = .degraded }
+        interfaceLabel = "Connection stale — reconnecting to privileged helper"
         for index in services.indices where services[index].observationAvailability == .available {
             services[index].observationAvailability = .stale
         }
@@ -645,6 +646,7 @@ struct StudioSnapshot: Sendable {
     mutating func markConnectionUnavailable(at date: Date, reason: String) {
         connectionState = .unavailable
         if phase != .offline { phase = .degraded }
+        interfaceLabel = reason
         sessions = []
         throughput = []
         sessionTelemetryAvailability = .unavailable
@@ -677,7 +679,7 @@ struct StudioSnapshot: Sendable {
             phase: .offline,
             serverAddress: "Not configured",
             selectedInterface: "—",
-            interfaceLabel: "Status unavailable — helper disconnected",
+            interfaceLabel: "Connecting to privileged helper…",
             images: [],
             profiles: [],
             sessions: [],
@@ -689,7 +691,7 @@ struct StudioSnapshot: Sendable {
                     bindEndpoints: [],
                     observedAt: nil,
                     lastTransitionAt: nil,
-                    lastError: "Unavailable — helper disconnected",
+                    lastError: "Connecting to privileged helper…",
                     activeGeneration: nil,
                     healthEvidence: [],
                     observationAvailability: .unavailable

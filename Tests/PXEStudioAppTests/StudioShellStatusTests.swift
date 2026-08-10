@@ -23,6 +23,24 @@ struct StudioShellStatusTests {
         ) == .stale)
     }
 
+    @Test("the empty snapshot says connecting until an unavailable reason is authoritative")
+    func emptySnapshotUsesConnectingCopy() {
+        var snapshot = StudioSnapshot.empty
+        #expect(snapshot.interfaceLabel == "Connecting to privileged helper…")
+        #expect(snapshot.services.allSatisfy { $0.lastError == "Connecting to privileged helper…" })
+
+        snapshot.markConnectionUnavailable(
+            at: Date(timeIntervalSince1970: 100),
+            reason: "Privileged helper disconnected."
+        )
+        #expect(snapshot.interfaceLabel == "Privileged helper disconnected.")
+        #expect(snapshot.services.allSatisfy { $0.lastError == "Privileged helper disconnected." })
+
+        snapshot = .empty
+        snapshot.markConnectionStale(at: Date(timeIntervalSince1970: 200))
+        #expect(snapshot.interfaceLabel == "Connection stale — reconnecting to privileged helper")
+    }
+
     @Test("current lifecycle states remain distinct without colour")
     func currentLifecycleStates() {
         let cases: [(StudioServerPhase, StudioShellStatus)] = [

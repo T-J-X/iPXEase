@@ -45,5 +45,20 @@ Validation retained:
   174 + 385 + 79 = 658 tests, followed by the arm64 Debug build, production fixture
   guard, and Q2 workflow smoke.
 
+The subsequent startup-state correction was verified separately. The empty
+Studio snapshot now says `Connecting to privileged helper…` until an XPC
+observation supplies an authoritative stale or unavailable reason; a real
+failure still replaces that copy with its reason. SwiftPM
+`StudioShellStatusTests` passed 7/7 in
+`.build/validation/studio-shell-connecting-swift-20260810.log`. The direct
+Xcode 27 arm64 test passed 7/7 with `** TEST EXECUTE SUCCEEDED **` in
+`.build/validation/studio-shell-connecting-xcode-test-20260810.log`.
+The canonical follow-up gate is
+`.build/validation/check-arm64-shell-connecting-20260810.log`: 20 + 175 +
+385 + 79 = 659 tests, arm64 Debug build, fixture guard, and Q2 workflow
+smoke all passed. The installed LaunchDaemon was independently observed
+running; this copy change only prevents an unobserved startup from being
+reported as a confirmed disconnect.
+
 The Q2 line above is the repository's workflow smoke only. It does not close
 Ubuntu/Windows Q0 or Q1, physical PXE, Secure Boot, or signed helper gates.
