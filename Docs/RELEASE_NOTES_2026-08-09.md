@@ -62,6 +62,16 @@ This is a development validation checkpoint, not a public release.
   `Docs/validation/Q0_VM_READINESS_CURRENT_2026-08-10.md` and the retained
   evidence root recorded there.
 
+## 2026-08-10 Q0 VM readiness continuation
+
+- A bounded user-net rerun from `cc990b0` again reached SeaBIOS/iPXE and the
+  Ubuntu GRUB menu. OVMF entered its internal shell and did not find the
+  virtual DVD. No PXEase menu, guest marker/reboot, installer entrypoint, or
+  physical/bridged result was observed. The exact logs and ISO hash are
+  retained under
+  `Docs/validation/Q0_VM_READINESS_CONTINUATION_2026-08-10.md`; this remains
+  transport/firmware smoke rather than Q0 qualification.
+
 ## 2026-08-10 local build launcher
 
 - `Scripts/open-latest-local-app.sh` selects the newest local `.app` artifact
