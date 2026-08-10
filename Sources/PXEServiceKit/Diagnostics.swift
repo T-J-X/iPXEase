@@ -46,17 +46,23 @@ public struct NetworkInterfaceInfo: Codable, Identifiable, Sendable, Equatable {
 public struct DiagnosticConfiguration: Sendable {
     public var selectedInterface: String?
     public var requiredPorts: [PortProbe]
+    /// Ports already owned by PXEase's supervised service stack. These are
+    /// healthy while the server is running and must not be reported as an
+    /// unrelated conflict by an online diagnostics refresh.
+    public var ownedPorts: Set<PortProbe>
     public var dnsmasqExecutable: URL
     public var libraryRoot: URL?
 
     public init(
         selectedInterface: String? = nil,
         requiredPorts: [PortProbe] = [.udp(67), .udp(69), .udp(4011), .tcp(8080)],
+        ownedPorts: Set<PortProbe> = [],
         dnsmasqExecutable: URL = URL(fileURLWithPath: "/opt/homebrew/sbin/dnsmasq"),
         libraryRoot: URL? = nil
     ) {
         self.selectedInterface = selectedInterface
         self.requiredPorts = requiredPorts
+        self.ownedPorts = ownedPorts
         self.dnsmasqExecutable = dnsmasqExecutable
         self.libraryRoot = libraryRoot
     }
@@ -149,7 +155,10 @@ public actor DiagnosticEngine {
         var reports: [BackendDiagnostic] = []
         reports.append(interfaceReport(configuration.selectedInterface))
         reports.append(await routerDHCPReport(selectedInterface: configuration.selectedInterface))
-        reports.append(contentsOf: await portReports(configuration.requiredPorts))
+        reports.append(contentsOf: await portReports(
+            configuration.requiredPorts,
+            ownedPorts: configuration.ownedPorts
+        ))
         reports.append(await executableReport(
             id: "dnsmasq",
             title: "dnsmasq",
@@ -275,7 +284,10 @@ public actor DiagnosticEngine {
         )
     }
 
-    private func portReports(_ probes: [PortProbe]) async -> [BackendDiagnostic] {
+    private func portReports(
+        _ probes: [PortProbe],
+        ownedPorts: Set<PortProbe>
+    ) async -> [BackendDiagnostic] {
         guard FileManager.default.isExecutableFile(atPath: lsofURL.path) else {
             return [BackendDiagnostic(
                 id: "ports",
@@ -287,6 +299,15 @@ public actor DiagnosticEngine {
         var reports: [BackendDiagnostic] = []
         for probe in probes {
             guard (1...65_535).contains(probe.port) else { continue }
+            if ownedPorts.contains(probe) {
+                reports.append(BackendDiagnostic(
+                    id: "port-\(probe.transport.rawValue)-\(probe.port)",
+                    title: "\(probe.transport.rawValue.uppercased()) \(probe.port)",
+                    detail: "PXEase owns this port for the running service.",
+                    severity: .information
+                ))
+                continue
+            }
             let selector = probe.transport == .tcp ? "-iTCP:\(probe.port)" : "-iUDP:\(probe.port)"
             do {
                 let result = try await runner.run(

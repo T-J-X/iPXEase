@@ -737,6 +737,30 @@ func routerDHCPDiagnostic() async {
     #expect(warning.severity == .warning)
 }
 
+@Test("diagnostics treats PXEase-owned listeners as healthy while online")
+func diagnosticsTreatsOwnedPortsAsHealthy() async {
+    let engine = DiagnosticEngine(
+        runner: StaticCommandRunner(result: CommandResult(
+            status: 0,
+            standardOutput: Data("ok".utf8),
+            standardError: Data()
+        )),
+        ipconfigURL: URL(fileURLWithPath: "/usr/bin/true")
+    )
+    let reports = await engine.run(DiagnosticConfiguration(
+        selectedInterface: nil,
+        ownedPorts: Set([.udp(67), .tcp(8_080)]),
+        dnsmasqExecutable: URL(fileURLWithPath: "/usr/bin/true")
+    ))
+
+    let udp = reports.first { $0.id == "port-udp-67" }
+    let tcp = reports.first { $0.id == "port-tcp-8080" }
+    #expect(udp?.severity == .information)
+    #expect(udp?.detail == "PXEase owns this port for the running service.")
+    #expect(tcp?.severity == .information)
+    #expect(tcp?.detail == "PXEase owns this port for the running service.")
+}
+
 @Test("daemon snapshot and rejected start are read-only and idempotent")
 func daemonReadOnlyDispatch() async throws {
     let parent = try makeTemporaryDirectory()

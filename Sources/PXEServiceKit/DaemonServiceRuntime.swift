@@ -2056,9 +2056,11 @@ public actor DaemonServiceRuntime {
         } catch {
             dnsmasqURL = baseRoot.appendingPathComponent("Unavailable/dnsmasq")
         }
+        let ownedPorts = await ownedDiagnosticPorts()
         let reports = await diagnosticEngine.run(DiagnosticConfiguration(
             selectedInterface: proposed.selectedInterface,
             requiredPorts: [.udp(67), .udp(69), .udp(4011), .tcp(proposed.httpPort)],
+            ownedPorts: ownedPorts,
             dnsmasqExecutable: dnsmasqURL,
             libraryRoot: library?.root
         ))
@@ -2067,6 +2069,21 @@ public actor DaemonServiceRuntime {
         revision &+= 1
         _ = await recordServiceEvent(.diagnosticCompleted(report), timestamp: report.generatedAt)
         await recordRevisionChange()
+    }
+
+    private func ownedDiagnosticPorts() async -> Set<PortProbe> {
+        guard let coordinator else { return [] }
+        let backend = await coordinator.snapshot()
+        return Set(backend.services
+            .filter { $0.lifecycle == .running }
+            .flatMap(\.bindEndpoints)
+            .compactMap { endpoint in
+                switch endpoint.transport {
+                case .tcp: PortProbe.tcp(endpoint.port)
+                case .udp: PortProbe.udp(endpoint.port)
+                case .system: nil
+                }
+            })
     }
 
     private func refreshExpiredSession() async {
