@@ -57,6 +57,62 @@ struct WindowsDriverInventoryTests {
         #expect(inspection.sourceSHA256.count == 64)
     }
 
+    @Test("selection matches architecture and hardware IDs without authorizing injection")
+    func plansReviewSelection() {
+        let inspection = WindowsDriverSourceInspection(
+            sourceKind: .extractedDirectory,
+            sourceName: "Intel RST",
+            sourceSHA256: String(repeating: "a", count: 64),
+            sourceByteCount: 100,
+            disposition: .inventoryReady,
+            records: [
+                .init(
+                    relativePath: "iaStor.inf",
+                    provider: "Intel",
+                    className: "SCSIAdapter",
+                    architectures: [.x86_64],
+                    hardwareIDs: ["PCI\\VEN_8086&DEV_9A0B"]
+                ),
+                .init(
+                    relativePath: "arm.inf",
+                    provider: "Intel",
+                    className: "SCSIAdapter",
+                    architectures: [.arm64],
+                    hardwareIDs: ["PCI\\VEN_8086&DEV_F1A8"]
+                ),
+            ]
+        )
+
+        let plan = WindowsDriverInventory.planSelection(
+            from: inspection,
+            targetArchitecture: .x86_64,
+            hardwareIDs: ["pci\\ven_8086&dev_9a0b"]
+        )
+        #expect(plan.isReadyForReview)
+        #expect(plan.blockReason == nil)
+        #expect(plan.matchingRecords.map(\.relativePath) == ["iaStor.inf"])
+        #expect(plan.unmatchedHardwareIDs.isEmpty)
+    }
+
+    @Test("an RST executable remains blocked until a safe extraction step exists")
+    func blocksExecutableSelection() {
+        let inspection = WindowsDriverSourceInspection(
+            sourceKind: .selfExtractingExecutable,
+            sourceName: "Intel-RST.exe",
+            sourceSHA256: String(repeating: "b", count: 64),
+            sourceByteCount: 100,
+            disposition: .requiresExtraction
+        )
+        let plan = WindowsDriverInventory.planSelection(
+            from: inspection,
+            targetArchitecture: .x86_64,
+            hardwareIDs: ["PCI\\VEN_8086&DEV_9A0B"]
+        )
+        #expect(!plan.isReadyForReview)
+        #expect(plan.blockReason == .sourceRequiresExtraction)
+        #expect(plan.matchingRecords.isEmpty)
+    }
+
     @Test("symlinked driver sources fail closed")
     func rejectsSymlinkSource() throws {
         let target = FileManager.default.temporaryDirectory

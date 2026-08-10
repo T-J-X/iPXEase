@@ -12,6 +12,12 @@ classified `requiresExtraction`. PXEase does not execute it, infer its
 contents, or treat it as injected. No ISO is modified and no WinPE image is
 published by this slice.
 
+The inventory also produces a digest-bound review plan for a target
+architecture and requested hardware IDs. It selects only architecture- and
+ID-matching INF records; an executable source, missing INF, unsupported
+architecture, or uncovered hardware ID remains blocked. This plan is still
+not permission to inject or publish.
+
 This is groundwork for the requested Windows install driver picker: a later
 qualified WinPE path must add safe extraction, architecture/device matching,
 user confirmation, injection, rollback, and exact evidence binding. Rufus-like
@@ -28,9 +34,14 @@ Validation retained:
   result at `.build/xcode-driver-inventory-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-21-34-+0100.xcresult`.
 - The matching SwiftPM-focused run passed 3/3 in
   `.build/validation/windows-driver-inventory-swift-20260810.log`.
+- The expanded SwiftPM-focused run passed 5/5, including architecture and
+  hardware-ID selection plus executable-source blocking, in
+  `.build/validation/windows-driver-selection-swift-20260810.log`.
+- The matching direct Xcode focused run passed 5/5 in
+  `.build/xcode-driver-selection-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-27-02-+0100.xcresult`.
 - Canonical `ARCHS=arm64 ./Scripts/check.sh` passed in
-  `.build/validation/check-arm64-driver-inventory-20260810.log`: 20 + 174 +
-  382 + 79 = 655 tests, followed by the arm64 Debug build, production fixture
+  `.build/validation/check-arm64-driver-selection-20260810.log`: 20 + 174 +
+  384 + 79 = 657 tests, followed by the arm64 Debug build, production fixture
   guard, and Q2 workflow smoke.
 
 The Q2 line above is the repository's workflow smoke only. It does not close

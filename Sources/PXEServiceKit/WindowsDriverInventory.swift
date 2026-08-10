@@ -68,6 +68,28 @@ public struct WindowsDriverSourceInspection: Codable, Equatable, Sendable {
     }
 }
 
+/// A deterministic review plan for a target WinPE architecture and device set.
+/// This is intentionally not an injection or publication authorization.
+public struct WindowsDriverSelectionPlan: Codable, Equatable, Sendable {
+    public enum BlockReason: String, Codable, CaseIterable, Sendable {
+        case sourceRequiresExtraction
+        case noDriverINF
+        case noMatchingArchitecture
+        case noMatchingHardwareID
+    }
+
+    public var sourceSHA256: String
+    public var targetArchitecture: PXECore.MachineArchitecture
+    public var requestedHardwareIDs: [String]
+    public var matchingRecords: [WindowsDriverSourceInspection.INFRecord]
+    public var unmatchedHardwareIDs: [String]
+    public var blockReason: BlockReason?
+
+    public var isReadyForReview: Bool {
+        blockReason == nil && !matchingRecords.isEmpty
+    }
+}
+
 public enum WindowsDriverInventoryError: Error, LocalizedError, Equatable, Sendable {
     case invalidSource
     case sourceTooLarge
@@ -107,6 +129,70 @@ public enum WindowsDriverInventory {
         default:
             throw WindowsDriverInventoryError.invalidSource
         }
+    }
+
+    /// Matches already-inventoried INF metadata to a target architecture and
+    /// optional hardware IDs. The returned plan is suitable for user review
+    /// only; a separate qualified WinPE pipeline must authorize extraction and
+    /// injection.
+    public static func planSelection(
+        from inspection: WindowsDriverSourceInspection,
+        targetArchitecture: PXECore.MachineArchitecture,
+        hardwareIDs: [String] = []
+    ) -> WindowsDriverSelectionPlan {
+        let requested = Array(Set(hardwareIDs.map(normalizeHardwareID).filter { !$0.isEmpty })).sorted()
+        guard inspection.disposition == .inventoryReady else {
+            return WindowsDriverSelectionPlan(
+                sourceSHA256: inspection.sourceSHA256,
+                targetArchitecture: targetArchitecture,
+                requestedHardwareIDs: requested,
+                matchingRecords: [],
+                unmatchedHardwareIDs: requested,
+                blockReason: inspection.disposition == .requiresExtraction
+                    ? .sourceRequiresExtraction
+                    : .noDriverINF
+            )
+        }
+
+        let architectureMatches = inspection.records.filter {
+            $0.architectures.contains(targetArchitecture)
+        }
+        guard !architectureMatches.isEmpty else {
+            return WindowsDriverSelectionPlan(
+                sourceSHA256: inspection.sourceSHA256,
+                targetArchitecture: targetArchitecture,
+                requestedHardwareIDs: requested,
+                matchingRecords: [],
+                unmatchedHardwareIDs: requested,
+                blockReason: .noMatchingArchitecture
+            )
+        }
+
+        guard !requested.isEmpty else {
+            return WindowsDriverSelectionPlan(
+                sourceSHA256: inspection.sourceSHA256,
+                targetArchitecture: targetArchitecture,
+                requestedHardwareIDs: [],
+                matchingRecords: architectureMatches,
+                unmatchedHardwareIDs: [],
+                blockReason: nil
+            )
+        }
+
+        let matching = architectureMatches.filter { record in
+            let recordIDs = Set(record.hardwareIDs.map(normalizeHardwareID))
+            return !recordIDs.isDisjoint(with: requested)
+        }
+        let covered = Set(matching.flatMap { $0.hardwareIDs.map(normalizeHardwareID) })
+        let unmatched = requested.filter { !covered.contains($0) }
+        return WindowsDriverSelectionPlan(
+            sourceSHA256: inspection.sourceSHA256,
+            targetArchitecture: targetArchitecture,
+            requestedHardwareIDs: requested,
+            matchingRecords: matching,
+            unmatchedHardwareIDs: unmatched,
+            blockReason: matching.isEmpty ? .noMatchingHardwareID : nil
+        )
     }
 
     private static func inspectDirectory(_ root: URL) throws -> WindowsDriverSourceInspection {
@@ -265,6 +351,10 @@ public enum WindowsDriverInventory {
             architectures: architectures,
             hardwareIDs: hardwareIDs.sorted()
         )
+    }
+
+    private static func normalizeHardwareID(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
     private static func fileByteCount(_ url: URL) throws -> Int64 {
