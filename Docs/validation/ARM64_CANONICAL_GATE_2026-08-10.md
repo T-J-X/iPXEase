@@ -38,6 +38,19 @@ The Q2 result is structural workflow smoke only. Q0/Q1/Q2 client evidence,
 physical ASUS PXE, unattended installation, Secure Boot, helper replacement or
 rollback, and signed distribution remain open.
 
+## Exact pushed-tip fresh-clone confirmation — `a21a8cb`
+
+The final synchronized tip `a21a8cb48b1c5d9b7cd4cb0318f93d5664c90c68` was
+validated from a local `--no-hardlinks` fresh clone. The arm64 gate exited 0
+with 20 + 168 + 369 + 79 = 636 serial SwiftPM tests, the generated arm64
+Debug build, production-content fixture guard, and Q2 structural workflow
+smoke. The retained log is
+`.build/validation/fresh-check-a21a8cb-20260810.log` (local, ignored).
+
+This is the final pushed-tip reproducibility/build result. It does not close
+Q0/Q1/Q2 client evidence, physical PXE, unattended installation, Secure Boot,
+helper replacement/rollback, or signed-distribution gates.
+
 ## Current synchronized fresh-clone confirmation
 
 The source parent `39275db17fc9a612faa8dbaacc4cbd487b25668c` was also

@@ -1,10 +1,10 @@
 # Fresh-clone arm64 gate — 2026-08-10
 
-The synchronized checkout was cloned locally with `--no-hardlinks` from the
-current repository tip:
+The final synchronized checkout was cloned locally with `--no-hardlinks` from
+the exact pushed repository tip:
 
 ```text
-39275db17fc9a612faa8dbaacc4cbd487b25668c
+a21a8cb48b1c5d9b7cd4cb0318f93d5664c90c68
 ```
 
 Command run in the fresh clone:
@@ -14,7 +14,7 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
   ARCHS=arm64 ./Scripts/check.sh
 ```
 
-Retained log: `.build/validation/fresh-check-39275db-39275db-20260810.log`
+Retained log: `.build/validation/fresh-check-a21a8cb-20260810.log`
 (local, ignored).
 
 Result: exit 0. The serial SwiftPM products passed 20 + 168 + 369 + 79 =
@@ -28,3 +28,6 @@ packet captures, console/entrypoint proof, cleanup proof, or physical PXE
 acceptance. Q0/Q1/Q2 client evidence, unattended installation, Secure Boot,
 the physical ASUS gate, helper replacement/rollback, and signed distribution
 remain open.
+
+This exact-tip run supersedes the earlier `39275db` fresh-clone evidence
+retained below in the validation history.
