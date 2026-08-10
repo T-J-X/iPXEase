@@ -47,6 +47,7 @@
 		39040F661CFA5209044BA4C0 /* BootPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABC55608AC4B1F87026498 /* BootPublication.swift */; };
 		3B1884A4D3AA7D7F391B7F05 /* StudioUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBBB8C88B0BD6F3AAD38F2A7 /* StudioUpdateController.swift */; };
 		3E91E69BBABD65772301EEDB /* ServiceIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C034630714064359F01C75F9 /* ServiceIdentityTests.swift */; };
+		3F9ED1F1629B1512A05FF2BF /* WindowsDriverSourcePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 009094028C38E78145A72EAB /* WindowsDriverSourcePresentationTests.swift */; };
 		41135916B20813219A4A2E50 /* BootScriptPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9700219F8F1003D22555770D /* BootScriptPublisher.swift */; };
 		4174DDB94BED258ED85C2EF9 /* ImageLocationXPCTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BDA7BC9B354B958DD727871 /* ImageLocationXPCTests.swift */; };
 		4193D2040ED237B990D023DE /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
@@ -414,6 +415,7 @@
 
 /* Begin PBXFileReference section */
 		00058E2D1FECEB45E95C7AE6 /* StudioShellStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioShellStatusTests.swift; sourceTree = "<group>"; };
+		009094028C38E78145A72EAB /* WindowsDriverSourcePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsDriverSourcePresentationTests.swift; sourceTree = "<group>"; };
 		02CF36D9A923AF2BADACC211 /* CommandRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRunner.swift; sourceTree = "<group>"; };
 		04E421B5273FFCE02786C1C6 /* Recipes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recipes.swift; sourceTree = "<group>"; };
 		05A2EC80F753FE84AB0A2AC3 /* UserTrustedDownloadSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserTrustedDownloadSourceTests.swift; sourceTree = "<group>"; };
@@ -844,6 +846,7 @@
 				00058E2D1FECEB45E95C7AE6 /* StudioShellStatusTests.swift */,
 				B36BBB9B8F22BD7627BAFEEC /* StudioUpdateControllerTests.swift */,
 				282CF5358411AB2FCAC1B017 /* SystemPowerEventTests.swift */,
+				009094028C38E78145A72EAB /* WindowsDriverSourcePresentationTests.swift */,
 			);
 			path = PXEStudioAppTests;
 			sourceTree = "<group>";
@@ -1549,6 +1552,7 @@
 				9DE1300030902AF23E8E7A59 /* StudioShellStatusTests.swift in Sources */,
 				9AE810F01C45826AA09157F6 /* StudioUpdateControllerTests.swift in Sources */,
 				A760BB65A866B379B5EA2776 /* SystemPowerEventTests.swift in Sources */,
+				3F9ED1F1629B1512A05FF2BF /* WindowsDriverSourcePresentationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

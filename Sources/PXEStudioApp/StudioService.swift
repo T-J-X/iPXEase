@@ -19,6 +19,7 @@ protocol StudioServiceFacade: AnyObject {
     func listLibrarySources() async throws -> StudioLibrarySourceListing
     func listRecipePacks() async throws -> PXECore.RecipePackListing
     func listDownloads() async throws -> PXECore.DownloadListing
+    func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord]
     func listImageLocations(
         for imageID: UUID
     ) async throws -> PXECore.ImageLocationDisclosureListing
@@ -548,6 +549,36 @@ final class ProductionStudioService: StudioServiceFacade {
             } while cursor != nil
         }
         return taxonomy
+    }
+
+    func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord] {
+        try await connect()
+        var cursor: PXECore.CatalogMetadataCursor?
+        var records: [PXECore.WindowsDriverSourceRecord] = []
+        var pageCount = 0
+        repeat {
+            guard pageCount < 4_096 else {
+                throw PXECore.CatalogMetadataContractError.invalid(
+                    "The bounded Windows driver-source listing did not terminate."
+                )
+            }
+            pageCount += 1
+            let request = PXECore.CatalogMetadataListingRequest(
+                kind: .windowsDriverSources,
+                cursor: cursor
+            )
+            let response = try await client.send(payload: .listCatalogMetadata(request))
+            guard case .catalogMetadataListed(let page) = response else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            try page.validate(for: request)
+            guard case .windowsDriverSources(let values) = page.values else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            records.append(contentsOf: values)
+            cursor = page.nextCursor
+        } while cursor != nil
+        return records
     }
 
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {

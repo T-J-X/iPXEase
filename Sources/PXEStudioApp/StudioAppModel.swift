@@ -220,6 +220,15 @@ final class StudioAppModel {
     }
     var isRefreshingRecipePacks: Bool { recipePackState.phase.isLoading }
     var recipePackFailure: String?
+    private var windowsDriverSourceState = StudioLoadableState(value: [PXECore.WindowsDriverSourceRecord]())
+    var windowsDriverSources: [PXECore.WindowsDriverSourceRecord] {
+        windowsDriverSourceState.value
+    }
+    var isRefreshingWindowsDriverSources: Bool { windowsDriverSourceState.phase.isLoading }
+    var windowsDriverSourceFailure: String? { windowsDriverSourceState.failure?.message }
+    var windowsDriverSourcesAreStale: Bool {
+        windowsDriverSourceState.freshness == .stale
+    }
     private var downloadState = StudioLoadableState(value: PXECore.DownloadListing())
     var downloadListing: PXECore.DownloadListing {
         get { downloadState.value }
@@ -1645,6 +1654,23 @@ final class StudioAppModel {
 
     func refreshRecipePacks() {
         Task { await refreshRecipePacks() }
+    }
+
+    func refreshWindowsDriverSources() async {
+        guard !isRefreshingWindowsDriverSources else { return }
+        windowsDriverSourceState.beginLoading()
+        do {
+            let records = try await service.listWindowsDriverSources()
+            _ = windowsDriverSourceState.succeed(with: records)
+        } catch {
+            windowsDriverSourceState.fail(
+                mapServiceError(error, action: "load Windows driver sources")
+            )
+        }
+    }
+
+    func refreshWindowsDriverSources() {
+        Task { await refreshWindowsDriverSources() }
     }
 
     func refreshDownloads() async {

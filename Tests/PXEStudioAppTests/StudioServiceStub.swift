@@ -40,6 +40,7 @@ final class StudioServiceStub: StudioServiceFacade {
         expectedCatalogRevision: UInt64
     )] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
+    var windowsDriverSourceResults: [Result<[WindowsDriverSourceRecord], any Error>] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
     var recipePackActivationCalls: [RecipePackActivationRequest] = []
@@ -138,6 +139,11 @@ final class StudioServiceStub: StudioServiceFacade {
     func listDownloads() async throws -> DownloadListing {
         guard !downloadListingResults.isEmpty else { return .init() }
         return try downloadListingResults.removeFirst().get()
+    }
+
+    func listWindowsDriverSources() async throws -> [WindowsDriverSourceRecord] {
+        guard !windowsDriverSourceResults.isEmpty else { return [] }
+        return try windowsDriverSourceResults.removeFirst().get()
     }
 
     func listImageLocations(for imageID: UUID) async throws -> ImageLocationDisclosureListing {

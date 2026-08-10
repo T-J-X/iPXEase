@@ -186,6 +186,7 @@ struct StudioSettingsView: View {
             Section("Library sources") {
                 StudioLibrarySourcesManager(presentation: .settings)
             }
+            windowsDriverSourcesSection
             StudioLibraryOrganizationSettings()
             Section {
                 Text("Changing the managed-library location is not part of the current helper contract. PXEase never serves files outside this library.")
@@ -194,6 +195,95 @@ struct StudioSettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var windowsDriverSourcesSection: some View {
+        Section("Windows driver sources") {
+            Text("Review-only inventory summaries for RST/VMD and extracted INF folders. PXEase stores no path authority here and does not extract, inject, or publish these sources.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if model.isRefreshingWindowsDriverSources, model.windowsDriverSources.isEmpty {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Loading driver-source inventory…")
+                        .foregroundStyle(.secondary)
+                }
+            } else if model.windowsDriverSources.isEmpty {
+                ContentUnavailableView(
+                    "No reviewed driver sources",
+                    systemImage: "cpu",
+                    description: Text(model.windowsDriverSourceFailure ?? "Add a bounded source review in a future WinPE workflow.")
+                )
+            } else {
+                ForEach(model.windowsDriverSources) { source in
+                    windowsDriverSourceRow(source)
+                }
+                if model.windowsDriverSourcesAreStale,
+                   let failure = model.windowsDriverSourceFailure {
+                    Label("Showing last-known inventory: \(failure)", systemImage: "clock.badge.exclamationmark")
+                        .font(.caption)
+                        .foregroundStyle(StudioPalette.amber)
+                }
+            }
+
+            HStack {
+                Button("Refresh") { model.refreshWindowsDriverSources() }
+                    .disabled(model.isRefreshingWindowsDriverSources)
+                Spacer()
+                Text("Read-only")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("settings.windowsDriverSources")
+        .onAppear { model.refreshWindowsDriverSources() }
+    }
+
+    private func windowsDriverSourceRow(
+        _ source: PXECore.WindowsDriverSourceRecord
+    ) -> some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                StudioPropertyRow(title: "Source", value: source.sourceName)
+                StudioPropertyRow(title: "Kind", value: source.sourceKind.rawValue)
+                StudioPropertyRow(title: "Disposition", value: source.disposition.rawValue)
+                StudioPropertyRow(title: "INF records", value: "\(source.infRecordCount)")
+                StudioPropertyRow(title: "Executables", value: "\(source.executableRecordCount)")
+                StudioPropertyRow(title: "Architectures", value: "\(source.architectureCount)")
+                StudioPropertyRow(title: "Hardware IDs", value: "\(source.hardwareIDCount)")
+                StudioPropertyRow(title: "Digest", value: String(source.sourceSHA256.prefix(16)) + "…")
+                StudioPropertyRow(title: "Display hint", value: source.displayHint)
+                Label(
+                    source.disposition == .requiresExtraction
+                        ? "Extraction is not implemented; this source cannot be used for injection."
+                        : "Inventory facts are advisory until a qualified WinPE workflow binds them to a target.",
+                    systemImage: "lock.shield"
+                )
+                .font(.caption)
+                .foregroundStyle(StudioPalette.amber)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, StudioSpacing.small)
+        } label: {
+            HStack(spacing: StudioSpacing.small) {
+                Image(systemName: source.disposition == .inventoryReady ? "checkmark.shield" : "lock.shield")
+                    .foregroundStyle(source.disposition == .inventoryReady ? StudioPalette.mint : StudioPalette.amber)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(source.sourceName)
+                        .font(.body.weight(.semibold))
+                    Text("\(source.sourceKind.rawValue) · \(source.disposition.rawValue)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: StudioSpacing.small)
+                Text("\(source.infRecordCount) INF")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("settings.windowsDriverSource.\(source.id.uuidString)")
     }
 
     private var networkSettings: some View {
