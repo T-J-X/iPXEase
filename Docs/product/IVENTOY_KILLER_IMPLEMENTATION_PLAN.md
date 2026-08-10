@@ -1,7 +1,7 @@
 # PXE Studio V2 backend implementation plan
 
 Status date: 2026-07-26
-Current progress updated: 2026-08-02
+Current progress updated: 2026-08-10
 Branch: `codex/iventoy-v2-20260726`
 Baseline: `3070c70283e575a536afbadbd01bba6700c3a8ff`
 
@@ -108,7 +108,7 @@ media; it is shown in Image Library but never changes readiness or publication.
 | 0C lifecycle/interface | Complete | Admission occurs before task creation with global/client/class caps and a reserved control lane; invalidation cancels owned tasks, runtime waiters are bounded, leases enforce monotonic time, and daemon start requires active Ethernet. Full gate: 45 service + 27 core tests and universal arm64/x86_64 build. |
 | 1 LibrarySource/manual discovery | Complete | Catalog schema 2 migration/rollback, persistent source/discovery metadata, owner-gated XPC CRUD/commit contracts, balanced bookmark resolver, bounded non-recursive manual scanning, stable discovered IDs, filters, cancellation, and stale/unavailable states. Existing descriptor import and boot publication are unchanged. |
 | 2 reconciliation/identity | In progress | Managed-location control plane implemented locally: bounded/redacted listings, native per-image location management, owner-gated revision-bound mutations, descriptor-verified hybrid attachment, byte-preserving reference detachment, offline managed-primary selection, and aggregate plus exact non-primary managed-copy deletion with retained-primary verification, complete consequence disclosure, identity sealing, rollback, and replay. The schema-11/protocol-v14 verify-only source-observation slice passed its complete local gate: it adds offset-independent hashing, post-hash authority revalidation, revision/fingerprint-checked matching to existing canonical content, referenced non-primary attachment, verified-unmatched persistence, linked-location availability propagation, atomic command-bound receipts, restart/deletion replay, final deadline rollback, and completion-wins XPC delivery. Protocol v15/schema 12 implements explicit admission of an exactly reverified unmatched ISO as a referenced-only, unknown, `Action Required`, unpublished canonical record. Protocol v16 adds explicit managed-copy preparation: exact source authority is rechecked, copied and hashed into journaled managed storage, inspected and asset-extracted, atomically promoted to a managed primary while preserving the reference, and optionally given an initial manual profile only when Ready. Durable replay requires the exact managed location rather than the pre-existing canonical row. Focused Core, catalog, runtime, XPC, and app tests pass; full-gate and populated UI evidence are tracked separately. Remaining: retained publication and physical boot evidence, cache taxonomy/deletion, separately authorized user-file deletion, and final collective IL-11–IL-15/IL-29–IL-32 closure. |
-| 3–8 | Not started | Sequential dependencies above. |
+| 3–8 | Partially implemented locally; external gates open | Categories/tags, trusted recipe packs, verified downloads, generation-bound menus, Windows staging foundations, and capability research are present in the synchronized PXEase integration. Client automation, Q0/Q1/Q2, physical PXE, Secure Boot acceptance, helper lifecycle, signed distribution, and final release audit remain open; see the current status table below. |
 
 ## 2026-08-09 integration status
 

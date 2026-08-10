@@ -2,6 +2,16 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 exact pushed-tip canonical gate
+
+- The synchronized pushed tip `84beb74` passed the pinned Xcode 27 arm64
+  `Scripts/check.sh` gate: 20/168/369/79 SwiftPM products (636 tests), arm64
+  Debug build, production-content fixture guard, and Q2 structural workflow
+  smoke. The retained log is
+  `.build/validation/check-current-84beb74-20260810.log`. This is local
+  build/test evidence only; it does not close Q0/Q1/Q2 client evidence,
+  physical PXE, Secure Boot, helper lifecycle, or signed distribution.
+
 ## 2026-08-10 current-tip fresh-clone gate
 
 - A no-hardlink fresh clone at synchronized tip `39275db` passed the pinned

@@ -1,7 +1,8 @@
 # Current arm64 canonical gate — 2026-08-10
 
 The synchronized source checkout used for this run was
-`aacb4ed3ba6e69156d5fe9adfd7e2d4d16ec29d8`. This is local source/build
+`84beb74` (the exact pushed documentation checkpoint over the already-tested
+source). This is local source/build
 evidence, not PXE client qualification.
 
 Command:
@@ -11,7 +12,7 @@ DEVELOPER_DIR=/Applications/Xcode-27-beta-3.app/Contents/Developer \
   ARCHS=arm64 ./Scripts/check.sh
 ```
 
-Retained log: `.build/validation/check-current-aacb4ed-20260810.log`
+Retained log: `.build/validation/check-current-84beb74-20260810.log`
 (local, ignored).
 
 Result: exit 0. The serial SwiftPM products passed 20 + 168 + 369 + 79 =
@@ -39,8 +40,9 @@ rollback, and signed distribution remain open.
 
 ## Current synchronized fresh-clone confirmation
 
-The current synchronized tip `39275db17fc9a612faa8dbaacc4cbd487b25668c` was
-also validated from a local no-hardlink fresh clone. The arm64 gate exited 0
+The source parent `39275db17fc9a612faa8dbaacc4cbd487b25668c` was also
+validated from a local no-hardlink fresh clone before the documentation-only
+checkpoint. The arm64 gate exited 0
 with 20 + 168 + 369 + 79 = 636 serial SwiftPM tests, the generated arm64
 Debug build, production-content fixture guard, and Q2 structural workflow
 smoke. The retained log is
