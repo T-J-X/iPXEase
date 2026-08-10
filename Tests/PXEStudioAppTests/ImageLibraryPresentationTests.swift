@@ -124,6 +124,25 @@ struct ImageLibraryPresentationTests {
         #expect(image.supportedFirmware.isEmpty)
     }
 
+    @Test("observed firmware stays advisory until validated")
+    func observedFirmwareDoesNotBecomeReadiness() {
+        let image = image(
+            id: UUID(),
+            name: "Intel VMD recovery media",
+            family: .windows,
+            readiness: .actionRequired,
+            metadata: [
+                "firmware.observed": "UEFI x86-64",
+                "drivers.observed": "Intel VMD/RST source pending qualification",
+            ]
+        )
+
+        #expect(image.firmwareSummary == "Observed: UEFI x86-64 · Not validated")
+        #expect(image.readiness == .actionRequired)
+        #expect(image.supportedFirmware.isEmpty)
+        #expect(image.metadata["drivers.observed"]?.contains("VMD/RST") == true)
+    }
+
     @Test("filters distinguish ready images from every attention state")
     func filters() {
         let ready = image(id: UUID(), name: "Ready", readiness: .ready)

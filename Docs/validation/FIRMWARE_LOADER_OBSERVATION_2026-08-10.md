@@ -25,7 +25,11 @@ Validation retained for this slice:
 - Full `PXEServiceKitTests`: 379/379 passed in
   `.build/validation/observed-firmware-service-tests-20260810.log` and
   `.build/xcode-observed-firmware-20260810/Logs/Test/Test-PXE Studio-2026.08.10_04-01-53-+0100.xcresult`.
+- The new app presentation assertion for observed firmware/driver-adjacent
+  metadata compiled in the direct arm64 test build. Its GUI-hosted test run was
+  interrupted after the test host launched while an installed PXEase instance
+  already owned the desktop; no pass is claimed for that host run.
 - Canonical `ARCHS=arm64 ./Scripts/check.sh`: passed in
-  `.build/validation/check-arm64-observed-firmware-20260810.log`; this run
-  retained Swift test summaries of 20 + 173 + 379 + 79 = 651 tests, followed by the
+  `.build/validation/check-arm64-advisory-firmware-20260810.log`; this run
+  retained Swift test summaries of 20 + 174 + 379 + 79 = 652 tests, followed by the
   arm64 Debug build, production fixture guard, and Q2 workflow smoke.
