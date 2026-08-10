@@ -2,6 +2,17 @@
 
 This is a development validation checkpoint, not a public release.
 
+## 2026-08-10 exact-tip fresh-clone gate (`6e87b24`)
+
+- A no-hardlink fresh clone of the exact pushed Windows identity checkpoint
+  passed the pinned Xcode 27 arm64 lane: 20/168/372/79 products (639 tests),
+  generated arm64 Debug build, production-content fixture guard, and Q2
+  structural workflow smoke. See
+  `Docs/validation/FRESH_CLONE_ARM64_GATE_6E87B24_2026-08-10.md` and
+  `.build/validation/fresh-check-6e87b24-20260810.log`. This is local
+  reproducibility evidence and does not close any external PXE or distribution
+  gate.
+
 ## 2026-08-10 persisted Windows identity reconciliation
 
 - Catalog loading now repairs stale Windows 10/11 family and display tokens
