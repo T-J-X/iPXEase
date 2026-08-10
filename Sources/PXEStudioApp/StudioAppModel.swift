@@ -2063,6 +2063,21 @@ final class StudioAppModel {
         }
     }
 
+    func setLibrarySourcePatterns(
+        _ sourceID: UUID,
+        includePatterns: [String],
+        excludePatterns: [String]
+    ) {
+        updateLibrarySource(sourceID) { source in
+            source.includePatterns = includePatterns
+            source.excludePatterns = excludePatterns
+            source.availability = .unknown
+            source.errorCode = nil
+            source.errorMessage = nil
+            source.updatedAt = .now
+        }
+    }
+
     func moveLibrarySource(_ sourceID: UUID, by offset: Int) {
         guard offset == -1 || offset == 1,
               let currentIndex = librarySources.firstIndex(where: { $0.id == sourceID }) else { return }

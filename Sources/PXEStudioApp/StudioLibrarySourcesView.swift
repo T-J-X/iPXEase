@@ -179,6 +179,13 @@ struct StudioLibrarySourcesManager: View {
                     canMoveLater: index < model.librarySources.index(before: model.librarySources.endIndex),
                     setEnabled: { model.setLibrarySourceEnabled(source.id, enabled: $0) },
                     setRecursive: { model.setLibrarySourceRecursive(source.id, recursive: $0) },
+                    setPatterns: { include, exclude in
+                        model.setLibrarySourcePatterns(
+                            source.id,
+                            includePatterns: include,
+                            excludePatterns: exclude
+                        )
+                    },
                     moveEarlier: { model.moveLibrarySource(source.id, by: -1) },
                     moveLater: { model.moveLibrarySource(source.id, by: 1) },
                     scan: { model.scanLibrarySource(source.id) },
@@ -234,10 +241,48 @@ private struct StudioLibrarySourceRow: View {
     let canMoveLater: Bool
     let setEnabled: (Bool) -> Void
     let setRecursive: (Bool) -> Void
+    let setPatterns: ([String], [String]) -> Void
     let moveEarlier: () -> Void
     let moveLater: () -> Void
     let scan: () -> Void
     let remove: () -> Void
+
+    @State private var isPatternEditorExpanded = false
+    @State private var includePatternsText: String
+    @State private var excludePatternsText: String
+    @State private var patternError: String?
+
+    init(
+        source: StudioLibrarySource,
+        isRunning: Bool,
+        canManage: Bool,
+        canScan: Bool,
+        canMoveEarlier: Bool,
+        canMoveLater: Bool,
+        setEnabled: @escaping (Bool) -> Void,
+        setRecursive: @escaping (Bool) -> Void,
+        setPatterns: @escaping ([String], [String]) -> Void,
+        moveEarlier: @escaping () -> Void,
+        moveLater: @escaping () -> Void,
+        scan: @escaping () -> Void,
+        remove: @escaping () -> Void
+    ) {
+        self.source = source
+        self.isRunning = isRunning
+        self.canManage = canManage
+        self.canScan = canScan
+        self.canMoveEarlier = canMoveEarlier
+        self.canMoveLater = canMoveLater
+        self.setEnabled = setEnabled
+        self.setRecursive = setRecursive
+        self.setPatterns = setPatterns
+        self.moveEarlier = moveEarlier
+        self.moveLater = moveLater
+        self.scan = scan
+        self.remove = remove
+        _includePatternsText = State(initialValue: source.includePatterns.joined(separator: "\n"))
+        _excludePatternsText = State(initialValue: source.excludePatterns.joined(separator: "\n"))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
@@ -286,6 +331,13 @@ private struct StudioLibrarySourceRow: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
+            DisclosureGroup("File patterns", isExpanded: $isPatternEditorExpanded) {
+                patternEditor
+            }
+            .font(.caption.weight(.semibold))
+            .disabled(isRunning || !canManage)
+            .accessibilityIdentifier("librarySource.\(source.id.uuidString).patterns")
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.small) {
                     sourceActionButtons
@@ -298,6 +350,64 @@ private struct StudioLibrarySourceRow: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("librarySource.\(source.id.uuidString)")
+        .onChange(of: source.revision) { _, _ in
+            includePatternsText = source.includePatterns.joined(separator: "\n")
+            excludePatternsText = source.excludePatterns.joined(separator: "\n")
+            patternError = nil
+        }
+    }
+
+    private var patternEditor: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            Text("One filename pattern per line. * and ? are supported; paths and character classes are rejected.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField("Include patterns (for example, *.iso)", text: $includePatternsText, axis: .vertical)
+                .lineLimit(1...3)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("librarySource.\(source.id.uuidString).includePatterns")
+
+            TextField("Exclude patterns (optional)", text: $excludePatternsText, axis: .vertical)
+                .lineLimit(1...3)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("librarySource.\(source.id.uuidString).excludePatterns")
+
+            if let patternError {
+                Label(patternError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: StudioSpacing.small) {
+                Button("Save patterns", action: savePatterns)
+                    .buttonStyle(.bordered)
+                    .disabled(isRunning || !canManage)
+                    .accessibilityIdentifier("librarySource.\(source.id.uuidString).savePatterns")
+                Text("Scan now to apply the new patterns.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, StudioSpacing.xSmall)
+    }
+
+    private func savePatterns() {
+        guard let parsed = StudioLibrarySourcePatternPresentation.parse(
+            includeText: includePatternsText,
+            excludeText: excludePatternsText
+        ) else {
+            patternError = StudioLibrarySourcePatternPresentation.validationError(
+                includeText: includePatternsText,
+                excludeText: excludePatternsText
+            )
+            return
+        }
+        patternError = nil
+        setPatterns(parsed.include, parsed.exclude)
+        isPatternEditorExpanded = false
     }
 
     @ViewBuilder
@@ -354,6 +464,55 @@ private struct StudioLibrarySourceRow: View {
 
     private var availabilityTitle: String {
         source.availability.displayTitle
+    }
+}
+
+enum StudioLibrarySourcePatternPresentation {
+    // The daemon remains authoritative and validates the same bounded contract.
+    // Keep the UI cap local so malformed text is rejected before an XPC request.
+    private static let maximumPatterns = 32
+
+    static func parse(
+        includeText: String,
+        excludeText: String
+    ) -> (include: [String], exclude: [String])? {
+        guard validationError(includeText: includeText, excludeText: excludeText) == nil else {
+            return nil
+        }
+        return (
+            patterns(from: includeText),
+            patterns(from: excludeText)
+        )
+    }
+
+    static func validationError(
+        includeText: String,
+        excludeText: String
+    ) -> String? {
+        let include = patterns(from: includeText)
+        let exclude = patterns(from: excludeText)
+        guard !include.isEmpty else { return "At least one include pattern is required." }
+        guard include.count + exclude.count <= maximumPatterns else {
+            return "Use no more than \(maximumPatterns) patterns per folder."
+        }
+        for pattern in include + exclude {
+            guard pattern.utf8.count <= 255 else {
+                return "Each pattern must be 255 bytes or fewer."
+            }
+            guard !pattern.contains(where: { "/\\[]".contains($0) }) else {
+                return "Patterns support filename literals, * and ? only."
+            }
+        }
+        return nil
+    }
+
+    private static func patterns(from text: String) -> [String] {
+        var seen = Set<String>()
+        return text
+            .split(whereSeparator: { $0 == "\n" || $0 == "," })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .filter { seen.insert($0).inserted }
     }
 }
 

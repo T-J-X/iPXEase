@@ -172,6 +172,55 @@ struct SourceRefreshTests {
         #expect(model.presentedError == nil)
     }
 
+    @Test("source pattern editor normalizes bounded include and exclude lists")
+    func sourcePatternPresentationIsBoundedAndDeterministic() {
+        let parsed = StudioLibrarySourcePatternPresentation.parse(
+            includeText: "*.iso, *.img\n*.iso",
+            excludeText: "Windows*\n\nWindows*"
+        )
+
+        #expect(parsed?.include == ["*.iso", "*.img"])
+        #expect(parsed?.exclude == ["Windows*"])
+        #expect(StudioLibrarySourcePatternPresentation.parse(
+            includeText: "",
+            excludeText: "*.tmp"
+        ) == nil)
+        #expect(StudioLibrarySourcePatternPresentation.validationError(
+            includeText: "subfolder/*.iso",
+            excludeText: ""
+        )?.contains("filename literals") == true)
+    }
+
+    @Test("saving source patterns uses the existing revision-bound source upsert")
+    func savingSourcePatternsUsesExistingUpsertBoundary() async throws {
+        let source = makeSource()
+        var returned = source
+        returned.includePatterns = ["*.iso", "*.img"]
+        returned.excludePatterns = ["Windows*"]
+        returned.revision = source.revision + 1
+        let service = StudioServiceStub()
+        service.librarySourceUpsertResults = [
+            .success(.init(sources: [returned], discoveredImages: [])),
+        ]
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+
+        model.setLibrarySourcePatterns(
+            source.id,
+            includePatterns: returned.includePatterns,
+            excludePatterns: returned.excludePatterns
+        )
+        await waitUntil {
+            service.upsertedLibrarySources.count == 1 && !model.isLibrarySourceDomainBusy
+        }
+
+        let submitted = try #require(service.upsertedLibrarySources.first)
+        #expect(submitted.includePatterns == returned.includePatterns)
+        #expect(submitted.excludePatterns == returned.excludePatterns)
+        #expect(model.librarySources.first?.revision == returned.revision)
+        #expect(model.presentedError == nil)
+    }
+
     @Test("moving a source submits one revision-bound position and applies the authoritative order")
     func movingSourceUsesExistingUpsertBoundary() async throws {
         func source(_ name: String, order: Int64) -> StudioLibrarySource {
