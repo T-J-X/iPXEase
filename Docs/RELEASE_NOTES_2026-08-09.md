@@ -42,6 +42,14 @@ This is a development validation checkpoint, not a public release.
   `Docs/validation/Q0_VM_READINESS_CURRENT_2026-08-10.md` and the retained
   evidence root recorded there.
 
+## 2026-08-10 local build launcher
+
+- `Scripts/open-latest-local-app.sh` selects the newest local `.app` artifact
+  by modification time; `/Users/terry/Desktop/PXEase Latest.command` invokes
+  it for quick testing. The launcher was syntax-checked and its `--print`
+  mode resolved the package-19 arm64 artifact. It does not install or replace
+  the privileged helper.
+
 ## 2026-08-10 demoted-profile publication recovery
 
 - Boot publication retries now omit profiles whose images were demoted after
