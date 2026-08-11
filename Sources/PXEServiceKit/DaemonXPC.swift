@@ -35,6 +35,8 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case removeUserTrustedDownloadSource
     case createDownloadJob
     case controlDownloadJob
+    case acceptQualificationEvidence
+    case revokeQualificationEvidence
     case diagnostics
 }
 
@@ -156,6 +158,24 @@ public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
     public init(processIdentifier: Int32) { self.processIdentifier = processIdentifier }
 }
 
+public struct DaemonQualificationEvidenceAcceptPayload: Codable, Sendable, Equatable {
+    public var record: PXECore.QualificationEvidenceRecord
+
+    public init(record: PXECore.QualificationEvidenceRecord) {
+        self.record = record
+    }
+}
+
+public struct DaemonQualificationEvidenceRevokePayload: Codable, Sendable, Equatable {
+    public var id: UUID
+    public var reason: String
+
+    public init(id: UUID, reason: String) {
+        self.id = id
+        self.reason = reason
+    }
+}
+
 public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case snapshot(PXECore.SnapshotRequest)
     case listServiceEvents(PXECore.ServiceEventListingRequest)
@@ -189,6 +209,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case removeUserTrustedDownloadSource(PXECore.UserTrustedDownloadSourceRemovalRequest)
     case createDownloadJob(PXECore.DownloadJobCreationRequest)
     case controlDownloadJob(PXECore.DownloadJobControlRequest)
+    case acceptQualificationEvidence(DaemonQualificationEvidenceAcceptPayload)
+    case revokeQualificationEvidence(DaemonQualificationEvidenceRevokePayload)
     case diagnostics(DaemonDiagnosticPayload)
 
     public var kind: DaemonXPCRequestKind {
@@ -225,6 +247,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .removeUserTrustedDownloadSource: .removeUserTrustedDownloadSource
         case .createDownloadJob: .createDownloadJob
         case .controlDownloadJob: .controlDownloadJob
+        case .acceptQualificationEvidence: .acceptQualificationEvidence
+        case .revokeQualificationEvidence: .revokeQualificationEvidence
         case .diagnostics: .diagnostics
         }
     }
@@ -273,6 +297,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case userTrustedDownloadSourceRemoved(PXECore.DownloadSourceMutationResult)
     case downloadJobCreated(PXECore.DownloadJobMutationResult)
     case downloadJobControlled(PXECore.DownloadJobMutationResult)
+    case qualificationEvidenceAccepted(PXECore.QualificationEvidenceRecord)
+    case qualificationEvidenceRevoked(PXECore.QualificationEvidenceRecord)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
 
     public var kind: DaemonXPCRequestKind {
@@ -309,6 +335,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .userTrustedDownloadSourceRemoved: .removeUserTrustedDownloadSource
         case .downloadJobCreated: .createDownloadJob
         case .downloadJobControlled: .controlDownloadJob
+        case .qualificationEvidenceAccepted: .acceptQualificationEvidence
+        case .qualificationEvidenceRevoked: .revokeQualificationEvidence
         case .diagnosticsCompleted: .diagnostics
         }
     }
@@ -406,6 +434,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .removeUserTrustedDownloadSource(let request): try request.validate()
         case .createDownloadJob(let request): try request.validate()
         case .controlDownloadJob(let request): try request.validate()
+        case .acceptQualificationEvidence(let payload): try payload.validate()
+        case .revokeQualificationEvidence(let payload): try payload.validate()
         case .claimManagementOwner(let request): try request.validate()
         case .start(let payload): try payload.validate()
         case .stop(let payload): try payload.validate()
@@ -551,6 +581,25 @@ private extension DaemonStartPayload {
         try DaemonXPCValidationConstraints.validatePort(httpPort, field: "HTTP port")
         guard proxyModeOnly else {
             throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
+        }
+    }
+}
+
+private extension DaemonQualificationEvidenceAcceptPayload {
+    func validate() throws {
+        do {
+            try record.validate()
+        } catch let error as PXECore.QualificationEvidenceContractError {
+            throw ServiceError.invalidConfiguration(error.localizedDescription)
+        }
+    }
+}
+
+private extension DaemonQualificationEvidenceRevokePayload {
+    func validate() throws {
+        guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reason.utf8.count <= 4_096 else {
+            throw ServiceError.invalidConfiguration("The qualification revocation reason is invalid.")
         }
     }
 }
@@ -1273,7 +1322,8 @@ extension DaemonXPCRequestKind {
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
              .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
-             .createDownloadJob, .controlDownloadJob: .mutation
+             .createDownloadJob, .controlDownloadJob,
+             .acceptQualificationEvidence, .revokeQualificationEvidence: .mutation
         }
     }
 }

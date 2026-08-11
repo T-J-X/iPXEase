@@ -486,6 +486,27 @@ public actor DaemonServiceRuntime {
                         client: client
                     ))
                 )
+            case .acceptQualificationEvidence(let payload):
+                let accepted = try await acceptQualificationEvidence(
+                    payload.record,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(
+                    for: request,
+                    payload: .qualificationEvidenceAccepted(accepted)
+                )
+            case .revokeQualificationEvidence(let payload):
+                let revoked = try await revokeQualificationEvidence(
+                    id: payload.id,
+                    reason: payload.reason,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(
+                    for: request,
+                    payload: .qualificationEvidenceRevoked(revoked)
+                )
             case .diagnostics(let payload):
                 try await authorizeSensitiveRead(client: client)
                 try await runDiagnostics(payload)
@@ -3425,6 +3446,44 @@ public actor DaemonServiceRuntime {
         )
         qualificationEvidenceAuthority = authority
         return authority
+    }
+
+    private func acceptQualificationEvidence(
+        _ record: PXECore.QualificationEvidenceRecord,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.QualificationEvidenceRecord {
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageQualificationEvidence,
+            target: "qualification-accept:\(record.id.uuidString)",
+            client: client
+        )
+        let accepted = try await ensureQualificationEvidenceAuthority().accept(record)
+        revision &+= 1
+        await recordRevisionChange()
+        return accepted
+    }
+
+    private func revokeQualificationEvidence(
+        id: UUID,
+        reason: String,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.QualificationEvidenceRecord {
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageQualificationEvidence,
+            target: "qualification-revoke:\(id.uuidString)",
+            client: client
+        )
+        let revoked = try await ensureQualificationEvidenceAuthority().revoke(
+            id: id,
+            reason: reason
+        )
+        revision &+= 1
+        await recordRevisionChange()
+        return revoked
     }
 
     private func serviceEventPage(

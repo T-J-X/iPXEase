@@ -1243,6 +1243,64 @@ struct ManagementAuthorizationTests {
             $0.operationID == createRequest.commandID && $0.operation == .manageDownloads
         }))
     }
+
+    @Test("qualification evidence acceptance and revocation stay owner-gated and durable")
+    func qualificationEvidenceTransactionsAreOwnerGatedAndDurable() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3"))
+        let policy = ManagementOwnerPolicy(
+            store: store,
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: root, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 700, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 701, effectiveUserIdentifier: 502)
+        _ = await runtime.handle(
+            DaemonXPCRequest(payload: .claimManagementOwner(.init(
+                authorizationExternalForm: approvedManagementAuthorizationProof
+            ))),
+            client: owner
+        )
+
+        let record = try qualificationEvidenceFixture()
+        let acceptRequest = DaemonXPCRequest(payload: .acceptQualificationEvidence(.init(record: record)))
+        let rejected = await runtime.handle(acceptRequest, client: other)
+        #expect(rejected.failure?.code == "managementOwnerMismatch")
+
+        let accepted = await runtime.handle(acceptRequest, client: owner)
+        guard case .success(.qualificationEvidenceAccepted(let acceptedRecord)) = accepted.result else {
+            Issue.record("Expected owner-authorized qualification evidence acceptance: \(String(describing: accepted.failure))")
+            return
+        }
+        #expect(acceptedRecord == record)
+        try accepted.validate(for: acceptRequest)
+
+        let revokeRequest = DaemonXPCRequest(payload: .revokeQualificationEvidence(.init(
+            id: record.id,
+            reason: "The qualification generation was superseded."
+        )))
+        let revoked = await runtime.handle(revokeRequest, client: owner)
+        guard case .success(.qualificationEvidenceRevoked(let revokedRecord)) = revoked.result else {
+            Issue.record("Expected owner-authorized qualification evidence revocation: \(String(describing: revoked.failure))")
+            return
+        }
+        #expect(revokedRecord.status == .revoked)
+        try revoked.validate(for: revokeRequest)
+
+        let reopened = try QualificationEvidenceAuthority(
+            databaseURL: root.appendingPathComponent("State/qualification-evidence.json")
+        )
+        let persisted = try #require(await reopened.list().first)
+        #expect(persisted == revokedRecord)
+        #expect(try await store.auditLog().contains(where: {
+            $0.operationID == acceptRequest.commandID && $0.operation == .manageQualificationEvidence
+        }))
+        #expect(try await store.auditLog().contains(where: {
+            $0.operationID == revokeRequest.commandID && $0.operation == .manageQualificationEvidence
+        }))
+    }
 }
 
 private struct RejectingDownloadTransport: DownloadTransport {
@@ -1329,4 +1387,52 @@ private func temporaryPolicyDirectory() throws -> URL {
         .appendingPathComponent("PXEManagementPolicyTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func qualificationEvidenceFixture() throws -> QualificationEvidenceRecord {
+    let digest = String(repeating: "a", count: 64)
+    let capturedAt = Date()
+    let artifact = QualificationEvidenceArtifact(
+        relativePath: "capture.pcap",
+        sha256: String(repeating: "b", count: 64),
+        byteCount: 512,
+        classification: .restrictedRawCapture
+    )
+    let dimensions = QualificationEvidenceDimensions(
+        imageSHA256: digest,
+        imageByteCount: 4_096,
+        providerID: "ubuntu",
+        providerManifestSHA256: digest,
+        recipeID: "ubuntu-manual",
+        recipeManifestSHA256: digest,
+        appBuild: "0.1.0+1",
+        helperBuild: "0.1.0+1",
+        toolchainSHA256: digest,
+        generationID: UUID(),
+        firmware: .uefiX64,
+        secureBoot: false,
+        machineIdentifier: "qemu-q35-tcg",
+        topologySHA256: digest,
+        clientArchitecture: .x86_64,
+        installMode: .manual
+    )
+    let bootEvidence = BootEvidenceManifest(
+        captureFilter: "udp port 67 or udp port 68",
+        clientMAC: "52:54:00:12:34:58",
+        terminalOutcome: "Q0 proxy response observed",
+        artifacts: [artifact],
+        capturedAt: capturedAt
+    )
+    let record = QualificationEvidenceRecord(
+        gate: .q0,
+        status: .passed,
+        dimensions: dimensions,
+        bootEvidence: bootEvidence,
+        retainedArtifacts: [artifact],
+        authorityID: "helper",
+        capturedAt: capturedAt,
+        expiresAt: capturedAt.addingTimeInterval(3_600)
+    )
+    try record.validate(now: capturedAt)
+    return record
 }

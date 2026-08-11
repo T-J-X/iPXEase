@@ -89,7 +89,8 @@ struct PXEStudioDaemonMain {
                              .rollbackRecipePack, .removeRecipePack,
                              .listDownloads, .installUserTrustedDownloadSource,
                              .removeUserTrustedDownloadSource, .createDownloadJob,
-                             .controlDownloadJob, .listServiceEvents:
+                             .controlDownloadJob, .acceptQualificationEvidence,
+                             .revokeQualificationEvidence, .listServiceEvents:
                             .failure(
                                 for: request,
                                 error: PXECore.ServiceErrorDTO(
