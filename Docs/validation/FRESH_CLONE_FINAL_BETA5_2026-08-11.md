@@ -4,10 +4,10 @@ Date (UTC): 2026-08-11
 
 ## Exact-tip reproducibility run
 
-A no-hardlink local clone of the frozen product/documentation checkpoint
-`3b9b26e` was created at:
+A no-hardlink local clone of the frozen post-remediation checkpoint
+`7558ce6` was created at:
 
-`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-frozen-tip-beta5-20260811/`
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-post-s19n-frozen-20260811/`
 
 The clone ran the canonical check with Xcode 27.0 beta 5 and the declared
 arm64 lane:
@@ -19,11 +19,11 @@ DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
 
 The retained log is:
 
-`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-frozen-tip-beta5-20260811/.evidence/check.log`
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-post-s19n-frozen-20260811/.evidence/check.log`
 
 Result: `All manifest, SwiftPM, and Xcode checks passed (validated
-architectures: arm64).` The run passed the 675-test SwiftPM floor (21
-integration, 178 app, 392 service, 84 core), the arm64 Debug Xcode build, the
+architectures: arm64).` The run passed the 676-test SwiftPM floor (21
+integration, 178 app, 393 service, 84 core), the arm64 Debug Xcode build, the
 production-content fixture guard, and Q2 compatibility workflow smoke.
 
 ## Boundary
