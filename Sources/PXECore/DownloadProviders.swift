@@ -1306,7 +1306,7 @@ public extension DownloadProviderManifest {
     }()
 
     static let builtInArchLinux: DownloadProviderManifest = {
-        let releaseRoot = URL(string: "https://geo.mirror.pkgbuild.com/iso/2026.07.01/")!
+        let releaseRoot = URL(string: "https://geo.mirror.pkgbuild.com/iso/2026.08.01/")!
         return DownloadProviderManifest(
             providerID: "org.pxestudio.archlinux-official",
             version: SemanticVersion("1.0.0")!,
@@ -1315,25 +1315,25 @@ public extension DownloadProviderManifest {
             provenance: URL(string: "https://archlinux.org/download/")!,
             trustTier: .officialBuiltIn,
             createdAt: Date(timeIntervalSince1970: 1_780_000_000),
-            releaseNotes: "Arch Linux 2026.07.01 x86-64 installation media with publisher-signed checksum provenance. PXEase keeps Arch Linux Action Required until its complete archiso payload strategy and client qualification are retained.",
+            releaseNotes: "Arch Linux 2026.08.01 x86-64 installation media with publisher-signed checksum provenance. PXEase keeps Arch Linux Action Required until its complete archiso payload strategy and client qualification are retained.",
             artifacts: [
                 DownloadProviderArtifact(
-                    id: "archlinux-2026.07.01-x86_64",
-                    displayName: "Arch Linux 2026.07.01 (x86-64)",
+                    id: "archlinux-2026.08.01-x86_64",
+                    displayName: "Arch Linux 2026.08.01 (x86-64)",
                     product: "Arch Linux",
-                    version: "2026.07.01",
+                    version: "2026.08.01",
                     edition: "Install media",
                     variant: "x86-64",
                     architecture: .x86_64,
                     family: .archLinux,
-                    filename: "archlinux-2026.07.01-x86_64.iso",
-                    byteCount: 1_583_022_080,
-                    sha256: "e86295dc0bdf9b85a5a9256810c553239689d2ae8e80eeec81b4e2e910d8a6c0",
+                    filename: "archlinux-2026.08.01-x86_64.iso",
+                    byteCount: 1_597_014_016,
+                    sha256: "4e82dced1c4fd3e498b22a853f8db2a4d262d32b97e7e07d97390d9e425ffe5e",
                     sources: [
                         DownloadProviderSource(
                             id: "arch-geo-mirror",
                             displayName: "Arch geo mirror",
-                            url: releaseRoot.appendingPathComponent("archlinux-2026.07.01-x86_64.iso"),
+                            url: releaseRoot.appendingPathComponent("archlinux-2026.08.01-x86_64.iso"),
                             allowedRedirectHosts: ["geo.mirror.pkgbuild.com"],
                             priority: 0
                         ),
@@ -1341,11 +1341,11 @@ public extension DownloadProviderManifest {
                     publisherVerification: DownloadPublisherVerification(
                         kind: .signedChecksumDigestPinnedByApplication,
                         checksumDocumentURL: releaseRoot.appendingPathComponent("sha256sums.txt"),
-                        checksumSignatureURL: releaseRoot.appendingPathComponent("sha256sums.txt.sig"),
+                        checksumSignatureURL: releaseRoot.appendingPathComponent("archlinux-2026.08.01-x86_64.iso.sig"),
                         signingKeyFingerprint: "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C"
                     ),
                     compatibleRecipeID: "org.pxestudio.archlinux",
-                    releaseNotes: "Arch Linux 2026.07.01 x86-64 install media. The ISO digest is pinned to official checksum metadata; PXEase does not claim a publishable archiso payload.",
+                    releaseNotes: "Arch Linux 2026.08.01 x86-64 install media. The ISO digest and detached ISO signature are pinned to official release metadata; PXEase does not claim a publishable archiso payload.",
                     licenseURL: URL(string: "https://wiki.archlinux.org/title/License")!,
                     supportsRangeRequests: true
                 ),

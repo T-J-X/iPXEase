@@ -906,11 +906,11 @@ public extension RecipePackManifest {
                 expectedReadiness: .actionRequired
             ),
             .init(
-                id: "arch-2026.07.01-x86_64",
+                id: "arch-2026.08.01-x86_64",
                 inspection: try! .init(
                     volumeLabel: "ARCH_202607",
                     architecture: .x86_64,
-                    release: "2026.07.01",
+                    release: "2026.08.01",
                     rawRelativePaths: ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"]
                 ),
                 expectedRecipeID: "org.pxestudio.archlinux",

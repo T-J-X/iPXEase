@@ -588,7 +588,7 @@ public extension BootRecipeManifest {
             kernelArguments: ["ip=dhcp"],
             readinessTier: .actionRequired,
             installationSourceStrategy: .incomplete,
-            fixtureIDs: ["arch-2026.07.01-x86_64"],
+            fixtureIDs: ["arch-2026.08.01-x86_64"],
             limitations: ["The complete archiso payload and release-specific HTTP source are required."],
             priority: 90
         ),

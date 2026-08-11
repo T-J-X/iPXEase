@@ -212,7 +212,7 @@ This is a development validation checkpoint, not a public release.
   `.build/validation/check-final-33d8c85-20260809.log`.
 
 - The built-in download catalog now seeds official Debian 13.6.0 amd64
-  netinst and Arch Linux 2026.07.01 x86-64 entries alongside Ubuntu. Exact
+  netinst and Arch Linux 2026.08.01 x86-64 entries alongside Ubuntu. Exact
   sizes, SHA-256 values, HTTPS sources, and publisher key fingerprints are
   pinned in immutable manifests; Debian and Arch remain Action Required for
   client publication. Focused provider/user-source coverage passed 6/6 and

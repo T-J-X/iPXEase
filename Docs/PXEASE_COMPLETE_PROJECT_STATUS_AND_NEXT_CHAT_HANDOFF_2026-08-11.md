@@ -425,7 +425,7 @@ Implemented download/provider foundations:
 - post-verification discovery;
 - exact Ubuntu 24.04.4 and 22.04.5 catalog entries;
 - Debian 13.6;
-- Arch 2026.07.01.
+- Arch 2026.08.01.
 
 See [official download catalog](validation/OFFICIAL_DOWNLOAD_CATALOG_2026-08-09.md).
 

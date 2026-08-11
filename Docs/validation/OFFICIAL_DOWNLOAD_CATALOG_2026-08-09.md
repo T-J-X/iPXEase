@@ -6,8 +6,8 @@ service data root:
 - Ubuntu official images (existing provider, including 24.04.4 and 22.04.5)
 - Debian 13.6.0 amd64 netinst — 791,674,880 bytes,
   SHA-256 `65273beed27b2df543b68b65630ba525cfbad8df2b12035732b2dff87d6664e7`
-- Arch Linux 2026.07.01 x86-64 — 1,583,022,080 bytes,
-  SHA-256 `e86295dc0bdf9b85a5a9256810c553239689d2ae8e80eeec81b4e2e910d8a6c0`
+- Arch Linux 2026.08.01 x86-64 — 1,597,014,016 bytes,
+  SHA-256 `4e82dced1c4fd3e498b22a853f8db2a4d262d32b97e7e07d97390d9e425ffe5e`
 
 The Debian and Arch entries use official HTTPS checksum metadata and retain
 their exact publisher key fingerprints in the immutable provider manifests.
@@ -16,6 +16,12 @@ The Debian ISO URL's observed `cdimage.debian.org` redirect to
 remains rejected by the transport.
 They are download sources only: their current recipes remain Action Required,
 and neither provider is treated as a client-menu qualification claim.
+
+The 2026-08-11 currency refresh confirmed Debian stable 13.6.0 at
+791,674,880 bytes and corrected the Arch signature contract: Arch publishes a
+detached signature for the ISO itself, not `sha256sums.txt.sig`. The provider
+now points to `archlinux-2026.08.01-x86_64.iso.sig`, fingerprint
+`3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C`, and the official SHA-256 metadata.
 
 Focused arm64 evidence:
 

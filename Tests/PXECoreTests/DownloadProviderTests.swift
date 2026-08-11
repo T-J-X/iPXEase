@@ -46,11 +46,12 @@ struct DownloadProviderTests {
         #expect(debian.sources.first?.allowedRedirectHosts.contains("saimei.ftp.acc.umu.se") == true)
 
         let arch = try #require(providers[2].manifest.artifacts.first)
-        #expect(arch.version == "2026.07.01")
-        #expect(arch.byteCount == 1_583_022_080)
-        #expect(arch.sha256 == "e86295dc0bdf9b85a5a9256810c553239689d2ae8e80eeec81b4e2e910d8a6c0")
+        #expect(arch.version == "2026.08.01")
+        #expect(arch.byteCount == 1_597_014_016)
+        #expect(arch.sha256 == "4e82dced1c4fd3e498b22a853f8db2a4d262d32b97e7e07d97390d9e425ffe5e")
         #expect(arch.compatibleRecipeID == "org.pxestudio.archlinux")
         #expect(arch.publisherVerification.signingKeyFingerprint == "3E80CA1A8B89F69CBA57D98A76A5EF9054449A5C")
+        #expect(arch.publisherVerification.checksumSignatureURL?.lastPathComponent == "archlinux-2026.08.01-x86_64.iso.sig")
         #expect(providers.dropFirst().allSatisfy { $0.manifest.trustTier == .officialBuiltIn })
     }
 
