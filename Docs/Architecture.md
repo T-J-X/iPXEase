@@ -6,7 +6,7 @@ PXEase separates the signed user interface from privileged and network-facing wo
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` after explicit administrator approval in the signed/notarized lane, or through the exact root-owned legacy `/Library/LaunchDaemons` package contract in the private local lane.
-3. The daemon validates XPC clients by Developer ID team and `dev.pxestudio.app` bundle identifier before accepting a bounded, versioned request envelope. The current control-plane contract is protocol v19.
+3. The daemon validates XPC clients before accepting a bounded, versioned request envelope: signed builds require the Developer ID team and `dev.pxestudio.app` bundle identifier, while the private ad-hoc lane requires the exact root-owned application CDHash pairing manifest. The current control-plane contract is protocol v19.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
 6. Ubuntu and Windows local readiness remain distinct from client qualification. Production client publication blocks Ubuntu pending retained Q0/Q1 evidence and Windows pending retained Q2 evidence. The lower-level exact Windows qualification-candidate workflow remains testable without advertising it to clients. The current catalog schema is 16; older schema-12 receipt payloads remain migration fixtures, not the current schema number.

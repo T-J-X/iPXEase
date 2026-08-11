@@ -13,7 +13,7 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 - Service leases are owner/PID-bound and expire without heartbeats; stop tears down child processes and shares.
 - XPC envelopes are versioned, command-ID-bearing, and capped at 2 MiB. Imports pass a file handle instead of an arbitrary daemon-side source path.
 - The daemon derives the app requirement from its own signing team and installs it with `NSXPCListener.setConnectionCodeSigningRequirement`; the GUI applies the reciprocal helper requirement before activating its connection. A PID-to-`SecCode` check remains defense in depth after the native listener gate.
-- The sandboxed GUI is allowed to look up only the exact `dev.pxestudio.daemon` global Mach service; the daemon independently validates the caller's Developer ID team and bundle identifier.
+- The sandboxed GUI is allowed to look up only the exact `dev.pxestudio.daemon` global Mach service; the daemon independently validates the caller's signed Developer ID team and bundle identifier, or the exact application CDHash in the root-owned private-lane pairing manifest.
 - Registering the root helper requires macOS administrator approval, and starting PXE listeners remains a separate explicit user action. Neither app launch nor reboot starts the data plane.
 - The GUI sandbox has only read-only user-selected file access plus the exact Mach-service exception; it has no direct client/server networking or Downloads write entitlement.
 - dnsmasq output is line-framed, redacted, and captured in bounded memory for diagnostics; a bounded owner-only `Logs/dnsmasq.log` sink retains the same redacted stream and never uses the public system log.
