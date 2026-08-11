@@ -44,3 +44,33 @@ Q0-B: the observation proves only that the authorized bridge can carry a
 disposable firmware client's router-DHCP traffic. A real PXEase run with one
 DHCP authority, ProxyDHCP/TFTP/HTTP generation, PCAP, and cleanup is still
 required.
+
+## 2026-08-11 installed-pair ProxyDHCP observation
+
+The installed local pair was driven through its real UI and helper. Read-only
+preflight reported 10 of 10 checks passed; the server was then started and
+stopped through the UI with the explicit Stop Server confirmation. At start,
+the installed library truthfully reported 7 images and 0 Ready images, so no
+image was published or mutated.
+
+Evidence:
+
+- bounded root fixture directory:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B5-Q0-vmnet-live-root-20260811/`
+- pcap: `q0-vmnet-live.pcap`, 7,844 bytes, root-owned, with verbose decode in
+  `decoded-packets-vvv.txt`
+- QEMU MAC: `52:54:00:12:34:59`; router lease: `192.168.68.103`
+- PXEase ProxyDHCP offer from `192.168.68.107` carried
+  `http://192.168.68.107:8080/boot/menu.ipxe` and server identifier
+  `192.168.68.107` on UDP 4011
+- the client reached iPXE and ended `Nothing to boot` because the active
+  publication had no Ready image; HTTP `/boot/menu.ipxe` consequently returned
+  404, and no TFTP/HTTP boot asset transfer occurred
+- post-stop checks: only installed daemon PID 832 remained; workers, port 8080,
+  QEMU, and capture processes were absent
+
+This is a `PASS` for the installed local helper/service start-stop,
+ProxyDHCP-only packet path, router lease preservation, and bounded cleanup. It
+is not a Q0-A/Q0-B PASS: the required published boot menu, TFTP first stage,
+HTTP script/assets, and terminal client outcome remain unproved until a Ready
+image is qualified.
