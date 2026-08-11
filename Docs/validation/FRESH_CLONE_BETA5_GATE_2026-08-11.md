@@ -53,3 +53,28 @@ The source change adds an exact, all-required-gates admission predicate and an
 explicit publisher injection boundary. The default runtime remains fail-closed
 without helper-authorized records and qualification context; this source proof
 does not claim any real Q0/Q1/Q2 outcome or unlock an unqualified family.
+
+## Qualification-authority refresh and explicit runtime context
+
+The subsequent source commits `8e884ce` and `dce7978` refresh the publisher's
+durable qualification authority and require an explicit typed runtime context
+before any non-static qualification dimension can be considered. The default
+daemon construction supplies no such context, so it remains fail-closed. The
+focused authority/context tests and the current beta-5 arm64 check passed.
+
+An exact-tip no-hardlink clone at `dce7978` is retained at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-dce7978-20260811/`
+
+The first clean-state run was `INCONCLUSIVE` because one timing-sensitive
+`dnsmasq supervisor drains an early-exit diagnostic tail` test did not observe
+the synthetic tail. Without changing the clone or source, two reruns exited
+zero. Their log hashes are `81d688f91a92da91ec9b52bd3d99d822d54672130c5db34fa6cbe46a42ed739f`
+and `7af7b1814b8151b222654e51b4bc62478c8d72b6974caea29edc427755242e7b`.
+The first-run observation, result hashes, and exact source tip are recorded in
+the adjacent external evidence note whose SHA-256 is
+`21bd5e1de0931d3a2046a76bbaf19f2e73d8c97cd89f5c01e070278726abea2b`.
+
+This is a reproducibility/stability observation only. It does not close any
+real Q0/Q1/Q2, Windows, physical, UI, performance, soak, or Section 19.1
+gate.
