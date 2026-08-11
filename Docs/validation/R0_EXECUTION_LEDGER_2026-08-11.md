@@ -92,6 +92,8 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 
 | 2026-08-11T21:30:00Z | Current-tip qualification bookkeeping correction | `4440ddd` | — | `CORRECTED` | Current audit now identifies documentation tip `4440ddd` with source parent `2cea2e4`; the retained source canonical log proves 681 non-UI tests, but no fresh-clone/package/installed qualification was run for the documentation tip | historical rows remain unchanged; S39 observer is stopped/invalidated and no final soak or S41/install is active | `4440ddd` | keep the current candidate uninstalled and continue dependency-critical MUST lanes before any freeze-bound final cycles |
 
+| 2026-08-11T21:30:10Z | S08P Sparkle pre-identity signature fixture increment | `8f303b2` | — | `PASS` (bounded subset) | `Docs/validation/S08P_SPARKLE_PREIDENTITY_FIXTURES_2026-08-11.md`; pinned Sparkle 2.9.5 `sign_update` ephemeral Ed25519 fixture verified positive archive signature and rejected tampered archive and malformed signature; no production keychain/feed/update enabled | complete S08P corrupt/delta-symlink/replay/downgrade/interruption/offline/rollback matrix, S08A final-identity integration, and S08B installed signed-update/rollback/clean-machine proof remain open | `8f303b2` | continue safe pre-identity security and lifecycle lanes; do not enable a feed or run install/final soak |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
