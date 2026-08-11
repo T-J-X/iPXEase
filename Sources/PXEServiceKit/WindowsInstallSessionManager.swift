@@ -30,9 +30,11 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
 }
 
 /// Owns the complete lifetime of each Windows installer source capability:
-/// exact managed ISO -> private read-only mount -> opaque guest/read-only SMB
-/// share -> deterministic WinPE startup files. Service stop, lease expiry, and
-/// daemon restart all have bounded cleanup paths.
+/// exact managed ISO -> private read-only mount -> opaque authenticated,
+/// encrypted/read-only SMB share -> deterministic WinPE startup files. The
+/// credentialed session admission is intentionally fail-closed until a
+/// target-compatible worker can provision and revoke one-time credentials;
+/// service stop, lease expiry, and daemon restart retain bounded cleanup paths.
 public actor WindowsInstallSessionManager {
     private struct ActiveSession: Sendable {
         var context: WindowsBootPublicationContext
@@ -185,6 +187,7 @@ public actor WindowsInstallSessionManager {
         image: ManagedBootImage,
         serverAddress: PXECore.IPv4Address
     ) async throws {
+        try Self.requireCredentialedSMBAdmission()
         guard image.classification.windowsMedia != nil,
               image.classification.recipeID == "org.pxestudio.windows11.ltsc2024",
               let qualification = qualifications.first(where: {
@@ -354,7 +357,7 @@ public actor WindowsInstallSessionManager {
             "setlocal",
             "wpeinit",
             "for /l %%A in (1,1,30) do (",
-            "  net use Z: \(unc) /user:Guest \"\" /persistent:no >nul 2>&1 && goto media_ready",
+            "  echo PXEase requires an authenticated session-scoped SMB credential.",
             "  ping -n 2 127.0.0.1 >nul",
             ")",
             "echo PXEase could not reach the read-only Windows setup share at \(unc).",
@@ -390,6 +393,12 @@ public actor WindowsInstallSessionManager {
             expiresAt: expiresAt,
             installScript: Data(batch.utf8),
             winpeshlConfiguration: Data(winpeshl.utf8)
+        )
+    }
+
+    private nonisolated static func requireCredentialedSMBAdmission() throws {
+        throw ServiceError.invalidConfiguration(
+            "Windows install sessions require a session-scoped one-time SMB credential and ACL; guest SMB is disabled until that admission path is implemented."
         )
     }
 }

@@ -40,7 +40,10 @@ public actor TemporarySMBShareManager {
         shares.values.sorted { $0.createdAt < $1.createdAt }
     }
 
-    /// Creates a guest-readable, read-only SMB share using `/usr/sbin/sharing` directly.
+    /// Creates a guest-disabled, encrypted, read-only SMB share using
+    /// `/usr/sbin/sharing` directly. A session credential and scoped ACL are a
+    /// separate admission requirement; this manager must never silently widen
+    /// a Windows source to guest access.
     public func createShare(directory: URL) async throws -> TemporarySMBShare {
         let canonical = directory.standardizedFileURL.resolvingSymlinksInPath()
         try validateContainedDirectory(canonical)
@@ -60,7 +63,7 @@ public actor TemporarySMBShareManager {
         do {
             let result = try await runner.run(
                 executable: sharingExecutable,
-                arguments: ["-a", canonical.path, "-n", name, "-S", name, "-s", "001", "-g", "001", "-R", "1"],
+                arguments: ["-a", canonical.path, "-n", name, "-S", name, "-s", "001", "-g", "000", "-E", "1", "-R", "1"],
                 timeout: .seconds(15)
             )
             guard result.status == 0 else {

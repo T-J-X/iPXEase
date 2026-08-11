@@ -428,6 +428,9 @@ func SMBCommandSafety() async throws {
     #expect(commands[0].arguments.contains(share.name))
     #expect(commands[0].arguments.contains("-R"))
     #expect(commands[0].arguments.contains("1"))
+    #expect(commands[0].arguments.contains("-g"))
+    #expect(commands[0].arguments.contains("000"))
+    #expect(commands[0].arguments.contains("-E"))
     let ledger = root.appendingPathComponent("state/shares.json")
     let permissions = try FileManager.default.attributesOfItem(atPath: ledger.path)[.posixPermissions] as? NSNumber
     #expect(permissions?.intValue == 0o600)

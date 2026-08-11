@@ -231,8 +231,8 @@ struct WindowsInstallTests {
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
     }
 
-    @Test("session stop removes the opaque share before detaching its mount")
-    func sessionLifecycleCleanup() async throws {
+    @Test("guest SMB admission fails closed before mounting or creating a share")
+    func guestSMBAdmissionFailsClosed() async throws {
         let root = try windowsTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = root.appendingPathComponent("Library", isDirectory: true)
@@ -280,33 +280,13 @@ struct WindowsInstallTests {
             timeToLive: 60,
             qualifications: [qualification]
         )
-        let contexts = try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
-        let context = try #require(contexts[imageID])
-        let batch = try #require(String(data: context.installScript, encoding: .utf8))
-        #expect(context.shareName.hasPrefix("PXEStudio-"))
-        #expect(batch.contains("\\\\192.168.50.2\\\(context.shareName)"))
-        #expect(batch.contains("/user:Guest"))
-        #expect(!batch.contains(mount.path))
-        #expect(await smb.activeShares().count == 1)
-        #expect(try await manager.prepareAdditional(
-            image: image,
-            serverAddress: "192.168.50.2"
-        ) == context)
-        #expect(await smb.activeShares().count == 1)
-
-        await #expect(throws: ServiceError.self) { try await manager.stopAll() }
-        #expect(await manager.activeContexts().count == 1)
-        #expect(await mounter.unmountedDevices.isEmpty)
-        #expect(await smb.activeShares().count == 1)
-
-        try await manager.stopAll()
+        await #expect(throws: ServiceError.self) {
+            try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+        }
         #expect(await manager.activeContexts().isEmpty)
         #expect(await smb.activeShares().isEmpty)
-        #expect(await mounter.unmountedDevices == ["/dev/disk99"])
-        #expect(await sharingRunner.removedNames == [context.shareName])
-        #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(
-            "windows-mounts/\(imageID.uuidString).json"
-        ).path))
+        #expect(await mounter.unmountedDevices.isEmpty)
+        #expect(await sharingRunner.removedNames.isEmpty)
     }
 
     @Test("session preparation rejects an incomplete qualified mount before creating its share")
@@ -358,7 +338,7 @@ struct WindowsInstallTests {
         await #expect(throws: ServiceError.self) {
             try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
         }
-        #expect(await mounter.unmountedDevices == ["/dev/disk99"])
+        #expect(await mounter.unmountedDevices.isEmpty)
         #expect(await smb.activeShares().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(
             "windows-mounts/\(imageID.uuidString).json"

@@ -114,7 +114,20 @@ public actor QualificationEvidenceAuthority {
         }
         let parent = databaseURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        _ = chmod(parent.path, mode_t(0o700))
+        guard chmod(parent.path, mode_t(0o700)) == 0 else {
+            throw QualificationEvidenceAuthorityError.invalidStore(
+                "The qualification evidence directory could not be restricted to the helper owner."
+            )
+        }
+        var parentInfo = stat()
+        guard lstat(parent.path, &parentInfo) == 0,
+              (parentInfo.st_mode & S_IFMT) == S_IFDIR,
+              parentInfo.st_uid == geteuid(),
+              parentInfo.st_mode & mode_t(0o077) == 0 else {
+            throw QualificationEvidenceAuthorityError.invalidStore(
+                "The qualification evidence directory is not a private helper-owned directory."
+            )
+        }
         try data.write(to: databaseURL, options: .atomic)
         guard chmod(databaseURL.path, mode_t(0o600)) == 0 else {
             throw QualificationEvidenceAuthorityError.invalidStore(

@@ -494,7 +494,7 @@ public extension BootRecipeManifest {
             fixtureIDs: ["windows11-ltsc2024-26100.1742-amd64"],
             limitations: [
                 "Secure Boot remains disabled until the entire loaded chain is qualified.",
-                "The installer source share is guest-readable and intended only for a trusted home LAN."
+                "The installer source requires a session-scoped authenticated SMB credential and ACL; guest access is disabled."
             ],
             priority: 110,
             notes: "Publication is additionally gated by an exact full-ISO digest qualification."
