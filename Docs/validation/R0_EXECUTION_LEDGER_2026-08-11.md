@@ -14,11 +14,14 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 | 2026-08-11T08:30:08Z | A/P0 preflight start | `d3d2439` | — | `IN_PROGRESS` | external root pending | beta 5 absent/unqualified; privileged installed snapshot requires administrator approval; remote fetch/push not yet authorized | `d3d2439` | complete read-only truth reconciliation; freeze scope; present Human Gate for privileged snapshot |
 | 2026-08-11T08:35:00Z | A/P0 non-privileged reconciliation | `d3d2439` | `2dacd9e` | `INCONCLUSIVE` | `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/A-P0-baseline/manifest.json` (scope `61010bc2…`, manifest created) | administrator-approved privileged installed-state/schema snapshot still pending; remote fetch remains gated | `d3d2439` | obtain the single named administrator approval; re-read live state and close A |
 | 2026-08-11T08:45:00Z | A/docs authority and current-state drift | `66fd0f3` | — | `IN_PROGRESS` | tracked diff pending commit | README/Architecture/Development/known-limitations required current authority/count/pair corrections; source and schemas unchanged | `66fd0f3` | review diff, commit documentation-only correction, retain A as pending privileged snapshot |
+| 2026-08-11T08:50:00Z | A/docs authority and current-state drift | `66fd0f3` | `6ca9300` | `PASS` | `git diff --check`; current claim scan; documentation-only diff | current privileged installed-state/schema snapshot and remote fetch remain pending; Slice A remains open | `66fd0f3` | obtain the named administrator approval; re-read and capture privileged state |
 
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
   unchanged as a user-owned control document.
+- Correction: the canonical plan is now tracked unchanged by the scope-freeze
+  commit `2dacd9e`; the earlier note records its pre-freeze state.
 - Existing old worktrees are retained; no unique-commit merge or cleanup action
   is authorized by this run.
 - `HEAD...origin/master` was locally reported as `0 0`, but no remote fetch has
