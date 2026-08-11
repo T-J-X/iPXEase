@@ -27,7 +27,7 @@ R0 is the bounded “finish the product” objective. After R0 is frozen, X0 can
 
 ### 1.1 Objective
 
-Finish PXEase from the clean 11 August 2026 baseline while preserving the completed native UI, media catalog, publication, helper identity, authorization, fail-closed, and boot-profile foundations. Deliver a usable installed PXEase application whose claims match real evidence across local operation, VM clients, the declared physical ASUS path, helper lifecycle, update/distribution, accessibility, performance, and soak testing.
+Finish PXEase from the clean 11 August 2026 baseline while preserving the completed native UI, media catalog, publication, helper identity, authorization, fail-closed, and boot-profile foundations. Deliver a usable installed PXEase application whose claims match real evidence across local operation, VM clients, the declared vendor-neutral IPv4 network-boot path, helper lifecycle, update/distribution, accessibility, performance, and soak testing.
 
 ### 1.2 Verifiable stopping condition
 
@@ -64,20 +64,52 @@ Invoking the default R0 prompt approves the defaults below. A later scope change
 | S28 Windows unattended UEFI | `MUST` |
 | S29 bounded custom recipe/boot | `MUST` |
 | S30 Secure Boot OVMF | `CONDITIONAL(a legally distributable exact signed chain and matching firmware trust state can be qualified)`; prefer a 2023-signed chain, while any retained 2011 compatibility path is separate and exact; a false predicate requires an accepted fail-closed Unsupported decision |
-| S31 physical ASUS non-destructive client path | `MUST` |
-| S32 physical ASUS RST/VMD | `MUST` |
-| S33 physical ASUS unattended disk install | `CONDITIONAL(Terry approves the exact disposable/backed-up physical disk after the non-destructive gate)` |
-| S34 physical ASUS Secure Boot | `CONDITIONAL(S30 passes and Terry approves the exact firmware change)`; otherwise an accepted fail-closed Unsupported decision closes only this row |
+| S31 representative physical x86_64 IPv4 non-destructive client path | `MUST` |
+| S32 representative physical x86_64 IPv4 admission/resource-selection path | `MUST`; no vendor-specific storage-driver/RST/VMD proof is required |
+| S33 representative physical unattended disk install | `CONDITIONAL(Terry approves the exact disposable/backed-up physical disk after the non-destructive gate)` |
+| S34 representative physical Secure Boot | `CONDITIONAL(S30 passes and Terry approves the exact firmware change)`; otherwise an accepted fail-closed Unsupported decision closes only this row |
 | S35 private/personal helper lifecycle | `MUST` |
 | S36 public Developer ID distribution | `CONDITIONAL(Terry selects a public lane and supplies usable Developer ID/notary authority)`; otherwise R0 is explicitly personal/local |
 | S37–S44 | `MUST`; S42 applies the exact selected personal or public distribution expectations |
 | Linux client matrix | Ubuntu x86_64 BIOS and UEFI manual plus unattended are `MUST` |
 | Windows client matrix | Windows 11 x86_64 UEFI manual, driver-folder, true injection, and unattended are `MUST`; Windows BIOS is `OUT` by default |
-| Physical matrix | ASUS non-destructive Linux/Windows entry and RST/VMD are `MUST`; physical disk install and Secure Boot use S33/S34 predicates |
+| Physical matrix | A representative supported x86_64 client may satisfy the non-destructive IPv4 network-boot and admission/resource-selection rows; BIOS/UEFI is capability-based, with no legacy-BIOS requirement on UEFI-only hardware; physical disk install and Secure Boot use S33/S34 predicates |
 | macOS runtime matrix | exact declared minimum (currently 26.0), requested 26.5, and current 27 are `MUST` |
 | Distribution matrix | personal/local lane is `MUST`; public lane uses the S36 predicate |
 
 Executed smokes remain only `PASS`, `FAIL`, or `INCONCLUSIVE`. A predicate that resolves false or a planned exclusion is recorded as `OUT_OF_SCOPE` with its approval/evidence; it is never recorded as PASS. The scope record also freezes media/edition, firmware, architecture, terminal outcome, physical device, distribution lane, and what “Unsupported” is allowed to close.
+
+### 1.3.1 Owner-approved ExecutionScopeRecord amendment — 2026-08-11T21:41:34Z
+
+The owner removed ASUS-specific acceptance, RST/VMD behavior, exact ASUS
+hardware, and ASUS-specific driver-material dependencies from R0. This dated
+amendment supersedes those portions of the default table above without
+rewriting historical evidence or ledger rows. Historical vendor-specific
+records are informational/optional only and cannot satisfy a current gate.
+
+The R0 product claim is vendor-neutral IPv4 PXE/network boot. The required
+network/data-plane proof remains DHCP/ProxyDHCP on 67/68/4011, TFTP on 69,
+configured HTTP boot resources on 8080, interface binding, no-listener-before-
+Start, correct client admission and resource selection, cleanup, and the
+declared Linux/Windows boot paths. Representative QEMU/VM evidence is valid;
+where a physical-client increment remains useful, any representative supported
+x86_64 client is valid. BIOS and UEFI are capability-based; a UEFI-only client
+is not failed for lacking legacy BIOS capability.
+
+S31 and S32 therefore cover representative physical IPv4 client admission,
+resource selection, and non-destructive network-boot outcomes. S33 and S34
+retain only their existing disposable-disk and Secure-Boot predicates. No
+ASUS/RST/VMD gate, estimate, completion claim, or exact vendor hardware is a
+remaining R0 dependency.
+
+After this amendment the S00–S44 catalog still has 49 named rows: 2 are
+explicitly `OUT_OF_SCOPE`, 9 have a PASS/subset status in the current audit,
+and 38 are non-terminal (`OPEN`, `IN_PROGRESS`, `INCONCLUSIVE`, or
+conditional/open). Five of the PASS/subset rows explicitly retain broader
+open proof, so 43 rows still have closure work when those bounded subsets are
+counted. No fixed clock ETA is claimed; the remaining completion boundary is
+the execution of those rows and named Human Gates, without the removed ASUS
+hardware dependency.
 
 ### 1.4 Execution behavior
 
@@ -107,7 +139,7 @@ Pause for Terry only when a named Human Gate is actually reached:
 - selecting Developer ID/notarization assets from Keychain or authorizing a notary submission;
 - supplying licensed OS media or agreeing to its use;
 - obtaining/using a macOS restore image, VM, or separate physical Mac for exact runtime testing;
-- connecting, rebooting, or changing firmware settings on the ASUS;
+- connecting, rebooting, or changing firmware settings on the representative physical client;
 - confirming that a target disk contains no valuable data before any destructive unattended test;
 - approving a materially different final visual direction;
 - permitting privileged packet capture or a controlled network topology change;
@@ -275,7 +307,7 @@ Observed -> Identified -> Locally Ready -> Drafted -> Published in Next
 
 ### 5.4 R0 and X0 release trains
 
-**R0** is the first honest, usable product. It includes all required Slices A–T: current tooling/APIs, truth-preserving UI, PXEase rebrand and compatibility migration, safe source-in-place media, evidence authority, Linux and Windows paths, drivers, unattended flows, custom recipes, Secure Boot as supported only where proved, controlled physical ASUS evidence, helper lifecycle, signed distribution where credentials exist, accessibility/performance, soak, and final release audit.
+**R0** is the first honest, usable product. It includes all required Slices A–T: current tooling/APIs, truth-preserving UI, PXEase rebrand and compatibility migration, safe source-in-place media, evidence authority, Linux and Windows paths, drivers, unattended flows, custom recipes, Secure Boot as supported only where proved, vendor-neutral IPv4 network-boot evidence, helper lifecycle, signed distribution where credentials exist, accessibility/performance, soak, and final release audit.
 
 **X0** is a separately frozen post-R0 competitive expansion. It may add IA32/ARM64 UEFI, additional protocols, fleet/group policy, broader unattended adapters, client upload/remote administration, and themes. X0 must not destabilize or retroactively redefine R0 evidence. If credentials or hardware prevent one R0 capability, the product may ship only if that capability is explicitly removed from claims and the owner approves the resulting scope; the underlying false-green gate is never waived.
 
@@ -537,7 +569,7 @@ The implementing run must formalize, test, and document these concepts before th
 | `TestInventoryRecord` | source- and runtime-discovered test bundles/cases/methods, selected test plan, enabled/skipped/quarantined/missing disposition, starting floors of 667 Swift declarations plus 14 UI methods, and commit/XCResult binding; every current test must be selected unless a committed deletion/replacement rationale exists |
 | `WindowsSessionQualification` | WinPE/Setup/source session admission, expiry, concurrency, share identity, cleanup, terminal outcome |
 | `WindowsDriverExtraction` | source authority, bounded safe extraction, exact INF/CAT/SYS inventory, signature/HWID/architecture matching |
-| `ClientHardwareInventory` / `TargetHardwareProfile` | authenticated WinPE/physical inventory upload or audited manual import; client/session identity, vendor/device/subsystem/revision/class HWIDs, storage/network controllers, firmware/VMD state, provenance and expiry; driver selection binds to this profile and its evidence |
+| `ClientHardwareInventory` / `TargetHardwareProfile` | authenticated WinPE/physical inventory upload or audited manual import; client/session identity, vendor/device/subsystem/revision/class HWIDs, storage/network controllers, firmware/network-boot capability state, provenance and expiry; driver selection binds to this profile and its evidence |
 | `WindowsDriverInjection` | worker OS/architecture and support proof, target WIM architecture/build/edition/index, matched ADK/WinPE/DISM version and servicing patch, immutable inputs/outputs, selected driver/profile binding, signature policy, commit/rollback |
 | `UnattendedInstallBundle` | typed options, Keychain handles, version-bound bypass flags, disk intent, immutable asset digests, marker/reboot/timeout/rollback |
 | `CustomRecipeDraft` / `LocalRecipeTrust` | bounded schema/editor, lint/preview, local signing identity, immutable activation, fixture/evidence binding, rollback |
@@ -584,7 +616,7 @@ Evidence strength increases in this order and cannot be skipped by claiming a lo
 ```text
 static/hash -> unit/integration -> Debug/Release/content -> local package
 -> installed helper/no-listener/lifecycle -> Q0/Q1/Q2 VM terminal outcome
--> Secure Boot -> physical ASUS -> Developer ID/notarized clean Mac
+-> Secure Boot -> representative physical IPv4 client -> Developer ID/notarized clean Mac
 -> accessibility/performance -> 24-hour soak -> final clean-clone release
 ```
 
@@ -696,7 +728,7 @@ flowchart TD
     I --> O["O Custom recipe and boot"]
     J --> P["P Secure Boot"]
     L --> P
-    P --> Q["Q Physical ASUS"]
+    P --> Q["Q Representative physical IPv4 client"]
     K --> Q
     M --> Q
     N --> Q
@@ -1026,7 +1058,7 @@ This slice has separately revertible sub-slices; do not combine them into one di
 
 **Exit:** an exact Windows client reaches WinPE, the scoped source, and Setup through PXEase, and the share/session is removed cleanly.
 
-### Slice M — Windows RST/VMD driver availability and real injection
+### Slice M — Windows driver availability and real injection
 
 **Purpose:** provide exact signed drivers safely, while respecting Microsoft’s servicing boundary.
 
@@ -1035,19 +1067,19 @@ This slice has separately revertible sub-slices; do not combine them into one di
 **Deliverables:**
 
 - Threat-model and implement `WindowsDriverExtraction`: authoritative vendor package/source URL and hash, a selected/pinned extractor from Section 7.3, bounded safe EXE/archive extraction, no traversal/symlink/device files or unbounded decompression, exact INF/CAT/SYS/co-installer closure, architecture, OS/version, class, HWIDs, signer/chain/status, and user selection. Do not execute a vendor EXE on the macOS host; use an isolated target-compatible Windows worker for formats that require Windows installer semantics.
-- Define `ClientHardwareInventory` and `TargetHardwareProfile`. Obtain HWIDs and VMD/storage state through an authenticated generation/session-bound WinPE or physical-client upload, or an audited manual import with source evidence. Bind the selected driver closure to the exact target profile, Windows image index/build/edition, client/session and qualification record; a vendor model name alone is not a HWID match.
+- Define `ClientHardwareInventory` and `TargetHardwareProfile`. Obtain HWIDs and storage/network capability state through an authenticated generation/session-bound WinPE or physical-client upload, or an audited manual import with source evidence. Bind the selected driver closure to the exact target profile, Windows image index/build/edition, client/session and qualification record; a vendor model name alone is not a HWID match.
 - R0 first provides a session-scoped Setup/WinPE driver folder with exact selected drivers, audit manifest, and documented `drvload`/Load Driver workflow. Never copy “all drivers” recursively.
-- Prove the exact RST/VMD/storage driver is visible and loads for the target hardware/OS path; failures remain Action Required.
+- Prove the exact selected signed driver is visible and loads for the target hardware/OS path; failures remain Action Required. No vendor-specific RST/VMD behavior is required by R0.
 - For true offline injection, create an isolated licensed Windows servicing worker whose host and target architecture combination Microsoft supports. Record worker OS/build/architecture, target WIM architecture/build/edition/index, ADK/WinPE/DISM versions and servicing patch. Do not assume a Windows-on-Arm VM on this M4 Mac can service an AMD64 target; absent explicit Microsoft support proof, use an x86_64 Windows worker through QEMU TCG, physical hardware, or an owner-authorized remote worker. Transfer immutable input image and selected driver/profile manifest, run DISM, verify `Get-Drivers`, commit to a new immutable output, return hashes/logs, and never overwrite the original.
 - Authenticate/authorize the worker, bound all transfers/resources/time, redact paths/secrets, and provide cancel/crash/rollback/retry.
 - Reject unsigned, wrong-architecture, wrong-HWID, wrong-OS, missing-payload, duplicate/conflicting, expired/revoked, and modified packages. There is no production `/ForceUnsigned` path.
 - Requalify every injected output hash through Q2 and later physical evidence.
 
-**Verification and smoke:** malicious extraction corpus and resource bounds, inventory upload/manual-import authenticity, signature/HWID/target-profile/architecture selection, exact-folder/`drvload`, storage visibility, worker/target/ADK/WinPE/DISM/patch compatibility, DISM input/output immutability, interrupted servicing/rollback, wrong worker/output/profile, original hash unchanged, S26 driver folder, S27 Windows DISM injection.
+**Verification and smoke:** malicious extraction corpus and resource bounds, inventory upload/manual-import authenticity, signature/HWID/target-profile/architecture selection, exact-folder/`drvload`, required device visibility, worker/target/ADK/WinPE/DISM/patch compatibility, DISM input/output immutability, interrupted servicing/rollback, wrong worker/output/profile, original hash unchanged, S26 driver folder, S27 Windows DISM injection.
 
 **Evidence:** vendor/source/signature/extractor manifest, extracted closure, authenticated `ClientHardwareInventory`/`TargetHardwareProfile`, selected driver decision, WinPE/Setup proof, worker OS/architecture/support proof, target WIM identity, ADK/WinPE/DISM/patch identity, commands/logs, original/output hashes, Q2 binding.
 
-**Human Gate:** licensed vendor driver and Windows/ADK media; administrator/VM approval; physical VMD proof occurs in Q.
+**Human Gate:** licensed matching driver and Windows/ADK media; administrator/VM approval; any representative physical-client access occurs only through Q.
 
 **Rollback:** discard only the new failed output/worker snapshot and session folder, retain pristine input/vendor package, revoke dependent evidence.
 
@@ -1105,7 +1137,7 @@ This slice has separately revertible sub-slices; do not combine them into one di
 - Prefer or add a supportable 2023-signed chain when available. Do not equate certificate expiry with revocation: an existing CA-2011-signed EFI binary may remain accepted where that CA remains in firmware `db`. If a 2011-signed compatibility artifact is retained, qualify it separately against exact `db`, `dbx`, SBAT and firmware versions, explain its compatibility purpose, and never infer support from a date or from the current `Action Required` bundle.
 - Define `SecureBootQualification`, expiry/revocation triggers, signing-key custody, renewal, compromised-key response, and what happens to existing evidence after a component/dbx/firmware update.
 - First pass OVMF with Secure Boot actually enabled and the declared trust store. Prove unsigned, tampered, wrong-key, signer-absent-from-`db`, `dbx`-revoked and SBAT-revoked negatives fail; an expired-but-still-trusted fixture must follow the exact firmware policy rather than being forced to fail.
-- Then pass the exact physical ASUS firmware chain in Q. Q2-SB and Linux-SB are separate records; BIOS success or non-SB UEFI never implies them.
+- Then pass the exact representative physical-client firmware chain in Q when that physical increment is selected. Q2-SB and Linux-SB are separate records; BIOS success or non-SB UEFI never implies them.
 - Keep Secure Boot visibly Unsupported if no current distributable chain can be legally and technically qualified.
 
 **Verification and smoke:** signature/certificate inspection, OVMF positive plus tamper/unsigned/wrong-key/`db`-absence/`dbx`/SBAT negatives, explicit expired-but-not-revoked policy fixture, chain update/revocation, exact OS path, cleanup, S30 Secure Boot OVMF.
@@ -1118,29 +1150,29 @@ This slice has separately revertible sub-slices; do not combine them into one di
 
 **Exit:** only exact OVMF-qualified chain/trust-store variants are eligible for the later physical SB gate; a 2023 path and any 2011 compatibility path have separate records. Otherwise the product remains honestly Unsupported.
 
-### Slice Q — controlled physical ASUS qualification
+### Slice Q — controlled representative physical IPv4 qualification
 
-**Purpose:** prove real hardware without risking the home LAN or a valuable disk.
+**Purpose:** prove a representative physical IPv4 client without risking the home LAN or a valuable disk.
 
-**Preflight:** one controlled wired same-L2 network; one router DHCP authority; PXEase interface dynamically identified; ASUS configuration backed up; UEFI IPv4 selected as required; Secure Boot off for the first run; target disk protected; PCAP starts before services; operator and stop controls visible.
+**Preflight:** one controlled wired same-L2 network; one router DHCP authority; PXEase interface dynamically identified; representative supported x86_64 client capability and configuration recorded; UEFI IPv4 selected where available; Secure Boot off for the first run; target disk protected; PCAP starts before services; operator and stop controls visible.
 
 **Deliverables:**
 
-- Record router/DHCP, Mac interface/MAC/IP, ASUS model/firmware/MAC, cables/switch, boot order, Secure Boot/VMD settings, media/generation, expected sequence, abort and cleanup plan.
+- Record router/DHCP, Mac interface/MAC/IP, client model/firmware/MAC, cables/switch, boot order, Secure Boot and network-boot capability settings, media/generation, expected sequence, abort and cleanup plan.
 - First execute both required non-destructive client paths: Linux live/installer entry and Windows Setup entry without disk mutation. For each, prove router DHCP lease, PXEase ProxyDHCP only, TFTP stage, iPXE loop prevention, HTTP menu/assets, terminal outcome, Stop and cleanup; neither substitutes for the other.
-- Repeat exact declared BIOS/UEFI paths supported by the hardware and R0 matrix.
-- Prove RST/VMD storage availability through the selected signed driver path.
+- Repeat the declared BIOS/UEFI paths supported by the representative client; a UEFI-only client is not failed for lacking legacy BIOS.
+- Prove client admission, correct resource selection, and the declared terminal network-boot outcome through the selected IPv4 path. Storage-driver behavior is outside this R0 scope.
 - Run physical unattended/disk installation only after a new Human Gate confirming the exact disk is disposable/backed up and the on-screen policy matches.
 - Run Secure Boot only after P’s OVMF gate, with exact physical firmware/trust state and negative evidence.
 - Record video/PCAP/terminal/client outcome and inspect LAN/client/helper cleanup before restoring normal firmware/network state.
 
-**Verification and smoke:** S31 physical non-destructive Linux/Windows entry, S32 physical RST/VMD, S33 physical unattended if in scope, S34 physical Secure Boot, duplicate-DHCP/no-listener/Stop cleanup negatives.
+**Verification and smoke:** S31 representative physical non-destructive Linux/Windows entry, S32 representative physical IPv4 admission/resource selection, S33 physical unattended if in scope, S34 physical Secure Boot, duplicate-DHCP/no-listener/Stop cleanup negatives.
 
 **Evidence:** signed topology checklist, photos/video, PCAP, router/client/helper logs, firmware screens, disk confirmation, exact evidence records and restoration checklist.
 
 **Human Gates:** physical connection/firmware, BPF capture, disk confirmation, Secure Boot changes.
 
-**Rollback:** emergency Stop, disconnect Ethernet, restore ASUS firmware/boot order, remove only PXEase-owned sessions/cache, preserve disk unless separately authorized, revoke incomplete records.
+**Rollback:** emergency Stop, disconnect Ethernet, restore the representative client firmware/boot order, remove only PXEase-owned sessions/cache, preserve disk unless separately authorized, revoke incomplete records.
 
 **Exit:** each physical claim has a PASS record; every omitted or inconclusive hardware/SB/destructive variant remains out of the supported matrix.
 
@@ -1310,10 +1342,10 @@ The series intentionally has no aggregate S08 or S14 row: S08P/S08A/S08B and S14
 | S28 | Windows unattended | exact policy completes disposable install/reboot/first boot with disk guard, version-bound bypasses, restricted-raw-or-header-only capture, guest answer-file cleanup and credential/share teardown |
 | S29 | Custom recipe/boot | bounded locally trusted recipe activates immutably, exact client path passes, tamper/asset change fails, rollback restores prior generation |
 | S30 | Secure Boot OVMF | when its frozen predicate is true, each exact signed chain/trust-store variant passes OVMF and tamper/unsigned/wrong-key/`db`-absence/`dbx`/SBAT negatives; expiry alone is not treated as revocation; when false, only an accepted fail-closed Unsupported record can close the conditional row |
-| S31 | ASUS non-destructive | both required Linux live/installer entry and Windows Setup entry pass their router DHCP/PXE sequences without disk mutation; network/firmware restored after each |
-| S32 | ASUS RST/VMD | exact signed driver makes expected target storage visible and result binds to hardware/firmware/OS |
-| S33 | ASUS unattended | conditional on a separate exact physical-disk approval; if executed, install reaches terminal outcome and restores network/session state |
-| S34 | ASUS Secure Boot | conditional on S30 plus firmware approval; if executed, exact physical chain/path passes; otherwise only the scoped Unsupported decision closes the row |
+| S31 | Representative physical IPv4 non-destructive | Linux live/installer entry and Windows Setup entry, where retained in R0, pass their router DHCP/PXE sequences without disk mutation; network/firmware restored after each |
+| S32 | Representative physical IPv4 admission/resource selection | client admission, correct resource selection, capability-based firmware path, and cleanup pass; no vendor-specific storage-driver/RST/VMD proof is required |
+| S33 | Representative physical unattended | conditional on a separate exact physical-disk approval; if executed, install reaches terminal outcome and restores network/session state |
+| S34 | Representative physical Secure Boot | conditional on S30 plus firmware approval; if executed, exact physical chain/path passes; otherwise only the scoped Unsupported decision closes the row |
 | S35 | Private helper lifecycle | local lane install/deny/retry/start/stop/repair/replace/update/rollback/reboot/uninstall/cleanup and mixed-pair/tamper tests pass |
 | S36 | Public distribution | conditional on selected public scope and credentials; Developer ID nested signing, hardened runtime, package, notary/staple/Gatekeeper, updater and clean-machine lifecycle pass |
 | S37 | UI/accessibility/localization | complete viewport/state/appearance/AX/keyboard/VoiceOver/localization manifest passes on installed candidate |
@@ -1440,7 +1472,7 @@ These are the default decisions. Change one only through a committed ADR that up
 When a Human Gate is reached, the agent must present:
 
 1. The exact requested action and why automation cannot or must not perform it.
-2. The exact target—application, certificate profile, network interface, VM, ASUS setting, or disk.
+2. The exact target—application, certificate profile, network interface, VM, representative client capability setting, or disk.
 3. Current state and read-only evidence.
 4. Expected effect, worst plausible risk, rollback/abort method, and what will remain unchanged.
 5. A short confirmation request with no bundled unrelated authority.
@@ -1465,7 +1497,7 @@ Do not say “PXEase is complete” until all applicable statements are true:
 - Q0/Q1/Q2 outcomes are real client outcomes; workflow structure and unit tests are labelled as such.
 - Ubuntu manual/unattended reaches each declared terminal outcome.
 - Windows reaches WinPE, its scoped source and Setup; the required driver-folder and true-injection paths meet Microsoft’s supported servicing boundary; unattended reaches first boot.
-- The exact physical ASUS claims pass controlled PCAP/video/terminal/cleanup gates, or are visibly absent from the supported matrix.
+- The representative physical IPv4 client claims pass controlled PCAP/video/terminal/cleanup gates, or are visibly absent from the supported matrix; no vendor-specific hardware claim is implied.
 - Secure Boot passes the current exact OVMF and physical chain or remains visibly Unsupported.
 - Helper lifecycle passes install, deny/approve/retry, repair, replace, start, stop, crash/reboot, update, rollback, downgrade refusal, unregister, uninstall, and cleanup.
 - Public distribution is claimed only after Developer ID, hardened runtime, nested signing, notarization, stapling, Gatekeeper, updater, installer, and clean-machine proof. Otherwise the release is explicitly personal/local.

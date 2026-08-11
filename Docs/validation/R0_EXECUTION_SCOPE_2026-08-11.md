@@ -1,7 +1,7 @@
 # PXEase R0 ExecutionScopeRecord
 
-**Record:** `R0-ESR-2026-08-11-v2`
-**Supersedes:** `R0-ESR-2026-08-11-v1`
+**Record:** `R0-ESR-2026-08-11-v3`
+**Supersedes:** `R0-ESR-2026-08-11-v2`
 **Plan:** `PXEASE-CAP-2026-08-11`
 **Frozen:** 2026-08-11 (UTC timestamp recorded in the execution ledger)
 **Repository:** `/Users/terry/Documents/PXE`
@@ -25,6 +25,94 @@ claim and does not waive the private/local helper lifecycle, archive, cleanup,
 or Gatekeeper-behavior evidence. For this R0 record version, S36/public
 distribution is `OUT_OF_SCOPE` under the owner decision; it is a later
 post-R0 lane. All other R0 MUST rows remain unchanged.
+
+## Owner-approved scope amendment — 2026-08-11T21:41:34Z
+
+The owner removed ASUS-specific acceptance, RST/VMD behavior, exact ASUS
+hardware, and ASUS-specific driver-material dependencies from R0. This v3
+record replaces those requirements with vendor-neutral IPv4 PXE/network-boot
+qualification. Historical ASUS evidence and ledger rows remain historical and
+optional; they cannot satisfy a current R0 gate.
+
+The required network/data-plane proof remains DHCP/ProxyDHCP on 67/68/4011,
+TFTP on 69, configured HTTP boot resources on 8080, interface binding,
+no-listener-before-Start, correct client admission/resource selection, Linux
+and Windows boot paths retained by R0, and cleanup. QEMU/VM evidence is valid;
+any useful physical increment may use a representative supported x86_64 client.
+BIOS/UEFI is capability-based, and a UEFI-only client is not failed for
+lacking legacy BIOS.
+
+## Owner functional amendment — 2026-08-11T21:45:02Z
+
+The following functional rules are authoritative for the remaining R0 work.
+
+### Reference-in-place source semantics
+
+- User-selected folders are reference-in-place sources. PXEase must not
+  import, duplicate, recursively copy, or take ownership of the original tree.
+- With explicit user authorization, PXEase stores only the minimum durable
+  reference/identity/metadata needed to reopen it, such as a security-scoped
+  bookmark and versioned `SourceDescriptor`/`SourceLease`. The source remains
+  user-owned and read-only to PXEase.
+- Generated iPXE scripts, manifests, unattend files, indexes, hashes, bounded
+  caches, and staging are PXEase-managed derived artifacts, disposable and
+  rebuildable, and never written into the source folder. UI must distinguish
+  “source referenced” from “derived cache created.”
+- Moved, missing, permission-revoked, or changed sources fail closed with an
+  actionable status. Release/Eject, Ask Every Time, refresh/revalidate, and
+  derived-cache prune controls are required.
+- The GUI-to-root-helper boundary remains capability-based: no arbitrary path
+  strings or symlink following. Descriptor identity, file type/resource
+  identity, and digest are revalidated at use time.
+
+### Typed boot/customization profiles and Rufus parity
+
+- Boot/install customization is a typed, versioned, reviewable
+  `BootInstallCustomizationProfile` layered over a referenced source and
+  producing only derived/session artifacts; it is never an arbitrary root
+  shell command.
+- The Windows 10/11 helper may opt into local-account setup and supported
+  installer-compatibility options (including version-bound TPM/Secure
+  Boot/RAM/CPU requirement bypasses). It must use documented/verified Setup,
+  unattend, and offline-registry mechanisms, never patch Microsoft binaries,
+  and must record exactly what changed.
+- After the baseline UI campaign, research the current official Rufus
+  “Windows User Experience” behavior from
+  `https://github.com/pbatard/rufus` and
+  `https://github.com/pbatard/rufus/wiki/FAQ`, then retain a parity matrix for
+  local-account creation, Microsoft-account requirement handling,
+  hardware-requirement checks, regional options, privacy/OOBE choices,
+  automatic device encryption, and current CA-2023/Secure-Boot-media
+  considerations. Bind every row to exact Windows image version/edition/
+  architecture and mark unsupported rows fail closed. Rufus parity excludes
+  unrelated USB formatting or destructive-disk features.
+- Credentials and secrets never enter Git, ordinary logs, command lines,
+  public evidence, or unrestricted packet captures. Every bypass is explicit
+  opt-in, previewed before Start, security consequences are visible, a
+  no-customization path remains, and guest/session answer files are cleaned.
+
+### UI sequencing and dependency order
+
+Functional and accessibility correctness belongs with the feature slice. Pure
+visual refinement is deferred to the later UI audit/refinement slice after
+behavior stabilizes; do not mix visual churn into SourceLease or Windows
+profile contracts. Use the installed Xcode skills during that later refinement
+and device-interaction proof.
+
+The authoritative order is: finish skill/supply-chain and baseline evidence;
+run the 14-method UI baseline; amend contracts/ADRs/negative tests; implement
+and qualify reference-in-place `SourceLease`; implement and qualify typed
+boot/customization profiles; implement and qualify the Windows helper and
+Rufus-WUE parity matrix; run client/network qualification; perform later UI
+accessibility/visual refinement; run complete regression/package/install/
+fresh-clone/final matrix; freeze the candidate; then start the uninterrupted
+24-hour soak and finish the claims/cleanup audit. Safe parallel work is
+allowed only within the current stage.
+
+Every progress checkpoint must state what completed, what is running, what is
+open/next, whether a Human Gate or blocker exists, and the latest evidence
+path/result. A compilation, zero-test result, interrupted XCResult, or
+documentation-only change never closes a gate.
 
 ## Classification rules
 
@@ -51,7 +139,7 @@ post-R0 lane. All other R0 MUST rows remain unchanged.
 | Linux client matrix | `MUST` | Ubuntu 24.04.4 Desktop AMD64, exact hash recorded in each accepted manifest; x86_64 SeaBIOS and x86_64 UEFI manual and unattended rows are separate. |
 | Windows client matrix | `MUST` | Windows 11 x86_64 UEFI manual, scoped source/Setup, driver-folder, true DISM injection, and unattended rows; exact licensed media/build/edition/index hash is frozen before each gate. |
 | Windows BIOS | `OUT(default R0 has no Windows BIOS support claim)` | S24 is excluded only by this explicit default decision; no Windows BIOS support wording may remain. |
-| Physical device | `MUST` for non-destructive rows | The designated ASUS client, exact model/firmware/MAC/topology captured before Q, is the only physical target; no substitute device silently satisfies it. |
+| Physical device | `MUST` for selected non-destructive rows | A representative supported x86_64 client may satisfy the physical IPv4 network-boot/admission rows; exact model/firmware/MAC/topology is captured before Q; no vendor-specific target is required. |
 | Physical disk installation | `CONDITIONAL(Terry approves the exact disposable/backed-up physical disk after S31)` | Without approval, S33 closes only as explicit `OUT_OF_SCOPE`/Unsupported; no disk mutation. |
 | Secure Boot | `CONDITIONAL(S30 passes and Terry approves the exact firmware change)` | Without both, S34 closes only as explicit `OUT_OF_SCOPE`/Unsupported; no firmware change is automated. |
 | Secure Boot OVMF | `CONDITIONAL(a legally distributable exact signed chain and matching firmware trust state can be qualified)` | Prefer a 2023-signed chain; any CA-2011 compatibility path is a separate exact record. A false predicate requires an accepted fail-closed Unsupported decision. |
@@ -81,7 +169,7 @@ post-R0 lane. All other R0 MUST rows remain unchanged.
 | N — Windows unattended | `MUST` |
 | O — bounded custom recipe/boot | `MUST` |
 | P — Secure Boot | `MUST` (S30/S34 conditionals remain named below) |
-| Q — physical ASUS | `MUST` (S33/S34 conditionals remain named below) |
+| Q — representative physical IPv4 client | `MUST` for the selected network-boot increment (S33/S34 conditionals remain named below) |
 | R — lifecycle/updater/distribution | `MUST` (private/local lane; S36 is owner-deferred `OUT_OF_SCOPE` in v2) |
 | S — UI/AX/localization/performance | `MUST` |
 | T — soak/final audit/R0 freeze | `MUST` |
@@ -125,8 +213,8 @@ post-R0 lane. All other R0 MUST rows remain unchanged.
 | S28 | `MUST` |
 | S29 | `MUST` |
 | S30 | `CONDITIONAL(a legally distributable exact signed chain and matching firmware trust state can be qualified)` |
-| S31 | `MUST` |
-| S32 | `MUST` |
+| S31 | `MUST` — representative physical IPv4 non-destructive Linux/Windows entry where retained |
+| S32 | `MUST` — representative physical IPv4 admission/resource selection; no RST/VMD/vendor-specific storage proof |
 | S33 | `CONDITIONAL(Terry approves the exact disposable/backed-up physical disk after the non-destructive gate)` |
 | S34 | `CONDITIONAL(S30 passes and Terry approves the exact firmware change)` |
 | S35 | `MUST` |
@@ -158,11 +246,11 @@ S14A/S14B close the respective work. S19N is independently required.
 | Windows BIOS | `OUT(default R0 has no Windows BIOS support claim)` | No support claim and no execution counted. |
 | Custom recipe/boot | `MUST` | Bounded local recipe, exact assets/digest, real client outcome, rollback; no arbitrary root script. |
 | Secure Boot OVMF | `CONDITIONAL` | Exact chain/trust-store predicate above; otherwise fail-closed Unsupported. |
-| ASUS Linux non-destructive entry | `MUST` | Exact ASUS and controlled wired topology; no disk mutation. |
-| ASUS Windows non-destructive Setup entry | `MUST` | Exact ASUS and controlled wired topology; no disk mutation. |
-| ASUS RST/VMD | `MUST` | Hardware inventory/profile and exact signed driver evidence. |
-| ASUS unattended disk install | `CONDITIONAL` | Only after exact disposable/backed-up disk approval. |
-| ASUS Secure Boot | `CONDITIONAL` | Only after S30 and exact firmware approval. |
+| Representative physical Linux non-destructive entry | `MUST` | Controlled wired topology and exact client capability record; no disk mutation. |
+| Representative physical Windows non-destructive Setup entry | `MUST` | Controlled wired topology and exact client capability record; no disk mutation. |
+| Vendor-specific storage/RST/VMD behavior | `OUT(owner amendment)` | No ASUS-specific hardware, RST/VMD behavior, or exact vendor driver material is required for R0. |
+| Representative physical unattended disk install | `CONDITIONAL` | Only after exact disposable/backed-up disk approval. |
+| Representative physical Secure Boot | `CONDITIONAL` | Only after S30 and exact firmware approval. |
 | macOS 26.0 / 26.5 / 27 | `MUST` | Installed-product runtime qualification, not SDK substitution. |
 | Personal/local distribution | `MUST` | Arm64 ad-hoc/private lane with expected Gatekeeper behavior and full helper lifecycle. |
 | Public Developer ID/notarized distribution | `OUT(owner-deferred public lane; local-only R0)` | Deferred until after the local R0 program; no public claim. |
