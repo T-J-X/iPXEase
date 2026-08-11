@@ -4,10 +4,25 @@ enum StudioWorkspaceLayoutPolicy {
     static let minimumInspectorWidthWithSidebar: CGFloat = 1_270
     static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
     static let compactDockTopReservation: CGFloat = 60
+    static let toolbarDockIconControlWidth: CGFloat = 36
+    static let toolbarDockActionMinimumWidth: CGFloat = 142
+    static let toolbarDockHorizontalPadding: CGFloat = 12
+    static let toolbarDockTrailingMargin: CGFloat = 28
+
+    static func toolbarDockMinimumWidth(includingRunChecks: Bool) -> CGFloat {
+        let iconWidth = toolbarDockIconControlWidth * 2
+        let actionWidth = toolbarDockActionMinimumWidth * (includingRunChecks ? 2 : 1)
+        let controlCount = includingRunChecks ? 4 : 3
+        let interControlSpacing = CGFloat(controlCount - 1) * StudioSpacing.small
+        return iconWidth + actionWidth + interControlSpacing + toolbarDockHorizontalPadding
+    }
+
     /// Wide pages keep their top-right controls in an overlay dock. Reserve
     /// enough trailing space for that dock when a page exposes a top-right
     /// search/control field, so the field never sits underneath the dock.
-    static let toolbarDockTrailingReservation: CGFloat = 420
+    static var toolbarDockTrailingReservation: CGFloat {
+        toolbarDockMinimumWidth(includingRunChecks: true) + toolbarDockTrailingMargin
+    }
 
     static func pageControlTrailingReservation(inspectorFits: Bool) -> CGFloat {
         inspectorFits ? toolbarDockTrailingReservation : 0
@@ -176,6 +191,10 @@ struct StudioRootView: View {
 private struct StudioToolbarDock: View {
     @Environment(StudioAppModel.self) private var model
 
+    private var includesRunChecks: Bool {
+        model.destination == .network
+    }
+
     var body: some View {
         HStack(spacing: StudioSpacing.small) {
             Button {
@@ -231,7 +250,16 @@ private struct StudioToolbarDock: View {
                 StudioRunChecksButton(minimumWidth: 142)
             }
         }
+        // Measure the full action rail as one row so a narrow proposal cannot
+        // make its buttons compete for space with the trailing controls.
+        .fixedSize(horizontal: true, vertical: false)
         .padding(6)
+        .frame(
+            minWidth: StudioWorkspaceLayoutPolicy.toolbarDockMinimumWidth(
+                includingRunChecks: includesRunChecks
+            ),
+            alignment: .trailing
+        )
         .studioLiquidControl(
             in: Capsule(),
             tint: Color.white.opacity(0.025)

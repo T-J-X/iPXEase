@@ -291,6 +291,10 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertLessThan(inspector.frame.maxX, history.frame.minX)
         XCTAssertLessThan(history.frame.maxX, server.frame.minX)
         XCTAssertLessThan(server.frame.maxX, runChecks.frame.minX)
+        assertToolbarDockControlsAreInline(
+            dock: dock,
+            controls: [inspector, history, server, runChecks]
+        )
         XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(inspector.frame))
         XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(history.frame))
         XCTAssertTrue(dock.frame.insetBy(dx: -2, dy: -2).contains(server.frame))
@@ -629,6 +633,19 @@ final class ProductionLaunchUITests: XCTestCase {
                 "The compact toolbar dock must occupy its own row above the \(destination) page header"
             )
 
+            var dockControls = [
+                element("toolbar.inspector", in: app),
+                element("toolbar.operations", in: app),
+                element("toolbar.server", in: app),
+            ]
+            if destination == "network" {
+                dockControls.append(element("toolbar.runChecks", in: app))
+            }
+            for control in dockControls {
+                XCTAssertTrue(control.waitForExistence(timeout: 5))
+            }
+            assertToolbarDockControlsAreInline(dock: dock, controls: dockControls)
+
             if destination == "network" {
                 _ = assertCompactNetworkLayout(in: window)
                 let interface = element("network.interface", in: app)
@@ -652,6 +669,40 @@ final class ProductionLaunchUITests: XCTestCase {
             attachment.name = "minimum-window-\(destination)"
             attachment.lifetime = .keepAlways
             add(attachment)
+        }
+    }
+
+    @MainActor
+    private func assertToolbarDockControlsAreInline(
+        dock: XCUIElement,
+        controls: [XCUIElement],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for control in controls {
+            XCTAssertTrue(
+                dock.frame.insetBy(dx: -2, dy: -2).contains(control.frame),
+                "Toolbar control must remain inside the dock",
+                file: file,
+                line: line
+            )
+        }
+
+        for pair in zip(controls, controls.dropFirst()) {
+            XCTAssertLessThanOrEqual(
+                pair.0.frame.maxX,
+                pair.1.frame.minX + 1,
+                "Toolbar controls must remain inline without horizontal overlap",
+                file: file,
+                line: line
+            )
+            XCTAssertLessThanOrEqual(
+                abs(pair.0.frame.midY - pair.1.frame.midY),
+                2,
+                "Toolbar controls must share one horizontal row",
+                file: file,
+                line: line
+            )
         }
     }
 

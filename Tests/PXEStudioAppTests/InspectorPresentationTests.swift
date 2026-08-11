@@ -39,6 +39,23 @@ struct InspectorPresentationTests {
         #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation < 520)
     }
 
+    @Test("toolbar dock reserves one inline row for every action")
+    func toolbarDockInlineWidth() {
+        let iconOnlyDock = StudioWorkspaceLayoutPolicy.toolbarDockMinimumWidth(
+            includingRunChecks: false
+        )
+        let networkDock = StudioWorkspaceLayoutPolicy.toolbarDockMinimumWidth(
+            includingRunChecks: true
+        )
+
+        #expect(networkDock > iconOnlyDock)
+        #expect(
+            StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation
+                >= networkDock + StudioWorkspaceLayoutPolicy.toolbarDockTrailingMargin
+        )
+        #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation < 520)
+    }
+
     @Test("fractional geometry noise is ignored without losing inspector boundary changes")
     func geometryUpdatePolicyPreservesBoundaries() {
         #expect(!StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
