@@ -21,8 +21,9 @@ public enum RecipeInstallationSourceStrategy: String, Codable, CaseIterable, Has
     /// selection. This does not imply that a live filesystem is complete.
     case installerNetwork
     /// WinPE receives immutable bootstrap assets over HTTP, then launches Setup
-    /// from a daemon-owned, guest-readable, read-only SMB share that exists only
-    /// for the active service session on an explicitly trusted local network.
+    /// from a daemon-owned, authenticated, encrypted, read-only SMB share that
+    /// exists only for the active service session on an explicitly trusted
+    /// local network.
     case sessionReadOnlySMB
     /// A complete source strategy is intentionally not yet implemented.
     case incomplete
