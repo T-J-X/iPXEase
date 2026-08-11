@@ -44,3 +44,35 @@ Observed results:
 Legal/license acceptance and first-launch component changes were not automated.
 The task-local identity/tool probes are complete; B-T1 through B-T4a remain
 open until generation, resolution, build, test, and inert-UI evidence passes.
+
+## B-T1 deterministic generation and resolution
+
+Using the beta-5 `DEVELOPER_DIR`, the following sequence was run twice where
+applicable:
+
+```sh
+xcodegen generate
+xcodebuild -resolvePackageDependencies -project PXEStudio.xcodeproj -scheme "PXE Studio" \
+  -clonedSourcePackagesDirPath .build/xcode-beta5-source-packages
+swift package resolve
+```
+
+Both XcodeGen passes and both Xcode package-resolution passes produced no
+tracked diff; the SwiftPM resolution also produced no tracked diff. The
+resolved graph was:
+
+- Sparkle 2.9.4
+- SwiftNIO 2.101.3
+- Swift Atomics 1.3.1
+- Swift Collections 1.6.0
+- Swift System 1.7.5
+
+Current lock/project hashes after the clean double pass:
+
+```text
+Package.resolved                                      0d12350cc4f590676c19d7f7b6a63558877d061dd2085bcc0df9af9cc5187027
+PXEStudio.xcodeproj/project.pbxproj                   cf0df1f8c3a7c4046ebe45c9608d9ac1f4a6fc8ee5e8807d413ab513c9c158f8
+PXEStudio.xcodeproj/.../swiftpm/Package.resolved      6a0578098eadb658abe560094d0a01dfa593baead4e4311f9a89e27b72a04f08
+```
+
+B-T1: `PASS`. B-T2 through B-T4a remain open.
