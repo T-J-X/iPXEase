@@ -116,4 +116,20 @@ named Human Gate for the macOS/Xcode test runner, not a substituted pass.
 
 B-T2: `PASS`. B-T3: `IN_PROGRESS` (667 SwiftPM tests plus Xcode test build
 passed; Xcode test-manager execution awaits Human Gate). B-T4a: `IN_PROGRESS`
-pending the live capture fixture.
+(candidate launch/menu/quit smoke recorded; full UI behavior and live capture
+remain open).
+
+## B-T4a current-host inert UI
+
+The beta-5 arm64 Debug candidate from `.build/xcode-check` launched on My Mac
+without starting its privileged lifecycle. The onboarding sheet truthfully
+reported “Verify the privileged helper,” exposed “Claim Management Owner,” and
+stated that registration never starts PXE services. The application menu
+exposed About PXEase, Settings, and Quit PXEase; the candidate had no TCP/UDP
+socket. The candidate was terminated after the read-only inspection.
+
+This is launch/menu/inert-process evidence only. It does not prove the helper
+approval path, installed lifecycle, Settings interaction matrix, Accessibility
+matrix, or any other-OS/client claim. B-T4a remains `IN_PROGRESS` pending the
+native Xcode test-manager authorization, the bounded live capture, and the
+remaining UI acceptance evidence.
