@@ -6,16 +6,28 @@ evidence_base="${PXE_PHASE0_EVIDENCE_BASE:-/Users/terry/Documents/PXE-Evidence}"
 explicit_root=""
 phase0_interface="${PXE_PHASE0_INTERFACE:-en7}"
 capture_file_base="${PXE_PHASE0_CAPTURE_NAME:-phase0-${phase0_interface}}"
-pcap_filter="${PXE_PHASE0_PCAP_FILTER:-udp or tcp port 67 or udp or tcp port 69 or udp or tcp port 4011 or tcp port 8080}"
+pcap_filter="${PXE_PHASE0_PCAP_FILTER:-udp port 67 or udp port 68 or udp port 69 or udp port 4011 or tcp port 8080 or tcp port 445}"
 pcap_rotate="${PXE_PHASE0_PCAP_ROTATE:-4}"
 pcap_size_mb="${PXE_PHASE0_PCAP_SIZE_MB:-100}"
 allow_without_sudo="${PXE_PHASE0_CAPTURE_NO_SUDO:-0}"
+live_fixture_seconds="${PXE_PHASE0_LIVE_SECONDS:-5}"
+required_pcap_terms=(
+  "udp port 67"
+  "udp port 68"
+  "udp port 69"
+  "udp port 4011"
+  "tcp port 8080"
+  "tcp port 445"
+)
 
 usage() {
   cat <<EOF
 Usage:
   run-phase0-evidence.sh [options] preflight [evidence_root]
   run-phase0-evidence.sh [options] snapshot <label> [evidence_root]
+  run-phase0-evidence.sh [options] filter-compile [evidence_root]
+  run-phase0-evidence.sh [options] privileged-snapshot <label> [evidence_root]
+  run-phase0-evidence.sh [options] live-fixture [evidence_root]
   run-phase0-evidence.sh [options] capture-start [evidence_root]
   run-phase0-evidence.sh [options] capture-stop [evidence_root]
   run-phase0-evidence.sh [options] full [evidence_root]
@@ -23,6 +35,10 @@ Usage:
 Subcommands:
   preflight       Capture baseline host/system manifest and snapshot.
   snapshot <tag>  Capture a timestamped operational snapshot under snapshots/.
+  filter-compile   Compile the configured BPF filter with tcpdump -d and -ddd.
+  privileged-snapshot
+                  Capture the approved redacted installed-state snapshot.
+  live-fixture    Run one bounded tcpdump rotation and record pcap metadata.
   capture-start   Start bounded tcpdump capture on the selected interface.
   capture-stop    Stop a running tcpdump started by capture-start.
   full            Convenience command: preflight + capture-start + post-start snapshot.
@@ -43,6 +59,16 @@ require_cmd() {
     echo "missing-command: $cmd"
     return 1
   fi
+}
+
+validate_capture_filter() {
+  local term
+  for term in "${required_pcap_terms[@]}"; do
+    if [[ "$pcap_filter" != *"$term"* ]]; then
+      echo "capture-filter-missing-required-term: $term"
+      return 1
+    fi
+  done
 }
 
 run_capture_command() {
@@ -85,6 +111,28 @@ safe_capture_command() {
   run_capture_command "$label" "$target_file" "$@" || true
 }
 
+run_root_capture_command() {
+  local label="$1"
+  local target_file="$2"
+  shift 2
+
+  local run_exit_code=0
+  {
+    echo "## $label"
+    echo "started-utc: $(date -u)"
+    printf 'command:'
+    for token in "$@"; do
+      printf ' %q' "$token"
+    done
+    echo
+    as_root_if_needed "$@" || run_exit_code=$?
+    echo
+    echo "result: exit=$run_exit_code"
+    echo "ended-utc: $(date -u)"
+  } > "$target_file" 2>&1
+  return "$run_exit_code"
+}
+
 as_root_if_needed() {
   local -a cmd=("$@")
   if [[ "$allow_without_sudo" == "1" ]]; then
@@ -99,6 +147,7 @@ run_snapshot() {
   local evidence_root="$2"
   local snapshot_dir="$evidence_root/snapshots"
   mkdir -p "$snapshot_dir"
+  validate_capture_filter
 
   local manifest_file="$snapshot_dir/${label}-manifest.txt"
   {
@@ -122,6 +171,7 @@ run_snapshot() {
 
 run_preflight() {
   local evidence_root="$1"
+  validate_capture_filter
   mkdir -p "$evidence_root"
 
   {
@@ -146,6 +196,7 @@ start_capture() {
   local pcap_file="$capture_dir/${capture_file_base}.pcap"
   local capture_log="$capture_dir/${capture_file_base}.log"
   local capture_started=0
+  validate_capture_filter
   mkdir -p "$capture_dir"
 
   if [[ -f "$pid_file" ]]; then
@@ -168,8 +219,7 @@ start_capture() {
     -C "$pcap_size_mb"
     -W "$pcap_rotate"
     -w "$pcap_file"
-    -c 0
-    -f "$pcap_filter"
+    "$pcap_filter"
   )
 
   {
@@ -218,6 +268,107 @@ start_capture() {
     echo "capture-start-failed: capture process did not remain running"
     echo "capture-log: $capture_log"
   fi
+}
+
+compile_filter() {
+  local evidence_root="$1"
+  local filter_dir="$evidence_root/filter"
+  mkdir -p "$filter_dir"
+  validate_capture_filter
+  require_cmd tcpdump
+
+  local result=0
+  local mode
+  for mode in d ddd; do
+    local target_file="$filter_dir/tcpdump-$mode.txt"
+    local -a tcpdump_cmd=(tcpdump "-$mode" -i "$phase0_interface" -n "$pcap_filter")
+    run_root_capture_command "tcpdump-$mode" "$target_file" "${tcpdump_cmd[@]}" || result=1
+  done
+
+  {
+    echo "capture-filter: $pcap_filter"
+    echo "interface: $phase0_interface"
+    echo "compile-result: $([[ "$result" == "0" ]] && echo PASS || echo INCONCLUSIVE_OR_FAIL)"
+    echo "fixtures: $filter_dir/tcpdump-d.txt $filter_dir/tcpdump-ddd.txt"
+  } > "$filter_dir/manifest.txt"
+  return "$result"
+}
+
+run_live_fixture() {
+  local evidence_root="$1"
+  local fixture_dir="$evidence_root/live-fixture"
+  mkdir -p "$fixture_dir"
+  validate_capture_filter
+  require_cmd tcpdump
+
+  local pcap_file="$fixture_dir/phase0-live-fixture.pcap"
+  local -a tcpdump_cmd=(
+    tcpdump -i "$phase0_interface"
+    -n
+    -s 0
+    -U
+    -G "$live_fixture_seconds"
+    -W 1
+    -w "$pcap_file"
+    "$pcap_filter"
+  )
+  local capture_result=0
+  run_root_capture_command "tcpdump-live-fixture" "$fixture_dir/tcpdump.log" "${tcpdump_cmd[@]}" || capture_result=$?
+  run_capture_command "pcap-stat" "$fixture_dir/pcap-stat.txt" \
+    stat -f 'mode=%Sp owner=%Su group=%Sg size=%z path=%N' "$pcap_file" || true
+  {
+    echo "interface: $phase0_interface"
+    echo "duration-seconds: $live_fixture_seconds"
+    echo "capture-filter: $pcap_filter"
+    echo "capture-result: $([[ "$capture_result" == "0" ]] && echo PASS || echo FAIL)"
+    echo "pcap: $pcap_file"
+  } > "$fixture_dir/manifest.txt"
+  return "$capture_result"
+}
+
+run_privileged_snapshot() {
+  local label="$1"
+  local evidence_root="$2"
+  local snapshot_dir="$evidence_root/privileged-snapshots"
+  mkdir -p "$snapshot_dir"
+
+  local manifest_file="$snapshot_dir/${label}-manifest.txt"
+  {
+    echo "PXEase approved read-only privileged snapshot: $label"
+    echo "date-utc: $(date -u)"
+    echo "host: $(hostname)"
+    echo "project-root: $project_root"
+    echo "git-head: $(git -C "$project_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "scope: installed-state/schema/listener paths only"
+    echo "redaction: plist values redacted; no secrets copied"
+    echo "mutation: none"
+    echo "targets: /Applications/PXE Studio.app /Library/Application Support/PXEase /Library/LaunchDaemons/dev.pxestudio.daemon.plist dev.pxestudio.local-helper.component"
+  } > "$manifest_file"
+
+  run_root_capture_command "installed-path-stat" "$snapshot_dir/${label}-installed-path-stat.txt" \
+    stat -f 'mode=%Sp owner=%Su group=%Sg size=%z path=%N' \
+    "/Applications/PXE Studio.app" \
+    "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon" \
+    "/Library/Application Support/PXEase" \
+    "/Library/LaunchDaemons/dev.pxestudio.daemon.plist" \
+    "/var/db/receipts/dev.pxestudio.local-helper.component.plist" \
+    "/var/db/receipts/dev.pxestudio.local-helper.component.bom" || true
+  run_root_capture_command "app-codesign" "$snapshot_dir/${label}-app-codesign.txt" \
+    codesign --display --verbose=4 "/Applications/PXE Studio.app" || true
+  run_root_capture_command "daemon-codesign" "$snapshot_dir/${label}-daemon-codesign.txt" \
+    codesign --display --verbose=4 "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon" || true
+  run_root_capture_command "launchd-plist-redacted" "$snapshot_dir/${label}-launchd-plist-redacted.txt" \
+    /bin/sh -c '/usr/bin/plutil -p "/Library/LaunchDaemons/dev.pxestudio.daemon.plist" 2>&1 | /usr/bin/sed -E "s/(=> ).*/\\1<redacted>/"' || true
+  run_root_capture_command "peer-pair-redacted" "$snapshot_dir/${label}-peer-pair-redacted.txt" \
+    /bin/sh -c '/usr/bin/plutil -p "/Library/Application Support/PXEase/peer-pair.plist" 2>&1 | /usr/bin/sed -E "s/(=> ).*/\\1<redacted>/"' || true
+  run_root_capture_command "receipt-info" "$snapshot_dir/${label}-receipt-info.txt" \
+    pkgutil --pkg-info dev.pxestudio.local-helper.component || true
+  run_root_capture_command "launchd-runtime" "$snapshot_dir/${label}-launchd-runtime.txt" \
+    launchctl print system/dev.pxestudio.daemon || true
+  run_root_capture_command "listeners" "$snapshot_dir/${label}-listeners.txt" \
+    /usr/sbin/lsof -nP -iUDP:67 -iUDP:68 -iUDP:69 -iUDP:4011 -iTCP:8080 -iTCP:445 -P || true
+
+  run_capture_command "manifest" "$snapshot_dir/${label}-manifest-commands.txt" printf 'manifest-file=%s\\n' "$manifest_file"
 }
 
 stop_capture() {
@@ -314,6 +465,45 @@ main() {
       fi
       run_snapshot "${positional[2]}" "$evidence_root"
       echo "snapshot-root: $evidence_root"
+      ;;
+    filter-compile)
+      if [[ -n "${positional[2]-}" ]]; then
+        evidence_root="${positional[2]}"
+      elif [[ -n "$explicit_root" ]]; then
+        evidence_root="$explicit_root"
+      else
+        evidence_root="$default_root"
+      fi
+      compile_filter "$evidence_root"
+      echo "filter-evidence-root: $evidence_root"
+      ;;
+    privileged-snapshot)
+      if [[ -z "${positional[2]-}" ]]; then
+        usage
+        echo
+        echo "privileged-snapshot requires <label>"
+        exit 2
+      fi
+      if [[ -n "${positional[3]-}" ]]; then
+        evidence_root="${positional[3]}"
+      elif [[ -n "$explicit_root" ]]; then
+        evidence_root="$explicit_root"
+      else
+        evidence_root="$default_root"
+      fi
+      run_privileged_snapshot "${positional[2]}" "$evidence_root"
+      echo "privileged-snapshot-root: $evidence_root"
+      ;;
+    live-fixture)
+      if [[ -n "${positional[2]-}" ]]; then
+        evidence_root="${positional[2]}"
+      elif [[ -n "$explicit_root" ]]; then
+        evidence_root="$explicit_root"
+      else
+        evidence_root="$default_root"
+      fi
+      run_live_fixture "$evidence_root"
+      echo "live-fixture-root: $evidence_root"
       ;;
     capture-start)
       if [[ -n "${positional[2]-}" ]]; then
