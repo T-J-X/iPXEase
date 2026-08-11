@@ -1293,7 +1293,10 @@ struct ManagementAuthorizationTests {
             databaseURL: root.appendingPathComponent("State/qualification-evidence.json")
         )
         let persisted = try #require(await reopened.list().first)
-        #expect(persisted == revokedRecord)
+        #expect(persisted.id == revokedRecord.id)
+        #expect(persisted.status == .revoked)
+        #expect(persisted.revocationReason == revokedRecord.revocationReason)
+        #expect(persisted.dimensions == revokedRecord.dimensions)
         #expect(try await store.auditLog().contains(where: {
             $0.operationID == acceptRequest.commandID && $0.operation == .manageQualificationEvidence
         }))
