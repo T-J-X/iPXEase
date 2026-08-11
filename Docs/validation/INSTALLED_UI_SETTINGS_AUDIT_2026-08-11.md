@@ -1,0 +1,52 @@
+# Installed PXEase UI/settings audit — 2026-08-11
+
+## Result
+
+Observed result: `PASS` for the bounded installed Settings smoke; `IN_PROGRESS`
+for the formal S37/B-T4a UI, Accessibility, keyboard, VoiceOver,
+localization, viewport, and lifecycle matrix.
+
+The audit used Computer Use against the existing installed application at
+`/Applications/PXE Studio.app`. It opened Settings and read the live
+accessibility tree without changing the installed helper, library, provider
+configuration, service state, or update configuration.
+
+## Observed installed state
+
+- Main window reported `Offline`, `192.168.68.107 · en7`.
+- Image Library contained seven images and zero `Ready` images. Ubuntu was
+  shown as `Action required`; no unsupported image was published.
+- Settings → General showed menu-bar presence enabled, crash sharing off and
+  not configured, and the truthful quit/listener statement.
+- Settings → Storage showed the helper-managed location
+  `/Library/Application Support/PXE Studio/Library`, `37.88 GB`, one enabled
+  recursive ISO source, and the no-serve-before-validation statement.
+- Settings → Appearance reported current dark appearance and delegation to
+  macOS Appearance/Accessibility settings.
+- Settings → Network reported USB 10/100/1G/2.5G LAN `en7`, IPv4
+  `192.168.68.107`, HTTP port `8080`, and `Router only (ProxyDHCP)`.
+- Settings → Downloads reported three installed providers and a verification
+  policy requiring provenance, exact size, SHA-256, architecture, bounded
+  HTTPS staging, and no admission of unverified bytes.
+- Settings → Recipe Packs showed the sealed `org.pxestudio.core` pack, Ubuntu
+  and Windows recipes as catalog `ready` entries, and derivative recipes as
+  detection-only/action-required. The UI explicitly stated that a local
+  recipe tier is not a client-boot qualification claim.
+- Settings → Security reported an enabled/signed privileged helper,
+  established management owner, ProxyDHCP-only safety, managed-library root,
+  and explicit Start/Stop separation.
+- Settings → Updates reported `Not configured`, stable `0.1.0 (1)`, and a
+  disabled update check until a signed HTTPS appcast and Ed25519 key exist.
+- Settings → Advanced reported helper-managed default logging and signed
+  privileged-helper mode.
+- Settings → About & Licences reported PXEase `0.1.0 (1)` and bundled
+  dnsmasq/iPXE/wimboot/SwiftNIO/Sparkle notices.
+
+## Limits
+
+The computer-use window became unavailable while returning from Settings, so
+this bounded run does not close the formal UI gate. No forced relaunch,
+service Start, network topology change, or installed package replacement was
+performed. Full AX output, keyboard traversal, VoiceOver, localization,
+viewport variants, Instruments budgets, and final installed lifecycle remain
+open and must be retained as separate acceptance evidence.
