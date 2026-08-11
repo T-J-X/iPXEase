@@ -44,6 +44,20 @@ The focused control evidence is retained outside Git at:
 The run is marked only as automated-control coverage. It does not make a
 qualification claim.
 
+## Current-tip regression confirmation
+
+The current branch tip was rerun under Xcode beta 5 with
+`DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer` and
+`ARCHS=arm64`. `Scripts/check.sh` exited `0`; the 672-test floor, production
+fixture guard, Xcode Debug build, and Q2 workflow smoke all passed. The
+retained log is:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-check-20260811/check.log`
+
+This strengthens automated regression evidence only. It does not substitute
+for helper-side persisted acceptance/revocation, wrong-client/interface live
+tests, malformed live packet/resource tests, or Windows SMB evidence.
+
 ## Live and runtime gaps
 
 - An initial approved bounded `tcpdump` run on `en7` ended cleanly but retained

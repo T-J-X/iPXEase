@@ -68,3 +68,23 @@ acceptance floor remains open for the helper approval, complete interaction
 matrix, and live data-plane evidence. This run performed no owner claim,
 service start/stop, network mutation, library mutation, or installed-pair
 replacement.
+
+## Installed local-pair follow-up
+
+Run: 2026-08-11 12:00–12:15 UTC, `/Applications/PXE Studio.app`.
+
+The installed local pair was inspected after the approved authorization flow.
+Settings reported `Privileged helper — Enabled`, `Managed by local installer`,
+`Signed privileged helper`, and `Management owner — Established`. The
+authoritative Image Locations sheet loaded the Ubuntu managed copy and showed
+one available primary managed location, with no referenced-file locations.
+The managed library location remained helper-owned at
+`/Library/Application Support/PXE Studio/Library`.
+
+The installed UI still projected `Offline`, seven catalog images, and zero
+`Ready` images. An attempted read-only ISO-source scan was correctly refused
+while helper evidence was refreshing, then the app returned to the main
+window; no library source, image, or network mutation was performed. This
+confirms helper authorization/ownership and truthful fail-closed UI state, but
+does not close the formal B-T4a viewport/AX/keyboard/localization matrix or
+any client qualification gate.

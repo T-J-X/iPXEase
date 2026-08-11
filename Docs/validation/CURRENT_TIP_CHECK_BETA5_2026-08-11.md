@@ -1,0 +1,28 @@
+# Current-tip beta-5 canonical check
+
+Date (UTC): 2026-08-11
+
+## Command and result
+
+The current branch tip was checked locally with Xcode 27.0 beta 5
+(`27A5237l`) and the declared arm64 lane:
+
+```text
+DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+ARCHS=arm64 ./Scripts/check.sh
+```
+
+Result: `PASS`, exit `0`.
+
+Retained log:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-check-20260811/check.log`
+
+The run passed the manifest/property-list checks, SwiftPM tests, production
+fixture guard, generated Xcode Debug build, and Q2 workflow smoke. The Swift
+test floor remained 672 tests: 84 core, 389 service, 178 app, and 21
+integration. The Xcode build and Q2 workflow were validated for arm64.
+
+This is local reproducibility evidence. It does not close Q0/Q1/Q2 client
+outcomes, physical ASUS qualification, Secure Boot, the formal UI matrix,
+24-hour soak, or the final Section 19.1 audit.
