@@ -59,3 +59,25 @@ integration, 178 app, 393 service, 84 core), arm64 Debug Xcode build,
 production-content fixture guard, and Q2 compatibility workflow smoke.
 The retained check-log SHA-256 is
 `cfee3aa845c58df3ef1c89eba139c2f6fb4efbd70bef23214e4b07a6a8f9bd7a`.
+
+## Final exact-tip rerun after package audit and VM readiness evidence
+
+At commit `39bf59e4b8d3bdfac4791cc3de1cf890e4f7473b`, a fresh no-hardlink
+clone was created at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-39bf59e-20260811/`
+
+The canonical check ran from inside that clone with Xcode 27.0 beta 5 and
+`ARCHS=arm64`. Its retained log is:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-39bf59e-20260811/.evidence/check.log`
+
+Result: `PASS`, `check-exit-code: 0`. It passed the 676-test floor (21
+integration, 178 app, 393 service, 84 core), arm64 Debug Xcode build,
+production-content fixture guard, and Q2 workflow smoke. The clone contained
+only its intentional untracked `.evidence/` directory after checkout; no
+source or user-owned files were changed.
+
+This remains a local reproducibility proof only. Remote synchronization, live
+client outcomes, physical paths, formal UI, performance, soak, installed
+final-package replacement, and Section 19.1 remain open.
