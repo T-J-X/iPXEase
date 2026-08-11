@@ -9,7 +9,7 @@ configuration="${CONFIGURATION:-Release}"
 marketing_version="${MARKETING_VERSION:-0.1.0}"
 build_number="${BUILD_NUMBER:-1}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
-toolchain_root="${DEVELOPER_DIR:-/Applications/Xcode-27-beta-3.app/Contents/Developer}"
+toolchain_root="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
 xcodebuild_bin="$toolchain_root/usr/bin/xcodebuild"
 lipo_bin="$toolchain_root/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo"
 [[ -x "$xcodebuild_bin" ]] || xcodebuild_bin="xcodebuild"
@@ -119,6 +119,12 @@ require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
 # This exception is local-only. Fixed rpaths, root ownership, and the exact
 # per-build pair manifest keep the framework graph inside the sealed app;
 # Developer ID entitlements and release scripts never receive this exception.
+# Xcode archives can retain read-only code/resource files. Every local
+# ad-hoc re-sign below writes a fresh CodeResources seal; make the staging
+# copy owner-writable first so the signing commands cannot emit a misleading
+# permission diagnostic while still returning success.
+/usr/bin/find -P "$archived_app" -exec /bin/chmod u+rwX {} +
+
 /usr/bin/codesign --force --sign - --timestamp=none --options runtime \
   --identifier dev.pxestudio.daemon \
   --entitlements "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements" \
@@ -169,6 +175,12 @@ payload_root="$staging_root/payload"
 /usr/bin/ditto --norsrc --noextattr \
   "$project_root/Resources/Helper/dev.pxestudio.daemon.local.plist" \
   "$payload_root/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+# pkgbuild writes package metadata while walking the private payload. Xcode's
+# sealed archive can carry read-only nested CodeResources and resource files;
+# normalize only this disposable payload staging tree before that walk so
+# pkgbuild cannot emit misleading write diagnostics. The exact protected
+# manifest and launch plist modes are restored immediately below.
+/usr/bin/find -P "$payload_root" -exec /bin/chmod u+rwX {} +
 /bin/chmod 0755 "$payload_root/Library" "$payload_root/Library/Application Support" "$payload_root/Library/Application Support/PXEase"
 /bin/chmod 0755 "$payload_root/Library/LaunchDaemons"
 # `ditto --norsrc` keeps literal Finder/resource-fork sidecars out of the
@@ -184,11 +196,43 @@ package_scripts="$staging_root/package-scripts"
 /usr/bin/ditto "$project_root/Scripts/LocalInstaller/postinstall" "$package_scripts/postinstall"
 /bin/chmod 0755 "$package_scripts/preinstall" "$package_scripts/postinstall"
 package_path="$output_root/PXEStudio-local-helper-${marketing_version}-${build_number}-${timestamp}.pkg"
+pkgbuild_raw_log="$output_root/pkgbuild-${timestamp}.raw.log"
+set +e
 /usr/bin/pkgbuild --root "$payload_root" --install-location / --ownership recommended \
   --identifier dev.pxestudio.local-helper.component --version "$build_number" \
   --filter '(^|/)[.]_.*$' --filter '(^|/)[.]DS_Store$' \
   --filter '(^|/)(CVS|[.]svn)(/|$)' \
-  --scripts "$package_scripts" "$package_path"
+  --scripts "$package_scripts" "$package_path" >"$pkgbuild_raw_log" 2>&1
+pkgbuild_status=$?
+set -e
+
+if (( pkgbuild_status != 0 )); then
+  /bin/cat "$pkgbuild_raw_log"
+  echo "pkgbuild failed; raw output retained at $pkgbuild_raw_log" >&2
+  exit "$pkgbuild_status"
+fi
+
+# macOS 26/27's BOM copier emits exactly four bare `write: Permission denied`
+# lines when --ownership recommended serializes the protected
+# com.apple.provenance AppleDouble metadata that macOS attaches to bundle
+# files. `xattr -c` cannot remove that attribute on this host without
+# weakening SIP. Do not switch to --ownership preserve: that would place the
+# private /Library payload under the invoking user's ownership. Retain the
+# raw tool output, classify only this exact known quartet, and fail closed on
+# every other permission diagnostic.
+pkgbuild_permission_lines="$(/usr/bin/grep -E -i 'permission denied' "$pkgbuild_raw_log" || true)"
+known_pkgbuild_permission_lines="$(/usr/bin/grep -Fxc 'write: Permission denied' "$pkgbuild_raw_log" || true)"
+unexpected_pkgbuild_permission_lines="$(/usr/bin/grep -E -i 'permission denied' "$pkgbuild_raw_log" | /usr/bin/grep -Fvxc 'write: Permission denied' || true)"
+if (( unexpected_pkgbuild_permission_lines != 0 )) ||
+   [[ -n "$pkgbuild_permission_lines" && "$known_pkgbuild_permission_lines" != 4 ]]; then
+  /bin/cat "$pkgbuild_raw_log"
+  echo "pkgbuild emitted an unexpected permission diagnostic; raw output retained at $pkgbuild_raw_log" >&2
+  exit 65
+fi
+/bin/cat "$pkgbuild_raw_log"
+if [[ "$known_pkgbuild_permission_lines" = 4 ]]; then
+  echo "pkgbuild: classified 4 non-fatal BOM AppleDouble com.apple.provenance write diagnostics; all four lines are retained above and in $pkgbuild_raw_log"
+fi
 
 published_app="$output_root/PXE Studio.app"
 if [[ -e "$published_app" || -L "$published_app" ]]; then

@@ -660,7 +660,7 @@ final class ProductionStudioService: StudioServiceFacade {
         if let loadProfiles {
             hydratedSnapshot.profiles = try await loadProfiles()
         }
-        snapshot = adapt(hydratedSnapshot)
+        snapshot = presentAndStore(hydratedSnapshot)
         if response.cleanupPending {
             snapshot.activity.insert(
                 StudioActivityEvent(
@@ -1429,7 +1429,7 @@ final class ProductionStudioService: StudioServiceFacade {
         backend.profiles = try await catalogProfiles()
         try await refreshServiceEvents()
         backend = applyServiceEventProjection(to: backend)
-        return adapt(backend)
+        return presentAndStore(backend)
     }
 
     func applyServiceEventProjection(
@@ -1498,6 +1498,15 @@ final class ProductionStudioService: StudioServiceFacade {
         }
     }
 
+    func presentAndStore(
+        _ backend: PXECore.ServiceSnapshot,
+        now: Date = Date()
+    ) -> StudioSnapshot {
+        let presented = adapt(backend, now: now)
+        snapshot = presented
+        return presented
+    }
+
     func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
         let images = backend.images.map(adaptImage)
         let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
@@ -1536,16 +1545,28 @@ final class ProductionStudioService: StudioServiceFacade {
             seenActivityIDs.insert($0.id).inserted
         }.prefix(Self.maximumActivityEvents)
 
+        let presentation: (serverAddress: String, selectedInterface: String, interfaceLabel: String)
+        if let configuration = backend.configuration {
+            presentation = (
+                configuration.serverAddress.rawValue,
+                configuration.interfaceName,
+                configuration.interfaceName
+            )
+        } else {
+            // A successful helper response with no saved server configuration
+            // is connected-but-unconfigured. Reset all related presentation
+            // fields together so a prior configured snapshot cannot leak a
+            // stale address or interface beside the neutral label.
+            presentation = ("Not configured", "—", "—")
+        }
+
         var adapted = StudioSnapshot(
             connectionState: .available,
             serviceInstanceID: backend.instanceID,
             phase: adaptPhase(backend.state),
-            serverAddress: backend.configuration?.serverAddress.rawValue ?? snapshot.serverAddress,
-            selectedInterface: backend.configuration?.interfaceName ?? snapshot.selectedInterface,
-            // A successful helper response with no saved server configuration
-            // is connected-but-unconfigured. Do not retain the initial
-            // connection-progress label in that state.
-            interfaceLabel: backend.configuration?.interfaceName ?? "—",
+            serverAddress: presentation.serverAddress,
+            selectedInterface: presentation.selectedInterface,
+            interfaceLabel: presentation.interfaceLabel,
             images: images,
             profiles: backend.profiles.map { profile in
                 StudioBootProfile(

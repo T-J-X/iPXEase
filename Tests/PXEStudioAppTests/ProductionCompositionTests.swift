@@ -21,6 +21,40 @@ struct ProductionCompositionTests {
         #expect(presented.interfaceLabel == "—")
     }
 
+    @Test("configured to unconfigured transitions clear all network presentation fields")
+    func configuredToUnconfiguredTransitionClearsNetworkPresentation() throws {
+        let configuredAt = Date(timeIntervalSince1970: 10)
+        let unconfiguredAt = Date(timeIntervalSince1970: 11)
+        let configuration = try ServerConfiguration(
+            interfaceName: "en7",
+            subnet: try IPv4Subnet(cidr: "192.168.68.0/24"),
+            serverAddress: try IPv4Address("192.168.68.107"),
+            libraryRootPath: "/tmp/PXE-library",
+            tftpRootPath: "/tmp/PXE-tftp"
+        )
+        let service = ProductionStudioService()
+
+        let configured = service.presentAndStore(
+            ServiceSnapshot(
+                state: .running,
+                configuration: configuration,
+                updatedAt: configuredAt
+            ),
+            now: configuredAt
+        )
+        #expect(configured.serverAddress == "192.168.68.107")
+        #expect(configured.selectedInterface == "en7")
+        #expect(configured.interfaceLabel == "en7")
+
+        let reset = service.presentAndStore(
+            ServiceSnapshot(state: .stopped, configuration: nil, updatedAt: unconfiguredAt),
+            now: unconfiguredAt
+        )
+        #expect(reset.serverAddress == "Not configured")
+        #expect(reset.selectedInterface == "—")
+        #expect(reset.interfaceLabel == "—")
+    }
+
     @Test("full-preflight findings preserve stable diagnostic IDs")
     func fullPreflightFindingsPreserveIDs() {
         let now = Date(timeIntervalSince1970: 10)

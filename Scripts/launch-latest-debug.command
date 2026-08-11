@@ -4,7 +4,7 @@ set -euo pipefail
 
 pxease_script_dir=${0:A:h}
 pxease_root=${pxease_script_dir:h}
-pxease_developer_dir=/Applications/Xcode-27-beta-3.app/Contents/Developer
+pxease_developer_dir=/Applications/Xcode-beta.app/Contents/Developer
 pxease_xcodebuild="$pxease_developer_dir/usr/bin/xcodebuild"
 pxease_xcodegen=/opt/homebrew/bin/xcodegen
 pxease_derived_data="$pxease_root/.build/xcode-latest-debug"

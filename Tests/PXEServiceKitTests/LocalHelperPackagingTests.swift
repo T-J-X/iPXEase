@@ -14,6 +14,7 @@ struct LocalHelperPackagingTests {
     func localLaneIsExplicit() throws {
         let localBuild = try source("Scripts/build-local-helper-installer.sh")
         let localPostinstall = try source("Scripts/LocalInstaller/postinstall")
+        let project = try source("project.yml")
         let localLegacyPlist = try plist("Resources/Helper/dev.pxestudio.daemon.local.plist")
         let releaseBuild = try source("Scripts/build-app.sh")
         let releaseInstaller = try source("Scripts/build-installer.sh")
@@ -40,12 +41,35 @@ struct LocalHelperPackagingTests {
         #expect(!releaseBuild.contains("disable-library-validation"))
         #expect(!releaseInstaller.contains("local-helper"))
 
+        let payloadWritableStep = try #require(
+            localBuild.range(of: "/usr/bin/find -P \"$payload_root\" -exec /bin/chmod u+rwX {} +")
+        )
+        let packageBuildStep = try #require(localBuild.range(of: "/usr/bin/pkgbuild --root \"$payload_root\""))
+        #expect(payloadWritableStep.lowerBound < packageBuildStep.lowerBound)
+        #expect(localBuild.contains("--ownership recommended"))
+        #expect(localBuild.contains("pkgbuild_raw_log=\"$output_root/pkgbuild-${timestamp}.raw.log\""))
+        #expect(localBuild.contains("known_pkgbuild_permission_lines"))
+        #expect(localBuild.contains("unexpected_pkgbuild_permission_lines"))
+        #expect(localBuild.contains("pkgbuild: classified 4 non-fatal BOM AppleDouble com.apple.provenance write diagnostics"))
+        #expect(localBuild.contains("pkgbuild emitted an unexpected permission diagnostic"))
+        #expect(!localBuild.contains("/usr/bin/pkgbuild --root \"$payload_root\" --install-location / --ownership preserve"))
+
+        let embeddedWritableStep = try #require(
+            project.range(of: "/bin/chmod u+rwX \"$helper_dir\" \"$helper_dir/PXEStudioDaemon\" \"$helper_dir/PXEHTTPServer\"")
+        )
+        let embeddedAdHocSigning = try #require(
+            project.range(of: "/usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.daemon")
+        )
+        #expect(embeddedWritableStep.lowerBound < embeddedAdHocSigning.lowerBound)
+
         #expect(localPostinstall.contains("pair_root=\"/Library/Application Support/PXEase\""))
         #expect(localPostinstall.contains("/usr/bin/codesign --verify --deep --strict"))
         #expect(localPostinstall.contains("Signature=adhoc"))
         #expect(localPostinstall.contains("TeamIdentifier=not set"))
         #expect(localPostinstall.contains("--help"))
         #expect(localPostinstall.contains("launchctl bootstrap system"))
+        #expect(localPostinstall.contains("cleanup_after_postbootstrap_failure"))
+        #expect(localPostinstall.contains("launch_mutation_attempted=true"))
         #expect(localPostinstall.contains("expected_legacy_program"))
         #expect(localPostinstall.contains("escaped_helper_identifier"))
         #expect(localLegacyPlist["Label"] as? String == "dev.pxestudio.daemon")
@@ -67,6 +91,10 @@ struct LocalHelperPackagingTests {
         let helperEntitlements = try plist("Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements")
         #expect(appEntitlements["com.apple.security.cs.disable-library-validation"] as? Bool == true)
         #expect(helperEntitlements["com.apple.security.cs.disable-library-validation"] as? Bool == true)
+
+        let pairValidation = try #require(localPostinstall.range(of: "application_hash=\""))
+        let bootstrapMutation = try #require(localPostinstall.range(of: "launch_mutation_attempted=true"))
+        #expect(pairValidation.lowerBound < bootstrapMutation.lowerBound)
     }
 
     private func source(_ relativePath: String) throws -> String {

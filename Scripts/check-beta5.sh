@@ -47,26 +47,52 @@ if [[ ! -x "$developer_dir/usr/bin/xcodebuild" ]]; then
   exit 69
 fi
 
+xcode_version_output="$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version 2>&1)" || {
+  print -u2 -- "Unable to query Xcode version from: $developer_dir"
+  print -u2 -- "$xcode_version_output"
+  exit 69
+}
+if ! print -r -- "$xcode_version_output" | /usr/bin/grep -Fqx "Xcode 27.0" ||
+   ! print -r -- "$xcode_version_output" | /usr/bin/grep -Fqx "Build version 27A5237l"; then
+  print -u2 -- "Expected Xcode beta 5 build 27A5237l. Received:"
+  print -u2 -- "$xcode_version_output"
+  exit 69
+fi
+
 print -- "Developer directory: $developer_dir"
-print -- "$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version | tr '\n' ' ')"
+print -- "$xcode_version_output"
 
 if [[ -n "$log_path" ]]; then
+  if [[ -e "$log_path" || -L "$log_path" ]]; then
+    print -u2 -- "Refusing to overwrite existing evidence log: $log_path"
+    exit 73
+  fi
   log_parent="${log_path:h}"
   mkdir -p "$log_parent"
   set +e
   DEVELOPER_DIR="$developer_dir" "$project_root/Scripts/check.sh" 2>&1 | tee "$log_path"
-  check_exit="${pipestatus[1]}"
+  pipeline_status=("${pipestatus[@]}")
+  check_exit="${pipeline_status[1]}"
+  tee_exit="${pipeline_status[2]}"
   set -e
+  if (( tee_exit != 0 )); then
+    print -u2 -- "Evidence log retention failed (tee exit $tee_exit): $log_path"
+  fi
 else
   set +e
   DEVELOPER_DIR="$developer_dir" "$project_root/Scripts/check.sh"
   check_exit=$?
+  tee_exit=0
   set -e
 fi
 
-if (( check_exit == 0 )); then
+final_exit="$check_exit"
+if (( final_exit == 0 && tee_exit != 0 )); then
+  final_exit=74
+fi
+if (( final_exit == 0 )); then
   print -- "Canonical check passed (exit 0)."
 else
-  print -u2 -- "Canonical check failed (exit $check_exit)."
+  print -u2 -- "Canonical check failed (check exit $check_exit, log exit $tee_exit)."
 fi
-exit "$check_exit"
+exit "$final_exit"

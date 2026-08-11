@@ -130,13 +130,18 @@ targets:
           ditto "$BUILT_PRODUCTS_DIR/PXEStudioDaemon" "$helper_dir/PXEStudioDaemon"
           ditto "$BUILT_PRODUCTS_DIR/PXEHTTPServer" "$helper_dir/PXEHTTPServer"
           ditto "$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist" "$daemon_plist_dir/dev.pxestudio.daemon.plist"
+          # Xcode can make archived tool products non-writable before this
+          # phase. Re-signing the copied helpers writes their CodeResources
+          # seal, so make only these new local staging files owner-writable
+          # before either embedded-helper signing path.
+          /bin/chmod u+rwX "$helper_dir" "$helper_dir/PXEStudioDaemon" "$helper_dir/PXEHTTPServer"
           if [ "${CODE_SIGN_IDENTITY:-}" = "-" ]; then
             # Xcode gives standalone ad-hoc tool products a generated
             # identifier. Re-sign the embedded tools with their declared
             # product identifiers so the local CDHash pairing contract can
             # bind a stable role without weakening the exact per-build hash.
-            /usr/bin/codesign --force --sign - --identifier dev.pxestudio.daemon "$helper_dir/PXEStudioDaemon"
-            /usr/bin/codesign --force --sign - --identifier dev.pxestudio.http "$helper_dir/PXEHTTPServer"
+            /usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.daemon "$helper_dir/PXEStudioDaemon"
+            /usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.http "$helper_dir/PXEHTTPServer"
           elif [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEStudioDaemon"
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEHTTPServer"
@@ -237,13 +242,18 @@ schemes:
         PXEStudioUITests: [test]
     run:
       config: Debug
+      executable: PXEStudioApp
     test:
       config: Debug
+      expandVariableFromTarget: PXEStudioApp
       targets:
         - PXECoreTests
         - PXEServiceKitTests
         - PXEStudioAppTests
         - PXEStudioIntegrationTests
         - PXEStudioUITests
+    profile:
+      config: Release
+      executable: PXEStudioApp
     archive:
       config: Release

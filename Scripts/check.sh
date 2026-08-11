@@ -19,13 +19,13 @@ xcode_derived_data="$project_root/.build/xcode-check"
 architectures="${ARCHS:-arm64 x86_64}"
 toolchain_root="${DEVELOPER_DIR:-}"
 if [[ -z "$toolchain_root" ]]; then
-  if [[ -d "/Applications/Xcode-27-beta-3.app/Contents/Developer" ]]; then
-    toolchain_root="/Applications/Xcode-27-beta-3.app/Contents/Developer"
+  if [[ -d "/Applications/Xcode-beta.app/Contents/Developer" ]]; then
+    toolchain_root="/Applications/Xcode-beta.app/Contents/Developer"
   elif command -v /usr/bin/xcode-select >/dev/null 2>&1; then
     toolchain_root="$(/usr/bin/xcode-select -p 2>/dev/null || true)"
   fi
 fi
-toolchain_root="${toolchain_root:-/Applications/Xcode-27-beta-3.app/Contents/Developer}"
+toolchain_root="${toolchain_root:-/Applications/Xcode-beta.app/Contents/Developer}"
 swift_bin="${toolchain_root}/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift"
 xcodebuild_bin="${toolchain_root}/usr/bin/xcodebuild"
 lipo_bin="${toolchain_root}/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo"
@@ -292,6 +292,7 @@ run_swift build
 run_swift test --no-parallel
 
 echo "Generating the Xcode project and building requested architectures: $architectures"
+"$project_root/Scripts/verify-generated-scheme.sh"
 xcodegen generate --spec "$project_root/project.yml"
 "$xcodebuild_bin" \
   -project "$project_root/PXEStudio.xcodeproj" \
