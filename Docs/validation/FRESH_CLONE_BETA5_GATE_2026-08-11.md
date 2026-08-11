@@ -73,8 +73,22 @@ zero. Their log hashes are `81d688f91a92da91ec9b52bd3d99d822d54672130c5db34fa6cb
 and `7af7b1814b8151b222654e51b4bc62478c8d72b6974caea29edc427755242e7b`.
 The first-run observation, result hashes, and exact source tip are recorded in
 the adjacent external evidence note whose SHA-256 is
-`21bd5e1de0931d3a2046a76bbaf19f2e73d8c97cd89f5c01e070278726abea2b`.
+`1d3c1bb202ad7a8f8fdd558334257a5a87881c1f2db1419bd3540a0174c23d61`.
 
 This is a reproducibility/stability observation only. It does not close any
 real Q0/Q1/Q2, Windows, physical, UI, performance, soak, or Section 19.1
 gate.
+
+## Exact documentation-tip clone
+
+After the generated-project refresh commit and this ledger update, a fresh
+no-hardlink clone of `c29bec6b81f58e55295e81d2f5ded38450b47ef0` ran the beta-5
+arm64 check with exit `0`. The retained evidence note is:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-c29bec6-20260811.md`
+
+Its retained check log SHA-256 is
+`90d84fd98bcda615d190e37c652e5d3439ad8f4f7f8ff765e09475c6e0a357c3`.
+The run reported 678 passing tests (21 integration, 178 app, 394 service, 85
+core), the arm64 beta-5 Debug Xcode build, the production-content fixture
+guard, and the Q2 workflow smoke.
