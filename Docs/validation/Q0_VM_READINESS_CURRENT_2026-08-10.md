@@ -99,3 +99,24 @@ This is a `PASS` for the installed empty-publication fail-closed response and
 repeatable lifecycle cleanup. It still does not close Q0-A/Q0-B: a qualified
 Ready image, TFTP first stage, exact HTTP assets, and terminal client outcome
 remain required.
+
+## 2026-08-11 post-package emulator readiness rerun
+
+A fresh bounded readiness run was executed from the current tip with QEMU
+11.0.3 and the exact Ubuntu 24.04.4 desktop ISO. It intentionally skipped the
+bridged/vmnet probe and performed only user-network SeaBIOS/OVMF firmware and
+ISO handoff checks:
+
+- Evidence root:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/q0-vm-readiness-post-package-20260811/`
+- SeaBIOS user-net reached iPXE; the ISO handoff reached the Ubuntu GRUB menu
+  with “Try or Install Ubuntu”.
+- OVMF user-net ran to its bounded timeout; the OVMF ISO probe reported the
+  configured virtual DVD was not found.
+- Each QEMU process was interrupted at its declared timeout with exit 0 and
+  no PXEase listener or client outcome was asserted.
+
+This is a `PASS` for the bounded emulator-readiness subprobe only. It does not
+close Q0-A/Q0-B/Q1, because no PXEase publication, packet-bearing client
+qualification, installer terminal outcome, or unattended installation was
+performed.
