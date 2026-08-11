@@ -59,7 +59,7 @@ for helper-side persisted acceptance/revocation, wrong-client/interface live
 tests, malformed live packet/resource tests, or Windows SMB evidence.
 
 The subsequent current-tip authority check at
-`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-authority-check-20260811/check.log`
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-runtime-authority-check-20260811/check.log`
 added the helper-side durable store
 and passed 675 tests (84 core, 392 service, 178 app, 21 integration), plus the
 focused native beta-5 Xcode result with all three authority tests passing. The
