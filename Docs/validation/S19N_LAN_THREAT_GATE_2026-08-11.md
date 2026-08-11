@@ -123,3 +123,18 @@ live Q0/Q1/Q2 qualification record or close Section 19.1.
 
 Until these gates and the exact evidence authority are satisfied, S19N and all
 dependent Q0/Q1/Q2 publication claims remain `IN_PROGRESS` or fail closed.
+
+## Bounded live loopback HTTP observation
+
+On 2026-08-11 a beta-5-built `PXEHTTPServer` was run on loopback only at
+`127.0.0.1:18081` against a newly created empty temporary publication root.
+The exact worker PID was terminated after the run and was absent after stop.
+The retained external evidence is
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19N-live-http-loopback-20260811.md`.
+
+The live responses observed were `200 OK` for GET and HEAD `/healthz`,
+`405 Method Not Allowed` with `Allow: GET, HEAD` for POST, `400 Bad Request`
+with connection close for a request body, and `404 Not Found` without file
+disclosure for encoded traversal and a 4,100-byte path. This is a bounded
+loopback HTTP observation only; it does not close live LAN packet,
+wrong-interface/client, concurrent-resource, or Windows SMB runtime proofs.
