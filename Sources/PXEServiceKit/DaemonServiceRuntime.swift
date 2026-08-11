@@ -1089,6 +1089,7 @@ public actor DaemonServiceRuntime {
             },
             serverAddress: payload.address
         )
+        let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
         let publisher = BootScriptPublisher(
             libraryRoot: libraryRoot,
             trustedReaderGroupID: serviceIdentity.groupID,
@@ -1098,7 +1099,8 @@ public actor DaemonServiceRuntime {
             recipePackManifestSHA256: activeRecipePack.manifestSHA256,
             requireRecipePackBinding: true,
             windowsWimbootURL: tftpRoot.appendingPathComponent("wimboot"),
-            windowsPublicationContexts: windowsPublicationContexts
+            windowsPublicationContexts: windowsPublicationContexts,
+            qualificationRecords: qualificationRecords
         )
         self.publisher = publisher
         _ = try await library.reconcileOperations(publish: { catalog, record in
@@ -1953,6 +1955,7 @@ public actor DaemonServiceRuntime {
         guard let configuration = serviceConfiguration, let currentPublisher = publisher else { return }
         let active = try await library.activeRecipePack()
         let contexts = await windowsInstallSessions?.activeContexts() ?? []
+        let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
         let replacement = BootScriptPublisher(
             libraryRoot: library.root,
             trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
@@ -1963,7 +1966,8 @@ public actor DaemonServiceRuntime {
             requireRecipePackBinding: true,
             windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
                 .appendingPathComponent("wimboot"),
-            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) })
+            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) }),
+            qualificationRecords: qualificationRecords
         )
         let publication = try await Self.publishOperation(
             publisher: replacement,
@@ -2210,6 +2214,7 @@ public actor DaemonServiceRuntime {
         )
         let active = try await library.activeRecipePack()
         let contexts = await manager.activeContexts()
+        let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
         publisher = BootScriptPublisher(
             libraryRoot: library.root,
             trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
@@ -2220,7 +2225,8 @@ public actor DaemonServiceRuntime {
             requireRecipePackBinding: true,
             windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
                 .appendingPathComponent("wimboot"),
-            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) })
+            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) }),
+            qualificationRecords: qualificationRecords
         )
     }
 
@@ -3448,6 +3454,12 @@ public actor DaemonServiceRuntime {
         return authority
     }
 
+    private func refreshPublisherQualificationRecords() async throws {
+        guard let publisher else { return }
+        let records = try await ensureQualificationEvidenceAuthority().list()
+        await publisher.updateQualificationRecords(records)
+    }
+
     private func acceptQualificationEvidence(
         _ record: PXECore.QualificationEvidenceRecord,
         operationID: UUID,
@@ -3460,6 +3472,7 @@ public actor DaemonServiceRuntime {
             client: client
         )
         let accepted = try await ensureQualificationEvidenceAuthority().accept(record)
+        try await refreshPublisherQualificationRecords()
         revision &+= 1
         await recordRevisionChange()
         return accepted
@@ -3481,6 +3494,7 @@ public actor DaemonServiceRuntime {
             id: id,
             reason: reason
         )
+        try await refreshPublisherQualificationRecords()
         revision &+= 1
         await recordRevisionChange()
         return revoked

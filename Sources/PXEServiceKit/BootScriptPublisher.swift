@@ -18,7 +18,7 @@ public actor BootScriptPublisher {
     private let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
     private let windowsMediaQualifications: [WindowsMediaQualification]
     private let publicationBlockReasonForFamily: @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason?
-    private let qualificationRecords: [PXECore.QualificationEvidenceRecord]
+    private var qualificationRecords: [PXECore.QualificationEvidenceRecord]
     private let qualificationGenerationID: UUID?
     private let qualificationDimensionsForImage: @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
 
@@ -115,6 +115,16 @@ public actor BootScriptPublisher {
     private nonisolated func recipe(for image: ManagedBootImage) -> PXECore.BootRecipe? {
         guard let recipeID = image.classification.recipeID else { return nil }
         return recipeManifest.recipes.first { $0.id == recipeID }
+    }
+
+    /// Refreshes the helper-authorized evidence projection without changing
+    /// the explicit dimension provider. A revoked or replaced record therefore
+    /// takes effect for the next publication attempt, while an incomplete
+    /// context remains fail-closed.
+    public func updateQualificationRecords(
+        _ records: [PXECore.QualificationEvidenceRecord]
+    ) {
+        qualificationRecords = records
     }
 
     /// Conservative capacity needed when APFS cloning is unavailable and all
