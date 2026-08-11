@@ -127,3 +127,26 @@ the intentional untracked `.evidence/` directory remained after checkout.
 This is the final proof for commit `495299a`, not a completion claim: live
 client/Windows/physical qualification, formal UI/accessibility, performance,
 soak, installed package replacement, and Section 19.1 remain open.
+
+## Exact-current-tip rerun after bounded HTTP and package records
+
+At commit `867f6d198e88c60daf5552022700edb5b440742a`, a fresh no-hardlink
+clone was created at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-867f6d1-20260811/`
+
+The canonical beta-5 arm64 check ran from inside that clone. Its retained log
+is:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-867f6d1-20260811/evidence/check.log`
+
+The check-log SHA-256 is
+`14bc835d61e28f7761b2b340028bed3dc7263cc8603fc28c7831bb7e4ead03bb` and the
+retained result is `check-exit-code: 0`. The clone passed 678 tests (21
+integration, 178 app, 394 service, 85 core), arm64 Debug Xcode build,
+production-content fixture guard, and Q2 compatibility workflow smoke. Only
+the intentional untracked `evidence/` directory was created by the wrapper.
+
+This is exact-tip local reproducibility evidence only. Live client/Windows/
+physical qualification, formal UI/accessibility, performance, soak, installed
+package replacement, and Section 19.1 remain open.
