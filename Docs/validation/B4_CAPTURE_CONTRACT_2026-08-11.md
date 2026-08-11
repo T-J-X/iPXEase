@@ -50,13 +50,27 @@ qualifying traffic (`0 packets captured`; the pcap is the 24-byte header-only
 file), so it is not accepted as packet-bearing PCAP evidence. No synthetic
 packet transmission or network-topology change was attempted.
 
-Current B4/S10 result: `INCONCLUSIVE`. The executable capture contract is
-proven, but a non-empty bounded live fixture still requires the named Human
-Gate for an isolated/controlled packet source on the selected interface.
+The named controlled-network gate was then approved for one disposable QEMU
+firmware client plus root-owned BPF capture on `en7`. That fixture reached the
+existing router DHCP authority and retained a packet-bearing pcap at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B5-Q0-vmnet-root-fixture-20260811/q0-vmnet-fixture.pcap`
+
+The pcap is 3,852 bytes, root-owned, SHA-256
+`63e2904f6c014d5b1c64cd1ed1c18f0d199ed3bc9f22140d057a800c2450683a`, and
+decodes to ten DHCP request/reply packets for QEMU MAC `52:54:00:12:34:58`
+and lease `192.168.68.119`. Exact fixture processes were stopped and no
+PXEase listener was started. This is accepted as the bounded live-capture
+fixture required by B4/S10; it is not Q0 or PXEase data-plane qualification.
+
+Current B4/S10 result: `PASS` for the executable filter/runner/live-capture
+contract. Q0/S20/S21 remain open because the accepted pcap contains router
+DHCP only, not PXEase ProxyDHCP/TFTP/HTTP menu traffic.
 
 ## Rollback
 
 Revert the bounded `Scripts/run-phase0-evidence.sh` change independently. It
 does not alter application protocols, persistent schemas, installed state, or
-network configuration. The live-fixture attempt itself made no network
-configuration change and left no capture process running.
+network configuration. The root fixture used one disposable QEMU vmnet client
+and left no QEMU, tcpdump, or PXEase capture process running; the existing
+router DHCP lease/cache is not modified by PXEase.

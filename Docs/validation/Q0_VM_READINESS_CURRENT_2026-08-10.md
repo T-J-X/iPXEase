@@ -22,3 +22,25 @@ This advances emulator readiness only. It is not PXE data-plane qualification,
 Ubuntu unattended-install evidence, Secure Boot evidence, or physical ASUS
 acceptance. The retained result remains transport/firmware smoke, with the
 bridged capture and real PXEase service path still open.
+
+## 2026-08-11 authorized bridge readiness observation
+
+One named Human Gate was approved for a bounded root-owned QEMU vmnet probe and
+BPF capture on `en7`. The disposable SeaBIOS/iPXE client used MAC
+`52:54:00:12:34:58`, reached iPXE, and received `192.168.68.119` from the
+existing router DHCP authority. Retained evidence:
+
+- QEMU/pcap bundle:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B5-Q0-vmnet-root-fixture-20260811/`
+- packet-bearing pcap SHA-256:
+  `63e2904f6c014d5b1c64cd1ed1c18f0d199ed3bc9f22140d057a800c2450683a`
+- decoded result: ten DHCP request/reply packets; no PXEase-owned service
+  listener, ProxyDHCP reply, TFTP transfer, HTTP menu, or client terminal
+  outcome.
+
+The exact QEMU, tcpdump, and wrapper processes were stopped after the probe;
+the installed PXEase daemon was not targeted. This closes neither Q0-A nor
+Q0-B: the observation proves only that the authorized bridge can carry a
+disposable firmware client's router-DHCP traffic. A real PXEase run with one
+DHCP authority, ProxyDHCP/TFTP/HTTP generation, PCAP, and cleanup is still
+required.
