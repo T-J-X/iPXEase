@@ -18,14 +18,15 @@ run.
 ## Automated control coverage
 
 The beta-5 Swift Testing floor passed under the canonical project environment
-(21 release-tool tests, 178 app tests, 389 service tests, and 84 core tests;
-672 total). The typed `QualificationEvidenceRecord` and
+(21 release-tool tests, 178 app tests, 393 service tests, and 84 core tests;
+676 total). The typed `QualificationEvidenceRecord` and
 `BootEvidenceManifest` contracts now exist in
 `Sources/PXECore/QualificationEvidenceModels.swift`, with focused tests for
 exact-dimension admission, passed-record proof requirements, expiry,
 revocation, artifact safety, malformed MACs, and Codable round trips. The
-helper-side acceptance/revocation transaction and retained live qualification
-authority are still open. The relevant controls include:
+owner-gated helper acceptance/revocation transaction and retained authority
+are implemented and tested; retained live qualification authority records and
+client outcomes remain open. The relevant controls include:
 
 | S19N control | Existing coverage | Boundary of the result |
 |---|---|---|
@@ -33,9 +34,9 @@ authority are still open. The relevant controls include:
 | Interface and subnet binding | `BackendLogicTests`: active wired Ethernet, non-contiguous netmask, and Wi-Fi rejection; `RendererTests`: interface injection/off-subnet rejection | No wrong-interface packet test on the selected LAN |
 | HTTP path, traversal, symlink, route, method, range, and bounded-resource controls | `BackendLogicTests`: safe asset resolver, symlink escape, range parser, and endpoint allowlist; `NetworkAndPathTests` and `ReadOnlyISODescriptorVerifierTests`: decode/traversal/symlink boundaries; `BootPublicationTests`: pinned generation HTTP permission enforcement | No live malformed-request/resource-exhaustion run against the actual listener |
 | Publication/generation binding | `BootPublicationTests`: atomic generations, injected-failure preservation, sealed routes, pinned-manifest validation, unrecorded-file rejection, and cleanup/inode isolation | No accepted client generation manifest or PCAP binding |
-| SMB ownership and teardown | `BackendLogicTests`: direct `sharing` invocation, owned-name cleanup, invalid/out-of-scope ledgers, and atomic orphan cleanup; `WindowsInstallTests`: opaque-share stop and incomplete-session rejection | SMB1/guest disablement, signing/encryption, wrong-client denial, and live teardown remain unproved; Windows SMB remains non-advertised |
+| SMB ownership and teardown | `BackendLogicTests`: direct `sharing` invocation requests guest `000`, encryption, and read-only mode; owned-name cleanup, invalid/out-of-scope ledgers, and atomic orphan cleanup; `WindowsInstallTests`: guest admission fails before mount/share and incomplete-session rejection | SMB1/guest runtime absence, scoped credentials/ACL, signing/encryption runtime proof, wrong-client denial, and live teardown remain unproved; Windows SMB remains non-advertised |
 | Admission, timeout, and service cleanup | XPC admission-limit tests, command-timeout child reaping, service lifecycle tests, service-event bounds, and session retention tests | No spoofed client, replayed credential, or concurrent live-client capture |
-| Qualification fail-closed projection | `AutomatedInstallModelTests`, `CapabilityClaimTests`, `ReadinessTests`, `BootPublicationTests`, and `QualificationEvidenceTests` keep Ubuntu/Windows/Secure Boot locked without exact retained qualification evidence | The typed record/manifest contract is present and tested; helper-side acceptance/revocation, persisted authority, and real qualified client evidence remain open |
+| Qualification fail-closed projection | `AutomatedInstallModelTests`, `CapabilityClaimTests`, `ReadinessTests`, `BootPublicationTests`, and `QualificationEvidenceTests` keep Ubuntu/Windows/Secure Boot locked without exact retained qualification evidence | The typed record/manifest contract and owner-gated persisted authority are tested; real qualified client evidence remains open |
 
 The focused control evidence is retained outside Git at:
 
@@ -48,11 +49,11 @@ qualification claim.
 
 The current branch tip was rerun under Xcode beta 5 with
 `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer` and
-`ARCHS=arm64`. `Scripts/check.sh` exited `0`; the 672-test floor, production
+`ARCHS=arm64`. `Scripts/check.sh` exited `0`; the 676-test floor, production
 fixture guard, Xcode Debug build, and Q2 workflow smoke all passed. The
 retained log is:
 
-`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-check-20260811/check.log`
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-s19n-remediation-check-20260811/check.log`
 
 This strengthens automated regression evidence only. It does not substitute
 for helper-side persisted acceptance/revocation, wrong-client/interface live
@@ -87,11 +88,10 @@ retained under:
 
 `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-native-beta5-r2-20260811/`
 
-The latest full canonical beta-5 check also passed at
-`current-tip-xpc-authority-check-r2-20260811/check.log` with 675 tests, the
-arm64 Xcode build, fixture guard, and Q2 smoke. This closes the helper
-transaction implementation increment only; it does not manufacture a live
-Q0/Q1/Q2 qualification record or close Section 19.1.
+The latest full canonical beta-5 check passed with 676 tests, the arm64 Xcode
+build, fixture guard, and Q2 smoke. This closes the helper transaction and
+guest-SMB remediation regression increments only; it does not manufacture a
+live Q0/Q1/Q2 qualification record or close Section 19.1.
 
 ## Live and runtime gaps
 
