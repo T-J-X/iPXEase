@@ -4,10 +4,10 @@ Date (UTC): 2026-08-11
 
 ## Exact-tip reproducibility run
 
-A no-hardlink local clone of the synchronized checkpoint `6d1b088` was
-created at:
+A no-hardlink local clone of the frozen product/documentation checkpoint
+`3b9b26e` was created at:
 
-`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-beta5-20260811/`
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-frozen-tip-beta5-20260811/`
 
 The clone ran the canonical check with Xcode 27.0 beta 5 and the declared
 arm64 lane:
@@ -19,7 +19,7 @@ DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
 
 The retained log is:
 
-`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-beta5-20260811/.evidence/check.log`
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-frozen-tip-beta5-20260811/.evidence/check.log`
 
 Result: `All manifest, SwiftPM, and Xcode checks passed (validated
 architectures: arm64).` The run passed the 675-test SwiftPM floor (21
@@ -28,8 +28,8 @@ production-content fixture guard, and Q2 compatibility workflow smoke.
 
 ## Boundary
 
-This proves exact-tip local reproducibility for the code checkpoint under
-test. It does not prove remote synchronization, live PXEase client
+This proves exact-tip local reproducibility for the frozen local checkpoint
+under test. It does not prove remote synchronization, live PXEase client
 qualification, physical hardware, Secure Boot, the formal UI matrix, Windows
 SMB hardening, 24-hour soak, or the final Section 19.1 audit. No remote fetch,
 push, merge, tag, install, or service lifecycle mutation was performed by
