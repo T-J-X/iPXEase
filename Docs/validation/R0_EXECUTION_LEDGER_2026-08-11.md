@@ -1,0 +1,27 @@
+# PXEase R0 execution ledger
+
+**Plan:** `PXEASE-CAP-2026-08-11`
+**Scope record:** `R0-ESR-2026-08-11-v1`
+**Evidence root:** `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/`
+**Initial rollback point:** `d3d2439a43d95b9f85643fead6d2cad982464eb0`
+
+This append-only ledger records bounded checkpoint results. `PASS`, `FAIL`, and
+`INCONCLUSIVE` are executed outcomes. `OUT_OF_SCOPE` is reserved for the frozen
+scope predicates and explicit approvals in the scope record. It is never a pass.
+
+| UTC | Slice/gate | Commit before | Commit after | Result | Evidence manifest | Open risk/blocker | Rollback ref | Next action |
+|---|---|---|---|---|---|---|---|---|
+| 2026-08-11T08:30:08Z | A/P0 preflight start | `d3d2439` | — | `IN_PROGRESS` | external root pending | beta 5 absent/unqualified; privileged installed snapshot requires administrator approval; remote fetch/push not yet authorized | `d3d2439` | complete read-only truth reconciliation; freeze scope; present Human Gate for privileged snapshot |
+
+## Checkpoint notes
+
+- The user-provided canonical plan is currently untracked and is preserved
+  unchanged as a user-owned control document.
+- Existing old worktrees are retained; no unique-commit merge or cleanup action
+  is authorized by this run.
+- `HEAD...origin/master` was locally reported as `0 0`, but no remote fetch has
+  occurred. This is a local-tracking observation, not remote synchronization
+  proof.
+- The selected Xcode is beta 3 and `/usr/bin/xcrun` fails to load its `arm64`
+  `libxcrun` when the host expects `arm64e`; beta 5 is a later Slice B gate.
+- No privileged installed-state/schema/listener snapshot is claimed yet.
