@@ -81,3 +81,26 @@ source or user-owned files were changed.
 This remains a local reproducibility proof only. Remote synchronization, live
 client outcomes, physical paths, formal UI, performance, soak, installed
 final-package replacement, and Section 19.1 remain open.
+
+## Exact-tip rerun after candidate Settings evidence
+
+At commit `9f8d880a0c9f353015b3188f81fb7124de8d693b`, a fresh no-hardlink
+clone was created at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-current-tip-9f8d880-20260811/`
+
+The canonical beta-5 arm64 check ran from inside that clone. Its retained log
+is:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-current-tip-9f8d880-20260811/.evidence/check.log`
+
+The check-log SHA-256 is
+`8adc16ac4487c21bf64c927e14d2db3a4ecae88409d551d7a1ee8814dd7b3f1e` and the
+retained result is `check-exit-code: 0`. The clone passed the 676-test floor
+(21 integration, 178 app, 393 service, 84 core), arm64 Debug Xcode build,
+production-content fixture guard, and Q2 compatibility workflow smoke. Only
+the intentional untracked `.evidence/` directory remained after checkout.
+
+This is local reproducibility evidence only. Live client/Windows/physical
+qualification, formal UI/accessibility, performance, soak, installed package
+replacement, and Section 19.1 remain open.
