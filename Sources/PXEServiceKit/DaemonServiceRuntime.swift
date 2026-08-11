@@ -145,6 +145,7 @@ public actor DaemonServiceRuntime {
     private let diagnosticEngine: DiagnosticEngine
     private let serviceIdentityResolver: any ServiceIdentityResolving
     private let downloadTransport: any DownloadTransport
+    private let qualificationPublicationContext: QualificationPublicationContext?
     private let initializedAt: Date
 
     private var managementPolicy: ManagementOwnerPolicy?
@@ -210,7 +211,8 @@ public actor DaemonServiceRuntime {
         diagnosticEngine: DiagnosticEngine = DiagnosticEngine(),
         serviceIdentityResolver: any ServiceIdentityResolving = SystemServiceIdentityResolver(),
         downloadTransport: any DownloadTransport = URLSessionDownloadTransport(),
-        managementPolicy: ManagementOwnerPolicy? = nil
+        managementPolicy: ManagementOwnerPolicy? = nil,
+        qualificationPublicationContext: QualificationPublicationContext? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
@@ -219,6 +221,7 @@ public actor DaemonServiceRuntime {
         self.diagnosticEngine = diagnosticEngine
         self.serviceIdentityResolver = serviceIdentityResolver
         self.downloadTransport = downloadTransport
+        self.qualificationPublicationContext = qualificationPublicationContext
         self.managementPolicy = managementPolicy
         self.initializedAt = Date()
     }
@@ -1100,7 +1103,8 @@ public actor DaemonServiceRuntime {
             requireRecipePackBinding: true,
             windowsWimbootURL: tftpRoot.appendingPathComponent("wimboot"),
             windowsPublicationContexts: windowsPublicationContexts,
-            qualificationRecords: qualificationRecords
+            qualificationRecords: qualificationRecords,
+            qualificationDimensionsForImage: qualificationDimensionsProvider()
         )
         self.publisher = publisher
         _ = try await library.reconcileOperations(publish: { catalog, record in
@@ -1967,7 +1971,8 @@ public actor DaemonServiceRuntime {
             windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
                 .appendingPathComponent("wimboot"),
             windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) }),
-            qualificationRecords: qualificationRecords
+            qualificationRecords: qualificationRecords,
+            qualificationDimensionsForImage: qualificationDimensionsProvider()
         )
         let publication = try await Self.publishOperation(
             publisher: replacement,
@@ -2226,7 +2231,8 @@ public actor DaemonServiceRuntime {
             windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
                 .appendingPathComponent("wimboot"),
             windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) }),
-            qualificationRecords: qualificationRecords
+            qualificationRecords: qualificationRecords,
+            qualificationDimensionsForImage: qualificationDimensionsProvider()
         )
     }
 
@@ -3458,6 +3464,15 @@ public actor DaemonServiceRuntime {
         guard let publisher else { return }
         let records = try await ensureQualificationEvidenceAuthority().list()
         await publisher.updateQualificationRecords(records)
+    }
+
+    private func qualificationDimensionsProvider()
+        -> @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
+    {
+        let context = qualificationPublicationContext
+        return { image, generationID in
+            context?.dimensions(for: image, generationID: generationID) ?? []
+        }
     }
 
     private func acceptQualificationEvidence(
