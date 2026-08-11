@@ -6,6 +6,21 @@ import Testing
 @Suite("Production composition", .serialized)
 @MainActor
 struct ProductionCompositionTests {
+    @Test("connected but unconfigured snapshots do not retain the connecting label")
+    func connectedButUnconfiguredSnapshotUsesNeutralInterfaceLabel() {
+        let now = Date(timeIntervalSince1970: 5)
+        let presented = ProductionStudioService().adapt(
+            ServiceSnapshot(state: .stopped, updatedAt: now),
+            now: now
+        )
+
+        #expect(presented.connectionState == .available)
+        #expect(presented.phase == .offline)
+        #expect(presented.serverAddress == "Not configured")
+        #expect(presented.selectedInterface == "—")
+        #expect(presented.interfaceLabel == "—")
+    }
+
     @Test("full-preflight findings preserve stable diagnostic IDs")
     func fullPreflightFindingsPreserveIDs() {
         let now = Date(timeIntervalSince1970: 10)

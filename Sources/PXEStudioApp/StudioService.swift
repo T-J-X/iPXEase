@@ -1542,7 +1542,10 @@ final class ProductionStudioService: StudioServiceFacade {
             phase: adaptPhase(backend.state),
             serverAddress: backend.configuration?.serverAddress.rawValue ?? snapshot.serverAddress,
             selectedInterface: backend.configuration?.interfaceName ?? snapshot.selectedInterface,
-            interfaceLabel: backend.configuration?.interfaceName ?? snapshot.interfaceLabel,
+            // A successful helper response with no saved server configuration
+            // is connected-but-unconfigured. Do not retain the initial
+            // connection-progress label in that state.
+            interfaceLabel: backend.configuration?.interfaceName ?? "—",
             images: images,
             profiles: backend.profiles.map { profile in
                 StudioBootProfile(
