@@ -112,3 +112,37 @@ Result: candidate UI surface/inertness `PASS`; current candidate helper
 authorization and full interaction/viewport/AX/keyboard/localization matrix
 remain `IN_PROGRESS`. No owner claim, service start, network mutation,
 library mutation, or installed-pair replacement was performed.
+
+## Current candidate Settings accessibility sweep
+
+Run: 2026-08-11 13:37–13:39 UTC, current beta-5 arm64 Debug candidate at
+`/Users/terry/Documents/PXE/.build/xcode-check/Build/Products/Debug/PXE Studio.app`.
+
+The accessibility tree exposed the Settings destinations and these bounded
+read-only pane values:
+
+- Storage: managed library `/Library/Application Support/PXE Studio/Library`;
+  the candidate helper identity was unavailable and the source listing stayed
+  read-only/empty.
+- Appearance: current appearance `Dark`; the pane reported the remaining
+  appearance/accessibility switches as off/delegated.
+- Network: USB 10/100/1G/2.5G LAN `en7`, IPv4 `192.168.68.107`, HTTP port
+  `9090`, and `Router only (ProxyDHCP)`.
+- Downloads: the pane exposed the installed-provider and verification-policy
+  sections without enabling any download or admission action.
+- Recipe Packs: the sealed catalog exposed Ubuntu and Windows `ready` recipe
+  entries while Bazzite, CachyOS, Nobara, Pop!_OS, Arch, Debian, and Fedora
+  remained detection-only/action-required; no recipe was activated.
+- Security: the pane exposed the enabled/signed local helper, explicit
+  Start/Stop separation, owner-claim action, and network-safety section; no
+  owner or service mutation was made.
+- Updates: `Not configured`, stable `0.1.0 (1)`, and disabled update check.
+- Advanced: helper-managed default logging and signed privileged-helper mode;
+  diagnostic copy and setup-resume actions were not invoked.
+- About & Licences: PXEase `0.1.0 (1)` and bundled dnsmasq, iPXE, wimboot,
+  SwiftNIO, and Sparkle notices.
+
+This sweep is additional AX-visible surface evidence only. It does not prove
+keyboard-only, VoiceOver, localization/pseudolocalization, viewport,
+Instruments, or formal lifecycle acceptance. The formal B-T4a/S37 result
+therefore remains `IN_PROGRESS`.
