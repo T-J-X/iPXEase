@@ -89,3 +89,25 @@ package replacement was performed. Full AX output, keyboard traversal,
 VoiceOver, localization, viewport variants, Instruments budgets, and final
 installed lifecycle remain open and must be retained as separate acceptance
 evidence.
+
+## Focused native beta-5 UI retry
+
+Run: 2026-08-11 14:41–14:43 UTC, Xcode 27.0 beta 5 `27A5237l`, arm64,
+fresh DerivedData and result bundle.
+
+The focused method
+`ProductionLaunchUITests/testSettingsUsesOneNativeSidebarToggleInTheNavigationPane`
+was selected explicitly. The target built successfully, but the XCTest runner
+again failed before any test method ran: `Timed out while enabling automation
+mode.` The command exited 65 and the result is `INCONCLUSIVE`, not a product
+test failure or pass.
+
+Retained evidence:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S37-focused-ui-beta5-r2-20260811/ProductionLaunchUITests.xcresult`
+- `run.log` SHA-256 `48d707b000f81b924a0a1ea19b1809ce27fb4ac05ae1915aec1e113f236ac623`
+- `result.txt` SHA-256 `6d2115d4105b4e251af348af18b8f835d4281b5e988711b60cd70a9d5ec45709`
+
+The formal S37/B-T4a UI, AX, keyboard, VoiceOver, localization, viewport,
+Instruments, and lifecycle gates remain open pending a working automation
+environment and the required installed-candidate matrix.
