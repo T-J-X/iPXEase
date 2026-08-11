@@ -98,17 +98,17 @@ package replaced the installed pair.
 ## Current final-tip package
 
 The install candidate was rebuilt from source tip
-`b5691a4159446cb83083dd7548a79191228ea30a` with the same explicit beta-5
+`3a6b2b0` with the same explicit beta-5
 toolchain, arm64 Release configuration, and local-only ad-hoc identity lane.
 
 - Package:
-  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/release-final-exact-b5691a4-20260811/local-helper/PXEStudio-local-helper-0.1.0-1-20260811T155655Z.pkg`
+  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/release-final-exact-3a6b2b0-20260811/local-helper/PXEStudio-local-helper-0.1.0-1-20260811T161238Z.pkg`
 - Package SHA-256:
-  `f9e1539b8b5c4b2ea81725c50b9e8274a5a54c5540430c394dad8cb0f1ba5425`
+  `cc1646479d1dfda407fa7d3282492859b26b5666d28f17c8305fb3e852418b32`
 - Peer manifest SHA-256:
-  `3700f53fcc22eab1e9274f07ffd2d570c156533a0e2757a10e061797a4e40126`
+  `491f4ea15ca09839812c7bba8d6fee8d73687e8f91bd2b52dbb8e6a6efcfe02d`
 - App/helper/HTTP CDHashes:
-  `c3773299877d8a67bb95eac9792d2bcd095c719e`,
+  `7149aa6dcbca4733786015f28b8fcb47154b7311`,
   `fd57a4ed2bf3695df5515b98c553181fa9b5687e`, and
   `fd539511903e081f4f1a4234c6c5cc70768da73d`.
 - Deep strict code-signature verification, embedded daemon/HTTP `--help`,
