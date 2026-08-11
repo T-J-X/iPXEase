@@ -105,8 +105,10 @@ live Q0/Q1/Q2 qualification record or close Section 19.1.
   or client-session evidence. The read-only Q0 firmware/user-network probes
   remain separately documented.
 - Wrong-interface traffic, wrong-client/MAC-spoof admission, malformed and
-  duplicated PXE options, live HTTP method/header/body/resource exhaustion,
-  and live cleanup remain open.
+  duplicated PXE options, broader live HTTP method/header/body/resource and
+  rate testing, and live cleanup remain open. The bounded loopback HTTP
+  connection-quota and per-connection request-cap observations below are
+  narrower runtime increments only.
 - Actual Windows WinPE/Setup SMB behavior and the required SMB security
   matrix remain open.
 
@@ -138,3 +140,25 @@ with connection close for a request body, and `404 Not Found` without file
 disclosure for encoded traversal and a 4,100-byte path. This is a bounded
 loopback HTTP observation only; it does not close live LAN packet,
 wrong-interface/client, concurrent-resource, or Windows SMB runtime proofs.
+
+## Bounded live loopback HTTP resource observations
+
+Two additional loopback-only probes exercised bounded runtime controls without
+publishing or touching a user image:
+
+- With `--max-connections 2` on `127.0.0.1:18082`, eight local partial-header
+  connections were attempted; six closed after quota settling and two
+  remained open. The exact worker exited `0` and its listener was absent after
+  stop. Evidence:
+  `S19N-live-http-concurrency-20260811.md`.
+- With `--max-connections 4` on `127.0.0.1:18083`, 40 sequential
+  `GET /healthz` requests completed with `200` and 16-byte bodies. Request 32
+  carried `Connection: close`, after which the bounded client reopened and
+  completed the remaining requests. The exact worker exited `0` and its
+  listener was absent after stop. Evidence:
+  `S19N-live-http-request-cap-20260811.md`.
+
+These observations support the exercised connection quota and per-connection
+request cap only. They do not prove a global request-rate limit or close live
+LAN packet, wrong-interface/client, broader resource-exhaustion, Windows SMB,
+or Section 19.1 requirements. S19N therefore remains open.
