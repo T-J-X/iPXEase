@@ -11,6 +11,12 @@
 - `Tests`: Swift Testing suites.
 - `project.yml`: XcodeGen source of truth for the application/archive project.
 
+The current R0 execution authority is
+[`PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md`](PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md).
+The frozen scope and append-only checkpoint ledger are
+[`R0_EXECUTION_SCOPE_2026-08-11.md`](validation/R0_EXECUTION_SCOPE_2026-08-11.md)
+and [`R0_EXECUTION_LEDGER_2026-08-11.md`](validation/R0_EXECUTION_LEDGER_2026-08-11.md).
+
 ## Fast development loop
 
 Use Swift Package Manager for the fastest compile/test cycle:
@@ -47,7 +53,7 @@ saved source-folder bookmark, validated relative path, per-file bookmark, and
 read-only descriptor.
 
 Keep multi-gigabyte hashing outside actor/runtime mutation lanes. Only the
-revision- and fingerprint-checked schema-12 transaction belongs in the serialized
+revision- and fingerprint-checked source-observation transaction belongs in the serialized
 library mutation section. A missing canonical digest-and-size match must remain
 `verifiedUnmatched` for the default verify-only intent. The separate
 `addReference` intent may create a referenced-only canonical image only when the
@@ -63,9 +69,10 @@ source preflight. The final transaction gate must revalidate descriptor authorit
 check cancellation/deadline, insert the immutable receipt, and then commit with
 completion winning over late cancellation. New receipts use their versioned
 payload for exact response timestamps; the indexed decision time remains an
-integrity/retention field. Schema-12 receipts bind request intent and admission
-evidence; legacy result-only schema-11 receipts remain readable as verify-only
-requests.
+integrity/retention field. The current catalog schema is 16. Schema-12 receipts
+bind request intent and admission evidence within the migration history; legacy
+result-only schema-11 receipts remain readable only as explicitly supported
+verify-only requests.
 
 Useful focused filters while editing this path are:
 

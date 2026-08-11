@@ -13,6 +13,7 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 |---|---|---|---|---|---|---|---|---|
 | 2026-08-11T08:30:08Z | A/P0 preflight start | `d3d2439` | — | `IN_PROGRESS` | external root pending | beta 5 absent/unqualified; privileged installed snapshot requires administrator approval; remote fetch/push not yet authorized | `d3d2439` | complete read-only truth reconciliation; freeze scope; present Human Gate for privileged snapshot |
 | 2026-08-11T08:35:00Z | A/P0 non-privileged reconciliation | `d3d2439` | `2dacd9e` | `INCONCLUSIVE` | `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/A-P0-baseline/manifest.json` (scope `61010bc2…`, manifest created) | administrator-approved privileged installed-state/schema snapshot still pending; remote fetch remains gated | `d3d2439` | obtain the single named administrator approval; re-read live state and close A |
+| 2026-08-11T08:45:00Z | A/docs authority and current-state drift | `66fd0f3` | — | `IN_PROGRESS` | tracked diff pending commit | README/Architecture/Development/known-limitations required current authority/count/pair corrections; source and schemas unchanged | `66fd0f3` | review diff, commit documentation-only correction, retain A as pending privileged snapshot |
 
 ## Checkpoint notes
 
@@ -26,3 +27,7 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 - The selected Xcode is beta 3 and `/usr/bin/xcrun` fails to load its `arm64`
   `libxcrun` when the host expects `arm64e`; beta 5 is a later Slice B gate.
 - No privileged installed-state/schema/listener snapshot is claimed yet.
+- The initial manifest inventory intentionally predates tracking the three
+  execution-control documents; the current documentation-only tree is 390
+  tracked files and 71 validation Markdown files, while the production/test
+  Swift inventory remains 94/78.

@@ -3,8 +3,11 @@
 PXEase is a native Swift 6 and SwiftUI macOS application for serving curated x86 PC boot environments on a wired LAN. It uses proxyDHCP: the existing router continues assigning addresses while PXEase advertises only network-boot information.
 
 The authoritative continuation and evidence-based completion plan is
-[Docs/PXEASE_MASTER_HANDOFF_2026-08-09.md](Docs/PXEASE_MASTER_HANDOFF_2026-08-09.md).
-Earlier dated master plans and goal prompts remain historical background.
+[Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md](Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md).
+The [11 August handoff](Docs/PXEASE_COMPLETE_PROJECT_STATUS_AND_NEXT_CHAT_HANDOFF_2026-08-11.md)
+and [9 August master handoff](Docs/PXEASE_MASTER_HANDOFF_2026-08-09.md) are
+authority-set evidence and historical context; dated plans and prompts do not
+override live source or retained evidence.
 
 ## Implementation status
 
@@ -25,7 +28,9 @@ Current qualification records:
 - [Supported-image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-09.md)
 - [Known limitations](Docs/KNOWN_LIMITATIONS_2026-08-09.md)
 - [Release notes](Docs/RELEASE_NOTES_2026-08-09.md)
-- [Latest validation ledger](Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md)
+- [Frozen R0 execution scope](Docs/validation/R0_EXECUTION_SCOPE_2026-08-11.md)
+- [R0 execution ledger](Docs/validation/R0_EXECUTION_LEDGER_2026-08-11.md)
+- [Latest accepted validation ledger](Docs/validation/SETTINGS_SIDEBAR_TOGGLE_2026-08-09.md)
 
 ## Requirements
 

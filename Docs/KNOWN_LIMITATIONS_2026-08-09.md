@@ -43,26 +43,29 @@ must remain visible until the corresponding evidence is retained.
   receipts still need a broader publication transaction/recovery contract.
 - The personal local installer/helper lane has an explicit arm64 builder,
   exact per-build app/helper CDHash manifest, installation-encoded ownership,
-  strict postinstall checks, and uninstall refusal checks. Package 16 is now
-  installed with authorization; its root-owned pair manifest matches the
-  installed app/helper (`dev.pxestudio.app`, CDHash
-  `90639e6ec069cc43b0f5697d8c6d114ac1d7e036`; `dev.pxestudio.daemon`, CDHash
-  `ee04545f6d4094a483ba9a9638212deb5fe5044a`) and
+  strict postinstall checks, and uninstall refusal checks. The current
+  non-privileged observation records receipt
+  `dev.pxestudio.local-helper.component` version 1; its root-owned pair
+  manifest matches the installed `/Applications/PXE Studio.app` pair
+  (`dev.pxestudio.app`, CDHash
+  `5acdf1728510e8b1990cc62f4769557c893081f5`; `dev.pxestudio.daemon`, CDHash
+  `e2c222b090f5067631fa27da59edf33912c8ca1f`) and
   `launchctl print system/dev.pxestudio.daemon` reports the expected
-  LaunchDaemon as running. The sandbox-safe interactive management-owner path
-  was live-tested and reports Established. This proves the
-  administrator-approved local lane on this machine only. It does not prove
-  SMAppService approval, notarized distribution, XPC listener isolation,
-  replacement/rollback beyond this package update, installed-artifact
-  rejection, full uninstall acceptance, or signed helper distribution. The
-  local lane uses a deliberately separate ad-hoc library-validation exception;
-  Developer ID, notarization, Gatekeeper, and App Store distribution remain
-  deferred. See
-  `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md`.
-- A fresh arm64 package-18 preflight was built from the synchronized source
-  with stable `dev.pxestudio.app` and `dev.pxestudio.daemon` identifiers and
-  exact per-build CDHashes. It was not installed; package 16 remains the
-  installed lane. See
+  LaunchDaemon as running. This is a fresh current-state observation, not a
+  claim that the package receipt or helper lifecycle is fully qualified. The
+  sandbox-safe interactive management-owner path was live-tested and reports
+  Established. This proves the administrator-approved local lane on this
+  machine only. It does not prove SMAppService approval, notarized distribution,
+  XPC listener isolation, replacement/rollback beyond the observed pair,
+  installed-artifact rejection, full uninstall acceptance, or signed helper
+  distribution. The local lane uses a deliberately separate ad-hoc
+  library-validation exception; Developer ID, notarization, Gatekeeper, and
+  App Store distribution remain deferred. See
+  `Docs/validation/LOCAL_HELPER_INTERACTIVE_AUTHORIZATION_2026-08-09.md` and
+  the current R0 execution ledger.
+- A package-18 preflight remains historical evidence and was not the installed
+  lane. The current installed receipt is version 1 as recorded above; no
+  package-16 or package-18 label is used as current installed truth. See
   `Docs/validation/LOCAL_HELPER_PACKAGE18_PREFLIGHT_2026-08-09.md`.
 - The earlier package-7 `NSXPCConnection.resume()` launch trap and the first
   package-10 external-form authorization attempt are retained historical
@@ -107,10 +110,9 @@ must remain visible until the corresponding evidence is retained.
   other storage-driver injection, unattended seeds, and arbitrary signed
   recipe authoring remain separate open slices.
 
-- A fresh current-branch `ARCHS=arm64 ./Scripts/check.sh` run passed the complete arm64
-  `Scripts/check.sh` gate with
-  19/167/369/77 test
-  products (632 total), the Xcode Debug build, production fixture guard, and
+- The retained source-tip `ARCHS=arm64 ./Scripts/check.sh` evidence passed the
+  complete arm64 `Scripts/check.sh` gate with
+  21/178/389/79 test products (667 total), the Xcode Debug build, production fixture guard, and
   Q2 structural smoke. The exact command and retained output are in
   `.build/validation/check-devices-stale-fix.log`. This remains local
   build/workflow evidence rather than PXE client qualification.
@@ -126,8 +128,9 @@ must remain visible until the corresponding evidence is retained.
 - The explicit arm64-only Release rebuild at retained package checkpoint
   `d66bda4` passed the production-content verifier; the app, embedded daemon,
   and embedded HTTP server are all arm64. The exact command and log are
-  recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`. Package 16
-  is the installed local helper lane described above; this still does not
+  recorded in `Docs/validation/ARM64_RELEASE_BUILD_2026-08-09.md`. The current
+  receipt/pair observation is the installed local helper lane described above;
+  this still does not
   prove signed distribution, helper replacement/rollback beyond this package,
   or physical PXE qualification.
 - The default `Scripts/build-app.sh` archive path now retries arm64 after the
@@ -135,7 +138,7 @@ must remain visible until the corresponding evidence is retained.
   successful fallback is local arm64 packaging evidence; universal output,
   Developer-ID signing, notarization, and helper replacement remain open.
 - A no-hardlink fresh clone at exact `89831b6c41a6a3d5e56f8cc8b80fc7d8d3497977`
-  reran the same arm64 gate successfully (19/167/369/77, 632 tests, Debug
+  reran the same arm64 gate successfully (21/178/389/79, 667 tests, Debug
   build, fixture guard, and Q2 workflow smoke). The retained result is
   `Docs/validation/FRESH_CLONE_ARM64_GATE_2026-08-09.md`; this confirms
   checkout reproducibility only and is not guest, physical-PXE, or
