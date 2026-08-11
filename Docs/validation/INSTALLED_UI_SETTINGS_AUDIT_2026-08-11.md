@@ -111,3 +111,30 @@ Retained evidence:
 The formal S37/B-T4a UI, AX, keyboard, VoiceOver, localization, viewport,
 Instruments, and lifecycle gates remain open pending a working automation
 environment and the required installed-candidate matrix.
+
+## Focused native beta-5 UI retry r3
+
+Run: 2026-08-11 16:38–16:39 UTC, Xcode 27.0 beta 5 `27A5237l`, arm64. The
+same focused method was selected with fresh derived data and a fresh result
+bundle. The target compiled and the XCTest runner launched, but initialization
+again failed before any test method ran:
+
+`Timed out while enabling automation mode.`
+
+Result: `INCONCLUSIVE`, exit code `65`, not a product test failure or pass.
+Retained evidence is under
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S37-focused-ui-beta5-r3-20260811/`;
+the `run.log` SHA-256 is
+`16fc64642bc88885ad9fb4350462c1ce44ab626bc0415e3e2d1b92b7a681c345`.
+
+## Main-navigation AX follow-up
+
+A read-only installed main-navigation traversal is retained externally at
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/installed-ui-ax-main-navigation-followup-20260811.md`
+with SHA-256
+`c386f4f51c949bfcb6f3067bd3638f91294514ac8bf1bb5d871de20cdc015ed9`.
+It confirms stable AX labels and truthful Offline/stale/disabled states,
+seven catalog images with zero Ready images, and no mutation. Twelve Tab
+presses did not expose reliable focus telemetry, so keyboard-only acceptance
+remains inconclusive; VoiceOver, localization, viewport, Instruments, and the
+formal lifecycle matrix remain open.

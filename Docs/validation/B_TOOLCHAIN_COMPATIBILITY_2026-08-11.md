@@ -126,12 +126,12 @@ build-for-testing; the UI runner bootstrap is separately `INCONCLUSIVE`.
 B-T4a: `IN_PROGRESS` (direct beta-5 UI surface/inertness smoke recorded; the
 formal UI matrix, helper approval, and live capture remain open).
 
-## Current-tip qualification-authority follow-up
+## Intermediate qualification-authority checkpoint
 
 After the earlier 672-test B-T3 checkpoint, the helper-side persisted
 `QualificationEvidenceAuthority` and its three service tests were added. The
-current tip passed the full canonical check with 675 tests: 84 core, 392
-service, 178 app, and 21 integration. The latest retained log is
+intermediate checkpoint passed the canonical check with 675 tests: 84 core,
+392 service, 178 app, and 21 integration. The retained log is
 `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-xpc-authority-check-r2-20260811/check.log`.
 
 The focused native beta-5 Xcode result is
@@ -146,6 +146,23 @@ The corrected native beta-5 Xcode test-manager run selected the containing
 `ManagementAuthorizationTests` suite and passed all 23 tests, including the
 new accept/revoke workflow. Its result bundle and log are retained under
 `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-native-beta5-r2-20260811/`.
+
+## Final-tip qualification-context and test-floor update
+
+The later qualification-boundary commits `9b0a933`, `8e884ce`, and `dce7978`
+added exact all-required-gates publication, live authority refresh, and an
+explicit typed runtime context. The generated Xcode project was then refreshed
+at `f76f898`. The final documentation-tip clone at `0a52427` passed the
+canonical beta-5 arm64 check with 678 tests: 21 integration, 178 app, 394
+service, and 85 core. It also passed the arm64 Debug Xcode build,
+production-content fixture guard, and Q2 workflow smoke. The retained exact
+clone evidence is external:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/fresh-clone-final-exact-0a52427-20260811.md`
+
+The default runtime remains fail-closed without helper-authorized qualification
+records and explicit qualification context. No real Q0/Q1/Q2 outcome is
+claimed by this test-floor update.
 
 ## B-T4a current-host inert UI
 
