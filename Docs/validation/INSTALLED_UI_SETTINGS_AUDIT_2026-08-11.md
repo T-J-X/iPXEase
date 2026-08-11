@@ -57,11 +57,35 @@ configuration, service state, or update configuration.
 - Settings → About & Licences reported PXEase `0.1.0 (1)` and bundled
   dnsmasq/iPXE/wimboot/SwiftNIO/Sparkle notices.
 
+## Follow-up read-only installed sweep
+
+At `2026-08-11T14:03Z`, the installed application was re-opened and Settings
+was traversed again with Computer Use. The Settings window exposed a stable
+AX navigation list with the eleven panes (`General`, `Storage`, `Appearance`,
+`Boot service`, `Network`, `Downloads`, `Recipe Packs`, `Security`, `Support`,
+`Updates`, `Advanced`, and `About & Licences`). The nine reachable panes were
+read successfully without starting PXEase, changing the library, changing a
+provider, changing the update channel, or mutating helper ownership.
+
+The observed values matched the installed-state record above: General was
+menu-bar enabled with crash sharing off; Storage showed the managed library
+and one enabled recursive source; Appearance was dark and delegated to macOS;
+Network was `en7` / `192.168.68.107` / `8080` / Router-only ProxyDHCP;
+Downloads showed three providers and exact-byte/SHA-256 admission policy;
+Recipe Packs showed the sealed core pack with Ubuntu and Windows catalog
+entries plus detection-only derivatives; Security showed an enabled signed
+helper and established management owner; Updates was not configured; and
+Advanced showed helper-managed default logging. The main window remained
+`Offline` with zero `Ready` images.
+
+This follow-up closes the earlier bounded re-open interruption for the
+installed Settings observation, but it is still not the formal S37/B-T4a
+acceptance matrix.
+
 ## Limits
 
-The computer-use window became unavailable while returning from Settings, so
-this bounded run does not close the formal UI gate. No forced relaunch,
-service Start, network topology change, or installed package replacement was
-performed. Full AX output, keyboard traversal, VoiceOver, localization,
-viewport variants, Instruments budgets, and final installed lifecycle remain
-open and must be retained as separate acceptance evidence.
+No forced relaunch, service Start, network topology change, or installed
+package replacement was performed. Full AX output, keyboard traversal,
+VoiceOver, localization, viewport variants, Instruments budgets, and final
+installed lifecycle remain open and must be retained as separate acceptance
+evidence.
