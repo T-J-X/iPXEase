@@ -6,6 +6,21 @@ Observed result: `PASS` for the bounded installed Settings smoke; `IN_PROGRESS`
 for the formal S37/B-T4a UI, Accessibility, keyboard, VoiceOver,
 localization, viewport, and lifecycle matrix.
 
+The separate native beta-5 `ProductionLaunchUITests` run is
+`INCONCLUSIVE`: XCTest built the target but timed out while enabling
+automation mode before any test method ran (`passedTests: 0`). It is retained
+at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S37-production-launch-ui-beta5-20260811/ProductionLaunchUITests.xcresult`
+
+The run transcript is:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S37-production-launch-ui-beta5-20260811/run.log`
+
+The result summary reports one runner initialization failure:
+`Timed out while enabling automation mode.` This does not close or fail the
+product UI acceptance gate; it requires a repeatable automation environment.
+
 The audit used Computer Use against the existing installed application at
 `/Applications/PXE Studio.app`. It opened Settings and read the live
 accessibility tree without changing the installed helper, library, provider
