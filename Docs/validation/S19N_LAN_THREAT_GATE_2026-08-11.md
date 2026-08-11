@@ -1,0 +1,67 @@
+# S19N LAN/data-plane threat gate
+
+Date (UTC): 2026-08-11
+
+## Authority and result
+
+This record applies the canonical plan's Slice I LAN boundary and Section 15
+row S19N. It is an evidence record, not an acceptance claim.
+
+Current result: `IN_PROGRESS`.
+
+The repository has substantial automated fail-closed coverage, but S19N is not
+closed until the exact qualification/evidence authority exists and a real
+controlled data-plane run proves the LAN/client dimensions. Unit tests and the
+Q0 QEMU user-network readiness probe are explicitly not substituted for that
+run.
+
+## Automated control coverage
+
+The beta-5 Swift Testing floor passed under the canonical project environment
+(21 release-tool tests, 178 app tests, 389 service tests, and 79 core tests;
+667 total). The relevant controls include:
+
+| S19N control | Existing coverage | Boundary of the result |
+|---|---|---|
+| ProxyDHCP-only behavior and iPXE loop prevention | `BackendLogicTests`: “dnsmasq rendering stays proxy-only and prevents iPXE loops”; `RendererTests`: “Renderer is proxy-only, firmware-aware, and breaks iPXE loops” | Rendering/policy only; no live DHCP/ProxyDHCP exchange |
+| Interface and subnet binding | `BackendLogicTests`: active wired Ethernet, non-contiguous netmask, and Wi-Fi rejection; `RendererTests`: interface injection/off-subnet rejection | No wrong-interface packet test on the selected LAN |
+| HTTP path, traversal, symlink, route, method, range, and bounded-resource controls | `BackendLogicTests`: safe asset resolver, symlink escape, range parser, and endpoint allowlist; `NetworkAndPathTests` and `ReadOnlyISODescriptorVerifierTests`: decode/traversal/symlink boundaries; `BootPublicationTests`: pinned generation HTTP permission enforcement | No live malformed-request/resource-exhaustion run against the actual listener |
+| Publication/generation binding | `BootPublicationTests`: atomic generations, injected-failure preservation, sealed routes, pinned-manifest validation, unrecorded-file rejection, and cleanup/inode isolation | No accepted client generation manifest or PCAP binding |
+| SMB ownership and teardown | `BackendLogicTests`: direct `sharing` invocation, owned-name cleanup, invalid/out-of-scope ledgers, and atomic orphan cleanup; `WindowsInstallTests`: opaque-share stop and incomplete-session rejection | SMB1/guest disablement, signing/encryption, wrong-client denial, and live teardown remain unproved; Windows SMB remains non-advertised |
+| Admission, timeout, and service cleanup | XPC admission-limit tests, command-timeout child reaping, service lifecycle tests, service-event bounds, and session retention tests | No spoofed client, replayed credential, or concurrent live-client capture |
+| Qualification fail-closed projection | `AutomatedInstallModelTests`, `CapabilityClaimTests`, `ReadinessTests`, and `BootPublicationTests` keep Ubuntu/Windows/Secure Boot locked without retained qualification evidence | The required `QualificationEvidenceRecord`/`BootEvidenceManifest` contract and helper-side acceptance/revocation path are not yet complete |
+
+The focused control evidence is retained outside Git at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19N-swift-testing-only-beta5-env-symlink-20260811.log`
+
+The run is marked only as automated-control coverage. It does not make a
+qualification claim.
+
+## Live and runtime gaps
+
+- The approved bounded `tcpdump` run on `en7` ended cleanly, but retained a
+  header-only 24-byte pcap with `0 packets captured`; see the B4 capture
+  contract. This is not packet-bearing data-plane evidence.
+- The read-only Q0 readiness run reached only QEMU firmware/user-network
+  probes. It did not use vmnet bridging, did not run PXEase's real data plane,
+  and did not produce DHCP/TFTP/HTTP client evidence.
+- Wrong-interface traffic, wrong-client/MAC-spoof admission, malformed and
+  duplicated PXE options, live HTTP method/header/body/resource exhaustion,
+  and live cleanup remain open.
+- Actual Windows WinPE/Setup SMB behavior and the required SMB security
+  matrix remain open.
+
+## Named Human Gates
+
+1. Administrator approval for an isolated/controlled packet source or bridge/
+   vmnet topology on the exact selected interface, with BPF capture enabled.
+   Expected effect: only the lab interface/owned VM networking and bounded
+   evidence processes change. Rollback: stop PXEase, terminate exact VM and
+   capture processes, remove only owned bridge/tap/session state, and reread
+   listeners/routes.
+2. Licensed Windows media/worker and any administrator approval required for
+   the session-scoped SMB lane.
+
+Until these gates and the exact evidence authority are satisfied, S19N and all
+dependent Q0/Q1/Q2 publication claims remain `IN_PROGRESS` or fail closed.

@@ -133,6 +133,55 @@ run_root_capture_command() {
   return "$run_exit_code"
 }
 
+run_bounded_root_capture_command() {
+  local label="$1"
+  local target_file="$2"
+  local duration_seconds="$3"
+  shift 3
+
+  local run_exit_code=0
+  local capture_pid=0
+  local child_pid=""
+  {
+    echo "## $label"
+    echo "started-utc: $(date -u)"
+    echo "duration-seconds: $duration_seconds"
+    printf 'command:'
+    for token in "$@"; do
+      printf ' %q' "$token"
+    done
+    echo
+
+    if [[ "$allow_without_sudo" == "1" ]]; then
+      "$@" &
+    else
+      sudo "$@" &
+    fi
+    capture_pid=$!
+    sleep "$duration_seconds"
+
+    if kill -0 "$capture_pid" >/dev/null 2>&1; then
+      if [[ "$allow_without_sudo" == "1" ]]; then
+        kill -INT "$capture_pid" >/dev/null 2>&1 || true
+      else
+        child_pid="$(/usr/bin/pgrep -P "$capture_pid" -x tcpdump | /usr/bin/head -n 1 || true)"
+        if [[ -n "$child_pid" ]]; then
+          sudo /bin/kill -INT "$child_pid" >/dev/null 2>&1 || true
+        fi
+        kill -INT "$capture_pid" >/dev/null 2>&1 || true
+      fi
+    fi
+
+    wait "$capture_pid" || run_exit_code=$?
+    echo
+    echo "capture-pid: $capture_pid"
+    [[ -n "$child_pid" ]] && echo "capture-child-pid: $child_pid"
+    echo "result: exit=$run_exit_code"
+    echo "ended-utc: $(date -u)"
+  } > "$target_file" 2>&1
+  return "$run_exit_code"
+}
+
 as_root_if_needed() {
   local -a cmd=("$@")
   if [[ "$allow_without_sudo" == "1" ]]; then
@@ -307,13 +356,11 @@ run_live_fixture() {
     -n
     -s 0
     -U
-    -G "$live_fixture_seconds"
-    -W 1
     -w "$pcap_file"
     "$pcap_filter"
   )
   local capture_result=0
-  run_root_capture_command "tcpdump-live-fixture" "$fixture_dir/tcpdump.log" "${tcpdump_cmd[@]}" || capture_result=$?
+  run_bounded_root_capture_command "tcpdump-live-fixture" "$fixture_dir/tcpdump.log" "$live_fixture_seconds" "${tcpdump_cmd[@]}" || capture_result=$?
   run_capture_command "pcap-stat" "$fixture_dir/pcap-stat.txt" \
     stat -f 'mode=%Sp owner=%Su group=%Sg size=%z path=%N' "$pcap_file" || true
   {
