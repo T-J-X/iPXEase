@@ -98,6 +98,110 @@ struct AutomatedInstallModelTests {
         )
     }
 
+    @Test("client publication requires every exact gate and dimension")
+    func clientPublicationRequiresExactAcceptedEvidence() throws {
+        let now = Date(timeIntervalSince1970: 2_000)
+        let dimensions = qualificationDimensions(
+            imageSHA256: String(repeating: "a", count: 64),
+            generationID: UUID(),
+            firmware: .uefiX64,
+            secureBoot: false
+        )
+        let q0 = try passedQualificationRecord(gate: .q0, dimensions: dimensions)
+        let q1 = try passedQualificationRecord(gate: .q1, dimensions: dimensions)
+
+        #expect(
+            BootClientPublicationPolicy.blockReason(
+                for: .ubuntu,
+                qualificationRecords: [q0],
+                dimensions: [dimensions],
+                now: now
+            ) == .ubuntuQ0Q1EvidenceRequired
+        )
+        #expect(
+            BootClientPublicationPolicy.blockReason(
+                for: .ubuntu,
+                qualificationRecords: [q0, q1],
+                dimensions: [dimensions],
+                now: now
+            ) == nil
+        )
+
+        var changedImage = dimensions
+        changedImage.imageSHA256 = String(repeating: "b", count: 64)
+        #expect(
+            BootClientPublicationPolicy.blockReason(
+                for: .ubuntu,
+                qualificationRecords: [q0, q1],
+                dimensions: [changedImage],
+                now: now
+            ) == .ubuntuQ0Q1EvidenceRequired
+        )
+
+        var changedFirmware = dimensions
+        changedFirmware.firmware = .legacyBIOS
+        #expect(
+            BootClientPublicationPolicy.blockReason(
+                for: .ubuntu,
+                qualificationRecords: [q0, q1],
+                dimensions: [changedFirmware],
+                now: now
+            ) == .ubuntuQ0Q1EvidenceRequired
+        )
+    }
+
+    private func qualificationDimensions(
+        imageSHA256: String,
+        generationID: UUID,
+        firmware: FirmwareMode,
+        secureBoot: Bool
+    ) -> QualificationEvidenceDimensions {
+        QualificationEvidenceDimensions(
+            imageSHA256: imageSHA256,
+            imageByteCount: 4_096,
+            recipeID: "org.pxestudio.ubuntu.lts",
+            recipeManifestSHA256: String(repeating: "c", count: 64),
+            appBuild: "0.1.0+1",
+            helperBuild: "0.1.0+1",
+            toolchainSHA256: String(repeating: "d", count: 64),
+            generationID: generationID,
+            firmware: firmware,
+            secureBoot: secureBoot,
+            machineIdentifier: "test-machine",
+            topologySHA256: String(repeating: "e", count: 64),
+            clientArchitecture: .x86_64,
+            installMode: .manual
+        )
+    }
+
+    private func passedQualificationRecord(
+        gate: QualificationGate,
+        dimensions: QualificationEvidenceDimensions
+    ) throws -> QualificationEvidenceRecord {
+        let artifact = QualificationEvidenceArtifact(
+            relativePath: "evidence/manifest.json",
+            sha256: String(repeating: "f", count: 64),
+            byteCount: 64,
+            classification: .manifest
+        )
+        let manifest = BootEvidenceManifest(
+            captureFilter: "udp port 67 or udp port 4011",
+            terminalOutcome: "test terminal outcome",
+            artifacts: [artifact],
+            capturedAt: Date(timeIntervalSince1970: 1_000)
+        )
+        return QualificationEvidenceRecord(
+            gate: gate,
+            status: .passed,
+            dimensions: dimensions,
+            bootEvidence: manifest,
+            retainedArtifacts: [artifact],
+            authorityID: "test-authority",
+            capturedAt: Date(timeIntervalSince1970: 1_000),
+            expiresAt: Date(timeIntervalSince1970: 3_000)
+        )
+    }
+
     private func configurationReference() throws -> AutomatedInstallConfigurationReference {
         AutomatedInstallConfigurationReference(
             adapter: .ubuntuAutoinstall,

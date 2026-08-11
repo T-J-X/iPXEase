@@ -18,6 +18,9 @@ public actor BootScriptPublisher {
     private let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
     private let windowsMediaQualifications: [WindowsMediaQualification]
     private let publicationBlockReasonForFamily: @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason?
+    private let qualificationRecords: [PXECore.QualificationEvidenceRecord]
+    private let qualificationGenerationID: UUID?
+    private let qualificationDimensionsForImage: @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
 
     public init(
         libraryRoot: URL,
@@ -29,7 +32,10 @@ public actor BootScriptPublisher {
         requireRecipePackBinding: Bool = false,
         windowsWimbootURL: URL? = nil,
         windowsPublicationContexts: [UUID: WindowsBootPublicationContext] = [:],
-        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
+        windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
+        qualificationRecords: [PXECore.QualificationEvidenceRecord] = [],
+        qualificationGenerationID: UUID? = nil,
+        qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] }
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         if let trustedReaderGroupID {
@@ -52,6 +58,9 @@ public actor BootScriptPublisher {
         self.windowsPublicationContexts = windowsPublicationContexts
         self.windowsMediaQualifications = windowsMediaQualifications
         self.publicationBlockReasonForFamily = PXECore.BootClientPublicationPolicy.blockReason
+        self.qualificationRecords = qualificationRecords
+        self.qualificationGenerationID = qualificationGenerationID
+        self.qualificationDimensionsForImage = qualificationDimensionsForImage
     }
 
     init(
@@ -68,7 +77,10 @@ public actor BootScriptPublisher {
         windowsWimbootURL: URL? = nil,
         windowsPublicationContexts: [UUID: WindowsBootPublicationContext] = [:],
         windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
-        publicationBlockReasonForFamily: @escaping @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason? = PXECore.BootClientPublicationPolicy.blockReason
+        publicationBlockReasonForFamily: @escaping @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason? = PXECore.BootClientPublicationPolicy.blockReason,
+        qualificationRecords: [PXECore.QualificationEvidenceRecord] = [],
+        qualificationGenerationID: UUID? = nil,
+        qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] }
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
@@ -84,6 +96,9 @@ public actor BootScriptPublisher {
         self.windowsPublicationContexts = windowsPublicationContexts
         self.windowsMediaQualifications = windowsMediaQualifications
         self.publicationBlockReasonForFamily = publicationBlockReasonForFamily
+        self.qualificationRecords = qualificationRecords
+        self.qualificationGenerationID = qualificationGenerationID
+        self.qualificationDimensionsForImage = qualificationDimensionsForImage
     }
 
     private nonisolated func readinessValidator() -> BootReadinessValidator {
@@ -367,11 +382,19 @@ public actor BootScriptPublisher {
                 )
             }
         }
+        let recordGenerationIDs = Set(qualificationRecords.map(\.dimensions.generationID))
+        let generationID: UUID
+        if let qualificationGenerationID {
+            generationID = qualificationGenerationID
+        } else if recordGenerationIDs.count == 1, let recordGenerationID = recordGenerationIDs.first {
+            generationID = recordGenerationID
+        } else {
+            generationID = UUID()
+        }
         try ensureSnapshotCapacity(
-            for: capacityCatalog(catalog, profiles: profiles),
+            for: capacityCatalog(catalog, profiles: profiles, generationID: generationID),
             minimumFreeSpaceReserve: minimumFreeSpaceReserve
         )
-        let generationID = UUID()
         let stagingURL = try store.createStagingDirectory(generationID: generationID)
         var stagingExists = true
         var committedGenerationURL: URL?
@@ -552,7 +575,11 @@ public actor BootScriptPublisher {
         var timeoutMilliseconds = 8_000
 
         if let profiles {
-            let profilePlan = try validatedProfilePlan(profiles, catalog: catalog)
+            let profilePlan = try validatedProfilePlan(
+                profiles,
+                catalog: catalog,
+                generationID: generationID
+            )
             profileIDs = profilePlan.map(\.id)
             if !profilePlan.isEmpty {
                 try createPrivateDirectory(
@@ -627,7 +654,7 @@ public actor BootScriptPublisher {
             }
         } else {
             for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
-                guard publicationBlockReason(for: image) == nil else { continue }
+                guard publicationBlockReason(for: image, generationID: generationID) == nil else { continue }
                 let readiness = readinessValidator().assess(
                     image: image,
                     libraryRoot: libraryRoot,
@@ -753,7 +780,8 @@ public actor BootScriptPublisher {
 
     private func validatedProfilePlan(
         _ profiles: [PXECore.BootProfile],
-        catalog: ImageCatalog
+        catalog: ImageCatalog,
+        generationID: UUID
     ) throws -> [PXECore.BootProfile] {
         guard profiles.count <= 10_000,
               Set(profiles.map(\.id)).count == profiles.count else {
@@ -792,7 +820,7 @@ public actor BootScriptPublisher {
             // enabled non-Ready mutations are rejected by CatalogMetadataStore,
             // but an already-active profile must be omitted here so a retry can
             // publish a reduced (or empty) generation and revoke its old route.
-            guard publicationBlockReason(for: image) == nil, image.state == .ready else { continue }
+            guard publicationBlockReason(for: image, generationID: generationID) == nil, image.state == .ready else { continue }
             let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
                 switch firmware {
                 case .bios: .legacyBIOS
@@ -814,14 +842,19 @@ public actor BootScriptPublisher {
 
     private func capacityCatalog(
         _ catalog: ImageCatalog,
-        profiles: [PXECore.BootProfile]?
+        profiles: [PXECore.BootProfile]?,
+        generationID: UUID
     ) throws -> ImageCatalog {
         let imageIDs: Set<UUID>
         if let profiles {
-            imageIDs = Set(try validatedProfilePlan(profiles, catalog: catalog).map(\.imageID))
+            imageIDs = Set(try validatedProfilePlan(
+                profiles,
+                catalog: catalog,
+                generationID: generationID
+            ).map(\.imageID))
         } else {
             imageIDs = Set(catalog.images.lazy.filter {
-                $0.state == .ready && self.publicationBlockReason(for: $0) == nil
+                $0.state == .ready && self.publicationBlockReason(for: $0, generationID: generationID) == nil
             }.map(\.id))
         }
         return ImageCatalog(
@@ -832,9 +865,18 @@ public actor BootScriptPublisher {
     }
 
     private func publicationBlockReason(
-        for image: ManagedBootImage
+        for image: ManagedBootImage,
+        generationID: UUID
     ) -> PXECore.BootClientPublicationBlockReason? {
-        publicationBlockReasonForFamily(image.classification.family.coreFamily)
+        let family = image.classification.family.coreFamily
+        guard let staticReason = publicationBlockReasonForFamily(family) else { return nil }
+        guard !qualificationRecords.isEmpty else { return staticReason }
+        return PXECore.BootClientPublicationPolicy.blockReason(
+            for: family,
+            qualificationRecords: qualificationRecords,
+            dimensions: qualificationDimensionsForImage(image, generationID),
+            now: Date()
+        ) ?? staticReason
     }
 
     private func ensureSnapshotCapacity(

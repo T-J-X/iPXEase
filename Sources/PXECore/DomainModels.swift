@@ -147,6 +147,43 @@ public enum BootClientPublicationPolicy {
             .familyQualificationEvidenceRequired
         }
     }
+
+    /// Evaluates the only supported transition from local readiness to client
+    /// publication.  The simple family overload above intentionally remains
+    /// fail-closed for callers that do not possess helper-authorized evidence.
+    /// This overload is for the publication boundary: every requested
+    /// firmware/path dimension must have an exact, currently admitted record
+    /// for every gate required by that family.  A record for one firmware,
+    /// gate, image, generation, or topology never broadens to another path.
+    public static func blockReason(
+        for family: OperatingSystemFamily,
+        qualificationRecords: [QualificationEvidenceRecord],
+        dimensions: [QualificationEvidenceDimensions],
+        now: Date = Date()
+    ) -> BootClientPublicationBlockReason? {
+        guard let staticReason = blockReason(for: family) else { return nil }
+        guard !dimensions.isEmpty else { return staticReason }
+
+        for dimension in dimensions {
+            let requiredGates: [QualificationGate] = switch family {
+            case .ubuntu:
+                [.q0, .q1]
+            case .windows:
+                dimension.secureBoot ? [.q0, .q2SecureBoot] : [.q0, .q2]
+            case .debian, .fedora, .archLinux, .custom, .unknown:
+                []
+            }
+            guard !requiredGates.isEmpty,
+                  requiredGates.allSatisfy({ gate in
+                      qualificationRecords.contains {
+                          $0.gate == gate && $0.admits(dimension, now: now)
+                      }
+                  }) else {
+                return staticReason
+            }
+        }
+        return nil
+    }
 }
 
 /// An opaque unattended configuration bundle already verified as an immutable
