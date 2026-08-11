@@ -126,6 +126,19 @@ build-for-testing; the UI runner bootstrap is separately `INCONCLUSIVE`.
 B-T4a: `IN_PROGRESS` (direct beta-5 UI surface/inertness smoke recorded; the
 formal UI matrix, helper approval, and live capture remain open).
 
+## Current-tip qualification-authority follow-up
+
+After the earlier 672-test B-T3 checkpoint, the helper-side persisted
+`QualificationEvidenceAuthority` and its three service tests were added. The
+current tip passed the full canonical check with 675 tests: 84 core, 392
+service, 178 app, and 21 integration. The retained log is
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/current-tip-authority-check-20260811/check.log`.
+
+The focused native beta-5 Xcode result is
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-authority-beta5-r2.xcresult`.
+It passed the three authority tests. This remains authority/contract evidence;
+it is not retained Q0/Q1/Q2 client evidence.
+
 ## B-T4a current-host inert UI
 
 The beta-5 arm64 Debug candidate from `.build/xcode-check` launched on My Mac

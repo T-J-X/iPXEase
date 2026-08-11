@@ -1,6 +1,7 @@
 # PXEase R0 ExecutionScopeRecord
 
-**Record:** `R0-ESR-2026-08-11-v1`
+**Record:** `R0-ESR-2026-08-11-v2`
+**Supersedes:** `R0-ESR-2026-08-11-v1`
 **Plan:** `PXEASE-CAP-2026-08-11`
 **Frozen:** 2026-08-11 (UTC timestamp recorded in the execution ledger)
 **Repository:** `/Users/terry/Documents/PXE`
@@ -14,6 +15,16 @@ does not waive a gate and does not convert missing evidence into `PASS`. A later
 scope change requires a dated owner decision appended to this record and a new
 record version; the implementation agent may not silently classify a difficult
 gate as `OUT`.
+
+## Dated owner decision amendment — 2026-08-11
+
+Terry selected the personal/local arm64 R0 lane and explicitly deferred
+Developer ID signing, notarization, public distribution, and public update
+publication until after the local program is finished. This creates no public
+claim and does not waive the private/local helper lifecycle, archive, cleanup,
+or Gatekeeper-behavior evidence. For this R0 record version, S36/public
+distribution is `OUT_OF_SCOPE` under the owner decision; it is a later
+post-R0 lane. All other R0 MUST rows remain unchanged.
 
 ## Classification rules
 
@@ -33,7 +44,7 @@ gate as `OUT`.
 | Slice exits A–T | `MUST` | Every slice exit in the canonical plan is required; a conditional smoke changes only its named capability. |
 | X0 / Slice U | `OUT(R0 release-train boundary)` | Separate post-R0 goal only; no X0 capability may move the R0 stopping condition. |
 | Distribution lane | `MUST` personal/local | Arm64 private/local lane is the default R0 release architecture; expected ad-hoc/Gatekeeper behavior is tested honestly. |
-| Public Developer ID distribution | `CONDITIONAL(Terry selects a public lane and supplies usable Developer ID/notary authority)` | If false, record explicit personal/local scope and fail-closed public claims; do not call local ad-hoc output public. |
+| Public Developer ID distribution | `OUT(owner-deferred public lane; local-only R0)` | Developer ID/notarization/public publication are deferred until after the local R0 program; no public claim is permitted in this record. |
 | macOS runtime | `MUST` | Exact declared minimum 26.0, requested 26.5, and current host/runtime 27.0 are separate runtime rows. SDK-only compilation is not runtime proof. |
 | Architecture | `MUST` arm64 | No universal claim; any universal output requires real Intel build/runtime/lifecycle evidence and a scope decision. |
 | Network topology | `MUST` | Wired same-L2 IPv4; the existing router is the sole lease DHCP authority; PXEase is ProxyDHCP/TFTP/HTTP only; no ordinary-LAN exposure. |
@@ -71,7 +82,7 @@ gate as `OUT`.
 | O — bounded custom recipe/boot | `MUST` |
 | P — Secure Boot | `MUST` (S30/S34 conditionals remain named below) |
 | Q — physical ASUS | `MUST` (S33/S34 conditionals remain named below) |
-| R — lifecycle/updater/distribution | `MUST` (S36 conditional remains named below) |
+| R — lifecycle/updater/distribution | `MUST` (private/local lane; S36 is owner-deferred `OUT_OF_SCOPE` in v2) |
 | S — UI/AX/localization/performance | `MUST` |
 | T — soak/final audit/R0 freeze | `MUST` |
 
@@ -119,7 +130,7 @@ gate as `OUT`.
 | S33 | `CONDITIONAL(Terry approves the exact disposable/backed-up physical disk after the non-destructive gate)` |
 | S34 | `CONDITIONAL(S30 passes and Terry approves the exact firmware change)` |
 | S35 | `MUST` |
-| S36 | `CONDITIONAL(Terry selects a public lane and supplies usable Developer ID/notary authority)` |
+| S36 | `OUT(owner-deferred public lane; local-only R0)` |
 | S37 | `MUST` |
 | S38 | `MUST` |
 | S39 | `MUST` |
@@ -154,7 +165,7 @@ S14A/S14B close the respective work. S19N is independently required.
 | ASUS Secure Boot | `CONDITIONAL` | Only after S30 and exact firmware approval. |
 | macOS 26.0 / 26.5 / 27 | `MUST` | Installed-product runtime qualification, not SDK substitution. |
 | Personal/local distribution | `MUST` | Arm64 ad-hoc/private lane with expected Gatekeeper behavior and full helper lifecycle. |
-| Public Developer ID/notarized distribution | `CONDITIONAL` | Only if Terry selects it and supplies authority; no public claim otherwise. |
+| Public Developer ID/notarized distribution | `OUT(owner-deferred public lane; local-only R0)` | Deferred until after the local R0 program; no public claim. |
 
 ## Allowed fail-closed closure
 
@@ -162,7 +173,9 @@ The following may close without a positive capability only through an evidence
 record that says `OUT_OF_SCOPE` or `Unsupported`, names this scope record and the
 predicate/approval, and leaves the product visibly fail closed: S24/Windows BIOS;
 false S30/Secure Boot OVMF; unapproved S33/physical unattended disk install;
-false/unapproved S34/physical Secure Boot; and unselected S36/public distribution.
+false/unapproved S34/physical Secure Boot; and the owner-deferred S36/public
+distribution lane. No other MUST row is allowed to close as OUT without a later
+owner decision.
 No other MUST row is allowed to close as OUT without a later owner decision.
 
 ## Freeze invariant

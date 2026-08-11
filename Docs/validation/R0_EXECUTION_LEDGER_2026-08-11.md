@@ -1,7 +1,7 @@
 # PXEase R0 execution ledger
 
 **Plan:** `PXEASE-CAP-2026-08-11`
-**Scope record:** `R0-ESR-2026-08-11-v1`
+**Scope record:** `R0-ESR-2026-08-11-v2`
 **Evidence root:** `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/`
 **Initial rollback point:** `d3d2439a43d95b9f85643fead6d2cad982464eb0`
 
@@ -37,6 +37,8 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 | 2026-08-11T11:09:54Z | Q0 installed-pair ProxyDHCP/lifecycle observation | `72ce096` | — | `PASS` | `Docs/validation/Q0_VM_READINESS_CURRENT_2026-08-10.md`; real installed start/stop; 7,844-byte root pcap; router lease, PXEase UDP 4011 offer, exact cleanup | zero Ready images prevented published menu/TFTP/HTTP asset transfer and terminal client outcome; Q0-A/Q0-B remain open | `72ce096` | qualify a Ready image before the next Q0/Q1 client run; keep no-image state fail closed |
 | 2026-08-11T12:15:00Z | B-T4a installed local-pair authorization and current-tip regression | `781a9bb` | — | `PASS` | `Docs/validation/B_T4A_CURRENT_HOST_UI_2026-08-11.md`; installed helper reports enabled/signed/owner-established; authoritative Ubuntu managed location loaded; `Docs/validation/CURRENT_TIP_CHECK_BETA5_2026-08-11.md`; 672 tests/build/fixture/Q2 smoke exit 0 | formal UI matrix, helper-side persisted qualification authority, live client/physical gates, soak, and Section 19.1 remain open; Developer ID/public lane deferred by local-only scope | `781a9bb` | continue the next safe qualification and final-matrix lane without unlocking any unproved image |
 | 2026-08-11T11:25:07Z | Q0 installed empty-publication response and repeat cleanup | `399387b` | — | `PASS` | `Docs/validation/Q0_VM_READINESS_CURRENT_2026-08-10.md`; installed `/boot/menu.ipxe` 200 no-enabled-profile menu SHA-256 `742cd610…f8407c9`; explicit Stop closed TCP 8080 and retained only daemon PID 832 | Q0-A/Q0-B still require qualified Ready image, TFTP/HTTP asset transfer, and terminal client outcome; no unlock inferred | `399387b` | retain fail-closed empty menu and continue evidence-authority/client qualification work |
+| 2026-08-11T11:33:17Z | I/S19N helper-side qualification authority | `2a1b51d` | `5aec7bd` | `PASS` | `Sources/PXEServiceKit/QualificationEvidenceAuthority.swift`; durable accept/reopen, exact-dimension denial, persistent revoke, corrupt-store fail-closed tests; native beta-5 `S19-qualification-authority-beta5-r2.xcresult`; current canonical check 675 tests exit 0 | live Q0/Q1/Q2 evidence, helper XPC admission wiring, wrong-client/interface/resource tests, Windows SMB, physical gates, and Section 19.1 remain open | `2a1b51d` | integrate the authority into the helper admission/publication boundary and continue named client gates without unlocking unproved media |
+| 2026-08-11T11:34:00Z | R0 scope amendment — local-only distribution | `5aec7bd` | — | `OUT_OF_SCOPE` | `Docs/validation/R0_EXECUTION_SCOPE_2026-08-11.md`, record `R0-ESR-2026-08-11-v2`; dated owner decision defers Developer ID/public distribution until after the local R0 program | private/local lifecycle, archive, cleanup, and Gatekeeper-behavior evidence remain required; no public claim or public artifact is authorized | `5aec7bd` | continue local R0 MUST gates; do not run signing/notary/publication lane |
 
 ## Checkpoint notes
 
