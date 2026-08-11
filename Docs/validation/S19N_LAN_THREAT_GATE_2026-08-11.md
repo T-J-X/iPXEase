@@ -67,6 +67,24 @@ authority now persists accepted records, reopens them, denies changed tuples,
 persists revocation, and fails closed on corrupt state. Real retained client
 qualification and live S19N adversarial dimensions remain open.
 
+## Helper transaction boundary
+
+The helper-side authority is now reachable only through owner-authorized,
+typed XPC transactions. `acceptQualificationEvidence` validates and persists
+only a passed record; `revokeQualificationEvidence` requires an existing
+record and a bounded reason. The runtime test proves that a different local
+account is rejected, the approved management owner can accept and revoke, and
+the revoked state survives a helper restart. The focused beta-5 logs are
+retained at:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-beta5-20260811/`
+
+The latest full canonical beta-5 check also passed at
+`current-tip-xpc-authority-check-r2-20260811/check.log` with 675 tests, the
+arm64 Xcode build, fixture guard, and Q2 smoke. This closes the helper
+transaction implementation increment only; it does not manufacture a live
+Q0/Q1/Q2 qualification record or close Section 19.1.
+
 ## Live and runtime gaps
 
 - An initial approved bounded `tcpdump` run on `en7` ended cleanly but retained
