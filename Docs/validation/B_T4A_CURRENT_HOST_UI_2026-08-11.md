@@ -94,3 +94,21 @@ established: explicit Start showed `Online` on `en7`, the published
 profile menu, and explicit Stop returned the UI to `Offline` with TCP 8080
 closed and only the root daemon remaining. This is local lifecycle evidence,
 not a Ready-image or client-boot claim.
+
+## Current-tip beta-5 candidate follow-up
+
+Run: 2026-08-11 11:53 UTC, candidate produced by the current beta-5
+`Scripts/check.sh` build at `/Users/terry/Documents/PXE/.build/xcode-check/Build/Products/Debug/PXE Studio.app`.
+
+The candidate completed the remembered Helper onboarding deferral and exposed
+the main navigation, empty Image Library, disabled disconnected lifecycle
+control, and truthful zero-image state. Settings opened and exposed the
+General and Storage panes; Storage reported that the helper identity could not
+be established because the candidate peer failed strict static-code validation.
+The candidate was terminated by its exact PID after the settings-window close
+path timed out. The installed root daemon PID 832 was rechecked and preserved.
+
+Result: candidate UI surface/inertness `PASS`; current candidate helper
+authorization and full interaction/viewport/AX/keyboard/localization matrix
+remain `IN_PROGRESS`. No owner claim, service start, network mutation,
+library mutation, or installed-pair replacement was performed.
