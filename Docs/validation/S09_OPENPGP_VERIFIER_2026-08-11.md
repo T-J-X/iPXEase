@@ -9,6 +9,14 @@ Ubuntu `SHA256SUMS.gpg` signature verifies against explicit pinned public key
 material. The product remains checksum-only for provider runtime wording until
 the signed-provider integration/catalog policy is separately accepted.
 
+The post-remediation beta-5 canonical source check also passed at commit
+`2cea2e4`: 21 integration, 181 app, 394 service, and 85 core tests (681
+non-UI); deterministic `PXEStudioApp` run/profile/test-macro scheme assertion;
+universal arm64/x86_64 Xcode build; production fixture guard; and Q2 workflow
+smoke. Retained log:
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S09-openpgp-current-tip-2cea2e4-beta5-20260811.log`
+(SHA-256 `5c914c6e1a65e394004f9d60d7c60c422dffd8bd16c02ccfb82a806d6dbd7a3f`).
+
 ## Selected implementation
 
 - ADR: [`ADR-0012-openpgp-provider-verifier-2026-08-11.md`](../adr/ADR-0012-openpgp-provider-verifier-2026-08-11.md)
