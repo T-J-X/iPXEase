@@ -140,8 +140,11 @@ targets:
             # identifier. Re-sign the embedded tools with their declared
             # product identifiers so the local CDHash pairing contract can
             # bind a stable role without weakening the exact per-build hash.
-            /usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.daemon "$helper_dir/PXEStudioDaemon"
-            /usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.http "$helper_dir/PXEHTTPServer"
+            # An ad-hoc local signature must not enable hardened-runtime
+            # library validation: the local Swift frameworks have no Team ID,
+            # and macOS 27 otherwise rejects them as cross-team libraries.
+            /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.daemon "$helper_dir/PXEStudioDaemon"
+            /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.http "$helper_dir/PXEHTTPServer"
           elif [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEStudioDaemon"
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEHTTPServer"

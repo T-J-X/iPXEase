@@ -58,9 +58,12 @@ struct LocalHelperPackagingTests {
             project.range(of: "/bin/chmod u+rwX \"$helper_dir\" \"$helper_dir/PXEStudioDaemon\" \"$helper_dir/PXEHTTPServer\"")
         )
         let embeddedAdHocSigning = try #require(
-            project.range(of: "/usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.daemon")
+            project.range(of: "/usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.daemon")
         )
         #expect(embeddedWritableStep.lowerBound < embeddedAdHocSigning.lowerBound)
+        #expect(!project.contains(
+            "/usr/bin/codesign --force --sign - --timestamp=none --options runtime --identifier dev.pxestudio.daemon"
+        ))
 
         #expect(localPostinstall.contains("pair_root=\"/Library/Application Support/PXEase\""))
         #expect(localPostinstall.contains("/usr/bin/codesign --verify --deep --strict"))
