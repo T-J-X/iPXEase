@@ -34,3 +34,37 @@ exit it, and the PID was then absent.
 
 No Claim Management Owner, service Start, network mutation, or installed-pair
 replacement was performed.
+
+## Beta-5 direct Computer Use expansion
+
+Candidate: `/Users/terry/Documents/PXE/.build/xcode-beta5-r0-tests/Build/Products/Debug/PXE Studio.app`
+Run: 2026-08-11 11:45–11:49 UTC, Xcode 27.0 beta 5 `27A5237l`, arm64.
+
+The candidate was driven through the accessibility-visible UI directly. The
+Helper step showed “Step 2 of 9,” the enabled helper state, the unestablished
+management-owner state, a disabled Continue control, and the explicit Claim
+Management Owner / Set Up Later choices. No ownership claim was made. The
+Set Up Later path surfaced the truthful beta-5 helper error: the peer
+executable failed strict static-code validation; the alert was acknowledged.
+
+After that, the main window exposed and accepted navigation to Overview, Image
+Library, Downloads, Boot Profiles, Devices & Sessions, Network & Services,
+Activity, and Diagnostics. The observed states included disabled lifecycle
+controls while disconnected, empty/unavailable client/session state, the
+ProxyDHCP-only dependency rail, the selected wired interface `en7`, and the
+read-only diagnostics result. Settings was opened and inspected across General,
+Storage, Network, Security, Updates, and About & Licences. The menus exposed
+About PXEase, Settings, disabled Check for Updates, and Quit PXEase.
+
+The normal menu quit path reported that it could not confirm privileged-service
+stop because the beta-5 helper identity failed strict static-code validation.
+The warning was acknowledged and only the exact unprivileged candidate PID was
+terminated. Post-checks found no candidate process or candidate listener; the
+installed root daemon at `/Applications/PXE Studio.app` (PID 832) remained
+running and no PXEase listener was present.
+
+Result: direct beta-5 UI surface/inertness smoke `PASS`; the formal B-T4a
+acceptance floor remains open for the helper approval, complete interaction
+matrix, and live data-plane evidence. This run performed no owner claim,
+service start/stop, network mutation, library mutation, or installed-pair
+replacement.

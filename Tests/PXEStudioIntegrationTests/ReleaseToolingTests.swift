@@ -718,7 +718,15 @@ struct ReleaseToolingTests {
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = repositoryRoot
-        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, override in override }
+        var inheritedEnvironment = ProcessInfo.processInfo.environment
+        let standardToolDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
+            .filter { FileManager.default.isExecutableFile(atPath: $0) }
+        if !standardToolDirectories.isEmpty {
+            let inheritedPath = inheritedEnvironment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            inheritedEnvironment["PATH"] = (standardToolDirectories + [inheritedPath])
+                .joined(separator: ":")
+        }
+        process.environment = inheritedEnvironment.merging(environment) { _, override in override }
         process.standardOutput = output
         process.standardError = output
         try process.run()

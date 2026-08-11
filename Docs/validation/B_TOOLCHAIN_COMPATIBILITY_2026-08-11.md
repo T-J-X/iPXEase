@@ -43,9 +43,10 @@ Observed results:
 
 Legal/license acceptance and first-launch component changes were not automated.
 The task-local identity/tool probes are complete. B-T1 and B-T2 are PASS;
-B-T3 has a PASS SwiftPM test floor and a PASS Xcode test build, while the
-Xcode test-manager execution gate remains Human-Gate blocked; B-T4a remains
-open pending the selected capture fixture.
+B-T3 has a PASS SwiftPM test floor, PASS Xcode test build, and PASS native
+beta-5 non-UI test execution. The isolated UI runner still fails before
+establishing its connection; B-T4a has a direct Computer Use UI smoke record
+but remains open for the formal acceptance floor.
 
 ## B-T1 deterministic generation and resolution
 
@@ -105,19 +106,25 @@ SwiftPM tests passed with the explicit beta-5 SDK/runtime environment:
 | PXEStudioIntegrationTests | 21 |
 | PXEStudioAppTests | 178 |
 | PXEServiceKitTests | 389 |
-| PXECoreTests | 79 |
-| Total | 667 |
+| PXECoreTests | 84 |
+| Total | 672 |
 
-The aggregate log is `/tmp/pxease-beta5-b3-swift-tests.log`. Xcode
-`build-for-testing` is PASS, but Xcode `test-without-building` execution is
-not yet a pass: beta 5's test manager waits for host authorization and does
-not produce a valid completed result bundle in the current session. That is a
-named Human Gate for the macOS/Xcode test runner, not a substituted pass.
+The aggregate SwiftPM log is
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-evidence-full-swiftpm-20260811.log`.
+The native beta-5 build-for-testing log is
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B-T3-beta5-build-for-testing-r1-20260811.log`.
+The native beta-5 non-UI test result is
+`.build/xcode-beta5-r0-tests/R0-beta5-nonui-tests-r2.xcresult`, with log
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B-T3-beta5-nonui-test-without-building-r2-20260811.log`;
+it reports 84, 389, 178, and 21 tests passed. The isolated UI result is
+`.build/xcode-beta5-r0-tests/R0-beta5-ui-tests-r1.xcresult`, with log
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B-T4A-beta5-ui-test-without-building-r1-20260811.log`;
+the runner hung before establishing its connection, so no UI assertion ran.
 
-B-T2: `PASS`. B-T3: `IN_PROGRESS` (667 SwiftPM tests plus Xcode test build
-passed; Xcode test-manager execution awaits Human Gate). B-T4a: `IN_PROGRESS`
-(candidate launch/menu/quit smoke recorded; full UI behavior and live capture
-remain open).
+B-T2: `PASS`. B-T3: `PASS` for the 672-test SwiftPM/native non-UI floor and
+build-for-testing; the UI runner bootstrap is separately `INCONCLUSIVE`.
+B-T4a: `IN_PROGRESS` (direct beta-5 UI surface/inertness smoke recorded; the
+formal UI matrix, helper approval, and live capture remain open).
 
 ## B-T4a current-host inert UI
 
@@ -128,8 +135,9 @@ stated that registration never starts PXE services. The application menu
 exposed About PXEase, Settings, and Quit PXEase; the candidate had no TCP/UDP
 socket. The candidate was terminated after the read-only inspection.
 
-This is launch/menu/inert-process evidence only. It does not prove the helper
-approval path, installed lifecycle, Settings interaction matrix, Accessibility
-matrix, or any other-OS/client claim. B-T4a remains `IN_PROGRESS` pending the
-native Xcode test-manager authorization, the bounded live capture, and the
-remaining UI acceptance evidence.
+This is launch/menu/inert-process evidence only. The expanded direct UI record
+is in `B_T4A_CURRENT_HOST_UI_2026-08-11.md`. It does not prove the helper
+approval path, installed lifecycle, complete Settings interaction matrix,
+viewport/keyboard/localization/performance matrix, or any other-OS/client
+claim. B-T4a remains `IN_PROGRESS` pending those acceptance items and the
+remaining live data-plane evidence.

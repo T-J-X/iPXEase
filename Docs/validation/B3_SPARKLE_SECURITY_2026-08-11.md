@@ -19,8 +19,8 @@ fresh repository-wide security scan.
   previously recorded SHA-256.
 * SwiftPM resolution, Xcode package resolution, SwiftPM debug build, Xcode
   Debug/Release builds, and the Xcode test build passed under Xcode beta 5.
-* The SwiftPM test floor passed: 667 tests (21 integration, 178 app, 389
-  service, 79 core).
+* The SwiftPM test floor passed: 672 tests (21 integration, 178 app, 389
+  service, 84 core), including the qualification-evidence contract tests.
 
 ## Review result
 
@@ -39,8 +39,9 @@ not a finding to be hidden by the dependency refresh.
 
 * S08P/S08A/S08B: final identity-specific installer/downloader wiring and
   signed-update proof remain open.
-* B-T3: Xcode test-manager execution awaits the named macOS authorization gate;
-  the SwiftPM floor and Xcode test build are already PASS.
-* B-T4a: live capture fixture still awaits native macOS administrator approval.
+* B-T3: the 672-test SwiftPM/native non-UI floor and Xcode test build are PASS;
+  the isolated UI runner bootstrap is inconclusive.
+* B-T4a: direct beta-5 UI surface/inertness smoke is recorded; the formal UI
+  matrix and live data-plane acceptance remain open.
 * R/T: signed installed update, tamper/replay/downgrade, interruption/offline,
   and rollback evidence remain mandatory before final freeze.

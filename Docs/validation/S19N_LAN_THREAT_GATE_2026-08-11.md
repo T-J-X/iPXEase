@@ -18,8 +18,14 @@ run.
 ## Automated control coverage
 
 The beta-5 Swift Testing floor passed under the canonical project environment
-(21 release-tool tests, 178 app tests, 389 service tests, and 79 core tests;
-667 total). The relevant controls include:
+(21 release-tool tests, 178 app tests, 389 service tests, and 84 core tests;
+672 total). The typed `QualificationEvidenceRecord` and
+`BootEvidenceManifest` contracts now exist in
+`Sources/PXECore/QualificationEvidenceModels.swift`, with focused tests for
+exact-dimension admission, passed-record proof requirements, expiry,
+revocation, artifact safety, malformed MACs, and Codable round trips. The
+helper-side acceptance/revocation transaction and retained live qualification
+authority are still open. The relevant controls include:
 
 | S19N control | Existing coverage | Boundary of the result |
 |---|---|---|
@@ -29,7 +35,7 @@ The beta-5 Swift Testing floor passed under the canonical project environment
 | Publication/generation binding | `BootPublicationTests`: atomic generations, injected-failure preservation, sealed routes, pinned-manifest validation, unrecorded-file rejection, and cleanup/inode isolation | No accepted client generation manifest or PCAP binding |
 | SMB ownership and teardown | `BackendLogicTests`: direct `sharing` invocation, owned-name cleanup, invalid/out-of-scope ledgers, and atomic orphan cleanup; `WindowsInstallTests`: opaque-share stop and incomplete-session rejection | SMB1/guest disablement, signing/encryption, wrong-client denial, and live teardown remain unproved; Windows SMB remains non-advertised |
 | Admission, timeout, and service cleanup | XPC admission-limit tests, command-timeout child reaping, service lifecycle tests, service-event bounds, and session retention tests | No spoofed client, replayed credential, or concurrent live-client capture |
-| Qualification fail-closed projection | `AutomatedInstallModelTests`, `CapabilityClaimTests`, `ReadinessTests`, and `BootPublicationTests` keep Ubuntu/Windows/Secure Boot locked without retained qualification evidence | The required `QualificationEvidenceRecord`/`BootEvidenceManifest` contract and helper-side acceptance/revocation path are not yet complete |
+| Qualification fail-closed projection | `AutomatedInstallModelTests`, `CapabilityClaimTests`, `ReadinessTests`, `BootPublicationTests`, and `QualificationEvidenceTests` keep Ubuntu/Windows/Secure Boot locked without exact retained qualification evidence | The typed record/manifest contract is present and tested; helper-side acceptance/revocation, persisted authority, and real qualified client evidence remain open |
 
 The focused control evidence is retained outside Git at:
 
@@ -40,12 +46,15 @@ qualification claim.
 
 ## Live and runtime gaps
 
-- The approved bounded `tcpdump` run on `en7` ended cleanly, but retained a
-  header-only 24-byte pcap with `0 packets captured`; see the B4 capture
-  contract. This is not packet-bearing data-plane evidence.
-- The read-only Q0 readiness run reached only QEMU firmware/user-network
-  probes. It did not use vmnet bridging, did not run PXEase's real data plane,
-  and did not produce DHCP/TFTP/HTTP client evidence.
+- An initial approved bounded `tcpdump` run on `en7` ended cleanly but retained
+  a header-only 24-byte pcap with `0 packets captured`; see the B4 capture
+  contract. A later authorized root-owned vmnet bridge fixture retained a
+  3,852-byte pcap with 10 DHCP packets, proving the capture runner and packet
+  source but not PXEase ProxyDHCP/TFTP/HTTP or client-session qualification.
+- The authorized bridge fixture reached router DHCP and iPXE, but did not run
+  PXEase's real data plane and did not produce PXEase ProxyDHCP/TFTP/HTTP menu
+  or client-session evidence. The read-only Q0 firmware/user-network probes
+  remain separately documented.
 - Wrong-interface traffic, wrong-client/MAC-spoof admission, malformed and
   duplicated PXE options, live HTTP method/header/body/resource exhaustion,
   and live cleanup remain open.
