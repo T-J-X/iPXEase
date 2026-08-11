@@ -116,9 +116,32 @@ toolchain, arm64 Release configuration, and local-only ad-hoc identity lane.
 - `pkgutil --check-signature` reports `Status: no signature`, as required by
   the frozen private local-only lane.
 
-The new package has not been installed. The current installed receipt and
-helper pair remain unchanged; administrator installation is still the named
-Human Gate.
+## Final package installation
+
+The named administrator Human Gate was completed after the exact action-time
+authorization `confirm Install`. macOS Installer reported that the package was
+installed successfully.
+
+- Installation evidence:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/installer-final-tip-20260811/installer-final-tip.md`
+- Verification log:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/installer-final-tip-20260811/install-verify-final.log`
+- Verification log SHA-256:
+  `13dac74ccbcc5bc21fca53d039b087d88a5661b0795e048c079dea277599446d`
+- Installed app CDHash:
+  `4b61ec6e018365a9d7c322aff0a0ac4d4552a12a`
+- Installed daemon CDHash:
+  `fd57a4ed2bf3695df5515b98c553181fa9b5687e`
+- Installed HTTP CDHash:
+  `fd539511903e081f4f1a4234c6c5cc70768da73d`
+- `launchctl print system/dev.pxestudio.daemon` reported the installed daemon
+  running with no recorded exit.
+
+This proves the final local package installation and identity cross-check. The
+repair, replacement, update, rollback, downgrade refusal, unregister,
+uninstall, cleanup, and soak matrix remains open. The package is deliberately
+ad hoc/local-only; this is not a Developer ID, notarization, Gatekeeper, or
+public-distribution claim.
 
 ## Corresponding-source offer
 
@@ -143,8 +166,8 @@ notarization evidence.
 
 ## Remaining release gates
 
-The local assembly and corresponding-source lanes are proven. S42 remains
-open until the final exact-tip administrator installation/lifecycle evidence
-is complete. Developer ID, notarization,
+The local assembly, corresponding-source, and final package-install lanes are
+proven. S42 remains open until the final exact-tip lifecycle matrix and
+installed-product/document crosswalk are complete. Developer ID, notarization,
 Gatekeeper clean-machine behavior, update feed, and any public artifact
 remain outside this amended local-only R0 lane.
