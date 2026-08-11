@@ -150,6 +150,10 @@ public actor DaemonServiceRuntime {
     private var managementPolicy: ManagementOwnerPolicy?
     private var enforceSensitiveReadAuthorization = true
     private var serviceEventJournal: ServiceEventJournal?
+    /// Qualification records are helper-owned state. Loading the authority on
+    /// every authoritative snapshot makes a corrupt store fail closed before
+    /// UI or publication code can project a qualification claim.
+    private var qualificationEvidenceAuthority: QualificationEvidenceAuthority?
     private var eventPipelineFailure: String?
     private var lastPublishedServiceState: PXECore.ServiceState?
     private var lastPublishedServiceComponents: [PXECore.ServiceComponentKind: PXECore.ServiceComponentSnapshot] = [:]
@@ -2976,6 +2980,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
+        _ = try ensureQualificationEvidenceAuthority()
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
         let catalog: ImageCatalog
@@ -3411,6 +3416,15 @@ public actor DaemonServiceRuntime {
         )
         serviceEventJournal = journal
         return journal
+    }
+
+    private func ensureQualificationEvidenceAuthority() throws -> QualificationEvidenceAuthority {
+        if let qualificationEvidenceAuthority { return qualificationEvidenceAuthority }
+        let authority = try QualificationEvidenceAuthority(
+            databaseURL: baseRoot.appendingPathComponent("State/qualification-evidence.json")
+        )
+        qualificationEvidenceAuthority = authority
+        return authority
     }
 
     private func serviceEventPage(
