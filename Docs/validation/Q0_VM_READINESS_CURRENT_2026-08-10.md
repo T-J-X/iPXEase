@@ -74,3 +74,28 @@ ProxyDHCP-only packet path, router lease preservation, and bounded cleanup. It
 is not a Q0-A/Q0-B PASS: the required published boot menu, TFTP first stage,
 HTTP script/assets, and terminal client outcome remain unproved until a Ready
 image is qualified.
+## 2026-08-11 installed-pair empty-menu follow-up
+
+After the approved helper/management-owner authorization was reflected in the
+installed UI, a second bounded start → HTTP read → Stop run was performed
+through `/Applications/PXE Studio.app`. The authoritative UI showed `Online`
+on `192.168.68.107 · en7`, seven images, and zero `Ready` images.
+
+Retained evidence:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/B5-Q0-installed-empty-menu-20260811/`
+- online workers were the installed root daemon plus the installed `_pxestudio`
+  HTTP and dnsmasq workers; no candidate worker was used
+- `GET /boot/menu.ipxe` returned `HTTP/1.1 200 OK`, `content-length: 1061`,
+  and `cache-control: no-store`, with SHA-256
+  `742cd6101b080a82b2cf4464a3bc2c0a56ecb8a35dd63efdcab8958c6f8407c9`
+- the menu explicitly contained “No BIOS-compatible boot profiles are
+  enabled” and “No UEFI x86-64-compatible boot profiles are enabled”, then
+  offered local-disk fallback only; no image/TFTP/installer route was present
+- after the explicit Stop Server confirmation, only the installed root daemon
+  remained and TCP 8080 refused connections
+
+This is a `PASS` for the installed empty-publication fail-closed response and
+repeatable lifecycle cleanup. It still does not close Q0-A/Q0-B: a qualified
+Ready image, TFTP first stage, exact HTTP assets, and terminal client outcome
+remain required.

@@ -88,3 +88,9 @@ window; no library source, image, or network mutation was performed. This
 confirms helper authorization/ownership and truthful fail-closed UI state, but
 does not close the formal B-T4a viewport/AX/keyboard/localization matrix or
 any client qualification gate.
+The installed service lifecycle was also repeated after the owner was
+established: explicit Start showed `Online` on `en7`, the published
+`/boot/menu.ipxe` was a 200 response containing only the truthful no-enabled-
+profile menu, and explicit Stop returned the UI to `Offline` with TCP 8080
+closed and only the root daemon remaining. This is local lifecycle evidence,
+not a Ready-image or client-boot claim.
