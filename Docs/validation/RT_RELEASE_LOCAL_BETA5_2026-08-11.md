@@ -93,9 +93,31 @@ still waiting at the Human Gate when this record was written. Therefore this
 audit proves package assembly/content only; it does not claim that the final
 package replaced the installed pair.
 
+## Corresponding-source offer
+
+The pinned corresponding-source offer was generated from the current local
+source with Xcode 27.0 beta 5 selected explicitly:
+
+```text
+DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer make source-offer
+```
+
+Observed result: `PASS`, exit 0. The ZIP passed `unzip -tq` and contains the
+exact third-party source archives, license texts, runtime manifest,
+`SOURCE_SHA256SUMS`, notices, and reproducible build scripts.
+
+- Archive:
+  `/Users/terry/Documents/PXE/dist/source-offer/PXEStudio-0.1.0-corresponding-source-20260811T141739Z-98337.zip`
+- SHA-256:
+  `ee96b596115698fc8682856768f558580fea0776dec880c5f44adf905bef8524`
+
+This is local corresponding-source evidence; it is not public publication or
+notarization evidence.
+
 ## Remaining release gates
 
-The local assembly lane is proven. S42 remains open until the final exact-tip
-package/content/cleanup audit is complete. Developer ID, notarization,
-Gatekeeper clean-machine behavior, update feed, corresponding-source offer,
-and any public artifact remain outside this amended local-only R0 lane.
+The local assembly and corresponding-source lanes are proven. S42 remains
+open until the final exact-tip package/content/cleanup audit and administrator
+installation/lifecycle evidence are complete. Developer ID, notarization,
+Gatekeeper clean-machine behavior, update feed, and any public artifact
+remain outside this amended local-only R0 lane.
