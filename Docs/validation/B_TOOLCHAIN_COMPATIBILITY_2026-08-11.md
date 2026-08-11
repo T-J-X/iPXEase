@@ -142,6 +142,10 @@ loads this helper-owned store and fails closed on corrupt persisted state. The
 follow-up also adds owner-gated typed XPC acceptance and revocation. The
 focused beta-5 workflow logs are retained under
 `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-beta5-20260811/`.
+The corrected native beta-5 Xcode test-manager run selected the containing
+`ManagementAuthorizationTests` suite and passed all 23 tests, including the
+new accept/revoke workflow. Its result bundle and log are retained under
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-native-beta5-r2-20260811/`.
 
 ## B-T4a current-host inert UI
 

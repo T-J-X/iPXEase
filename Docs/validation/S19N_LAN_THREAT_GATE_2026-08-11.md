@@ -79,6 +79,14 @@ retained at:
 
 `/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-beta5-20260811/`
 
+The corrected native beta-5 Xcode test-manager run selected the containing
+`ManagementAuthorizationTests` suite rather than a zero-test leaf filter. It
+ran 23 tests, including `qualification evidence acceptance and revocation
+stay owner-gated and durable`, and passed. Its result bundle and log are
+retained under:
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-11/canonical-completion-20260811T083008Z/S19-qualification-xpc-native-beta5-r2-20260811/`
+
 The latest full canonical beta-5 check also passed at
 `current-tip-xpc-authority-check-r2-20260811/check.log` with 675 tests, the
 arm64 Xcode build, fixture guard, and Q2 smoke. This closes the helper
