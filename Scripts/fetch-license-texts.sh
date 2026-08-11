@@ -42,7 +42,7 @@ verify_sha256 "$dnsmasq_archive" "cc967771abdafeb43d10db18932d6b59fd4bed2c69c22a
 download "https://raw.githubusercontent.com/ipxe/ipxe/v2.0.0/COPYING.GPLv2" "$work_dir/ipxe-COPYING.GPLv2"
 download "https://raw.githubusercontent.com/ipxe/wimboot/v2.9.0/LICENSE.txt" "$work_dir/wimboot-LICENSE.raw"
 download "https://raw.githubusercontent.com/apple/swift-nio/2.101.3/LICENSE.txt" "$work_dir/swift-nio-LICENSE.txt"
-download "https://raw.githubusercontent.com/sparkle-project/Sparkle/2.9.4/LICENSE" "$work_dir/sparkle-LICENSE"
+download "https://raw.githubusercontent.com/sparkle-project/Sparkle/2.9.5/LICENSE" "$work_dir/sparkle-LICENSE"
 
 # wimboot's repository stores CRLF line endings. The distributed copy uses LF
 # so every packaged text file is deterministic across checkout settings.

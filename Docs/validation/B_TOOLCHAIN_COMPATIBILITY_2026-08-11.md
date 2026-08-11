@@ -12,7 +12,7 @@ Date (UTC): 2026-08-11
 | Xcode 26 fallback | `/Applications/Xcode.app`; Xcode 26.6 build `17F113`; retained |
 | XcodeGen | 2.46.0 |
 | QEMU | 11.0.3 |
-| Swift packages | Sparkle 2.9.4 pending the dedicated B3 security upgrade; NIO/Atomics/Collections/System pins retained pending B1/B3 resolution |
+| Swift packages | Sparkle 2.9.5 exact; NIO 2.101.3, Atomics 1.3.1, Collections 1.6.0, System 1.7.5 exact |
 
 The installed beta 5 is named `Xcode-beta.app`, not the versioned
 `Xcode-27-beta-5.app` path in the planning example. No rename or global
@@ -42,8 +42,10 @@ Observed results:
   incompatibility remains recorded as environment evidence, not a product fault.
 
 Legal/license acceptance and first-launch component changes were not automated.
-The task-local identity/tool probes are complete; B-T1 through B-T4a remain
-open until generation, resolution, build, test, and inert-UI evidence passes.
+The task-local identity/tool probes are complete. B-T1 and B-T2 are PASS;
+B-T3 has a PASS SwiftPM test floor and a PASS Xcode test build, while the
+Xcode test-manager execution gate remains Human-Gate blocked; B-T4a remains
+open pending the selected capture fixture.
 
 ## B-T1 deterministic generation and resolution
 
@@ -61,7 +63,7 @@ Both XcodeGen passes and both Xcode package-resolution passes produced no
 tracked diff; the SwiftPM resolution also produced no tracked diff. The
 resolved graph was:
 
-- Sparkle 2.9.4
+- Sparkle 2.9.5 (revision `79bc9e872948e47877e76f194cb0c8e0412b0b90`)
 - SwiftNIO 2.101.3
 - Swift Atomics 1.3.1
 - Swift Collections 1.6.0
@@ -70,9 +72,48 @@ resolved graph was:
 Current lock/project hashes after the clean double pass:
 
 ```text
-Package.resolved                                      0d12350cc4f590676c19d7f7b6a63558877d061dd2085bcc0df9af9cc5187027
-PXEStudio.xcodeproj/project.pbxproj                   cf0df1f8c3a7c4046ebe45c9608d9ac1f4a6fc8ee5e8807d413ab513c9c158f8
-PXEStudio.xcodeproj/.../swiftpm/Package.resolved      6a0578098eadb658abe560094d0a01dfa593baead4e4311f9a89e27b72a04f08
+Package.resolved                                      edcfbf16d659381acee09ab42f19a28954a4b0e78fc4d861d746297a4771a6c3
+PXEStudio.xcodeproj/project.pbxproj                   0e1d77f2a89850132b6f4f71ae3a5d351cd459771aa894165f1a81fac6f8bca8
+PXEStudio.xcodeproj/.../swiftpm/Package.resolved      87d3f01c0c26568d078e39f5040e4d0a98b8173d112601a2f9f87eb178678814
 ```
 
-B-T1: `PASS`. B-T2 through B-T4a remain open.
+B-T1: `PASS`.
+
+## B-T2 build matrix
+
+Commands used the task-local beta-5 `DEVELOPER_DIR` and the repository's
+generated Xcode project.
+
+| Build | Result | Evidence |
+|---|---|---|
+| `swift build --configuration debug` | PASS | SwiftPM debug build completed without product-owned warnings |
+| Xcode Debug, `CODE_SIGNING_ALLOWED=NO` | PASS | `.build/xcode-beta5-b3-debug` |
+| Xcode Release, `CODE_SIGNING_ALLOWED=NO` | PASS | `.build/xcode-beta5-b3-release` |
+| Xcode `build-for-testing` | PASS | `.build/xcode-beta5-b3-tests`; `** TEST BUILD SUCCEEDED **` |
+
+The beta-5 build emitted the expected upstream informational warning that
+AppIntents metadata extraction was skipped because no AppIntents.framework
+dependency exists. The existing run-script and destination notes are expected
+for this project. No product-owned compiler or linker warning was observed.
+
+## B-T3 test floor
+
+SwiftPM tests passed with the explicit beta-5 SDK/runtime environment:
+
+| Suite | Passed |
+|---|---:|
+| PXEStudioIntegrationTests | 21 |
+| PXEStudioAppTests | 178 |
+| PXEServiceKitTests | 389 |
+| PXECoreTests | 79 |
+| Total | 667 |
+
+The aggregate log is `/tmp/pxease-beta5-b3-swift-tests.log`. Xcode
+`build-for-testing` is PASS, but Xcode `test-without-building` execution is
+not yet a pass: beta 5's test manager waits for host authorization and does
+not produce a valid completed result bundle in the current session. That is a
+named Human Gate for the macOS/Xcode test runner, not a substituted pass.
+
+B-T2: `PASS`. B-T3: `IN_PROGRESS` (667 SwiftPM tests plus Xcode test build
+passed; Xcode test-manager execution awaits Human Gate). B-T4a: `IN_PROGRESS`
+pending the live capture fixture.

@@ -37,11 +37,11 @@ The release archive and boot-critical file hashes are in `manifest.json`. iPXE b
 - Upstream source: `https://github.com/apple/swift-nio/tree/2.101.3`
 - Included text: `swift-nio-LICENSE.txt`
 
-## Sparkle 2.9.4
+## Sparkle 2.9.5
 
 - Copyright: Sparkle project contributors
 - License: MIT License
-- Upstream source: `https://github.com/sparkle-project/Sparkle/tree/2.9.4`
+- Upstream source: `https://github.com/sparkle-project/Sparkle/tree/2.9.5`
 - Included text: `sparkle-LICENSE`
 
 ## Operating-system media

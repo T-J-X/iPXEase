@@ -32,7 +32,7 @@ packages:
     exactVersion: 2.101.3
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle.git
-    exactVersion: 2.9.4
+    exactVersion: 2.9.5
 
 targets:
   PXECore:
