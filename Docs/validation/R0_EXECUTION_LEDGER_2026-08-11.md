@@ -90,6 +90,8 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 
 | 2026-08-11T21:26:25Z | S09/current-tip beta-5 canonical source regression | `2cea2e4` | — | `PASS` (source regression only) | Retained log `S09-openpgp-current-tip-2cea2e4-beta5-20260811.log` (SHA-256 `5c914c6e1a65e394004f9d60d7c60c422dffd8bd16c02ccfb82a806d6dbd7a3f`); 681 non-UI tests (21 integration, 181 app, 394 service, 85 core), deterministic PXEStudioApp scheme assertion, universal arm64/x86_64 Xcode build, fixture guard, and Q2 workflow smoke passed | current source regression does not qualify fresh-clone/package/installed state; native UI runner, S08A/S08B, runtime versions, live clients, Windows/physical, performance, lifecycle/update, S39, final audit, and Section 19.1 remain open | `2cea2e4` | continue earliest dependency-critical open MUST lanes; preserve no-install/no-final-soak boundary |
 
+| 2026-08-11T21:30:00Z | Current-tip qualification bookkeeping correction | `4440ddd` | — | `CORRECTED` | Current audit now identifies documentation tip `4440ddd` with source parent `2cea2e4`; the retained source canonical log proves 681 non-UI tests, but no fresh-clone/package/installed qualification was run for the documentation tip | historical rows remain unchanged; S39 observer is stopped/invalidated and no final soak or S41/install is active | `4440ddd` | keep the current candidate uninstalled and continue dependency-critical MUST lanes before any freeze-bound final cycles |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
