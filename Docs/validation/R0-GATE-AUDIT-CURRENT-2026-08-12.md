@@ -3,12 +3,12 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current clean `HEAD` is `b930ec2`
-(`Record installed diagnostics checkpoint`); the source/package candidate is
-clean source commit `4660612` (`Reconcile sources after helper-unavailable
-wake`). The candidate was rebuilt with Xcode beta 5, packaged locally, and
-installed through the owner-authorized `HG-S4-IRL` window. It is not
-fresh-clone, final-release, or soak qualified.
+**Repository state at audit:** this checkpoint is being recorded immediately
+after clean docs tip `3859b78` (`Record installed HTTP port attribution`); the
+source/package candidate is clean source commit `4660612` (`Reconcile sources
+after helper-unavailable wake`). The candidate was rebuilt with Xcode beta 5,
+packaged locally, and installed through the owner-authorized `HG-S4-IRL`
+window. It is not fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -134,11 +134,16 @@ fresh-clone, final-release, or soak qualified.
   `C6F0EE6D-8BB0-4BD1-A571-8C804A127363` were unchanged; the post-reconnect
   hierarchy and screenshot are retained. This proves software eject/remount
   continuity, not a physical unplug/replug claim.
-- The installed sleep subgate is `INCONCLUSIVE`, not PASS. `pmset sleepnow`
-  produced display sleep/wake evidence and app/daemon continuity, but macOS
-  logged no authoritative full-system sleep event (`Total Sleep/Wakes since
-  boot: 0`). The task-owned awake jobs were stopped at their launchd source;
-  full-system Sleep followed by physical wake remains a named Human Gate.
+- The installed sleep subgate remains `INCONCLUSIVE`, not PASS. The follow-up
+  power evidence records software sleep followed by DarkWake → FullWake and
+  the post-wake capture confirms app/daemon continuity, but macOS still reports
+  no authoritative full-system sleep count (`Total Sleep/Wakes since boot: 0`).
+  The task-owned awake jobs were stopped at their launchd source. The final
+  post-wake hierarchy, screenshot, hashes, and process state are retained in
+  `lifecycle-post-wake-ui-v2-20260812.txt`,
+  `lifecycle-post-wake-ui-v2-20260812.jpeg`, and
+  `lifecycle-post-wake-final-state-v2-20260812.txt`; no physical unplug/replug
+  or authoritative full-system Sleep gate is claimed.
 
 ## Stage order
 
@@ -162,17 +167,19 @@ v20 gate and cache-backed publication handoff is already present and covered
   current worktree is not
 package/install/fresh-clone/soak qualified.
 
-**NEXT:** Stage 5 typed Boot/Install Customization Profiles, then Stage 6
-vendor-neutral Rufus-WUE/driver catalog and qualified worker, then client and
-network qualification, UI refinement, final regression/package/install/
-fresh-clone, freeze, and only then the uninterrupted 24-hour soak.
+**NEXT:** Resolve the named Stage 4 full-system sleep/wake Human Gate; only
+after Stage 4 exits may Stage 5 typed Boot/Install Customization Profiles
+begin. Later order remains Stage 6 vendor-neutral Rufus-WUE/driver catalog and
+qualified worker, client and network qualification, UI refinement, final
+regression/package/install/fresh-clone, freeze, and only then the uninterrupted
+24-hour soak.
 
 **BLOCKED/HUMAN GATE:** `HG-S4-IRL` is partially executed. Package/install with
-rollback, Stop/Quit/relaunch, and software eject/remount passed as bounded
-current-candidate evidence. The remaining named action is a real full-system
-Sleep followed by physical wake, after which the installed UI and daemon must
-be checked once more. This window excludes network transactions, final soak,
-and later-stage work.
+rollback, Stop/Quit/relaunch, software eject/remount, and the final post-wake
+installed-state capture passed as bounded current-candidate evidence. The
+sleep subgate remains `INCONCLUSIVE` because the retained power evidence is
+software sleep/DarkWake → FullWake with `Total Sleep/Wakes since boot: 0`.
+This window excludes network transactions, final soak, and later-stage work.
 
 Current source/test work is not fresh-clone, final-release, or final-soak
 qualified. The bounded package/install/lifecycle result is not a Section 19.1
@@ -249,12 +256,14 @@ rewrite those historical rows. The current clean candidate is `4660612`.
   `C6F0EE6D-8BB0-4BD1-A571-8C804A127363`). This proves software eject/remount
   continuity; the volume reports `Removable Media: Fixed`, so no physical
   unplug/replug result is claimed.
-- Sleep/wake: `INCONCLUSIVE`. `pmset sleepnow` and power logs show display
-  sleep/wake and app/daemon continuity, but no full-system sleep event was
-  recorded (`Total Sleep/Wakes since boot: 0`). The task-owned launchd awake
-  jobs were stopped at their source. A real Apple-menu Sleep followed by
-  physical wake and one final installed-state capture remains the named Human
-  Gate before Stage 4 exit.
+- Sleep/wake: `INCONCLUSIVE`. The follow-up power log records software sleep
+  and DarkWake → FullWake, while the final installed-state capture confirms
+  app/helper pair continuity and the truthful offline UI. macOS still reports
+  `Total Sleep/Wakes since boot: 0`, so no authoritative full-system Sleep or
+  physical wake claim is made. The final artifacts are
+  `lifecycle-post-wake-final-state-v2-20260812.txt` and
+  `lifecycle-post-wake-ui-v2-20260812.txt/.jpeg`; the named sleep Human Gate
+  remains open.
 - Installed local diagnostics: the app's Run Diagnostics action completed
   `10 of 10 checks passed` while the server remained offline. The retained
   report confirms no current PXE listeners and preserves the truthful
