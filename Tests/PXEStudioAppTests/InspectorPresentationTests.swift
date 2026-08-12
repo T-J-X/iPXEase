@@ -7,8 +7,8 @@ import Testing
 struct InspectorPresentationTests {
     @Test("layout policy has explicit sidebar-aware boundaries")
     func layoutPolicyBoundaries() {
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_269, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_270, sidebarVisible: true))
+        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_019, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_020, sidebarVisible: true))
         #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_019, sidebarVisible: false))
         #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_020, sidebarVisible: false))
         #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: true))
@@ -20,8 +20,8 @@ struct InspectorPresentationTests {
         #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 0, sidebarVisible: true))
         #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 900, sidebarVisible: true))
         #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 900, sidebarVisible: false))
-        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_269, sidebarVisible: true))
-        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_270, sidebarVisible: true))
+        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_019, sidebarVisible: true))
+        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_020, sidebarVisible: true))
         #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_019, sidebarVisible: false))
         #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_020, sidebarVisible: false))
         #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_420, sidebarVisible: true))
@@ -64,8 +64,8 @@ struct InspectorPresentationTests {
             sidebarVisible: true
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
-            from: 1_269.8,
-            to: 1_270.1,
+            from: 1_019.8,
+            to: 1_020.1,
             sidebarVisible: true
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
@@ -79,8 +79,8 @@ struct InspectorPresentationTests {
             sidebarVisible: true
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
-            from: 1_269.8,
-            to: 1_270.1,
+            from: 1_019.8,
+            to: 1_020.1,
             sidebarVisible: false
         ))
     }
