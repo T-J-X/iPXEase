@@ -3,9 +3,8 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** committed `HEAD` `a8151ce` with an active
-18-file Stage 4 worktree; this is not a clean candidate and is not a package,
-installed, fresh-clone, or release-qualified candidate.
+**Repository state at audit:** clean current `HEAD` `8ab8a94`; this is not a
+package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -26,7 +25,10 @@ installed, fresh-clone, or release-qualified candidate.
   been rerun merely for reassurance.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
   current-worktree source-exit selection is 137/137 passed, 0 failed/skipped;
-  it is a bounded subset, not full-tree or installed qualification.
+  it is a bounded subset, not full-tree or installed qualification. The
+  selected source tree is identical to committed `8ab8a94`; its pre-commit
+  diff binding is
+  `01169dffdecb9694ce8abb66ec052f06e0e70a3a8a5f510f02edee113cc78e07`.
 - The default authenticated referenced-image preparation route now returns a
   `referenceInPlace` receipt after verifying the read-only descriptor,
   bookmark/resource identity, observation, digest, stable seal, and lease. It

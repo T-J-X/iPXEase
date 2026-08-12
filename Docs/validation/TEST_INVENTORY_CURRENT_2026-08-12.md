@@ -1,8 +1,8 @@
 # Current TestInventoryRecord — 2026-08-12
 
-Source tree measured at current `HEAD` `a8151ce` plus the active Stage 4
-worktree. This is a declaration inventory, not a claim that the complete
-current tree has passed or that the dirty worktree is release-qualified.
+Source tree measured at clean current `HEAD` `8ab8a94`. This is a declaration
+inventory, not a claim that the complete current tree has passed or that it is
+package/install/release-qualified.
 
 | Inventory | Count | Basis |
 |---|---:|---|
