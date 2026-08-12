@@ -137,6 +137,7 @@ public struct LibrarySourceObservationAdmissionEvidence: Codable, Hashable, Send
             )
         }
     }
+
 }
 
 public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, Sendable {
@@ -222,6 +223,18 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
                 )
             }
             try admissionEvidence.validate()
+        }
+    }
+
+    /// Current descriptor mutation/publication lanes require the short-lived
+    /// capability. Decoding remains optional so historical catalog/replay
+    /// records can still be inspected without silently gaining authority.
+    public func validateForCurrentMutation() throws {
+        try validate()
+        guard sourceLease != nil else {
+            throw LibrarySourceContractError.invalid(
+                "Current source-observation mutation requires a source lease."
+            )
         }
     }
 }

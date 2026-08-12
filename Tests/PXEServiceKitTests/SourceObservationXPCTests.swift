@@ -3,7 +3,7 @@ import PXECore
 import Testing
 @testable import PXEServiceKit
 
-@Suite("Library source-observation XPC v19 contract")
+@Suite("Library source-observation XPC v20 contract")
 struct SourceObservationXPCTests {
     private let sourceID = UUID(uuidString: "B2000000-0000-0000-0000-000000000001")!
     private let observationID = UUID(uuidString: "B2000000-0000-0000-0000-000000000002")!
@@ -65,16 +65,32 @@ struct SourceObservationXPCTests {
         }
     }
 
-    @Test("reconciliation uses the long descriptor lane and protocol v19")
+    @Test("reconciliation uses the long descriptor lane and protocol v20")
     func timeoutAdmissionAndVersion() throws {
         let request = DaemonXPCRequest(
             issuedAt: timestamp,
             payload: .reconcileLibrarySourceObservation(reconciliationRequest())
         )
-        #expect(BackendCapabilities.protocolVersion == 19)
+        #expect(BackendCapabilities.protocolVersion == 20)
         #expect(request.kind.workClass == .importDescriptor)
         #expect(request.deadline.timeIntervalSince(request.issuedAt) == 7_200)
         try request.validate(at: timestamp)
+    }
+
+    @Test("current descriptor mutation rejects a lease-free request and legacy protocol")
+    func currentMutationRequiresLease() throws {
+        let request = DaemonXPCRequest(
+            issuedAt: timestamp,
+            payload: .reconcileLibrarySourceObservation(reconciliationRequest())
+        )
+        #expect(throws: DaemonXPCContractError.sourceLeaseRequired) {
+            try request.validateCurrentSourceLeaseMutation(at: timestamp)
+        }
+        var legacy = request
+        legacy.protocolVersion = BackendCapabilities.previousProtocolVersion
+        #expect(throws: DaemonXPCContractError.unsupportedVersion(BackendCapabilities.previousProtocolVersion)) {
+            try legacy.validateCurrentSourceLeaseMutation(at: timestamp)
+        }
     }
 
     @Test("response evidence is redacted from bookmark authority")

@@ -655,7 +655,7 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity
     ) async -> DaemonXPCResponse {
         do {
-            try request.validate()
+            try request.validateCurrentSourceLeaseMutation()
         } catch {
             return .failure(for: request, error: Self.transportError(error))
         }
@@ -671,8 +671,11 @@ public actor DaemonServiceRuntime {
         await refreshExpiredSession()
         let response: DaemonXPCResponse
         var trackedJobID: UUID?
+        var publicationLibrary: ManagedLibrary?
+        var preloadedPublicationLeaseID: UUID?
+        var publicationSessionHandedOff = false
         do {
-            try request.validate()
+            try request.validateCurrentSourceLeaseMutation()
             guard case .prepareReferencedImage(let payload) = request.payload else {
                 throw ServiceError.invalidConfiguration(
                     "The file-handle method requires a referenced-image preparation payload."
@@ -690,6 +693,7 @@ public actor DaemonServiceRuntime {
             guard let library = try existingManagedLibrary() else {
                 throw ServiceError.invalidConfiguration("The managed library does not exist.")
             }
+            publicationLibrary = library
 
             let jobID = request.commandID
             trackedJobID = jobID
@@ -710,17 +714,21 @@ public actor DaemonServiceRuntime {
             )
             await recordRevisionChange()
 
-            let publicationRequired = try await publicationContext(for: library) != nil
+            let initialPublicationContext = try await publicationContext(for: library)
+            let publicationRequired = initialPublicationContext != nil
+            var projectedPublicationSource: URL?
             if publicationRequired {
                 _ = try await reconcileLibraryOperationsIfRequired(library)
+                projectedPublicationSource = try await library.prepareReferencedPublicationSource(
+                    fromReadOnlyFileHandle: readOnlyFileHandle,
+                    request: payload
+                )
+                preloadedPublicationLeaseID = payload.sourceLease?.leaseID
             }
-            let result = try await library.prepareReferencedISO(
+            let result = try await library.prepareReferencedImageInPlace(
                 fromReadOnlyFileHandle: readOnlyFileHandle,
                 request: payload,
                 operationID: jobID,
-                options: ImportOptions(preferredDisplayName: payload.preferredDisplayName),
-                publicationRequired: publicationRequired,
-                deadline: request.deadline,
                 progress: { [weak self] progress in
                     await self?.updateImportJob(jobID, progress: progress)
                 }
@@ -729,6 +737,13 @@ public actor DaemonServiceRuntime {
             if publicationRequired,
                let image = catalog.images.first(where: { $0.id == result.imageID }) {
                 try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
+                if let projectedPublicationSource,
+                   let currentPublicationContext = try await self.publicationContext(for: library) {
+                    await currentPublicationContext.publisher.setPublicationSourceURLs([
+                        image.id: projectedPublicationSource
+                    ])
+                }
+                publicationSessionHandedOff = true
                 _ = try? await reconcileLibraryOperationsIfRequired(library)
             }
             let operation = await library.operationRecord(jobID)
@@ -738,9 +753,11 @@ public actor DaemonServiceRuntime {
                 job.progress = 1
                 job.completedAt = Date()
                 job.imageID = result.imageID
-                job.message = operation?.stage == .complete
-                    ? "Preparation complete"
-                    : "Preparation committed; boot publication or cleanup remains pending and will be retried."
+                job.message = result.storageMode == .referenceInPlace
+                    ? "Reference retained in place; disposable PXE artifacts are session-scoped."
+                    : operation?.stage == .complete
+                        ? "Preparation complete"
+                        : "Preparation committed; boot publication or cleanup remains pending and will be retried."
                 importJobs[jobID] = job
                 _ = await recordServiceEvent(
                     .importJobChanged(job),
@@ -752,6 +769,9 @@ public actor DaemonServiceRuntime {
             await recordRevisionChange()
             response = .success(for: request, payload: .referencedImagePrepared(result))
         } catch {
+            if let preloadedPublicationLeaseID, !publicationSessionHandedOff {
+                try? await publicationLibrary?.revokeSourceLease(preloadedPublicationLeaseID)
+            }
             if let trackedJobID, var job = importJobs[trackedJobID] {
                 job.state = error is CancellationError ? .cancelled : .failed
                 job.completedAt = Date()
@@ -844,7 +864,7 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity
     ) async -> DaemonXPCResponse {
         do {
-            try request.validate()
+            try request.validateCurrentSourceLeaseMutation()
         } catch {
             return .failure(for: request, error: Self.transportError(error))
         }
@@ -861,7 +881,7 @@ public actor DaemonServiceRuntime {
         let response: DaemonXPCResponse
         var shouldRecordRevisionChange = false
         do {
-            try request.validate()
+            try request.validateCurrentSourceLeaseMutation()
             guard case .reconcileLibrarySourceObservation(let payload) = request.payload else {
                 throw ServiceError.invalidConfiguration(
                     "The file-handle method requires a source-observation reconciliation payload."
@@ -910,7 +930,7 @@ public actor DaemonServiceRuntime {
             // Hashing and mutation admission can both outlive the original
             // request window. Fail closed before the durable transaction so a
             // client never receives an expired response for a hidden commit.
-            try request.validate()
+            try request.validateCurrentSourceLeaseMutation()
             try Task.checkCancellation()
             try authorizeLibraryMutation(client)
             let committed = try await library.commitLibrarySourceObservationReconciliation(
@@ -1118,14 +1138,16 @@ public actor DaemonServiceRuntime {
         self.publisher = publisher
         _ = try await library.reconcileOperations(publish: { catalog, record in
             let profiles = try await library.catalogMetadataSnapshot().profiles
-            return try await Self.publishOperation(
+            return try await self.publishOperation(
+                library: library,
                 publisher: publisher,
                 catalog: catalog,
                 profiles: profiles,
                 operationID: record.id,
                 serverAddress: payload.address,
                 httpPort: payload.httpPort,
-                libraryRoot: libraryRoot
+                libraryRoot: libraryRoot,
+                record: record
             )
         })
         if let publicationContext = try await publicationContext(for: library) {
@@ -2285,19 +2307,72 @@ public actor DaemonServiceRuntime {
         let libraryRoot = library.root
         let remaining = try await library.reconcileOperations(publish: { catalog, record in
             let profiles = try await library.catalogMetadataSnapshot().profiles
-            let publication = try await Self.publishOperation(
+            let publication = try await self.publishOperation(
+                library: library,
                 publisher: context.publisher,
                 catalog: catalog,
                 profiles: profiles,
                 operationID: record.id,
                 serverAddress: context.serverAddress,
                 httpPort: context.httpPort,
-                libraryRoot: libraryRoot
+                libraryRoot: libraryRoot,
+                record: record
             )
             await self.coordinator?.updateActiveGeneration(publication.generationID)
             return publication
         })
         return remaining
+    }
+
+    /// Publishes a durable operation through the authenticated source lease
+    /// when one is present. The cache projection is pinned only for the
+    /// publication transaction; successful activation releases the lease and
+    /// a failed transaction revokes it, while the generation remains the only
+    /// data-plane authority after publication.
+    private func publishOperation(
+        library: ManagedLibrary,
+        publisher: BootScriptPublisher,
+        catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile],
+        operationID: UUID,
+        serverAddress: String,
+        httpPort: Int,
+        libraryRoot: URL,
+        record: LibraryOperationRecord
+    ) async throws -> LibraryOperationPublicationReceipt {
+        var leaseID: UUID?
+        do {
+            if let lease = record.referencedImagePreparationRequest?.sourceLease,
+               let image = catalog.images.first(where: { $0.id == record.imageID }),
+               !(await publisher.hasPublicationSourceURL(for: image.id)) {
+                let sourceURL = try await library.preparePublicationSourceFile(
+                    image: image,
+                    lease: lease
+                )
+                await publisher.setPublicationSourceURLs([image.id: sourceURL])
+                leaseID = lease.leaseID
+            }
+            let receipt = try await Self.publishOperation(
+                publisher: publisher,
+                catalog: catalog,
+                profiles: profiles,
+                operationID: operationID,
+                serverAddress: serverAddress,
+                httpPort: httpPort,
+                libraryRoot: libraryRoot
+            )
+            await publisher.clearPublicationSourceURLs()
+            if let leaseID {
+                try await library.releaseSourceLease(leaseID)
+            }
+            return receipt
+        } catch {
+            await publisher.clearPublicationSourceURLs()
+            if let leaseID {
+                try? await library.revokeSourceLease(leaseID)
+            }
+            throw error
+        }
     }
 
     private func publicationContext(for library: ManagedLibrary) async throws -> PublicationContext? {
@@ -3752,12 +3827,20 @@ public actor DaemonServiceRuntime {
             case .commandMismatch: "commandMismatch"
             case .kindMismatch: "kindMismatch"
             case .embeddedCommandMismatch: "embeddedCommandMismatch"
+            case .sourceLeaseRequired: "sourceLeaseRequired"
             }
             return PXECore.ServiceErrorDTO(code: code, message: contract.localizedDescription)
         }
         if error is LibrarySourceObservationReconciliationError {
             return PXECore.ServiceErrorDTO(
                 code: "duplicateCommand",
+                message: error.localizedDescription
+            )
+        }
+        if error is LibrarySourceContractError
+            || error is ReferencedImagePreparationContractError {
+            return PXECore.ServiceErrorDTO(
+                code: "invalidRequest",
                 message: error.localizedDescription
             )
         }

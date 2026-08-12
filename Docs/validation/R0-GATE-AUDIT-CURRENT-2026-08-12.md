@@ -3,9 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` (verify with
-`git rev-parse HEAD`); this is not a package, installed, fresh-clone, or
-release-qualified candidate.
+**Repository state at audit:** committed `HEAD` `a8151ce` with an active
+18-file Stage 4 worktree; this is not a clean candidate and is not a package,
+installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -18,17 +18,29 @@ release-qualified candidate.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 697 non-UI declarations (21 integration,
-  184 app, 404 service, 88 core), 14 ProductionLaunch UI methods, and 19
-  ReleaseTooling tests. This exceeds the owner-supplied 695 floor by two new
-  Stage 4 cache adversarial declarations; the exact current count is recorded
-  in `TEST_INVENTORY_CURRENT_2026-08-12.md`. The retained ReleaseTooling
-  result proves 19/19, while the complete current 697-declaration tree has not
+- The current dynamic inventory is 705 non-UI declarations (21 integration,
+  184 app, 412 service, 88 core), 14 ProductionLaunch UI methods, and 19
+  ReleaseTooling tests. The exact current count is recorded in
+  `TEST_INVENTORY_CURRENT_2026-08-12.md`. The retained ReleaseTooling result
+  proves 19/19, while the complete current 705-declaration tree has not
   been rerun merely for reassurance.
-- Current-tip Stage 4 focused evidence is retained separately: the corrected
-  OnDemandMediaCache suite is 6/6, the selected Core+Service SourceLease
-  contracts are 64/64, and the current app-facing SourceLease checks are
-  34/34. These are bounded subsets, not full-tree or installed qualification.
+- Current-tip Stage 4 focused evidence is retained separately. The latest
+  current-worktree source-exit selection is 137/137 passed, 0 failed/skipped;
+  it is a bounded subset, not full-tree or installed qualification.
+- The default authenticated referenced-image preparation route now returns a
+  `referenceInPlace` receipt after verifying the read-only descriptor,
+  bookmark/resource identity, observation, digest, stable seal, and lease. It
+  leaves the referenced catalog location and revision unchanged and does not
+  create `Library/Images/<image>.iso`; the old `prepareReferencedISO` method is
+  retained only for explicit managed-copy compatibility callers. This behavior
+  is proved by the current Stage 4 runtime test and remains unqualified until
+  the reconnect/release/revoke publication session matrix is complete.
+- Immediately before this audit update, two consecutive XcodeGen runs were
+  deterministic: PBX `65b9f04f5e91045f9aadde8a82547c175e19ef13bc8ab3ec463df1fc15b24892`
+  and shared scheme `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`;
+  run/profile/test macro expansion all bind `PXEStudioApp`. Xcode's later
+  post-test scheme normalization is recorded separately and is not treated as
+  source-byte identity.
 - Stage 4 SourceLease current-tip rerun is retained at
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-current-ui-controls-20260812/SourceLeaseCurrentUIControls.xcresult`:
   process exit 0 and public top-level summary 129 total, 129 passed, 0

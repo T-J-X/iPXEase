@@ -30,6 +30,7 @@ public struct BootReadinessValidator: Sendable {
     private let requirePackBinding: Bool
     private let windowsMediaQualifications: [WindowsMediaQualification]
     private let interruptionCheck: @Sendable () throws -> Void
+    private let sourceURLProvider: @Sendable (ManagedBootImage) -> URL?
 
     public init(
         manifest: PXECore.BootRecipeManifest = .builtIn,
@@ -38,7 +39,8 @@ public struct BootReadinessValidator: Sendable {
         manifestSHA256: String? = nil,
         requirePackBinding: Bool = false,
         windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
-        interruptionCheck: @escaping @Sendable () throws -> Void = {}
+        interruptionCheck: @escaping @Sendable () throws -> Void = {},
+        sourceURLProvider: @escaping @Sendable (ManagedBootImage) -> URL? = { _ in nil }
     ) {
         self.manifest = manifest
         self.packID = packID
@@ -47,6 +49,7 @@ public struct BootReadinessValidator: Sendable {
         self.requirePackBinding = requirePackBinding
         self.windowsMediaQualifications = windowsMediaQualifications
         self.interruptionCheck = interruptionCheck
+        self.sourceURLProvider = sourceURLProvider
     }
 
     /// Computes fresh integrity evidence. When `requireRecordedIntegrity` is true,
@@ -123,13 +126,17 @@ public struct BootReadinessValidator: Sendable {
 
         do {
             try interruptionCheck()
-            guard let storedFilename = image.storedFilename else {
+            let providedSourceURL = sourceURLProvider(image)
+            guard let sourceURL = providedSourceURL ?? image.storedFilename.map({
+                libraryRoot.appendingPathComponent("Images/\($0)")
+            }) else {
                 return failed(
                     "Referenced-only media remains Action Required until an explicit preparation workflow establishes boot authority."
                 )
             }
-            let sourceURL = libraryRoot.appendingPathComponent("Images/\(storedFilename)")
-            let sourceFile = try inspectRegularFile(sourceURL, containedBy: libraryRoot.appendingPathComponent("Images"))
+            let sourceRoot = providedSourceURL?.deletingLastPathComponent()
+                ?? libraryRoot.appendingPathComponent("Images")
+            let sourceFile = try inspectRegularFile(sourceURL, containedBy: sourceRoot)
             guard sourceFile.byteCount == image.byteCount else {
                 return failed("The managed ISO size no longer matches the catalog.")
             }

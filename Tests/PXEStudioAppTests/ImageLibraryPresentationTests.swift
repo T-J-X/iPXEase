@@ -85,7 +85,7 @@ struct ImageLibraryPresentationTests {
         )
 
         #expect(StudioImagePreparationPresentation.actionTitle == "Review locations & Prepare…")
-        #expect(StudioImagePreparationPresentation.detail(for: referenced)?.contains("managed copy") == true)
+        #expect(StudioImagePreparationPresentation.detail(for: referenced)?.contains("in place") == true)
         #expect(StudioImagePreparationPresentation.detail(for: readyReferenced) == nil)
         #expect(StudioImagePreparationPresentation.detail(for: managed) == nil)
         #expect(referenced.readiness == .actionRequired)

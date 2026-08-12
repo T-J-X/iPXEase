@@ -1,31 +1,31 @@
 # Current TestInventoryRecord — 2026-08-12
 
-Source tree measured at the clean current `HEAD` (verify with
-`git rev-parse HEAD`). This is a declaration inventory, not a claim that the
-complete current tree has passed.
+Source tree measured at current `HEAD` `a8151ce` plus the active Stage 4
+worktree. This is a declaration inventory, not a claim that the complete
+current tree has passed or that the dirty worktree is release-qualified.
 
 | Inventory | Count | Basis |
 |---|---:|---|
 | Integration declarations | 21 | `Tests/PXEStudioIntegrationTests` |
 | App declarations | 184 | `Tests/PXEStudioAppTests` |
-| Service declarations | 404 | `Tests/PXEServiceKitTests` |
+| Service declarations | 412 | `Tests/PXEServiceKitTests` |
 | Core declarations | 88 | `Tests/PXECoreTests` |
-| Non-UI declarations | **697** | Sum of the four rows above |
+| Non-UI declarations | **705** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
 | ReleaseTooling tests | **19** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
 The owner-supplied current floor was 695 (21 integration + 184 app + 402
-service + 88 core). The dynamic current tree is two declarations higher:
-the six-test `OnDemandMediaCacheTests` file adds two declarations beyond that
-floor after accounting for the already present service work. The actual 697
-declaration count is therefore authoritative for this worktree; it is not
-silently rounded down to 695.
+service + 88 core). The dynamic current tree is 705 (21 integration + 184
+app + 412 service + 88 core); this is authoritative for the active worktree
+and is not silently rounded down. The current Stage 4 source-exit selection
+retained 137/137 passed across its selected suites, not the complete 705-test
+tree.
 
 The retained independent ReleaseTooling evidence remains 19 passed, 0 failed,
 0 skipped under the Xcode beta-5 harness. The current Stage 4 source subset
-retained here is not a full-tree regression: the public summaries are
-64/64 for the selected Core+Service SourceLease contracts and 34/34 for the
-current app-facing SourceLease checks.
+retained here is not a full-tree regression: the current public Stage 4
+source-exit summary is 137/137 passed for its selected Core, Service, and App
+suites.
 
 The declaration check is reproducible from the repository root:
 

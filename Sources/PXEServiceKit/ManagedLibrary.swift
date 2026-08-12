@@ -847,6 +847,10 @@ public actor ManagedLibrary {
     /// Copies an explicitly admitted referenced ISO into managed storage, then
     /// classifies, extracts, validates, and atomically promotes that copy while
     /// retaining the user-owned source as a secondary referenced location.
+    ///
+    /// This remains the explicit compatibility/import path. The current GUI
+    /// publication command uses `prepareReferencedImageInPlace` and does not
+    /// call this method implicitly.
     @discardableResult
     public func prepareReferencedISO(
         fromReadOnlyFileHandle input: FileHandle,
@@ -1417,6 +1421,116 @@ public actor ManagedLibrary {
         }
     }
 
+    /// Verifies an admitted referenced source in place. No catalog row is
+    /// promoted, no `Library/Images` file is created, and no source path is
+    /// accepted. The descriptor, bookmark identity, observation, digest, and
+    /// short-lived lease are all checked before returning a reference-only
+    /// receipt. Disposable publication bytes are created separately by
+    /// `prepareReferencedPublicationSource` when a serving session requires
+    /// them.
+    public func prepareReferencedImageInPlace(
+        fromReadOnlyFileHandle input: FileHandle,
+        request: PXECore.ReferencedImagePreparationRequest,
+        operationID: UUID,
+        progress: ProgressHandler? = nil
+    ) async throws -> PXECore.ReferencedImagePreparationResult {
+        try request.validateForCurrentMutation()
+        try await reconcileLocalOperationsIfNeeded()
+        try await requireNoPendingOperation()
+
+        let preflight = try await catalogStore.referencedImagePreparationPreflight(request)
+        guard preflight.catalogRevision == request.expectedCatalogRevision,
+              let bookmarkData = preflight.referencedLocation.bookmarkData,
+              let bookmarkSHA256 = preflight.referencedLocation.bookmarkSHA256,
+              let lease = request.sourceLease else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced source authority changed before the reference-in-place session began. Refresh and try again."
+            )
+        }
+        try lease.validate()
+        guard lease.sourceID == request.sourceID,
+              lease.sourceRevision == request.expectedSourceRevision,
+              lease.observationID == request.observationID,
+              lease.observationFingerprintSHA256 == request.observationFingerprintSHA256,
+              lease.bookmarkSHA256 == bookmarkSHA256,
+              lease.contentSHA256 == nil || lease.contentSHA256 == request.expectedSHA256,
+              lease.verifiedByteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The reference-in-place lease is not bound to the current source authority."
+            )
+        }
+
+        let descriptor = input.fileDescriptor
+        guard descriptor >= 0,
+              fcntl(descriptor, F_GETFL) & O_ACCMODE == O_RDONLY else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced source must be opened through a read-only file descriptor."
+            )
+        }
+        let authoritySeal = try ReadOnlyISODescriptorVerifier.verifySourceObservationAuthority(
+            descriptor: descriptor,
+            source: preflight.source,
+            observation: preflight.observation,
+            fileBookmarkData: bookmarkData,
+            label: "reference-in-place source"
+        )
+        guard authoritySeal.byteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced source no longer matches its admitted content identity."
+            )
+        }
+        let verification = try await ReadOnlyISODescriptorVerifier.verify(
+            descriptor: descriptor,
+            expectedByteCount: request.expectedByteCount,
+            expectedSHA256: request.expectedSHA256,
+            label: "reference-in-place source"
+        )
+        guard verification.byteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced source no longer matches its admitted byte count."
+            )
+        }
+        try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(
+            descriptor: descriptor,
+            source: preflight.source,
+            observation: preflight.observation,
+            fileBookmarkData: bookmarkData,
+            expectedSeal: authoritySeal
+        )
+
+        let status: PXECore.BootImageStatus = switch preflight.canonicalImage.state {
+        case .importing: .importing
+        case .ready: .ready
+        case .actionRequired: .actionRequired
+        case .unsupported: .unsupported
+        case .failed: .failed
+        }
+        let result = PXECore.ReferencedImagePreparationResult(
+            commandID: operationID,
+            imageID: request.imageID,
+            referencedLocationID: request.referencedLocationID,
+            managedLocationID: PXECore.ReferencedImagePreparationResult.referenceOnlyManagedLocationID,
+            sourceID: request.sourceID,
+            observationID: request.observationID,
+            sourceRevision: request.expectedSourceRevision,
+            observationFingerprintSHA256: request.observationFingerprintSHA256,
+            contentSHA256: request.expectedSHA256,
+            verifiedByteCount: request.expectedByteCount,
+            storedFilename: "",
+            catalogRevision: preflight.catalogRevision,
+            status: status,
+            profileID: nil,
+            storageMode: .referenceInPlace
+        )
+        try result.validate(commandID: operationID, for: request)
+        await progress?(ImportProgress(
+            phase: .complete,
+            bytesCopied: request.expectedByteCount,
+            totalBytes: request.expectedByteCount
+        ))
+        return result
+    }
+
     private nonisolated static func verifyReferencedDescriptor(
         _ input: FileHandle,
         bookmarkData: Data,
@@ -1783,6 +1897,139 @@ public actor ManagedLibrary {
         lease: PXECore.LibrarySourceLease
     ) async throws -> OnDemandMediaCacheEntry {
         try await onDemandMediaCache.commit(reservation, data: data, lease: lease)
+    }
+
+    /// Opens no user path and performs no catalog mutation. It revalidates the
+    /// persisted source/observation/bookmark authority against the supplied
+    /// descriptor, then streams the exact source into the helper-owned,
+    /// disposable publication cache. This is the reference-in-place session
+    /// lane; callers must release or revoke the lease after publication.
+    public func prepareReferencedPublicationSource(
+        fromReadOnlyFileHandle input: FileHandle,
+        request: PXECore.ReferencedImagePreparationRequest
+    ) async throws -> URL {
+        try request.validateForCurrentMutation()
+        guard let lease = request.sourceLease else {
+            throw ServiceError.invalidConfiguration(
+                "A referenced publication session requires a source lease."
+            )
+        }
+        try lease.validate()
+        let preflight = try await catalogStore.referencedImagePreparationPreflight(request)
+        guard let bookmarkData = preflight.referencedLocation.bookmarkData,
+              let bookmarkSHA256 = preflight.referencedLocation.bookmarkSHA256,
+              lease.sourceID == request.sourceID,
+              lease.sourceRevision == request.expectedSourceRevision,
+              lease.observationID == request.observationID,
+              lease.observationFingerprintSHA256 == request.observationFingerprintSHA256,
+              lease.bookmarkSHA256 == bookmarkSHA256,
+              lease.contentSHA256 == nil || lease.contentSHA256 == request.expectedSHA256,
+              lease.verifiedByteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced publication lease is not bound to the current source authority."
+            )
+        }
+        let descriptor = input.fileDescriptor
+        guard descriptor >= 0,
+              fcntl(descriptor, F_GETFL) & O_ACCMODE == O_RDONLY else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced publication source must use a read-only file handle."
+            )
+        }
+        let authoritySeal = try ReadOnlyISODescriptorVerifier.verifySourceObservationAuthority(
+            descriptor: descriptor,
+            source: preflight.source,
+            observation: preflight.observation,
+            fileBookmarkData: bookmarkData,
+            label: "referenced publication source"
+        )
+        guard authoritySeal.byteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced publication source size no longer matches its lease."
+            )
+        }
+        let key = try OnDemandMediaCacheKey(
+            sourceID: lease.sourceID,
+            generation: lease.generation,
+            relativePath: "publication/\(request.imageID.uuidString.lowercased()).iso",
+            contentSHA256: request.expectedSHA256
+        )
+        let reservation = try await onDemandMediaCache.reserve(
+            key: key,
+            lease: lease,
+            byteCount: request.expectedByteCount
+        )
+        let entry = try await onDemandMediaCache.commit(
+            reservation,
+            sourceFile: input,
+            lease: lease
+        )
+        do {
+            try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(
+                descriptor: descriptor,
+                source: preflight.source,
+                observation: preflight.observation,
+                fileBookmarkData: bookmarkData,
+                expectedSeal: authoritySeal
+            )
+        } catch {
+            try? await onDemandMediaCache.revoke(leaseID: lease.leaseID)
+            throw error
+        }
+        return sourceCacheDirectory
+            .appendingPathComponent("OnDemand", isDirectory: true)
+            .appendingPathComponent(entry.fileName)
+    }
+
+    /// Materializes a publication source only after an authenticated,
+    /// descriptor-bound lease has been admitted. The cache entry is the
+    /// publisher's source of truth for this operation; the original source
+    /// remains outside this method and is never a cleanup target.
+    public func preparePublicationSourceFile(
+        image: ManagedBootImage,
+        lease: PXECore.LibrarySourceLease
+    ) async throws -> URL {
+        try lease.validate()
+        guard lease.contentSHA256 == nil || lease.contentSHA256 == image.sha256,
+              lease.verifiedByteCount == image.byteCount,
+              let storedFilename = image.storedFilename else {
+            throw ServiceError.invalidConfiguration(
+                "The publication source lease is not bound to the selected image."
+            )
+        }
+        let sourceURL = imagesDirectory.appendingPathComponent(storedFilename)
+        var sourceMetadata = stat()
+        let descriptor = open(sourceURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw ServiceError.invalidConfiguration("The managed publication source is unavailable.")
+        }
+        let sourceFile = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? sourceFile.close() }
+        guard fstat(descriptor, &sourceMetadata) == 0,
+              sourceMetadata.st_mode & S_IFMT == S_IFREG,
+              sourceMetadata.st_nlink == 1,
+              sourceMetadata.st_size == image.byteCount else {
+            throw ServiceError.invalidConfiguration("The managed publication source changed size or type.")
+        }
+        let key = try OnDemandMediaCacheKey(
+            sourceID: lease.sourceID,
+            generation: lease.generation,
+            relativePath: "publication/\(image.id.uuidString.lowercased()).iso",
+            contentSHA256: image.sha256
+        )
+        let reservation = try await onDemandMediaCache.reserve(
+            key: key,
+            lease: lease,
+            byteCount: image.byteCount
+        )
+        let entry = try await onDemandMediaCache.commit(
+            reservation,
+            sourceFile: sourceFile,
+            lease: lease
+        )
+        return sourceCacheDirectory
+            .appendingPathComponent("OnDemand", isDirectory: true)
+            .appendingPathComponent(entry.fileName)
     }
 
     public func readSourceDerivedMedia(

@@ -21,6 +21,7 @@ public actor BootScriptPublisher {
     private var qualificationRecords: [PXECore.QualificationEvidenceRecord]
     private let qualificationGenerationID: UUID?
     private let qualificationDimensionsForImage: @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
+    private var publicationSourceURLs: [UUID: URL] = [:]
 
     public init(
         libraryRoot: URL,
@@ -101,14 +102,17 @@ public actor BootScriptPublisher {
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
     }
 
-    private nonisolated func readinessValidator() -> BootReadinessValidator {
+    private func readinessValidator() -> BootReadinessValidator {
         BootReadinessValidator(
             manifest: recipeManifest,
             packID: recipePackID,
             packVersion: recipePackVersion,
             manifestSHA256: recipePackManifestSHA256,
             requirePackBinding: requireRecipePackBinding,
-            windowsMediaQualifications: windowsMediaQualifications
+            windowsMediaQualifications: windowsMediaQualifications,
+            sourceURLProvider: { [publicationSourceURLs] image in
+                publicationSourceURLs[image.id]
+            }
         )
     }
 
@@ -125,6 +129,21 @@ public actor BootScriptPublisher {
         _ records: [PXECore.QualificationEvidenceRecord]
     ) {
         qualificationRecords = records
+    }
+
+    /// Installs a short-lived, lease-backed source projection for one
+    /// publication operation. The map is actor-owned and is cleared by the
+    /// runtime after activation or failure.
+    public func setPublicationSourceURLs(_ values: [UUID: URL]) {
+        publicationSourceURLs = values
+    }
+
+    public func hasPublicationSourceURL(for imageID: UUID) -> Bool {
+        publicationSourceURLs[imageID] != nil
+    }
+
+    public func clearPublicationSourceURLs() {
+        publicationSourceURLs.removeAll(keepingCapacity: true)
     }
 
     /// Conservative capacity needed when APFS cloning is unavailable and all
@@ -915,15 +934,19 @@ public actor BootScriptPublisher {
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         var result: [BootGenerationAsset] = []
-        guard let storedFilename = image.storedFilename else {
+        let sourceURL: URL
+        if let projected = publicationSourceURLs[image.id] {
+            sourceURL = projected
+        } else if let storedFilename = image.storedFilename {
+            sourceURL = libraryRoot.appendingPathComponent("Images/\(storedFilename)")
+        } else {
             throw ServiceError.invalidConfiguration(
                 "Referenced-only media cannot be included in a boot generation before explicit preparation."
             )
         }
-        let sourceURL = libraryRoot.appendingPathComponent("Images/\(storedFilename)")
         try validateRegularFile(
             sourceURL,
-            expectedPermissions: nil,
+            expectedPermissions: publicationSourceURLs[image.id] == nil ? nil : 0o600,
             expectedByteCount: image.byteCount,
             expectedOwner: geteuid()
         )

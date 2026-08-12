@@ -49,6 +49,7 @@ public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
     case commandMismatch
     case kindMismatch
     case embeddedCommandMismatch
+    case sourceLeaseRequired
 
     public var errorDescription: String? {
         switch self {
@@ -59,6 +60,7 @@ public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
         case .commandMismatch: "The XPC response command ID does not match the request."
         case .kindMismatch: "The XPC response payload kind does not match the request."
         case .embeddedCommandMismatch: "The typed XPC response command ID does not match its envelope."
+        case .sourceLeaseRequired: "The current descriptor mutation lane requires a source lease."
         }
     }
 }
@@ -456,6 +458,27 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .removeImage(let request): try request.validate()
         case .diagnostics(let payload): try payload.validate()
         default: break
+        }
+    }
+
+    /// Applies the current v20 capability gate after ordinary envelope and
+    /// payload decoding. Historical records may decode an absent lease, but a
+    /// live descriptor mutation must not execute without one.
+    public func validateCurrentSourceLeaseMutation(at now: Date = Date()) throws {
+        try validate(at: now)
+        switch payload {
+        case .reconcileLibrarySourceObservation(let request):
+            guard request.sourceLease != nil else {
+                throw DaemonXPCContractError.sourceLeaseRequired
+            }
+            try request.validateForCurrentMutation()
+        case .prepareReferencedImage(let request):
+            guard request.sourceLease != nil else {
+                throw DaemonXPCContractError.sourceLeaseRequired
+            }
+            try request.validateForCurrentMutation()
+        default:
+            break
         }
     }
 }

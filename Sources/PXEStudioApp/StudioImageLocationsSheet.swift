@@ -115,7 +115,7 @@ struct StudioImageLocationsSheet: View {
             Button("Cancel", role: .cancel) { pendingPreparation = nil }
         } message: { candidate in
             Text(
-                "PXEase will make a verified managed copy of \(candidate.filename) and leave the original in \(candidate.sourceName) untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
+                "PXEase will verify \(candidate.filename) in place and create only disposable derived PXE artifacts. The original in \(candidate.sourceName) remains user-owned and untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
             )
         }
         .alert(
@@ -301,7 +301,7 @@ struct StudioImageLocationsSheet: View {
             .accessibilityIdentifier("images.locations.prepare.ready")
         case .blocked(let detail):
             preparationResultNotice(
-                title: "Managed copy needs attention",
+                title: "Referenced source needs attention",
                 detail: detail,
                 symbol: "exclamationmark.triangle.fill",
                 tint: StudioPalette.amber,
@@ -311,7 +311,7 @@ struct StudioImageLocationsSheet: View {
         case .cancelled:
             preparationResultNotice(
                 title: "Preparation cancelled",
-                detail: "PXEase stopped waiting for this preparation. Refresh the image locations before retrying if the helper may already have committed the managed copy.",
+                detail: "PXEase stopped waiting for this source verification. Refresh the image locations before retrying if the helper may already have created disposable session artifacts.",
                 symbol: "stop.circle",
                 tint: StudioPalette.amber,
                 candidate: candidate
@@ -378,9 +378,9 @@ struct StudioImageLocationsSheet: View {
             ProgressView()
                 .controlSize(.small)
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                Text(model.imagePreparationOperationLabel(for: image.id) ?? "Preparing a verified managed copy…")
+                Text(model.imagePreparationOperationLabel(for: image.id) ?? "Verifying the referenced source…")
                     .font(.callout.weight(.medium))
-                Text("Copying, classifying, and validating can take several minutes. The original ISO is not modified.")
+                Text("Verifying and preparing disposable PXE artifacts can take several minutes. The original ISO is not modified.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

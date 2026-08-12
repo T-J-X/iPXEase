@@ -1038,7 +1038,7 @@ enum StudioImagePreparationPresentation {
 
     static func detail(for image: StudioBootImage) -> String? {
         guard image.isReferencedOnly, image.readiness != .ready else { return nil }
-        return "This user-owned ISO stays in its original folder. PXEase must verify the exact source and create a managed copy before inspecting boot assets or offering firmware-specific profile choices."
+        return "This user-owned ISO stays in its original folder. PXEase verifies the exact source in place and stores only the minimum reference plus disposable derived artifacts needed for PXE serving."
     }
 }
 

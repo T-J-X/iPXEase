@@ -1,7 +1,12 @@
 import Foundation
 
 public struct BackendCapabilities: Codable, Sendable, Equatable {
-    public static let protocolVersion = 19
+    /// v20 makes the descriptor mutation/publication capability explicit:
+    /// current source reconciliation and referenced preparation require a
+    /// validated LibrarySourceLease. v19 remains a historical wire value in
+    /// persisted envelopes, but is not accepted by the current helper.
+    public static let protocolVersion = 20
+    public static let previousProtocolVersion = 19
     public var negotiatedVersion: Int
     public var supportsProxyDHCP: Bool
     public var supportsWindowsSMB: Bool

@@ -97,6 +97,12 @@ struct SourceObservationRuntimeTests {
         admissionPayload.expectedSourceRevision = verified.sourceRevision
         admissionPayload.intent = .addReference
         admissionPayload.admissionEvidence = .init(identity: verified.identity)
+        admissionPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: admissionPayload,
+            observationFingerprintSHA256: verified.identity.observationFingerprintSHA256,
+            contentSHA256: verified.identity.contentSHA256,
+            byteCount: verified.identity.verifiedByteCount
+        )
         let admissionRequest = DaemonXPCRequest(
             commandID: UUID(uuidString: "B77872F8-7307-405A-B2D6-2E91998C7D4A")!,
             payload: .reconcileLibrarySourceObservation(admissionPayload)
@@ -181,6 +187,12 @@ struct SourceObservationRuntimeTests {
         admissionPayload.expectedSourceRevision = verified.sourceRevision
         admissionPayload.intent = .addReference
         admissionPayload.admissionEvidence = .init(identity: verified.identity)
+        admissionPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: admissionPayload,
+            observationFingerprintSHA256: verified.identity.observationFingerprintSHA256,
+            contentSHA256: verified.identity.contentSHA256,
+            byteCount: verified.identity.verifiedByteCount
+        )
         let admissionRequest = DaemonXPCRequest(
             payload: .reconcileLibrarySourceObservation(admissionPayload)
         )
@@ -211,6 +223,49 @@ struct SourceObservationRuntimeTests {
             expectedSHA256: admitted.contentSHA256,
             expectedByteCount: admitted.verifiedByteCount
         )
+        let currentStore = CatalogStore(catalogURL: fixture.catalogURL)
+        let currentSource = try #require(
+            try await currentStore.listLibrarySources().first { $0.id == fixture.source.id }
+        )
+        let currentObservation = try #require(
+            try await currentStore.listDiscoveredLibraryImages(sourceID: fixture.source.id)
+                .first { $0.id == fixture.observation.id }
+        )
+        var sessionPreparation = preparation
+        sessionPreparation.sourceLease = try LibrarySourceLease.issue(
+            source: currentSource,
+            observation: currentObservation,
+            bookmarkSHA256: admissionPayload.bookmarkSHA256,
+            generation: 1,
+            issuedAt: Date().addingTimeInterval(-1),
+            lifetime: 120
+        )
+        let sessionLibrary = try ManagedLibrary(
+            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
+            mounter: nil
+        )
+        let sessionDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let projectedSource = try await sessionLibrary.prepareReferencedPublicationSource(
+            fromReadOnlyFileHandle: sessionDescriptor,
+            request: sessionPreparation
+        )
+        try sessionDescriptor.close()
+        #expect(try Data(contentsOf: projectedSource) == fixture.observedBytes)
+        #expect(!FileManager.default.fileExists(
+            atPath: fixture.baseRoot.appendingPathComponent("Library/Images").path
+                + "/\(imageID.uuidString).iso"
+        ))
+        #expect(try Data(contentsOf: fixture.observedISO) == fixture.observedBytes)
+        try await sessionLibrary.releaseSourceLease(try #require(sessionPreparation.sourceLease?.leaseID))
+        _ = try await sessionLibrary.pruneLibrarySourceDerivedCache(
+            .init(
+                sourceID: sessionPreparation.sourceID,
+                expectedSourceRevision: sessionPreparation.expectedSourceRevision
+            ),
+            commandID: UUID()
+        )
+        #expect(!FileManager.default.fileExists(atPath: projectedSource.path))
+
         let genericRequest = DaemonXPCRequest(
             payload: .prepareReferencedImage(preparation)
         )
@@ -219,7 +274,7 @@ struct SourceObservationRuntimeTests {
         #expect(genericResponse.failure?.message.contains("dedicated read-only file-handle") == true)
 
         let unauthorizedRequest = DaemonXPCRequest(
-            payload: .prepareReferencedImage(preparation)
+            payload: .prepareReferencedImage(sessionPreparation)
         )
         let unauthorizedDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
         let unauthorizedResponse = await runtime.prepareReferencedImage(
@@ -232,6 +287,33 @@ struct SourceObservationRuntimeTests {
         )
         try unauthorizedDescriptor.close()
         #expect(unauthorizedResponse.failure?.code == "managementOwnerMismatch")
+
+        let referenceOnlyRequest = DaemonXPCRequest(
+            payload: .prepareReferencedImage(sessionPreparation)
+        )
+        let referenceOnlyDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let referenceOnlyResponse = await runtime.prepareReferencedImage(
+            referenceOnlyRequest,
+            readOnlyFileHandle: referenceOnlyDescriptor,
+            client: fixture.owner
+        )
+        try referenceOnlyDescriptor.close()
+        guard case .referencedImagePrepared(let referenceOnlyResult) = try referenceOnlyResponse.successPayload(
+            for: referenceOnlyRequest
+        ) else {
+            Issue.record("The current preparation route did not return a reference-only receipt")
+            return
+        }
+        #expect(referenceOnlyResult.storageMode == .referenceInPlace)
+        #expect(referenceOnlyResult.managedLocationID == ReferencedImagePreparationResult.referenceOnlyManagedLocationID)
+        #expect(referenceOnlyResult.storedFilename.isEmpty)
+        #expect(referenceOnlyResult.catalogRevision == admitted.catalogRevision)
+        let unchangedLocations = try await currentStore.listImageLocations(for: imageID)
+        #expect(unchangedLocations.storageMode == .referenced)
+        #expect(unchangedLocations.locations.count == 1)
+        #expect(!FileManager.default.fileExists(
+            atPath: fixture.baseRoot.appendingPathComponent("Library/Images/(imageID.uuidString).iso").path
+        ))
 
         let commandID = UUID(uuidString: "B172E5F7-98B0-448A-AE01-E6725CBE918B")!
         let library = try ManagedLibrary(
@@ -581,6 +663,12 @@ struct SourceObservationRuntimeTests {
         var collidingPayload = fixture.reconciliation
         collidingPayload.bookmarkData = Data("different-bookmark-authority".utf8)
         collidingPayload.bookmarkSHA256 = OpaqueBookmarkGrant.digest(collidingPayload.bookmarkData)
+        collidingPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: collidingPayload,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
         let collisionRequest = DaemonXPCRequest(
             commandID: commandID,
             payload: .reconcileLibrarySourceObservation(collidingPayload)
@@ -679,6 +767,13 @@ private struct SourceObservationRuntimeFixture {
             expectedSourceRevision: persistedSource.revision,
             bookmarkData: try sourceObservationRuntimeBookmark(for: observedISO)
         )
+        var leasedReconciliation = reconciliation
+        leasedReconciliation.sourceLease = try sourceObservationRuntimeLease(
+            for: leasedReconciliation,
+            observationFingerprintSHA256: persistedObservation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: persistedObservation.byteCount
+        )
         let policy = ManagementOwnerPolicy(
             store: ManagementPolicyStore(
                 databaseURL: baseRoot.appendingPathComponent("State/management.sqlite3")
@@ -694,7 +789,7 @@ private struct SourceObservationRuntimeFixture {
             observedBytes: observedBytes,
             source: persistedSource,
             observation: persistedObservation,
-            reconciliation: reconciliation,
+            reconciliation: leasedReconciliation,
             policy: policy,
             owner: DaemonXPCClientIdentity(
                 processIdentifier: 9_301,
@@ -780,6 +875,28 @@ private func sourceObservationRuntimeBookmark(for url: URL) throws -> Data {
         options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
         includingResourceValuesForKeys: nil,
         relativeTo: nil
+    )
+}
+
+private func sourceObservationRuntimeLease(
+    for request: LibrarySourceObservationReconciliationRequest,
+    observationFingerprintSHA256: String,
+    contentSHA256: String?,
+    byteCount: Int64
+) throws -> LibrarySourceLease {
+    let issuedAt = Date().addingTimeInterval(-1)
+    return try LibrarySourceLease(
+        sessionID: UUID(),
+        sourceID: request.sourceID,
+        sourceRevision: request.expectedSourceRevision,
+        observationID: request.observationID,
+        generation: 1,
+        bookmarkSHA256: request.bookmarkSHA256,
+        observationFingerprintSHA256: observationFingerprintSHA256,
+        contentSHA256: contentSHA256,
+        verifiedByteCount: byteCount,
+        issuedAt: issuedAt,
+        expiresAt: issuedAt.addingTimeInterval(120)
     )
 }
 

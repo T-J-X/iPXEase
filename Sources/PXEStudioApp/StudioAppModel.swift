@@ -580,7 +580,7 @@ final class StudioAppModel {
             return "Refresh Image Locations and ISO Folders to confirm an available exact referenced ISO."
         }
         if isPreparingReferencedImage {
-            return "Wait for the current image preparation to finish."
+            return "Wait for the current referenced-source verification to finish."
         }
         if isImporting {
             return "Wait for the current image import to finish."
@@ -591,7 +591,7 @@ final class StudioAppModel {
         if !canBeginPrivilegedOperation || !hasPrivilegedServiceAuthority {
             return imageLocationManagementHelp
         }
-        return "Make a verified PXEase-managed copy and keep the original ISO untouched."
+        return "Verify the referenced source in place and keep the original ISO untouched; PXEase creates only disposable derived PXE artifacts."
     }
 
     func imagePreparationHelp(for imageID: UUID) -> String {
@@ -1143,7 +1143,7 @@ final class StudioAppModel {
               canStartReferencedImagePreparation,
               let operationID = beginOperation(
                   .imagePreparation(imageID),
-                  label: "Preparing a verified managed copy…"
+                  label: "Verifying the referenced source and preparing disposable PXE artifacts…"
               ) else { return }
 
         imagePreparationResults[imageID] = nil
@@ -1208,12 +1208,12 @@ final class StudioAppModel {
         case .actionRequired:
             return .blocked(
                 image.note
-                    ?? "The managed copy was created, but the authoritative service still reports Action Required."
+                    ?? "The referenced source was retained in place, but the authoritative service still reports Action Required."
             )
         case .unsupported:
             return .blocked(
                 image.note
-                    ?? "The managed copy was created, but the authoritative service reports that this image is unsupported."
+                    ?? "The referenced source was retained in place, but the authoritative service reports that this image is unsupported."
             )
         case .importing:
             return .blocked(

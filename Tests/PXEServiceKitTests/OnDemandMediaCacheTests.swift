@@ -4,8 +4,31 @@ import Testing
 @testable import PXECore
 @testable import PXEServiceKit
 
+private enum CachePersistenceTestError: Error, Equatable {
+    case interrupted
+}
+
+private final class PersistenceFaultPlan: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: OnDemandMediaCachePersistenceBoundary?
+
+    func failNext(_ boundary: OnDemandMediaCachePersistenceBoundary) {
+        lock.lock()
+        pending = boundary
+        lock.unlock()
+    }
+
+    func hook(_ boundary: OnDemandMediaCachePersistenceBoundary) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard pending == boundary else { return }
+        pending = nil
+        throw CachePersistenceTestError.interrupted
+    }
+}
+
 struct OnDemandMediaCacheTests {
-    @Test("bounded derived cache commits, reads, and replays its journal")
+    @Test("bounded derived cache commits, reads, and reopens its checkpoint")
     func commitReadAndReplay() async throws {
         let root = try makeCacheDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -93,21 +116,132 @@ struct OnDemandMediaCacheTests {
             lease: lease,
             now: lease.issuedAt.addingTimeInterval(4)
         ) == bytes)
-        await #expect(throws: OnDemandMediaCacheError.self) {
+        let releasedError = await #expect(throws: OnDemandMediaCacheError.self) {
             try await reopened.read(
                 key: releasedKey,
                 lease: releasedLease,
                 now: releasedLease.issuedAt.addingTimeInterval(3)
             )
         }
-        await #expect(throws: OnDemandMediaCacheError.self) {
+        #expect(releasedError == .invalid("The derived-cache entry is not pinned to this lease."))
+        let revokedError = await #expect(throws: OnDemandMediaCacheError.self) {
             try await reopened.read(
                 key: revokedKey,
                 lease: revokedLease,
                 now: revokedLease.issuedAt.addingTimeInterval(3)
             )
         }
+        #expect(revokedError == .leaseRevoked)
+        for index in 0..<520 {
+            try await reopened.release(
+                leaseID: revokedLease.leaseID,
+                now: revokedLease.issuedAt.addingTimeInterval(TimeInterval(10 + index))
+            )
+        }
+        let secondReopen = try OnDemandMediaCache(root: root, quotaBytes: 1_024 * 1_024)
+        let thirdReopen = try OnDemandMediaCache(root: root, quotaBytes: 1_024 * 1_024)
+        let secondReopenError = await #expect(throws: OnDemandMediaCacheError.self) {
+            try await secondReopen.read(
+                key: revokedKey,
+                lease: revokedLease,
+                now: revokedLease.issuedAt.addingTimeInterval(600)
+            )
+        }
+        #expect(secondReopenError == .leaseRevoked)
+        let thirdReopenError = await #expect(throws: OnDemandMediaCacheError.self) {
+            try await thirdReopen.read(
+                key: revokedKey,
+                lease: revokedLease,
+                now: revokedLease.issuedAt.addingTimeInterval(601)
+            )
+        }
+        #expect(thirdReopenError == .leaseRevoked)
         #expect((await reopened.snapshot()).count == 3)
+    }
+
+    @Test("descriptor-backed commit streams a read-only source into the owned cache")
+    func descriptorBackedCommit() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = Data(repeating: 0x5A, count: 128 * 1_024)
+        let source = root.deletingLastPathComponent().appendingPathComponent("source-\(UUID().uuidString).iso")
+        defer { try? FileManager.default.removeItem(at: source) }
+        try bytes.write(to: source)
+        let lease = try leaseFixture(byteCount: Int64(bytes.count), observationID: UUID())
+        let key = try cacheKey(for: bytes, sourceID: lease.sourceID, generation: lease.generation)
+        let cache = try OnDemandMediaCache(root: root.appendingPathComponent("cache", isDirectory: true), quotaBytes: Int64(bytes.count) * 2)
+        let reservation = try await cache.reserve(key: key, lease: lease, byteCount: Int64(bytes.count), now: lease.issuedAt)
+        let sourceHandle = try FileHandle(forReadingFrom: source)
+        defer { try? sourceHandle.close() }
+        let entry = try await cache.commit(
+            reservation,
+            sourceFile: sourceHandle,
+            lease: lease,
+            now: lease.issuedAt.addingTimeInterval(1)
+        )
+        #expect(entry.byteCount == Int64(bytes.count))
+        #expect(try await cache.read(key: key, lease: lease, now: lease.issuedAt.addingTimeInterval(2)) == bytes)
+        #expect(try Data(contentsOf: source) == bytes)
+
+        let writableKey = try cacheKey(
+            for: bytes,
+            sourceID: lease.sourceID,
+            generation: lease.generation,
+            path: "writable-source.iso"
+        )
+        let writableReservation = try await cache.reserve(
+            key: writableKey,
+            lease: lease,
+            byteCount: Int64(bytes.count),
+            now: lease.issuedAt.addingTimeInterval(3)
+        )
+        let writableHandle = try FileHandle(forWritingTo: source)
+        defer { try? writableHandle.close() }
+        await #expect(throws: OnDemandMediaCacheError.self) {
+            try await cache.commit(
+                writableReservation,
+                sourceFile: writableHandle,
+                lease: lease,
+                now: lease.issuedAt.addingTimeInterval(4)
+            )
+        }
+    }
+
+    @Test("managed-library publication wrapper releases and prunes only owned cache bytes")
+    func managedLibraryPublicationWrapperLifecycle() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        let imagesDirectory = await library.imagesDirectory
+        let bytes = Data("managed-publication-source".utf8)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let imageID = UUID()
+        let storedFilename = "\(imageID.uuidString).iso"
+        try bytes.write(to: imagesDirectory.appendingPathComponent(storedFilename))
+        var lease = try leaseFixture(byteCount: Int64(bytes.count), observationID: UUID())
+        lease.contentSHA256 = digest
+        let image = ManagedBootImage(
+            id: imageID,
+            originalFilename: storedFilename,
+            storedFilename: storedFilename,
+            byteCount: Int64(bytes.count),
+            sha256: digest,
+            importedAt: lease.issuedAt,
+            classification: .unknown,
+            state: .actionRequired
+        )
+        let projectedURL = try await library.preparePublicationSourceFile(image: image, lease: lease)
+        #expect(try Data(contentsOf: projectedURL) == bytes)
+        #expect(projectedURL.path.hasPrefix(library.sourceCacheDirectory.path + "/"))
+        try await library.releaseSourceLease(lease.leaseID)
+        let prune = try await library.pruneLibrarySourceDerivedCache(
+            .init(sourceID: lease.sourceID, expectedSourceRevision: lease.sourceRevision),
+            commandID: UUID()
+        )
+        #expect(prune.prunedByteCount >= Int64(bytes.count))
+        #expect(!FileManager.default.fileExists(atPath: projectedURL.path))
+        #expect(try Data(contentsOf: imagesDirectory.appendingPathComponent(storedFilename)) == bytes)
     }
 
     @Test("cache rejects tampered bytes and enforces release and revocation")
@@ -270,6 +404,168 @@ struct OnDemandMediaCacheTests {
         }
     }
 
+    @Test("expired and disconnected sessions are swept before quota and prune decisions")
+    func expiryAndSessionSweep() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = Data("expiring-asset".utf8)
+        let issuedAt = Date(timeIntervalSince1970: 1_900_000_000)
+        let lease = try leaseFixture(
+            byteCount: Int64(bytes.count),
+            observationID: UUID(),
+            issuedAt: issuedAt,
+            lifetime: 10
+        )
+        let key = try cacheKey(for: bytes, sourceID: lease.sourceID, generation: lease.generation)
+        let cache = try OnDemandMediaCache(root: root, quotaBytes: Int64(bytes.count))
+        let reservation = try await cache.reserve(key: key, lease: lease, byteCount: Int64(bytes.count), now: issuedAt)
+        _ = try await cache.commit(reservation, data: bytes, lease: lease, now: issuedAt.addingTimeInterval(1))
+        try await cache.sweepExpired(at: issuedAt.addingTimeInterval(11))
+        #expect((await cache.snapshot()).first?.leaseIDs.isEmpty == true)
+        let pruned = try await cache.prune(sourceID: lease.sourceID, now: issuedAt.addingTimeInterval(12))
+        #expect(pruned.removedEntryCount == 1)
+
+        let sessionLease = try leaseFixture(
+            byteCount: Int64(bytes.count),
+            observationID: UUID(),
+            issuedAt: issuedAt.addingTimeInterval(20),
+            lifetime: 30
+        )
+        let sessionKey = try cacheKey(
+            for: bytes,
+            sourceID: sessionLease.sourceID,
+            generation: sessionLease.generation,
+            path: "session.iso"
+        )
+        let sessionReservation = try await cache.reserve(
+            key: sessionKey,
+            lease: sessionLease,
+            byteCount: Int64(bytes.count),
+            now: sessionLease.issuedAt
+        )
+        _ = try await cache.commit(
+            sessionReservation,
+            data: bytes,
+            lease: sessionLease,
+            now: sessionLease.issuedAt.addingTimeInterval(1)
+        )
+        try await cache.releaseSession(
+            sessionID: sessionLease.sessionID,
+            now: sessionLease.issuedAt.addingTimeInterval(2)
+        )
+        let reopened = try OnDemandMediaCache(root: root, quotaBytes: Int64(bytes.count))
+        #expect((await reopened.snapshot()).first?.leaseIDs.isEmpty == true)
+    }
+
+    @Test("only validated cache artifacts and temporary files are recovered as orphans")
+    func orphanRecovery() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let orphan = root.appendingPathComponent("entry-\(String(repeating: "a", count: 64)).bin")
+        try Data("orphan".utf8).write(to: orphan)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: orphan.path)
+        let temporary = root.appendingPathComponent(
+            OnDemandMediaCache.temporaryFileName(
+                for: root.appendingPathComponent("state.json"),
+                token: UUID(uuidString: "20000000-0000-0000-0000-000000000001")!
+            )
+        )
+        try Data("temporary".utf8).write(to: temporary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+        _ = try OnDemandMediaCache(root: root, quotaBytes: 1_024)
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        #expect(!FileManager.default.fileExists(atPath: temporary.path))
+    }
+
+    @Test("checkpoint interruptions leave a coherent state for reopen and expiry sweep")
+    func persistenceBoundaries() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = PersistenceFaultPlan()
+        let bytes = Data("checkpoint".utf8)
+        let lease = try leaseFixture(byteCount: Int64(bytes.count), observationID: UUID())
+        let key = try cacheKey(for: bytes, sourceID: lease.sourceID, generation: lease.generation)
+        let cache = try OnDemandMediaCache(
+            root: root,
+            quotaBytes: 1_024,
+            persistenceHook: plan.hook
+        )
+
+        plan.failNext(.beforeTemporaryWrite)
+        let firstError = await #expect(throws: CachePersistenceTestError.self) {
+            _ = try await cache.reserve(key: key, lease: lease, byteCount: Int64(bytes.count), now: lease.issuedAt)
+        }
+        #expect(firstError == .interrupted)
+        #expect((await cache.snapshot()).isEmpty)
+
+        plan.failNext(.afterTemporaryFileSync)
+        let secondError = await #expect(throws: CachePersistenceTestError.self) {
+            _ = try await cache.reserve(key: key, lease: lease, byteCount: Int64(bytes.count), now: lease.issuedAt)
+        }
+        #expect(secondError == .interrupted)
+        #expect(
+            try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasSuffix(".tmp") }.isEmpty
+        )
+
+        plan.failNext(.afterStateReplace)
+        let thirdError = await #expect(throws: CachePersistenceTestError.self) {
+            _ = try await cache.reserve(key: key, lease: lease, byteCount: Int64(bytes.count), now: lease.issuedAt)
+        }
+        #expect(thirdError == .interrupted)
+        let reopened = try OnDemandMediaCache(root: root, quotaBytes: 1_024)
+        try await reopened.sweepExpired(at: lease.expiresAt.addingTimeInterval(1))
+        let replacementLease = try leaseFixture(
+            byteCount: Int64(bytes.count),
+            observationID: UUID(),
+            issuedAt: lease.expiresAt.addingTimeInterval(1)
+        )
+        let replacementKey = try cacheKey(
+            for: bytes,
+            sourceID: replacementLease.sourceID,
+            generation: replacementLease.generation,
+            path: "replacement.iso"
+        )
+        _ = try await reopened.reserve(
+            key: replacementKey,
+            lease: replacementLease,
+            byteCount: Int64(bytes.count),
+            now: replacementLease.issuedAt
+        )
+    }
+
+    @Test("an interrupted entry replacement is recovered as a managed orphan")
+    func interruptedEntryReplacement() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = PersistenceFaultPlan()
+        let bytes = Data("orphan-after-entry-move".utf8)
+        let lease = try leaseFixture(byteCount: Int64(bytes.count), observationID: UUID())
+        let key = try cacheKey(for: bytes, sourceID: lease.sourceID, generation: lease.generation)
+        let cache = try OnDemandMediaCache(root: root, quotaBytes: 1_024, persistenceHook: plan.hook)
+        let reservation = try await cache.reserve(
+            key: key,
+            lease: lease,
+            byteCount: Int64(bytes.count),
+            now: lease.issuedAt
+        )
+        plan.failNext(.afterEntryReplaceBeforeCheckpoint)
+        let error = await #expect(throws: CachePersistenceTestError.self) {
+            _ = try await cache.commit(
+                reservation,
+                data: bytes,
+                lease: lease,
+                now: lease.issuedAt.addingTimeInterval(1)
+            )
+        }
+        #expect(error == .interrupted)
+        let entryURL = root.appendingPathComponent("entry-\(key.storageIdentifier).bin")
+        #expect(FileManager.default.fileExists(atPath: entryURL.path))
+        let reopened = try OnDemandMediaCache(root: root, quotaBytes: 1_024)
+        #expect(!FileManager.default.fileExists(atPath: entryURL.path))
+        #expect((await reopened.snapshot()).isEmpty)
+    }
+
     @Test("lease diagnostics identify the rejected digest field")
     func diagnosticNamesField() throws {
         let source = LibrarySource(
@@ -311,9 +607,11 @@ struct OnDemandMediaCacheTests {
     private func leaseFixture(
         byteCount: Int64,
         observationID: UUID,
-        generation: UInt64 = 1
+        generation: UInt64 = 1,
+        issuedAt: Date = Date().addingTimeInterval(-1),
+        lifetime: TimeInterval = 60,
+        sessionID: UUID = UUID()
     ) throws -> LibrarySourceLease {
-        let issuedAt = Date(timeIntervalSince1970: 1_900_000_000)
         let source = LibrarySource(
             id: UUID(uuidString: "4CE5F567-167A-43E8-898A-91F217E205E0")!,
             name: "Reference",
@@ -332,9 +630,10 @@ struct OnDemandMediaCacheTests {
             source: source,
             observation: observation,
             bookmarkSHA256: String(repeating: "a", count: 64),
+            sessionID: sessionID,
             generation: generation,
             issuedAt: issuedAt,
-            lifetime: 60
+            lifetime: lifetime
         )
     }
 

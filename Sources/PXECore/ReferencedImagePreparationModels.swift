@@ -120,11 +120,38 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
             }
         }
     }
+
+    /// Current descriptor mutation/publication lanes require the short-lived
+    /// capability. Decoding remains optional so historical replay records can
+    /// still be inspected without silently gaining authority.
+    public func validateForCurrentMutation() throws {
+        try validate()
+        guard sourceLease != nil else {
+            throw ReferencedImagePreparationContractError.invalid(
+                "Current referenced-image preparation requires a source lease."
+            )
+        }
+    }
 }
 
-/// Proof that the exact referenced ISO was copied, classified, and committed as
-/// a managed location. This result contains no absolute path or bookmark data.
+public enum ReferencedImagePreparationStorageMode: String, Codable, Hashable, Sendable {
+    /// The historical, explicitly requested workflow that creates a managed
+    /// copy and promotes it in the catalog.
+    case managedCopy
+
+    /// The current workflow: the user-owned source remains the primary
+    /// reference and PXEase retains only disposable derived/session artifacts.
+    case referenceInPlace
+}
+
+/// Proof that the exact referenced ISO was admitted for either the explicit
+/// managed-copy workflow or the current reference-in-place workflow. This
+/// result contains no absolute path or bookmark data.
 public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
+    public static let referenceOnlyManagedLocationID = UUID(
+        uuidString: "00000000-0000-0000-0000-000000000000"
+    )!
+
     public var commandID: UUID
     public var imageID: UUID
     public var referencedLocationID: UUID
@@ -139,6 +166,7 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
     public var catalogRevision: UInt64
     public var status: BootImageStatus
     public var profileID: UUID?
+    public var storageMode: ReferencedImagePreparationStorageMode
 
     public init(
         commandID: UUID,
@@ -154,7 +182,8 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
         storedFilename: String,
         catalogRevision: UInt64,
         status: BootImageStatus,
-        profileID: UUID? = nil
+        profileID: UUID? = nil,
+        storageMode: ReferencedImagePreparationStorageMode = .managedCopy
     ) {
         self.commandID = commandID
         self.imageID = imageID
@@ -170,6 +199,36 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
         self.catalogRevision = catalogRevision
         self.status = status
         self.profileID = profileID
+        self.storageMode = storageMode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case commandID, imageID, referencedLocationID, managedLocationID
+        case sourceID, observationID, sourceRevision, observationFingerprintSHA256
+        case contentSHA256, verifiedByteCount, storedFilename, catalogRevision
+        case status, profileID, storageMode
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.commandID = try values.decode(UUID.self, forKey: .commandID)
+        self.imageID = try values.decode(UUID.self, forKey: .imageID)
+        self.referencedLocationID = try values.decode(UUID.self, forKey: .referencedLocationID)
+        self.managedLocationID = try values.decode(UUID.self, forKey: .managedLocationID)
+        self.sourceID = try values.decode(UUID.self, forKey: .sourceID)
+        self.observationID = try values.decode(UUID.self, forKey: .observationID)
+        self.sourceRevision = try values.decode(UInt64.self, forKey: .sourceRevision)
+        self.observationFingerprintSHA256 = try values.decode(String.self, forKey: .observationFingerprintSHA256)
+        self.contentSHA256 = try values.decode(String.self, forKey: .contentSHA256)
+        self.verifiedByteCount = try values.decode(Int64.self, forKey: .verifiedByteCount)
+        self.storedFilename = try values.decode(String.self, forKey: .storedFilename)
+        self.catalogRevision = try values.decode(UInt64.self, forKey: .catalogRevision)
+        self.status = try values.decode(BootImageStatus.self, forKey: .status)
+        self.profileID = try values.decodeIfPresent(UUID.self, forKey: .profileID)
+        self.storageMode = try values.decodeIfPresent(
+            ReferencedImagePreparationStorageMode.self,
+            forKey: .storageMode
+        ) ?? .managedCopy
     }
 
     public func validate(
@@ -180,20 +239,19 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
         guard commandID == expectedCommandID,
               imageID == request.imageID,
               referencedLocationID == request.referencedLocationID,
-              managedLocationID != referencedImagePreparationNilUUID,
-              managedLocationID != request.referencedLocationID,
               sourceID == request.sourceID,
               observationID == request.observationID,
               sourceRevision == request.expectedSourceRevision,
               observationFingerprintSHA256 == request.observationFingerprintSHA256,
               contentSHA256 == request.expectedSHA256,
               verifiedByteCount == request.expectedByteCount,
-              catalogRevision == request.expectedCatalogRevision + 1 else {
+              (storageMode == .managedCopy
+                ? catalogRevision == request.expectedCatalogRevision + 1
+                : catalogRevision == request.expectedCatalogRevision) else {
             throw ReferencedImagePreparationContractError.invalid(
                 "The referenced-image preparation result is not bound to its request."
             )
         }
-        try validateReferencedImagePreparationFilename(storedFilename)
         switch status {
         case .ready, .actionRequired, .unsupported:
             break
@@ -202,12 +260,30 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
                 "A successful referenced-image preparation result has an invalid image status."
             )
         }
+        switch storageMode {
+        case .managedCopy:
+            guard managedLocationID != Self.referenceOnlyManagedLocationID,
+                  managedLocationID != request.referencedLocationID else {
+                throw ReferencedImagePreparationContractError.invalid(
+                    "A managed preparation result is missing its managed location identity."
+                )
+            }
+            try validateReferencedImagePreparationFilename(storedFilename)
+        case .referenceInPlace:
+            guard managedLocationID == Self.referenceOnlyManagedLocationID,
+                  storedFilename.isEmpty,
+                  profileID == nil else {
+                throw ReferencedImagePreparationContractError.invalid(
+                    "A reference-in-place result must not claim managed storage or a new profile."
+                )
+            }
+        }
         if let profileID, profileID == referencedImagePreparationNilUUID {
             throw ReferencedImagePreparationContractError.invalid(
                 "The prepared image profile identifier is invalid."
             )
         }
-        guard status == .ready || profileID == nil else {
+        guard storageMode == .referenceInPlace || status == .ready || profileID == nil else {
             throw ReferencedImagePreparationContractError.invalid(
                 "Only a Ready prepared image may identify a boot profile."
             )
@@ -217,7 +293,10 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
                 "A preparation result cannot identify an unrequested boot profile."
             )
         }
-        guard !request.createInitialProfile || status != .ready || profileID != nil else {
+        guard storageMode == .referenceInPlace
+            || !request.createInitialProfile
+            || status != .ready
+            || profileID != nil else {
             throw ReferencedImagePreparationContractError.invalid(
                 "A Ready prepared image is missing its requested initial boot profile."
             )
@@ -255,6 +334,4 @@ private func validateReferencedImagePreparationFilename(_ filename: String) thro
     }
 }
 
-private let referencedImagePreparationNilUUID = UUID(
-    uuidString: "00000000-0000-0000-0000-000000000000"
-)!
+private let referencedImagePreparationNilUUID = ReferencedImagePreparationResult.referenceOnlyManagedLocationID

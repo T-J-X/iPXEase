@@ -612,6 +612,36 @@ struct BootPublicationTests {
         }
     }
 
+    @Test("publication can consume a lease-backed cache source projection")
+    func publicationUsesCacheSourceProjection() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var image = try fixture.makeReadyImage(name: "cache projection")
+        let cacheRoot = fixture.root.appendingPathComponent("SourceCache/OnDemand", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        let projected = cacheRoot.appendingPathComponent("entry-\(UUID().uuidString).iso")
+        let source = fixture.root.appendingPathComponent("Images/\(image.id.uuidString).iso")
+        let sourceData = try Data(contentsOf: source)
+        try sourceData.write(to: projected)
+        image.storedFilename = nil
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: projected.path)
+        let publisher = fixture.publisher()
+        await publisher.setPublicationSourceURLs([image.id: projected])
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            serverAddress: "192.0.2.70",
+            httpPort: 8080
+        )
+        let asset = publication.generationURL.appendingPathComponent(
+            "Payloads/\(image.id.uuidString)/source.iso"
+        )
+        #expect(try Data(contentsOf: asset) == sourceData)
+        #expect(FileManager.default.fileExists(atPath: projected.path))
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+        await publisher.clearPublicationSourceURLs()
+    }
+
     @Test("validation rejects corrupted scripts, unsafe permissions, and changed assets before activation")
     func validationFailuresNeverActivate() async throws {
         for (index, corruption) in PublicationCorruption.allCases.enumerated() {
