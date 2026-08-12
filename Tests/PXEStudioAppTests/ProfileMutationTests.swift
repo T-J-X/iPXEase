@@ -225,6 +225,10 @@ struct ProfileMutationTests {
         #expect(profile.kernelArguments == secondImage.kernelArguments)
         #expect(profile.installMode == .manual)
         #expect(profile.automatedInstall == nil)
+        #expect(profile.customization?.family == .ubuntu)
+        #expect(profile.customization?.release == secondImage.release)
+        #expect(profile.customization?.architecture == .x86_64)
+        #expect(profile.customization?.blockedReasons.isEmpty == true)
 
         let studioDraft = StudioBootProfile(
             id: profile.id,
@@ -273,6 +277,10 @@ struct ProfileMutationTests {
         #expect(draft.sortOrder == 4)
         #expect(draft.allowedFirmware == image.supportedFirmware)
         #expect(draft.kernelArguments == image.kernelArguments)
+        #expect(draft.customization?.family == .archLinux)
+        #expect(draft.customization?.sourceMode == .managedCopy)
+        #expect(draft.customization?.blockedReasons == ["Detection-only derivative"])
+        #expect(draft.customization?.warnings.contains("Draft values are not support evidence and cannot unlock publication.") == true)
     }
 
     @Test("Action Required drafts can record firmware intent without enabling publication")

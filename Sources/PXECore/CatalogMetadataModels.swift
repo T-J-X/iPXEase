@@ -910,7 +910,83 @@ public extension BootProfile {
             }
             try automatedInstall.validateForPersistence()
         }
+        if let customization {
+            try customization.validateForPersistence()
+        }
         try CatalogMetadataValidation.timestampPair(createdAt: createdAt, updatedAt: updatedAt, field: "boot profile")
+    }
+}
+
+public extension BootInstallCustomizationProfile {
+    func validateForPersistence() throws {
+        try CatalogMetadataValidation.optionalText(
+            displayName.isEmpty ? nil : displayName,
+            field: "customization display name",
+            maximumBytes: 120
+        )
+        try CatalogMetadataValidation.optionalText(
+            notes.isEmpty ? nil : notes,
+            field: "customization notes",
+            maximumBytes: 8_192,
+            multiline: true
+        )
+        for (value, field) in [
+            (release, "customization release"),
+            (edition, "customization edition"),
+            (language, "customization language"),
+            (partitionLayout, "customization partition layout")
+        ] {
+            try CatalogMetadataValidation.optionalText(value, field: field, maximumBytes: 255)
+        }
+        guard Set(firmwareIntent).count == firmwareIntent.count,
+              Set(firmwareBranches.map(\.firmware)).count == firmwareBranches.count,
+              assets.count <= 256,
+              firmwareBranches.count <= FirmwareMode.allCases.count,
+              observedFacts.count <= 256,
+              suggestions.count <= 256,
+              overrides.count <= 256,
+              blockedReasons.count <= 64,
+              warnings.count <= 128 else {
+            throw CatalogMetadataContractError.invalid("The customization draft contains duplicate or excessive metadata.")
+        }
+        try validateFacts(observedFacts, field: "observed customization fact")
+        try validateFacts(suggestions, field: "suggested customization fact")
+        try validateFacts(overrides, field: "customization override")
+        for reason in blockedReasons {
+            try CatalogMetadataValidation.text(reason, field: "customization blocked reason", maximumBytes: 1_024, multiline: true)
+        }
+        for warning in warnings {
+            try CatalogMetadataValidation.text(warning, field: "customization warning", maximumBytes: 1_024, multiline: true)
+        }
+        for branch in firmwareBranches {
+            guard branch.kernelArguments.count <= 64,
+                  branch.assetPaths.count <= 256 else {
+                throw CatalogMetadataContractError.invalid("A customization firmware branch exceeds its bounds.")
+            }
+            for argument in branch.kernelArguments {
+                try CatalogMetadataValidation.text(argument, field: "customization firmware argument", maximumBytes: 1_024)
+                guard IPXEScriptRenderer.isSafeKernelArgument(argument) else {
+                    throw CatalogMetadataContractError.invalid("A customization firmware argument is not a safe iPXE token.")
+                }
+            }
+        }
+        if let recipeDraft {
+            try CatalogMetadataValidation.optionalText(recipeDraft.identifier, field: "customization recipe draft identifier", maximumBytes: 255)
+            try CatalogMetadataValidation.optionalText(recipeDraft.notes.isEmpty ? nil : recipeDraft.notes, field: "customization recipe draft notes", maximumBytes: 8_192, multiline: true)
+        }
+    }
+
+    private func validateFacts(_ facts: [BootMetadataFact], field: String) throws {
+        guard Set(facts.map(\.key)).count == facts.count else {
+            throw CatalogMetadataContractError.invalid("The \(field) list contains duplicate keys.")
+        }
+        for fact in facts {
+            try CatalogMetadataValidation.text(fact.key, field: "\(field) key", maximumBytes: 128)
+            try CatalogMetadataValidation.text(fact.value, field: "\(field) value", maximumBytes: 4_096, multiline: true)
+            try CatalogMetadataValidation.text(fact.source, field: "\(field) source", maximumBytes: 255)
+            try CatalogMetadataValidation.text(fact.parserVersion, field: "\(field) parser version", maximumBytes: 128)
+            try CatalogMetadataValidation.date(fact.observedAt, field: "\(field) time")
+        }
     }
 }
 

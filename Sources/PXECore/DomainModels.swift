@@ -437,6 +437,169 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// The source mode recorded by a user-created customization draft.  This is
+/// descriptive intent only; it never grants ownership of a referenced source
+/// or changes the immutable image/source authority.
+public enum BootInstallSourceMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case managedCopy
+    case referencedInPlace
+    case derivedSession
+}
+
+/// A tri-state Secure Boot choice for an Action Required draft.  `unspecified`
+/// is deliberately distinct from an observed or qualified Secure Boot fact.
+public enum BootSecureBootIntent: String, Codable, CaseIterable, Hashable, Sendable {
+    case unspecified
+    case required
+    case notRequired
+}
+
+public enum BootMetadataFactOrigin: String, Codable, CaseIterable, Hashable, Sendable {
+    case observed
+    case suggested
+    case userOverride
+}
+
+/// Bounded provenance attached to an editable metadata value.  It is retained
+/// so a draft can explain where a value came from without promoting it to
+/// qualification evidence.
+public struct BootMetadataFact: Codable, Hashable, Sendable, Identifiable {
+    public var key: String
+    public var value: String
+    public var origin: BootMetadataFactOrigin
+    public var source: String
+    public var parserVersion: String
+    public var observedAt: Date
+
+    public var id: String { key }
+
+    public init(
+        key: String,
+        value: String,
+        origin: BootMetadataFactOrigin,
+        source: String,
+        parserVersion: String,
+        observedAt: Date = Date()
+    ) {
+        self.key = key
+        self.value = value
+        self.origin = origin
+        self.source = source
+        self.parserVersion = parserVersion
+        self.observedAt = observedAt
+    }
+}
+
+public struct BootFirmwareBranch: Codable, Hashable, Sendable, Identifiable {
+    public var firmware: FirmwareMode
+    public var kernelArguments: [String]
+    public var assetPaths: [ManagedRelativePath]
+
+    public var id: FirmwareMode { firmware }
+
+    public init(
+        firmware: FirmwareMode,
+        kernelArguments: [String] = [],
+        assetPaths: [ManagedRelativePath] = []
+    ) {
+        self.firmware = firmware
+        self.kernelArguments = kernelArguments
+        self.assetPaths = assetPaths
+    }
+}
+
+/// An explicitly unqualified recipe proposal.  A draft may be inspected and
+/// edited, but the publisher only accepts a separately verified recipe-pack
+/// reference through `AutomatedInstallConfigurationReference`.
+public struct BootRecipeDraft: Codable, Hashable, Sendable {
+    public var identifier: String?
+    public var notes: String
+    public var validity: RecipeReadinessTier
+
+    public init(
+        identifier: String? = nil,
+        notes: String = "",
+        validity: RecipeReadinessTier = .actionRequired
+    ) {
+        self.identifier = identifier
+        self.notes = notes
+        self.validity = validity
+    }
+}
+
+/// Durable, typed user intent for an Action Required boot/install profile.
+/// Every field is draft metadata. It is intentionally not consulted by the
+/// publication authority to unlock an image or claim client qualification.
+public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
+    public var displayName: String
+    public var notes: String
+    public var family: OperatingSystemFamily?
+    public var baseFamily: OperatingSystemFamily?
+    public var release: String?
+    public var edition: String?
+    public var language: String?
+    public var architecture: MachineArchitecture
+    public var partitionLayout: String?
+    public var firmwareIntent: [FirmwareMode]
+    public var secureBootIntent: BootSecureBootIntent
+    public var sourceMode: BootInstallSourceMode
+    public var assets: [BootAsset]
+    public var firmwareBranches: [BootFirmwareBranch]
+    public var driverSourceID: UUID?
+    public var recipeDraft: BootRecipeDraft?
+    public var observedFacts: [BootMetadataFact]
+    public var suggestions: [BootMetadataFact]
+    public var overrides: [BootMetadataFact]
+    public var blockedReasons: [String]
+    public var warnings: [String]
+
+    public init(
+        displayName: String = "",
+        notes: String = "",
+        family: OperatingSystemFamily? = nil,
+        baseFamily: OperatingSystemFamily? = nil,
+        release: String? = nil,
+        edition: String? = nil,
+        language: String? = nil,
+        architecture: MachineArchitecture = .unknown,
+        partitionLayout: String? = nil,
+        firmwareIntent: [FirmwareMode] = [],
+        secureBootIntent: BootSecureBootIntent = .unspecified,
+        sourceMode: BootInstallSourceMode = .managedCopy,
+        assets: [BootAsset] = [],
+        firmwareBranches: [BootFirmwareBranch] = [],
+        driverSourceID: UUID? = nil,
+        recipeDraft: BootRecipeDraft? = nil,
+        observedFacts: [BootMetadataFact] = [],
+        suggestions: [BootMetadataFact] = [],
+        overrides: [BootMetadataFact] = [],
+        blockedReasons: [String] = [],
+        warnings: [String] = []
+    ) {
+        self.displayName = displayName
+        self.notes = notes
+        self.family = family
+        self.baseFamily = baseFamily
+        self.release = release
+        self.edition = edition
+        self.language = language
+        self.architecture = architecture
+        self.partitionLayout = partitionLayout
+        self.firmwareIntent = firmwareIntent
+        self.secureBootIntent = secureBootIntent
+        self.sourceMode = sourceMode
+        self.assets = assets
+        self.firmwareBranches = firmwareBranches
+        self.driverSourceID = driverSourceID
+        self.recipeDraft = recipeDraft
+        self.observedFacts = observedFacts
+        self.suggestions = suggestions
+        self.overrides = overrides
+        self.blockedReasons = blockedReasons
+        self.warnings = warnings
+    }
+}
+
 public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
@@ -450,6 +613,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     public var customScript: String?
     public var installMode: BootInstallMode
     public var automatedInstall: AutomatedInstallConfigurationReference?
+    public var customization: BootInstallCustomizationProfile?
     public var revision: UInt64
     public var createdAt: Date
     public var updatedAt: Date
@@ -467,6 +631,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         customScript: String? = nil,
         installMode: BootInstallMode = .manual,
         automatedInstall: AutomatedInstallConfigurationReference? = nil,
+        customization: BootInstallCustomizationProfile? = nil,
         revision: UInt64 = 1,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -483,6 +648,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         self.customScript = customScript
         self.installMode = installMode
         self.automatedInstall = automatedInstall
+        self.customization = customization
         self.revision = revision
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -491,6 +657,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, imageID, isEnabled, isDefault, sortOrder, timeoutSeconds
         case allowedFirmware, kernelArguments, customScript, installMode, automatedInstall
+        case customization
         case revision, createdAt, updatedAt
     }
 
@@ -511,6 +678,10 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
             AutomatedInstallConfigurationReference.self,
             forKey: .automatedInstall
         )
+        customization = try values.decodeIfPresent(
+            BootInstallCustomizationProfile.self,
+            forKey: .customization
+        )
         revision = try values.decodeIfPresent(UInt64.self, forKey: .revision) ?? 1
         createdAt = try values.decode(Date.self, forKey: .createdAt)
         updatedAt = try values.decode(Date.self, forKey: .updatedAt)
@@ -530,6 +701,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         try values.encodeIfPresent(customScript, forKey: .customScript)
         try values.encode(installMode, forKey: .installMode)
         try values.encodeIfPresent(automatedInstall, forKey: .automatedInstall)
+        try values.encodeIfPresent(customization, forKey: .customization)
         try values.encode(revision, forKey: .revision)
         try values.encode(createdAt, forKey: .createdAt)
         try values.encode(updatedAt, forKey: .updatedAt)

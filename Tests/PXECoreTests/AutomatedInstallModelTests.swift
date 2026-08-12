@@ -61,6 +61,81 @@ struct AutomatedInstallModelTests {
         #expect(String(decoding: encoded, as: UTF8.self).localizedCaseInsensitiveContains("password") == false)
     }
 
+    @Test("Action Required customization is typed, provenance-bearing, and never publication evidence")
+    func customizationDraftRoundTripsAndValidates() throws {
+        let asset = BootAsset(
+            kind: .windowsBootWIM,
+            relativePath: try ManagedRelativePath("sources/boot.wim"),
+            byteCount: 4_096,
+            sha256: String(repeating: "a", count: 64)
+        )
+        let fact = BootMetadataFact(
+            key: "windows.build",
+            value: "26100",
+            origin: .observed,
+            source: "mounted-media-parser",
+            parserVersion: "parser-1"
+        )
+        let customization = BootInstallCustomizationProfile(
+            displayName: "Windows lab draft",
+            notes: "Review before use.",
+            family: .windows,
+            baseFamily: .windows,
+            release: "11",
+            edition: "Pro",
+            language: "en-GB",
+            architecture: .x86_64,
+            partitionLayout: "gpt",
+            firmwareIntent: [.uefiX64],
+            secureBootIntent: .notRequired,
+            sourceMode: .referencedInPlace,
+            assets: [asset],
+            firmwareBranches: [BootFirmwareBranch(firmware: .uefiX64, kernelArguments: ["quiet"], assetPaths: [asset.relativePath])],
+            recipeDraft: BootRecipeDraft(identifier: "draft.windows", notes: "Not qualified."),
+            observedFacts: [fact],
+            suggestions: [BootMetadataFact(key: "windows.edition", value: "Pro", origin: .suggested, source: "provider-hint", parserVersion: "provider-1")],
+            overrides: [BootMetadataFact(key: "windows.language", value: "en-GB", origin: .userOverride, source: "owner", parserVersion: "manual-1")],
+            blockedReasons: ["Q2 is not qualified."],
+            warnings: ["User override does not unlock publication."]
+        )
+        var profile = BootProfile(
+            name: "Windows lab draft",
+            imageID: UUID(),
+            isEnabled: false,
+            isDefault: false,
+            allowedFirmware: [.uefiX64],
+            customization: customization
+        )
+        try profile.validateForPersistence()
+        let encoded = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(BootProfile.self, from: encoded)
+        #expect(decoded.customization == customization)
+        #expect(BootClientPublicationPolicy.blockReason(for: .windows) == .windowsQ2EvidenceRequired)
+        #expect(String(decoding: encoded, as: UTF8.self).localizedCaseInsensitiveContains("password") == false)
+    }
+
+    @Test("customization validation diagnostics identify the actual fact field")
+    func customizationValidationNamesFactField() throws {
+        let duplicate = BootMetadataFact(
+            key: "windows.build",
+            value: "26100",
+            origin: .observed,
+            source: "fixture",
+            parserVersion: "fixture-1"
+        )
+        let customization = BootInstallCustomizationProfile(
+            observedFacts: [duplicate, duplicate]
+        )
+        var profile = BootProfile(name: "Invalid draft", imageID: UUID(), customization: customization)
+        do {
+            try profile.validateForPersistence()
+            Issue.record("Expected duplicate customization facts to be rejected.")
+        } catch let error as CatalogMetadataContractError {
+            #expect(error.localizedDescription.contains("observed customization fact"))
+            #expect(!error.localizedDescription.contains("(field)"))
+        }
+    }
+
     @Test("adapter metadata is OS-specific and publication availability is honest")
     func capabilityMetadata() {
         let ubuntuOptions = BootInstallCapabilityCatalog.options(for: .ubuntu)

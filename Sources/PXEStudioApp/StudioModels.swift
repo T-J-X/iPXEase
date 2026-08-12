@@ -294,6 +294,7 @@ struct StudioBootProfile: Identifiable, Hashable, Sendable {
     var customScript: String? = nil
     var installMode: PXECore.BootInstallMode = .manual
     var automatedInstall: PXECore.AutomatedInstallConfigurationReference? = nil
+    var customization: PXECore.BootInstallCustomizationProfile? = nil
     var revision: UInt64 = 1
     var createdAt: Date = Date()
     var updatedAt: Date = Date()

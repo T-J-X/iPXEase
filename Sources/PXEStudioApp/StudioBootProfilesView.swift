@@ -522,7 +522,8 @@ struct StudioBootProfilesView: View {
             sortOrder: model.snapshot.profiles.count,
             timeoutSeconds: 8,
             allowedFirmware: image.supportedFirmware,
-            kernelArguments: image.kernelArguments
+            kernelArguments: image.kernelArguments,
+            customization: StudioProfileEditorPolicy.customizationDraft(for: image)
         )
     }
 
@@ -541,6 +542,7 @@ struct StudioBootProfilesView: View {
             customScript: profile.customScript,
             installMode: profile.installMode,
             automatedInstall: profile.automatedInstall,
+            customization: profile.customization,
             revision: profile.revision,
             createdAt: profile.createdAt,
             updatedAt: profile.updatedAt
@@ -660,6 +662,39 @@ private struct StudioProfileEditorContext: Identifiable {
 }
 
 enum StudioProfileEditorPolicy {
+    static func customizationDraft(for image: StudioBootImage?) -> PXECore.BootInstallCustomizationProfile {
+        guard let image else { return .init() }
+        let architecture = PXECore.MachineArchitecture(
+            rawValue: image.architecture.replacingOccurrences(of: "-", with: "_")
+        ) ?? .unknown
+        let facts = image.metadata.keys.sorted().compactMap { key -> PXECore.BootMetadataFact? in
+            guard let value = image.metadata[key], !value.isEmpty else { return nil }
+            return PXECore.BootMetadataFact(
+                key: key,
+                value: value,
+                origin: .observed,
+                source: "catalog.image-metadata",
+                parserVersion: "legacy-normalized-v1"
+            )
+        }
+        return PXECore.BootInstallCustomizationProfile(
+            displayName: image.presentationTitle,
+            family: image.family.coreFamily,
+            baseFamily: image.metadata["os.baseFamily"].flatMap(PXECore.OperatingSystemFamily.init(rawValue:)),
+            release: image.release,
+            edition: image.edition,
+            language: image.metadata["windows.language"],
+            architecture: architecture,
+            partitionLayout: image.metadata["partition.layout"],
+            firmwareIntent: image.supportedFirmware,
+            secureBootIntent: image.secureBoot ? .required : .unspecified,
+            sourceMode: image.isReferencedOnly ? .referencedInPlace : .managedCopy,
+            observedFacts: facts,
+            blockedReasons: image.readiness == .ready ? [] : [image.note ?? "Image readiness remains Action Required."],
+            warnings: ["Draft values are not support evidence and cannot unlock publication."]
+        )
+    }
+
     static func draft(
         for image: StudioBootImage,
         sortOrder: Int
@@ -672,7 +707,8 @@ enum StudioProfileEditorPolicy {
             sortOrder: sortOrder,
             timeoutSeconds: 8,
             allowedFirmware: image.supportedFirmware,
-            kernelArguments: image.kernelArguments
+            kernelArguments: image.kernelArguments,
+            customization: customizationDraft(for: image)
         )
     }
 
@@ -704,9 +740,240 @@ enum StudioProfileEditorPolicy {
         profile.imageID = image.id
         profile.allowedFirmware = image.supportedFirmware
         profile.kernelArguments = image.kernelArguments
+        profile.customization = customizationDraft(for: image)
         if profile.installMode == .automated {
             profile.installMode = .manual
             profile.automatedInstall = nil
+        }
+    }
+}
+
+struct StudioCustomizationDraftSections: View {
+    @Binding var draft: PXECore.BootInstallCustomizationProfile
+    let image: StudioBootImage?
+    @State private var driverSourceText: String
+
+    init(
+        draft: Binding<PXECore.BootInstallCustomizationProfile>,
+        image: StudioBootImage?
+    ) {
+        self._draft = draft
+        self.image = image
+        self._driverSourceText = State(initialValue: draft.wrappedValue.driverSourceID?.uuidString ?? "")
+    }
+
+    var body: some View {
+        Section {
+            TextField("Display name", text: $draft.displayName)
+            TextEditor(text: $draft.notes)
+                .frame(minHeight: 70)
+            Picker("Family intent", selection: familyBinding()) {
+                Text("Unspecified").tag(PXECore.OperatingSystemFamily.unknown)
+                ForEach(PXECore.OperatingSystemFamily.allCases, id: \.self) { family in
+                    Text(family.rawValue).tag(family)
+                }
+            }
+            Picker("Base family", selection: baseFamilyBinding()) {
+                Text("Unspecified").tag(PXECore.OperatingSystemFamily.unknown)
+                ForEach(PXECore.OperatingSystemFamily.allCases, id: \.self) { family in
+                    Text(family.rawValue).tag(family)
+                }
+            }
+            TextField("Release", text: optionalBinding(\PXECore.BootInstallCustomizationProfile.release))
+            TextField("Edition", text: optionalBinding(\PXECore.BootInstallCustomizationProfile.edition))
+            TextField("Language", text: optionalBinding(\PXECore.BootInstallCustomizationProfile.language))
+            Picker("Architecture", selection: $draft.architecture) {
+                ForEach(PXECore.MachineArchitecture.allCases, id: \.self) { architecture in
+                    Text(architecture.rawValue).tag(architecture)
+                }
+            }
+            TextField("Observed partition layout", text: optionalBinding(\PXECore.BootInstallCustomizationProfile.partitionLayout))
+        } header: {
+            Text("Action Required metadata draft")
+        } footer: {
+            Text("Observed facts are retained with provenance. Suggestions and owner overrides remain draft values and never become support evidence.")
+        }
+
+        Section {
+            Picker("Source mode", selection: $draft.sourceMode) {
+                Text("Managed copy").tag(PXECore.BootInstallSourceMode.managedCopy)
+                Text("Reference in place").tag(PXECore.BootInstallSourceMode.referencedInPlace)
+                Text("Derived session").tag(PXECore.BootInstallSourceMode.derivedSession)
+            }
+            Picker("Secure Boot intent", selection: $draft.secureBootIntent) {
+                Text("Unspecified").tag(PXECore.BootSecureBootIntent.unspecified)
+                Text("Required").tag(PXECore.BootSecureBootIntent.required)
+                Text("Not required").tag(PXECore.BootSecureBootIntent.notRequired)
+            }
+            ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
+                Toggle(firmwareLabel(mode), isOn: firmwareBinding(mode))
+            }
+            ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
+                TextField(
+                    "\(firmwareLabel(mode)) branch arguments",
+                    text: branchArgumentsBinding(mode)
+                )
+            }
+            TextField("Driver source ID (optional)", text: $driverSourceText)
+                .onChange(of: driverSourceText) { _, value in
+                    draft.driverSourceID = UUID(uuidString: value.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+        } header: {
+            Text("Source, firmware, and drivers")
+        } footer: {
+            Text("Driver association is an exact catalog identity, not a vendor or generation label. The referenced source remains read-only.")
+        }
+
+        Section {
+            TextEditor(text: assetPathsBinding())
+                .font(.system(.body, design: .monospaced))
+                .frame(minHeight: 90)
+            if draft.assets.isEmpty {
+                Text("No boot assets selected in this draft.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(draft.assets) { asset in
+                    Label("\(asset.kind.rawValue): \(asset.relativePath.rawValue)", systemImage: "shippingbox")
+                        .font(.caption)
+                }
+            }
+            Toggle("Keep an unqualified recipe draft", isOn: recipeDraftBinding())
+            if draft.recipeDraft != nil {
+                TextField("Recipe draft ID", text: recipeIdentifierBinding())
+                TextEditor(text: recipeNotesBinding())
+                    .frame(minHeight: 60)
+                Picker("Recipe validity", selection: recipeValidityBinding()) {
+                    ForEach(PXECore.RecipeReadinessTier.allCases, id: \.self) { tier in
+                        Text(tier.rawValue).tag(tier)
+                    }
+                }
+            }
+        } header: {
+            Text("Assets and recipe draft")
+        } footer: {
+            Text("One relative asset path per line. Recipe drafts are never equivalent to a verified recipe pack.")
+        }
+
+        Section("Authoritative review") {
+            if let image {
+                Label("Image readiness remains \(image.readiness.rawValue)", systemImage: image.readiness.symbol)
+                    .foregroundStyle(StudioPalette.readinessColor(image.readiness))
+            }
+            ForEach(draft.blockedReasons, id: \.self) { reason in
+                Label(reason, systemImage: "lock.trianglebadge.exclamationmark")
+                    .foregroundStyle(StudioPalette.amber)
+            }
+            ForEach(draft.warnings, id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
+            if !draft.observedFacts.isEmpty {
+                DisclosureGroup("Observed facts (\(draft.observedFacts.count))") {
+                    ForEach(draft.observedFacts) { fact in
+                        Text("\(fact.key): \(fact.value) · \(fact.source) \(fact.parserVersion)")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func optionalBinding(_ keyPath: WritableKeyPath<PXECore.BootInstallCustomizationProfile, String?>) -> Binding<String> {
+        Binding(
+            get: { draft[keyPath: keyPath] ?? "" },
+            set: { draft[keyPath: keyPath] = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private func familyBinding() -> Binding<PXECore.OperatingSystemFamily> {
+        Binding(
+            get: { draft.family ?? .unknown },
+            set: { draft.family = $0 == .unknown ? nil : $0 }
+        )
+    }
+
+    private func baseFamilyBinding() -> Binding<PXECore.OperatingSystemFamily> {
+        Binding(
+            get: { draft.baseFamily ?? .unknown },
+            set: { draft.baseFamily = $0 == .unknown ? nil : $0 }
+        )
+    }
+
+    private func firmwareBinding(_ mode: PXECore.FirmwareMode) -> Binding<Bool> {
+        Binding(
+            get: { draft.firmwareIntent.contains(mode) },
+            set: { enabled in
+                if enabled {
+                    if !draft.firmwareIntent.contains(mode) { draft.firmwareIntent.append(mode) }
+                } else {
+                    draft.firmwareIntent.removeAll { $0 == mode }
+                }
+                draft.firmwareIntent.sort { $0.rawValue < $1.rawValue }
+            }
+        )
+    }
+
+    private func branchArgumentsBinding(_ mode: PXECore.FirmwareMode) -> Binding<String> {
+        Binding(
+            get: { draft.firmwareBranches.first(where: { $0.firmware == mode })?.kernelArguments.joined(separator: " ") ?? "" },
+            set: { value in
+                let arguments = value.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
+                draft.firmwareBranches.removeAll { $0.firmware == mode }
+                if !arguments.isEmpty {
+                    draft.firmwareBranches.append(.init(firmware: mode, kernelArguments: arguments))
+                    draft.firmwareBranches.sort { $0.firmware.rawValue < $1.firmware.rawValue }
+                }
+            }
+        )
+    }
+
+    private func assetPathsBinding() -> Binding<String> {
+        Binding(
+            get: { draft.assets.map { $0.relativePath.rawValue }.joined(separator: "\n") },
+            set: { value in
+                draft.assets = value.split(whereSeparator: \.isNewline).compactMap { line in
+                    guard let path = try? PXECore.ManagedRelativePath(String(line).trimmingCharacters(in: .whitespaces)) else { return nil }
+                    return PXECore.BootAsset(kind: .other, relativePath: path)
+                }
+            }
+        )
+    }
+
+    private func recipeDraftBinding() -> Binding<Bool> {
+        Binding(
+            get: { draft.recipeDraft != nil },
+            set: { enabled in
+                draft.recipeDraft = enabled ? (draft.recipeDraft ?? .init()) : nil
+            }
+        )
+    }
+
+    private func recipeIdentifierBinding() -> Binding<String> {
+        Binding(
+            get: { draft.recipeDraft?.identifier ?? "" },
+            set: { draft.recipeDraft?.identifier = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private func recipeNotesBinding() -> Binding<String> {
+        Binding(
+            get: { draft.recipeDraft?.notes ?? "" },
+            set: { draft.recipeDraft?.notes = $0 }
+        )
+    }
+
+    private func recipeValidityBinding() -> Binding<PXECore.RecipeReadinessTier> {
+        Binding(
+            get: { draft.recipeDraft?.validity ?? .actionRequired },
+            set: { draft.recipeDraft?.validity = $0 }
+        )
+    }
+
+    private func firmwareLabel(_ mode: PXECore.FirmwareMode) -> String {
+        switch mode {
+        case .legacyBIOS: "Legacy BIOS"
+        case .uefiX64: "UEFI x86-64"
         }
     }
 }
@@ -717,6 +984,7 @@ struct StudioProfileEditor: View {
     @State private var argumentsText: String
     @State private var customScriptDraftEnabled: Bool
     @State private var customScriptText: String
+    @State private var customization: PXECore.BootInstallCustomizationProfile
     @State private var isSaving = false
     @State private var persistenceError: String?
     let images: [StudioBootImage]
@@ -733,6 +1001,7 @@ struct StudioProfileEditor: View {
         _customScriptText = State(initialValue: profile.customScript ?? "")
         self.images = images
         self.onSave = onSave
+        _customization = State(initialValue: profile.customization ?? StudioProfileEditorPolicy.customizationDraft(for: images.first { $0.id == profile.imageID }))
     }
 
     private var selectedImage: StudioBootImage? {
@@ -801,6 +1070,11 @@ struct StudioProfileEditor: View {
                         in: 0...300
                     )
                 }
+
+                StudioCustomizationDraftSections(
+                    draft: $customization,
+                    image: selectedImage
+                )
 
                 Section("Firmware") {
                     ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
@@ -923,6 +1197,7 @@ struct StudioProfileEditor: View {
                         if profile.installMode == .manual {
                             profile.automatedInstall = nil
                         }
+                        profile.customization = customization
                         profile.updatedAt = Date()
                         persistenceError = nil
                         isSaving = true
@@ -941,6 +1216,8 @@ struct StudioProfileEditor: View {
             .onChange(of: profile.imageID) { _, imageID in
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
                 StudioProfileEditorPolicy.applyImageSelection(image, to: &profile)
+                customization = profile.customization
+                    ?? StudioProfileEditorPolicy.customizationDraft(for: image)
                 argumentsText = image.kernelArguments.joined(separator: "\n")
             }
             .onChange(of: profile.installMode) { _, mode in

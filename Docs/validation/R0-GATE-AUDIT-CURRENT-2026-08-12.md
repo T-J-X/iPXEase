@@ -3,12 +3,10 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** this checkpoint is being recorded immediately
-after clean docs tip `3859b78` (`Record installed HTTP port attribution`); the
-source/package candidate is clean source commit `4660612` (`Reconcile sources
-after helper-unavailable wake`). The candidate was rebuilt with Xcode beta 5,
-packaged locally, and installed through the owner-authorized `HG-S4-IRL`
-window. It is not fresh-clone, final-release, or soak qualified.
+**Repository state at audit:** current source commit is `1d786e7` (`Complete
+typed boot profile editor`), after Stage 4 source commit `4660612`. The Stage 5
+source/test evidence below is bound to `1d786e7`; it is not package, installed,
+fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -21,11 +19,11 @@ window. It is not fresh-clone, final-release, or soak qualified.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 708 non-UI declarations (20 integration,
-  185 app, 414 service, 89 core), 14 ProductionLaunch UI methods, and 19
+- The current dynamic inventory is 710 non-UI declarations (20 integration,
+  185 app, 414 service, 91 core), 14 ProductionLaunch UI methods, and 19
   ReleaseTooling tests. The exact current count is recorded in
   `TEST_INVENTORY_CURRENT_2026-08-12.md`. The current beta-5 component
-  campaign proves 414/414 Service, 89/89 Core, 185/185 App, and 20/20
+  campaign proves 414/414 Service, 91/91 Core, 185/185 App, and 20/20
   Integration with public non-zero XCResults; the Integration result contains
   all 19 ReleaseTooling tests.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
@@ -201,10 +199,10 @@ resource inclusion, and the `PXEStudioApp` run/profile/test-macro assertions
 passed.
 
 The current beta-5 component campaign is now retained as public evidence:
-Service 414/414, Core 89/89, App 185/185, and Integration 20/20. The
+Service 414/414, Core 91/91, App 185/185, and Integration 20/20. The
 Integration result includes all 19 ReleaseTooling declarations and follows
 the `release-security.sh` replacement of sandbox-hostile here-string
-iteration. The complete current 708-declaration tree is reconciled from
+iteration. The complete current 710-declaration tree is reconciled from
 these four non-zero public bundles. This audit does not claim installed
 qualification, package, fresh clone, or soak.
 
@@ -275,3 +273,38 @@ rewrite those historical rows. The current clean candidate is `4660612`.
   `PXEase.preferences.httpPort = 9091`, while the source default remains
   `StudioPreferences.defaultHTTPPort = 8080`. R0 treats HTTP as configured,
   not hard-coded; no preference mutation was made during this check.
+
+## Stage 5 typed Boot/Install Customization Profiles checkpoint — 2026-08-12
+
+Stage 5 is complete at the software/editor boundary and is now ready to hand
+off to the ordered Stage 6 Windows qualification work. The implementation is
+typed, versioned, persisted through the catalog schema, and remains draft-only:
+
+- `BootInstallCustomizationProfile` records display name/notes, OS family/base
+  family, release/edition/language, architecture, partition intent, source
+  mode, Secure Boot tri-state, firmware branches, assets, exact driver-source
+  identity, recipe draft validity, observed/suggested/override facts with
+  provenance, blocked reasons, and warnings.
+- Catalog schema version 18 persists the customization payload with bounded
+  validation and migration/rollback coverage. Invalid draft metadata fails
+  closed, and diagnostics name the actual fact field rather than a placeholder.
+- The native Action Required editor exposes the typed draft, firmware and
+  source/driver intent, asset and recipe draft fields, authoritative readiness
+  and blocked-state review, and keeps selected-image changes synchronized with
+  the editor state. Draft values do not unlock publication or client
+  qualification.
+- Fresh Xcode beta-5 public results are retained: `Stage5CoreFull-v5.xcresult`
+  is 91/91, `Stage5ServiceKitFull-v5.xcresult` is 414/414, and
+  `Stage5AppFull-v6.xcresult` is 185/185; all have 0 failed and 0 skipped.
+- XcodeGen 2.46.0 regenerated twice deterministically. The PBX hash is
+  `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566` and the
+  shared-scheme hash is
+  `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9` on both
+  passes. Launch, profile, and test macro expansion all resolve to
+  `PXEStudioApp`.
+
+This is a bounded Stage 5 software exit, not Windows client/driver,
+network, package, installed, fresh-clone, or final-soak evidence. Stage 6 is
+now current: research and qualify the owner-required Rufus Windows User
+Experience parity matrix and the vendor-neutral attended/unattended driver
+catalog/workflow without importing or mutating referenced source trees.

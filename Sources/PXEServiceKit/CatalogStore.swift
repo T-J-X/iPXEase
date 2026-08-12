@@ -159,7 +159,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 17
+    static let databaseSchemaVersion: Int32 = 18
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -4954,6 +4954,10 @@ public actor CatalogStore {
             try migrateFromVersionSixteen(database, operation: operation)
             migratedVersion = 17
         }
+        if migratedVersion == 17 {
+            try migrateFromVersionSeventeen(database, operation: operation)
+            migratedVersion = 18
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -5374,6 +5378,7 @@ public actor CatalogStore {
                 enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
                 is_default INTEGER NOT NULL CHECK (is_default IN (0, 1)),
                 custom_script TEXT CHECK (custom_script IS NULL OR length(custom_script) <= 65536),
+                customization_json TEXT CHECK (customization_json IS NULL OR length(customization_json) <= 262144),
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL,
                 FOREIGN KEY(canonical_image_id) REFERENCES canonical_image(id) ON DELETE CASCADE
@@ -6397,6 +6402,31 @@ public actor CatalogStore {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }
         try execute("PRAGMA user_version = 17", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionSeventeen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let profileColumns = try columnNames("boot_profile", in: database)
+        if !profileColumns.contains("customization_json") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN customization_json TEXT CHECK (customization_json IS NULL OR length(customization_json) <= 262144)",
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 18 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 18", on: database, operation: operation)
         try execute("COMMIT", on: database, operation: operation)
         committed = true
     }
@@ -7667,7 +7697,7 @@ public actor CatalogStore {
                 "progress_completed", "progress_total", "message", "failure_code", "retryable",
             ],
             "boot_profile": [
-                "id", "canonical_image_id", "name", "enabled", "is_default", "custom_script", "created_at", "updated_at",
+                "id", "canonical_image_id", "name", "enabled", "is_default", "custom_script", "customization_json", "created_at", "updated_at",
                 "sort_order", "timeout_seconds", "revision", "install_mode", "automation_adapter",
                 "automation_pack_id", "automation_pack_version", "automation_pack_manifest_sha256",
                 "automation_bundle_path", "automation_bundle_byte_count", "automation_bundle_sha256",

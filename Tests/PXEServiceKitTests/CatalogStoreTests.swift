@@ -2001,6 +2001,24 @@ func persistentBootProfileContracts() async throws {
     edited.timeoutSeconds = 17
     edited.allowedFirmware = [.uefiX64]
     edited.kernelArguments = ["ip=dhcp", "boot=casper", "quiet"]
+    edited.customization = PXECore.BootInstallCustomizationProfile(
+        displayName: "Primary install draft",
+        notes: "Owner review required.",
+        family: .ubuntu,
+        release: "24.04",
+        architecture: .x86_64,
+        firmwareIntent: [.uefiX64],
+        secureBootIntent: .unspecified,
+        sourceMode: .managedCopy,
+        observedFacts: [PXECore.BootMetadataFact(
+            key: "partition.layout",
+            value: "gpt",
+            origin: .observed,
+            source: "mounted-media-parser",
+            parserVersion: "parser-1"
+        )],
+        blockedReasons: ["Q1 evidence is still open."]
+    )
     edited.updatedAt = edited.updatedAt.addingTimeInterval(1)
     _ = try await store.applyCatalogMetadataMutation(.upsertProfile(edited))
 
@@ -2009,6 +2027,8 @@ func persistentBootProfileContracts() async throws {
     #expect(afterEdit.timeoutSeconds == 17)
     #expect(afterEdit.allowedFirmware == [.uefiX64])
     #expect(afterEdit.kernelArguments == ["ip=dhcp", "boot=casper", "quiet"])
+    #expect(afterEdit.customization?.displayName == "Primary install draft")
+    #expect(afterEdit.customization?.observedFacts.first?.origin == .observed)
     #expect(afterEdit.revision == initial.revision + 1)
     await #expect(throws: ServiceError.self) {
         _ = try await store.applyCatalogMetadataMutation(.upsertProfile(edited))
@@ -2059,6 +2079,7 @@ func persistentBootProfileContracts() async throws {
     #expect(survivor.id == initial.id)
     #expect(survivor.sortOrder == 0)
     #expect(survivor.isDefault)
+    #expect(survivor.customization?.notes == "Owner review required.")
     // The survivor both moves to order zero and becomes the replacement default.
     #expect(survivor.revision == persistedFirst.revision + 2)
 }

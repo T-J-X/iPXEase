@@ -1616,6 +1616,7 @@ final class ProductionStudioService: StudioServiceFacade {
                     customScript: profile.customScript,
                     installMode: profile.installMode,
                     automatedInstall: profile.automatedInstall,
+                    customization: profile.customization,
                     revision: profile.revision,
                     createdAt: profile.createdAt,
                     updatedAt: profile.updatedAt
