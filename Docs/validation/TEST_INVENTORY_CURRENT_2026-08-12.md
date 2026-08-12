@@ -1,7 +1,8 @@
 # Current TestInventoryRecord — 2026-08-12
 
-Source tree measured at clean current `HEAD` `c29040c`. This is a declaration
-inventory, not a claim that the complete current tree has passed or that it is
+Source/test tree measured at clean source tip `c29040c`; the current repository
+audit tip is `2936758` and contains documentation-only corrections afterward.
+This is a declaration inventory, not a claim that the complete current tree has passed or that it is
 package/install/release-qualified.
 
 | Inventory | Count | Basis |

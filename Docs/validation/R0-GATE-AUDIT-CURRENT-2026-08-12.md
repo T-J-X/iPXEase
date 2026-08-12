@@ -3,7 +3,8 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` `c29040c`; this is not a
+**Repository state at audit:** clean current `HEAD` `2936758`; the source/test
+tree under qualification remains unchanged from `c29040c`; this is not a
 package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
