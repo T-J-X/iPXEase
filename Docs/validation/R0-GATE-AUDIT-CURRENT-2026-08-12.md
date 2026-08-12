@@ -3,7 +3,7 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean checkpoint commit `bfa0864`
+**Repository state at audit:** clean checkpoint commit `3e5873a`
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -21,13 +21,17 @@
   tests. The retained beta-5 canonical log proves the 681 non-UI floor; the
   retained ReleaseTooling result proves 19/19.
 - Stage 4 SourceLease current-tip rerun is retained at
-  `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-current-postidentity-20260812/SourceLeaseCurrentPostIdentity.xcresult`:
-  process exit 0 and public top-level summary 127 total, 127 passed, 0
+  `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-current-ui-controls-20260812/SourceLeaseCurrentUIControls.xcresult`:
+  process exit 0 and public top-level summary 129 total, 129 passed, 0
   failed, 0 skipped. It includes the real Foundation security-scoped
   bookmark reopen/read-only scan, measured resolved-volume identity,
   fail-closed volume mismatch before enumeration, source policy/release/
   replay/identity negatives, XPC capability routing, replay/conflict
-  coverage, derived-cache creation/prune, and source-byte preservation. The
+  coverage, derived-cache creation/prune, source-byte preservation, and
+  functional app-model state flow for Ask Every Time, Release access, and
+  cache-prune presentation. The focused source-control result
+  `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-ui-source-controls-20260812/SourceControls.xcresult`
+  is 23/23 passed. The
   separate migration/identity result
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-identity-migration-20260812/Stage4IdentityMigration-v3.xcresult`
   is 17/17 passed, including v16→v17 access-policy/release defaults.

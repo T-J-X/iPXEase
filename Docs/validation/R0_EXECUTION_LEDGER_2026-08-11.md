@@ -126,6 +126,8 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 
 | 2026-08-12T02:42:00Z | Stage 4 checkpoint commit and current-audit reconciliation | `bfa0864` | `7ea5f04` | `PASS` (checkpoint integrity) | SourceLease implementation/tests, scope v4, supply-chain evidence, and current gate audit are committed in `bfa0864`; worktree is clean; prior Stage 4 127/127 and 17/17 retained results remain the accepted evidence. | the commit is not package/install/fresh-clone/installed/final-soak qualified; current-tip installed/runtime UI truth and full installed lifecycle/reconnect matrix remain open; S39 and Section 19.1 remain open | `bfa0864` | continue only safe Stage 4 executable work and do not start a later dependency stage |
 
+| 2026-08-12T02:44:44Z | Stage 4 functional SourceLease UI-control qualification | `3e5873a` | `bfa0864` | `PASS` (functional UI state subset; Stage 4 remains open) | `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-current-ui-controls-20260812/SourceLeaseCurrentUIControls.xcresult`; xcodebuild exit 0; public top-level summary 129 total, 129 passed, 0 failed, 0 skipped; focused `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-ui-source-controls-20260812/SourceControls.xcresult` is 23/23 passed. Covers revision-bound Ask Every Time, Release access, and bounded derived-cache prune presentation. | visual/accessibility refinement and current-tip installed/runtime UI truth remain open; full installed sleep/relaunch/reconnect matrix, package/install/fresh-clone/final-soak, and Section 19.1 remain open | `3e5873a` | continue only safe Stage 4 work; defer visual refinement to Stage 8 |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
