@@ -1,7 +1,9 @@
 import SwiftUI
 
 enum StudioWorkspaceLayoutPolicy {
-    static let minimumInspectorWidthWithSidebar: CGFloat = 1_270
+    // The value is compared with the detail-column geometry, not the full
+    // window width. The sidebar has already been removed from that proposal.
+    static let minimumInspectorWidthWithSidebar: CGFloat = 1_020
     static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
     static let compactDockTopReservation: CGFloat = 60
     static let toolbarDockIconControlWidth: CGFloat = 36

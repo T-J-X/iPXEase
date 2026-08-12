@@ -68,8 +68,10 @@ struct StudioISOFoldersSheet: View {
                 }
                 .padding(StudioSpacing.xLarge)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+                .accessibilityLabel("ISO folder contents")
             }
             .scrollBounceBehavior(.basedOnSize)
+            .accessibilityLabel("ISO folders")
             .accessibilityIdentifier("images.isoFolders.scroller")
             .navigationTitle("ISO Folders")
             .toolbar {

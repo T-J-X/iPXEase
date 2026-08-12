@@ -272,3 +272,43 @@ Every accepted qualification record must repeat this scope record ID and bind th
 exact media/edition, firmware, architecture, mode, generation, topology, helper,
 toolchain, result, and evidence hashes. A changed input or capability is a new
 record and cannot inherit this scope's evidence.
+
+## Owner Windows driver-source amendment — 2026-08-11T22:10:08Z
+
+This owner-approved amendment adds the Windows driver-source contract to the
+dependency order after reference-in-place `SourceLease` and before DISM
+injection/unattended Windows implementation. The same typed, versioned
+`DriverSource`/`DriverPackage` catalog serves attended and unattended Windows
+10/11 deployment. A selected folder remains user-owned and read-only; an
+optional ZIP is safely inspected and may be extracted only into a bounded,
+disposable PXEase-derived/session cache. Original sources and ISO/WIM inputs are
+never copied or mutated.
+
+Each package records provider, class, date/version, catalog and complete payload
+closure, architecture/decorated OS constraints, exact PnP hardware IDs, source
+identity/digest, signature/trust result, license, and provenance. Selection is
+by exact compatible hardware ID, architecture, and OS. A profile explicitly
+declares attended Setup, unattended Setup, or both. Attended Setup may expose a
+clearly named, per-session, read-only SMB2/3 repository with scoped one-time
+credentials for Load driver; HTTP-only browse, SMB1, guest access, persistent
+credentials, and secrets in answer files, logs, commands, evidence, or PCAPs
+are prohibited. A missing WinPE NIC is a boot.wim/bootstrap-driver problem, not
+a network-share problem; a missing storage driver may use the share only after
+WinPE networking is available. Manual Load driver remains a fail-closed
+recovery path for unattended profiles.
+
+Unattended profiles bind exact target hardware inventory to a reviewed set of
+signed INF/CAT/payload hashes, preview that selection before Start, and service
+only the required packages in the correct WinPE/windowsPE,
+offlineServicing/PnP, or first-boot phase. Missing, stale, unavailable,
+wrong-HWID, wrong-architecture/OS, unsigned, tampered, or unverifiable inputs
+must stop before disk mutation and offer attended recovery. Intel, AMD, and
+other vendors use the same schema. The supplied `/Volumes/Ventoy/Drivers/Archive.zip`
+is an external non-redistributable fixture only, bound by SHA-256
+`a674f5d89bcb16109eeb57e401c4f3f6ea598906672b6253d4c19d340ce2155a`; it does
+not prove Authenticode/catalog trust.
+
+The required acceptance and negative-test matrix is
+`Docs/validation/WINDOWS_DRIVER_ATTENDED_UNATTENDED_ACCEPTANCE_MATRIX_2026-08-11.md`.
+No driver implementation, servicing-worker qualification, Windows client gate,
+or acceptance claim is closed by this amendment alone.

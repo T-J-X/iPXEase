@@ -49,6 +49,7 @@ struct StudioLibrarySourcesManager: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel("ISO source folders")
         .accessibilityIdentifier(managerIdentifier)
         .confirmationDialog(
             "Remove this ISO folder?",

@@ -14,12 +14,8 @@ struct StudioNetworkServicesView: View {
                     accessibilityIdentifier: "screen.network"
                 )
 
-                if model.inspectorFitsCurrentWindow {
-                    ViewThatFits(in: .horizontal) {
-                        wideWorkspace
-                        compactWorkspace
-                    }
-                } else {
+                ViewThatFits(in: .horizontal) {
+                    wideWorkspace
                     compactWorkspace
                 }
             }
@@ -34,7 +30,11 @@ struct StudioNetworkServicesView: View {
                 interfaceGroup
                 serviceDependencyGroup
             }
-            .frame(minWidth: 620, maxWidth: .infinity, alignment: .topLeading)
+            // Keep the primary column's ideal width bounded so the rail can
+            // fit at the policy's wide breakpoint. ViewThatFits still needs
+            // to be able to select compactWorkspace while the window is
+            // resized through the compact breakpoint.
+            .frame(width: 620, alignment: .topLeading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("network.primary")
 

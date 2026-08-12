@@ -13,7 +13,7 @@ struct StudioOnboardingView: View {
     let completion: () -> Void
     let postpone: () -> Void
 
-    @AppStorage(PXEasePreferenceKeys.onboardingStep) private var step = 0
+    @State private var step: Int
     @State private var isShowingImageImporter = false
     @State private var navigationDirection: NavigationDirection = .forward
     private let scrollTopID = "onboarding.scrollTop"
@@ -35,6 +35,7 @@ struct StudioOnboardingView: View {
     ) {
         self.completion = completion
         self.postpone = postpone
+        _step = State(initialValue: UserDefaults.standard.integer(forKey: PXEasePreferenceKeys.onboardingStep))
     }
 
     var body: some View {
@@ -96,6 +97,7 @@ struct StudioOnboardingView: View {
         )
         .onAppear {
             step = min(max(step, 0), steps.count - 1)
+            UserDefaults.standard.set(step, forKey: PXEasePreferenceKeys.onboardingStep)
             model.refreshHelperStatus()
             model.reconcileServiceState()
             model.refreshNetworkInterfaces()
@@ -539,6 +541,7 @@ struct StudioOnboardingView: View {
     private func welcomeFeature(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: symbol).font(.title2).foregroundStyle(StudioPalette.cyan)
+                .accessibilityHidden(true)
             Text(title).font(.caption.weight(.semibold))
         }
         .frame(width: 120)
@@ -557,7 +560,9 @@ struct StudioOnboardingView: View {
     private func readyItem(_ title: String, _ value: String, _ symbol: String) -> some View {
         StudioCard(padding: 14) {
             VStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(StudioPalette.cyan)
+                Image(systemName: symbol)
+                    .foregroundStyle(StudioPalette.cyan)
+                    .accessibilityHidden(true)
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 Text(value).font(.callout.weight(.semibold)).lineLimit(1)
             }
@@ -719,10 +724,15 @@ struct StudioOnboardingView: View {
 
     private func changeStep(to newStep: Int) {
         navigationDirection = newStep >= step ? .forward : .backward
-        if reduceMotion { step = newStep }
+        if reduceMotion { persistStep(newStep) }
         else {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { step = newStep }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { persistStep(newStep) }
         }
+    }
+
+    private func persistStep(_ newStep: Int) {
+        step = newStep
+        UserDefaults.standard.set(newStep, forKey: PXEasePreferenceKeys.onboardingStep)
     }
 }
 

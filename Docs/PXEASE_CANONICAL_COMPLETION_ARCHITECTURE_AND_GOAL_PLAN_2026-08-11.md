@@ -111,6 +111,47 @@ counted. No fixed clock ETA is claimed; the remaining completion boundary is
 the execution of those rows and named Human Gates, without the removed ASUS
 hardware dependency.
 
+### 1.3.2 Owner-approved Windows driver-source amendment — 2026-08-11T22:10:08Z
+
+Referenced driver sources are required for both attended and unattended
+Windows 10/11 deployment and are inserted into the existing dependency order
+after reference-in-place `SourceLease` and before DISM injection/unattended
+Windows implementation. A single typed `DriverSource`/`DriverPackage` catalog
+serves both modes. Sources are extracted-folder references in place; an
+optional ZIP is inspected safely and extracted only to a bounded disposable
+PXEase-derived/session cache. Neither the original folder/archive nor the
+original ISO/WIM may be copied or mutated.
+
+The catalog records provider, class, date/version, catalog and payload
+closure, architecture/decorated OS constraints, exact PnP hardware IDs,
+source identity/digest, signature/trust result, license and provenance.
+Selection is by exact compatible hardware ID, architecture and OS—not
+generation labels. Packages may be marked attended Setup, unattended Setup,
+or both. Attended Setup exposes a clearly named per-session read-only SMB2/3
+repository for Load driver with scoped one-time credentials and teardown;
+HTTP alone is not a Setup browse mechanism. The NIC-missing case is explicitly
+routed to derived `boot.wim` bootstrap servicing; a network share cannot solve
+a missing WinPE NIC driver. Manual Load driver remains available as a
+fail-closed recovery path even when unattended selection or DISM injection is
+offered.
+
+Unattended profiles bind a target hardware inventory to an explicit reviewed
+set of signed INF/CAT/payload hashes and service only the required packages at
+the correct WinPE, `windowsPE`, offlineServicing/PnP, or first-boot phase.
+Automatic selection is previewed before Start. Missing, stale, unavailable,
+wrong-HWID, wrong-architecture/OS, unsigned, tampered, or unverifiable
+packages stop before disk mutation and offer attended recovery. No credentials
+enter answer files, logs, command lines, evidence or packet captures; all
+session mappings, answer files and caches are removed on success and failure.
+Intel, AMD and other vendors use the same schema and fixture workflow.
+
+The supplied external archive `/Volumes/Ventoy/Drivers/Archive.zip` is a
+non-redistributable qualification fixture only, bound by SHA-256
+`a674f5d89bcb16109eeb57e401c4f3f6ea598906672b6253d4c19d340ce2155a`; it is
+not bundled content and does not prove Authenticode/catalog trust. The
+attended/unattended acceptance matrix and required negative evidence are
+retained in `Docs/validation/WINDOWS_DRIVER_ATTENDED_UNATTENDED_ACCEPTANCE_MATRIX_2026-08-11.md`.
+
 ### 1.4 Execution behavior
 
 The implementation agent must:
@@ -321,7 +362,7 @@ The implementation run starts from a substantial integrated foundation. Rework i
 - Declarative recipe packs/profiles, boot-profile generation, immutable publication generation manifest v3, desired Next versus Active state, and current fail-closed family policy.
 - Exact local app/helper CDHash pairing, management-owner authorization, event/operation journals, legacy local installer lane, diagnostics that distinguish the product’s own listeners, dnsmasq lease-state correction, and production-content guard.
 - Windows-family detection, WIM/WinPE/wimboot/session scaffolding, read-only driver-source inventory and records, and Q2 workflow structure.
-- Current schema/protocol migrations through the verified ledger in Section 8 and the current 667-test source gate.
+- Current schema/protocol migrations through the verified ledger in Section 8 and the current 681-test source gate.
 
 These are foundations, not client qualification. The current referenced-media path still prepares a full managed copy for trusted publication; the Windows path has no accepted WinPE/Setup/source outcome; the current Q0 work is firmware/user-net progress; no OS family is production-unlocked.
 
@@ -476,7 +517,7 @@ The ladder is deliberately split so Slice B can establish a development toolchai
 | B-T0 Identity | B | Host build/arch, Xcode bundle/build/signature/arch, `DEVELOPER_DIR`, Swift/Clang, SDK list, XcodeGen, QEMU, firmware hashes |
 | B-T1 Unchanged baseline | B | Generate/resolve twice; no unexplained tracked diff; record both locks and dependency graph |
 | B-T2 Compile/static | B | SwiftPM and every Xcode target in Debug and Release; beta3/beta5 diagnostic diff; zero unresolved product-owned warnings/deprecations/concurrency issues |
-| B-T3 Tests | B | `build-for-testing` then `test-without-building`, explicit scheme/test selection/destination, every current test with 667 Swift declarations and 14 UI methods as floors, structured XCResult summaries |
+| B-T3 Tests | B | `build-for-testing` then `test-without-building`, explicit scheme/test selection/destination, every current test with 681 non-UI declarations (21 integration, 181 app, 394 service, 85 core) and 14 ProductionLaunch UI methods as floors, structured XCResult summaries |
 | B-T4a Current-host inert UI | B | My Mac launches unchanged build; critical menu/Settings behavior is present; launch/quit remains inert; no privileged lifecycle or other-OS claim |
 | RT-T4 Installed UI | R/T | Installed selected-lane app/helper passes menu/Settings/status/advanced/boot-resources, stop/quit/relaunch, and no-idle-listener matrix |
 | RT-T5 Helper/network | R/T | install/deny/approve/retry/start/stop/crash/reboot/rollback/uninstall, exact XPC pair, owned ports, controlled client transaction |
@@ -566,7 +607,7 @@ The implementing run must formalize, test, and document these concepts before th
 | `UIAcceptanceManifest` | build/install identity, viewport/state/appearance/accessibility/localization variants, screenshots/AX output, pass/fail |
 | `ToolchainCompatibilityRecord` | host/Xcode/Swift/SDK/build tools/dependencies/firmware, commands/results/diagnostics and canonical selection |
 | `APICurrencyRecord` | every Section 6 surface, decision, version/source, test, owner, review trigger |
-| `TestInventoryRecord` | source- and runtime-discovered test bundles/cases/methods, selected test plan, enabled/skipped/quarantined/missing disposition, starting floors of 667 Swift declarations plus 14 UI methods, and commit/XCResult binding; every current test must be selected unless a committed deletion/replacement rationale exists |
+| `TestInventoryRecord` | source- and runtime-discovered test bundles/cases/methods, selected test plan, enabled/skipped/quarantined/missing disposition, starting floors of 681 non-UI declarations (21 integration, 181 app, 394 service, 85 core) plus 14 ProductionLaunch UI methods, and commit/XCResult binding; every current test must be selected unless a committed deletion/replacement rationale exists |
 | `WindowsSessionQualification` | WinPE/Setup/source session admission, expiry, concurrency, share identity, cleanup, terminal outcome |
 | `WindowsDriverExtraction` | source authority, bounded safe extraction, exact INF/CAT/SYS inventory, signature/HWID/architecture matching |
 | `ClientHardwareInventory` / `TargetHardwareProfile` | authenticated WinPE/physical inventory upload or audited manual import; client/session identity, vendor/device/subsystem/revision/class HWIDs, storage/network controllers, firmware/network-boot capability state, provenance and expiry; driver selection binds to this profile and its evidence |
@@ -620,7 +661,7 @@ static/hash -> unit/integration -> Debug/Release/content -> local package
 -> accessibility/performance -> 24-hour soak -> final clean-clone release
 ```
 
-The current canonical 667 count covers Swift Testing declarations only. The 14 methods in `ProductionLaunchUITests.swift` are a separate required lane and both numbers are starting floors, not a frozen future selection. Slice A must locate durable evidence for, or reproduce, the planning audit’s reported ReleaseTooling container/temp-fixture failures; repair every reproducible failure before release, but do not turn an anecdotal count without a retained log into either a pass or a fixed assertion. Every final tip emits a `TestInventoryRecord` from source discovery, test-plan selection and XCResult discovery, with every new test selected and every skip/quarantine/deletion explained.
+The current canonical 681 count covers Swift Testing/XCTest non-UI declarations: 21 integration, 181 app, 394 service, and 85 core. The 14 methods in `ProductionLaunchUITests.swift` are a separate required lane and both counts are starting floors, not a frozen future selection. Slice A must locate durable evidence for, or reproduce, the planning audit’s reported ReleaseTooling container/temp-fixture failures; repair every reproducible failure before release, but do not turn an anecdotal count without a retained log into either a pass or a fixed assertion. Every final tip emits a `TestInventoryRecord` from source discovery, test-plan selection and XCResult discovery, with every new test selected and every skip/quarantine/deletion explained.
 
 ## 10. Requirement and slice traceability
 
@@ -759,7 +800,7 @@ Independent branches shown by the graph may run in parallel after their prerequi
 - Capture the complete source/tool/dependency/installed/evidence snapshot in a new evidence manifest.
 - Reconcile `d3d2439` as current doc-only tip, `abe3c5a` as the handoff’s pre-commit snapshot, and `2fc95d2` as latest source-changing tip.
 - Update only current-state documentation that still says catalog schema 12, 583/584 tests, package 16, old helper hashes, old authority date, or wholly uninstalled helper state. Preserve historical per-commit claims.
-- Record 667 Swift Testing declarations and 14 separate UI test methods; document exactly what `Scripts/check.sh` does and does not cover.
+- Record 681 non-UI declarations (21 integration, 181 app, 394 service, 85 core) and 14 separate ProductionLaunch UI test methods; document exactly what `Scripts/check.sh` does and does not cover.
 - Capture the current receipt, root-owned installed app/helper, pair manifest, CDHashes, launchd state, processes/listeners, data-root schemas/`quick_check`, and permissions. Privileged reads require the administrator Human Gate and must be redacted.
 - Index the retained source-tip gate log and all durable external evidence; replace acceptance references to `/tmp` or mutable “latest” paths.
 - Record that the old worktrees contain no unique commits and are not merge sources.
@@ -791,7 +832,7 @@ This slice has separately revertible sub-slices; do not combine them into one di
 - Build the pre-update dependency locks unchanged under beta 5.
 - Generate the Xcode project twice and require a deterministic tracked result.
 - Resolve both SwiftPM contexts and record the graph/locks.
-- Run direct SwiftPM build/tests, canonical arm64 check, Xcode Debug, build-for-testing/test-without-building, every current UI method, explicit arm64 Release, archive, production-content verification, and focused media/helper/owner/publication/driver suites. The observed 667 Swift declarations and 14 UI methods are minimum floors, not a frozen future selection.
+- Run direct SwiftPM build/tests, canonical arm64 check, Xcode Debug, build-for-testing/test-without-building, every current UI method, explicit arm64 Release, archive, production-content verification, and focused media/helper/owner/publication/driver suites. The current floor is 681 non-UI declarations (21 integration, 181 app, 394 service, and 85 core) plus 14 ProductionLaunch UI methods; these are minimum floors, not a frozen future selection.
 - Extract structured XCResult summaries. Do not treat delayed parallel-test console output as a hang without checking process/result state.
 - Compare beta 3 and beta 5 warnings, deprecations, behavior, app contents, and performance. Beta 3’s broken default `xcrun` is environment evidence, not a project regression.
 
@@ -1313,7 +1354,7 @@ The series intentionally has no aggregate S08 or S14 row: S08P/S08A/S08B and S14
 | S03 | Beta-5 toolchain | official build 27A5237l, working task-local xcrun/direct tools, first launch complete, SDK/Swift/arch recorded |
 | S04 | Deterministic generation | two XcodeGen/resolution passes produce identical expected tracked state and coherent locks |
 | S05 | Compile/diagnostics | every SwiftPM/Xcode target builds Debug+Release; no unresolved product-owned warning/deprecation/concurrency issue |
-| S06 | Automated tests/XCResult | every current test is dynamically enumerated, selected and passes; 667 Swift declarations and 14 UI methods are minimum floors unless a committed deletion rationale and replacement coverage exist; structured result retained; no unexplained skip/zero-test filter |
+| S06 | Automated tests/XCResult | every current test is dynamically enumerated, selected and passes; 681 non-UI declarations (21 integration, 181 app, 394 service, 85 core) and 14 ProductionLaunch UI methods are minimum floors unless a committed deletion rationale and replacement coverage exist; structured result retained; no unexplained skip/zero-test filter |
 | S07 | Release/content | explicit declared architecture Release/archive succeeds; app contents, linkage, licenses, manifest, production guard and SBOM match |
 | S08P | Sparkle pre-identity security | 2.9.5 dependency/provenance, updater architecture ADR, and current-identity fixture-based corrupt/delta-symlink/tamper/replay/downgrade/interruption/offline/rollback tests pass without enabling a feed |
 | S08A | Sparkle final-identity integration | after E, selected downloader trust boundary, exact `SUEnable*` keys, bundle-derived mach names, identifiers/entitlements/signatures and fixture matrix pass under final identity |
@@ -1516,7 +1557,7 @@ The separate Slice U goal is complete only when every capability selected in its
 
 None of the following may close the goal by itself:
 
-- 667 tests or any larger test count;
+- 681 tests or any larger test count;
 - 14 UI methods passing;
 - a Debug/Release build;
 - a generated iPXE menu;

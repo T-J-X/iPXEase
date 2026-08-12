@@ -90,12 +90,12 @@ struct StudioSettingsView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbar(removing: .sidebarToggle)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 settingsSidebarToggle
             }
         }
+        .toolbar(removing: .sidebarToggle)
         .background {
             ZStack {
                 StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)

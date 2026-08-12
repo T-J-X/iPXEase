@@ -21,7 +21,11 @@ struct PXEaseApp: App {
         WindowGroup(StudioBrand.displayName, id: "main") {
             StudioRootView()
                 .environment(model)
-                .frame(minWidth: 900, minHeight: 620)
+                // SwiftUI applies this to the content rectangle, while the
+                // UI-test and user-visible window frame includes the unified
+                // title/toolbar chrome (52 pt on macOS 27 beta 5). Keep the
+                // outer minimum at the documented 900×620 contract.
+                .frame(minWidth: 900, minHeight: 568)
                 .background {
                     StudioWindowTabbingDisabler()
                 }

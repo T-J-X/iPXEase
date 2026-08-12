@@ -598,6 +598,9 @@ struct StudioCountedSectionHeader: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("\(countAccessibilityLabel). \(subtitle)")
     }
 }
 
@@ -613,8 +616,9 @@ struct StudioStatusPill: View {
             .padding(.horizontal, StudioSpacing.small)
             .padding(.vertical, StudioSpacing.xSmall)
             .background(color.opacity(0.105), in: Capsule())
-            .overlay { Capsule().strokeBorder(color.opacity(0.24), lineWidth: 1) }
-            .accessibilityElement(children: .combine)
+        .overlay { Capsule().strokeBorder(color.opacity(0.24), lineWidth: 1) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
     }
 }
 
@@ -701,7 +705,8 @@ struct StudioPropertyRow: View {
                     .multilineTextAlignment(.leading)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(value)")
     }
 
     private var propertyLabel: some View {
@@ -750,7 +755,8 @@ struct StudioMetricCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value), \(detail)")
     }
 }
 
@@ -810,7 +816,9 @@ struct StudioPageHeader: View {
             }
             Spacer(minLength: StudioSpacing.medium)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
