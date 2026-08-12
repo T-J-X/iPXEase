@@ -3,9 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test checkpoint base is
-`b859467` plus the harness repair being recorded in this checkpoint; this is
-not a package, installed, fresh-clone, or release-qualified candidate.
+**Repository state at audit:** clean current `HEAD` is `94f9f8b`; the current
+source-only checkpoint is not a package, installed, fresh-clone, or
+release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -121,9 +121,12 @@ vendor-neutral Rufus-WUE/driver catalog and qualified worker, then client and
 network qualification, UI refinement, final regression/package/install/
 fresh-clone, freeze, and only then the uninterrupted 24-hour soak.
 
-**BLOCKED/HUMAN GATE:** none currently pending. Q1 live capture/admin and later
-client/Windows/physical gates are named future Human Gates, not silently
-skipped and not currently requested.
+**BLOCKED/HUMAN GATE:** `HG-S4-IRL` is now reached. The owner must authorize a
+bounded installed-runtime lifecycle window for the current candidate: exact
+candidate package/install or replacement with rollback, then Stop/Quit/
+relaunch, sleep/wake, and removable-volume reconnect. This window excludes
+network transactions, final soak, and later-stage work. The prior installed
+snapshot cannot substitute for current-tip proof.
 
 Current source/test work is not fresh-clone, package, installed, or final-soak
 qualified. No gate is closed by this audit alone.
