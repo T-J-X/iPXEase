@@ -147,10 +147,13 @@ lease/cache implementation, focused replay/concurrency/identity tests, and
 app-facing truth checks are green in bounded beta-5 selections. The
 authenticated runtime publication handoff, Stop release, reconnect, and
 shutdown revoke path is also green in the commit-bound selection. Remaining
-work includes current-tip requalification of the v20 mandatory current-lane
-lease negotiation/enforcement and authenticated transport-to-cache/publication
-path, the broader installed/runtime UI truth matrix, and the full-system
-sleep/wake Human Gate. The source implementation for the
+work includes the remaining installed/runtime UI truth and negative-state
+matrix, plus the full-system sleep/wake Human Gate. The current-tip 140-test
+selection is the accepted public requalification of the v20 mandatory
+current-lane lease negotiation/enforcement and authenticated
+transport-to-cache/publication source paths; the installed diagnostic below is
+runtime evidence, not a replacement for source qualification. The source
+implementation for the
 v20 gate and cache-backed publication handoff is already present and covered
   by the accepted c5a1a1d bounded results. Current-tip beta-5 execution has
   now reached the runner and produced public non-zero results; the earlier
@@ -251,3 +254,8 @@ rewrite those historical rows. The current clean candidate is `4660612`.
   jobs were stopped at their source. A real Apple-menu Sleep followed by
   physical wake and one final installed-state capture remains the named Human
   Gate before Stage 4 exit.
+- Installed local diagnostics: the app's Run Diagnostics action completed
+  `10 of 10 checks passed` while the server remained offline. The retained
+  report confirms no current PXE listeners and preserves the truthful
+  `Offline, Not configured · —` state; this is a local preflight result, not a
+  live client/data-plane qualification.
