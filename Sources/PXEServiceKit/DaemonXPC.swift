@@ -1195,41 +1195,56 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
         reply: @escaping (Data?, NSError?) -> Void
     ) {
         let replyBox = XPCReplyBox(reply)
+        let request: DaemonXPCRequest
         do {
-            let request = try Self.decodeRequest(requestData)
-            guard request.kind == expectedKind else {
-                Self.encode(
-                    .failure(for: request, error: PXECore.ServiceErrorDTO(
-                        code: "invalidRequestKind",
-                        message: "The file-handle request is not a valid \(operationName) operation.",
-                        details: [
-                            "expectedKind": expectedKind.rawValue,
-                            "receivedKind": request.kind.rawValue,
-                        ]
-                    )),
-                    replyTo: replyBox
-                )
-                return
-            }
-            guard let permit = admissionController.acquire(
-                connectionID: connectionID,
-                workClass: .importDescriptor
-            ) else {
-                Self.encode(
-                    .failure(for: request, error: Self.busyError(admissionController)),
-                    replyTo: replyBox
-                )
-                return
-            }
-            launch(request: request, permit: permit, replyBox: replyBox) { [self] in
-                let response = await self.importHandler(request, readOnlyFileHandle, self.identity)
-                return response
-            }
+            request = try Self.decodeRequest(requestData)
         } catch {
             replyBox.call(nil, Self.transportError(
                 code: "invalidEnvelope",
                 message: "The XPC \(operationName) request could not be decoded or validated."
             ))
+            return
+        }
+        guard request.kind == expectedKind else {
+            Self.encode(
+                .failure(for: request, error: PXECore.ServiceErrorDTO(
+                    code: "invalidRequestKind",
+                    message: "The file-handle request is not a valid \(operationName) operation.",
+                    details: [
+                        "expectedKind": expectedKind.rawValue,
+                        "receivedKind": request.kind.rawValue,
+                    ]
+                )),
+                replyTo: replyBox
+            )
+            return
+        }
+        // Decode compatibility remains deliberately broader than the live
+        // descriptor-mutation contract. Enforce the negotiated v20 lease
+        // capability before admitting work so a lease-free request cannot
+        // consume a permit or reach the runtime mutation lane.
+        do {
+            try request.validateCurrentSourceLeaseMutation()
+        } catch {
+            Self.encode(
+                .failure(for: request, error: Self.validationErrorDTO(error)),
+                replyTo: replyBox
+            )
+            return
+        }
+        guard let permit = admissionController.acquire(
+            connectionID: connectionID,
+            workClass: .importDescriptor
+        ) else {
+            Self.encode(
+                .failure(for: request, error: Self.busyError(admissionController)),
+                replyTo: replyBox
+            )
+            return
+        }
+        launch(request: request, permit: permit, replyBox: replyBox) { [self] in
+            let response = await self.importHandler(request, readOnlyFileHandle, self.identity)
+            return response
         }
     }
 
@@ -1301,6 +1316,27 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
             code: "cancelled",
             message: "The XPC request was cancelled.",
             details: ["source": "clientOrConnection"]
+        )
+    }
+
+    private static func validationErrorDTO(_ error: Error) -> PXECore.ServiceErrorDTO {
+        if let contract = error as? DaemonXPCContractError {
+            let code = switch contract {
+            case .unsupportedVersion: "unsupportedVersion"
+            case .invalidDeadline: "invalidDeadline"
+            case .deadlineExceeded: "deadlineExceeded"
+            case .correlationMismatch: "correlationMismatch"
+            case .commandMismatch: "commandMismatch"
+            case .kindMismatch: "kindMismatch"
+            case .embeddedCommandMismatch: "embeddedCommandMismatch"
+            case .sourceLeaseRequired: "sourceLeaseRequired"
+            }
+            return PXECore.ServiceErrorDTO(code: code, message: contract.localizedDescription)
+        }
+        return PXECore.ServiceErrorDTO(
+            code: "invalidRequest",
+            message: error.localizedDescription,
+            details: ["errorType": String(reflecting: type(of: error))]
         )
     }
 
@@ -1702,7 +1738,7 @@ public final class ServiceXPCClient: @unchecked Sendable {
             @escaping (Data?, NSError?) -> Void
         ) -> Void
     ) async throws -> DaemonXPCResponsePayload {
-        try request.validate()
+        try request.validateCurrentSourceLeaseMutation()
         let encoded = try JSONEncoder().encode(request)
         let responseData = try await performWithCancellation(request: request) { proxy, reply in
             invoke(proxy, encoded, reply)

@@ -91,6 +91,84 @@ struct SourceObservationXPCTests {
         #expect(throws: DaemonXPCContractError.unsupportedVersion(BackendCapabilities.previousProtocolVersion)) {
             try legacy.validateCurrentSourceLeaseMutation(at: timestamp)
         }
+
+        let preparation = DaemonXPCRequest(
+            issuedAt: timestamp,
+            payload: .prepareReferencedImage(.init(
+                imageID: imageID,
+                referencedLocationID: locationID,
+                expectedCatalogRevision: 12,
+                sourceID: sourceID,
+                observationID: observationID,
+                expectedSourceRevision: 8,
+                observationFingerprintSHA256: String(repeating: "a", count: 64),
+                expectedSHA256: String(repeating: "b", count: 64),
+                expectedByteCount: 4_294_967_296
+            ))
+        )
+        #expect(throws: DaemonXPCContractError.sourceLeaseRequired) {
+            try preparation.validateCurrentSourceLeaseMutation(at: timestamp)
+        }
+    }
+
+    @Test("exported descriptor routes return a typed lease-required failure")
+    func exportedMutationRequiresLease() throws {
+        let service = exportedService()
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let issuedAt = Date()
+        let requests = [
+            DaemonXPCRequest(
+                issuedAt: issuedAt,
+                payload: .reconcileLibrarySourceObservation(reconciliationRequest())
+            ),
+            DaemonXPCRequest(
+                issuedAt: issuedAt,
+                payload: .prepareReferencedImage(.init(
+                    imageID: imageID,
+                    referencedLocationID: locationID,
+                    expectedCatalogRevision: 12,
+                    sourceID: sourceID,
+                    observationID: observationID,
+                    expectedSourceRevision: 8,
+                    observationFingerprintSHA256: String(repeating: "a", count: 64),
+                    expectedSHA256: String(repeating: "b", count: 64),
+                    expectedByteCount: 4_294_967_296
+                ))
+            ),
+        ]
+
+        for request in requests {
+            var responseData: Data?
+            var transportError: NSError?
+            switch request.kind {
+            case .reconcileLibrarySourceObservation:
+                service.reconcileLibrarySourceObservation(
+                    try encoder.encode(request),
+                    readOnlyFileHandle: .standardInput
+                ) { data, error in
+                    responseData = data
+                    transportError = error
+                }
+            case .prepareReferencedImage:
+                service.prepareReferencedImage(
+                    try encoder.encode(request),
+                    readOnlyFileHandle: .standardInput
+                ) { data, error in
+                    responseData = data
+                    transportError = error
+                }
+            default:
+                Issue.record("Unexpected mutation request kind")
+                continue
+            }
+            #expect(transportError == nil)
+            let response = try decoder.decode(
+                DaemonXPCResponse.self,
+                from: try #require(responseData)
+            )
+            #expect(response.failure?.code == "sourceLeaseRequired")
+        }
     }
 
     @Test("response evidence is redacted from bookmark authority")

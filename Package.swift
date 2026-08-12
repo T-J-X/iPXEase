@@ -66,7 +66,10 @@ let package = Package(
         ),
         .testTarget(
             name: "PXEServiceKitTests",
-            dependencies: ["PXECore", "PXEServiceKit"]
+            dependencies: ["PXECore", "PXEServiceKit"],
+            resources: [
+                .process("Fixtures")
+            ]
         ),
         .testTarget(
             name: "PXEStudioAppTests",

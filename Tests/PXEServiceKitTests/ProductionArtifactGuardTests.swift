@@ -6,7 +6,7 @@ struct ProductionArtifactGuardTests {
     @Test("scanner accepts clean app executable and rejects a fixture marker")
     func scannerBehavior() throws {
         let scanner = try #require(
-            Bundle(for: BundleAnchor.self)
+            fixtureBundle
                 .url(forResource: "verify-production-app-content", withExtension: "sh")
         )
         let temporaryRoot = FileManager.default.temporaryDirectory
@@ -34,8 +34,7 @@ struct ProductionArtifactGuardTests {
         let process = Process()
         let standardOutput = Pipe()
         let standardError = Pipe()
-        let outputLock = NSLock()
-        var outputData = Data()
+        let output = LockedOutput()
         let outputDrain = DispatchGroup()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-f", scanner.path, app.path]
@@ -46,17 +45,13 @@ struct ProductionArtifactGuardTests {
         outputDrain.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             let data = standardOutput.fileHandleForReading.readDataToEndOfFile()
-            outputLock.lock()
-            outputData = data
-            outputLock.unlock()
+            output.append(data)
             outputDrain.leave()
         }
         outputDrain.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             let data = standardError.fileHandleForReading.readDataToEndOfFile()
-            outputLock.lock()
-            outputData.append(data)
-            outputLock.unlock()
+            output.append(data)
             outputDrain.leave()
         }
 
@@ -72,10 +67,7 @@ struct ProductionArtifactGuardTests {
         }
 
         _ = outputDrain.wait(timeout: .now() + .seconds(1))
-        outputLock.lock()
-        let data = outputData
-        outputLock.unlock()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        return (process.terminationStatus, String(decoding: output.snapshot(), as: UTF8.self))
     }
 
     private enum ScannerError: Error {
@@ -83,4 +75,29 @@ struct ProductionArtifactGuardTests {
     }
 
     private final class BundleAnchor: NSObject {}
+
+    private final class LockedOutput: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+
+        func append(_ bytes: Data) {
+            lock.lock()
+            data.append(bytes)
+            lock.unlock()
+        }
+
+        func snapshot() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return data
+        }
+    }
+
+    private var fixtureBundle: Bundle {
+#if SWIFT_PACKAGE
+        Bundle.module
+#else
+        Bundle(for: BundleAnchor.self)
+#endif
+    }
 }

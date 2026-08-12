@@ -95,12 +95,12 @@ func catalogSchemaSixteenDriverSourceMigrationRollbackAndRecovery() async throws
     ) == 1)
     #expect(try SQLiteCatalogProbe.text(
         at: databaseURL,
-        sql: "SELECT access_policy FROM library_source LIMIT 1"
-    ) == "persistedBookmark")
-    #expect(try SQLiteCatalogProbe.int(
+        sql: "SELECT dflt_value FROM pragma_table_info('library_source') WHERE name = 'access_policy'"
+    ) == "'persistedBookmark'")
+    #expect(try SQLiteCatalogProbe.text(
         at: databaseURL,
-        sql: "SELECT access_released FROM library_source LIMIT 1"
-    ) == 0)
+        sql: "SELECT dflt_value FROM pragma_table_info('library_source') WHERE name = 'access_released'"
+    ) == "0")
 }
 
 @Test("schema 15 observed firmware migration rolls back and recovers")

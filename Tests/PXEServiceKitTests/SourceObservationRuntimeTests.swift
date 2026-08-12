@@ -1008,7 +1008,7 @@ private func sourceObservationRuntimeLease(
     byteCount: Int64
 ) throws -> LibrarySourceLease {
     let issuedAt = Date().addingTimeInterval(-1)
-    return try LibrarySourceLease(
+    return LibrarySourceLease(
         sessionID: UUID(),
         sourceID: request.sourceID,
         sourceRevision: request.expectedSourceRevision,
