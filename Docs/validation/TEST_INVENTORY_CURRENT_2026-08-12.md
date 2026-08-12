@@ -1,22 +1,22 @@
 # Current TestInventoryRecord — 2026-08-12
 
-Source tree measured at clean current `HEAD` `c5a1a1d`. This is a declaration
+Source tree measured at clean current `HEAD` `c29040c`. This is a declaration
 inventory, not a claim that the complete current tree has passed or that it is
 package/install/release-qualified.
 
 | Inventory | Count | Basis |
 |---|---:|---|
-| Integration declarations | 21 | `Tests/PXEStudioIntegrationTests` |
+| Integration declarations | 20 | `Tests/PXEStudioIntegrationTests` |
 | App declarations | 184 | `Tests/PXEStudioAppTests` |
-| Service declarations | 412 | `Tests/PXEServiceKitTests` |
+| Service declarations | 413 | `Tests/PXEServiceKitTests` |
 | Core declarations | 89 | `Tests/PXECoreTests` |
 | Non-UI declarations | **706** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
 | ReleaseTooling tests | **19** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
 The owner-supplied current floor was 695 (21 integration + 184 app + 402
-service + 88 core). The dynamic current tree is 706 (21 integration + 184
-app + 412 service + 89 core); this is authoritative for the active worktree
+service + 88 core). The dynamic current tree is 706 (20 integration + 184
+app + 413 service + 89 core); this is authoritative for the active worktree
 and is not silently rounded down. The current Stage 4 source-exit selection
 retained 138/138 passed across its selected suites (15 Core + 57 ServiceKit +
 66 StudioApp), not the complete 706-test tree. The commit-bound result is
@@ -43,3 +43,11 @@ rg -n '^[[:space:]]*@Test\b' \
 The prior 681 record remains historical. Every future acceptance inventory
 must be regenerated at the final candidate and must reconcile selected test
 plans, zero-test filters, skips, and retained public XCResult summaries.
+
+The current test-only `c29040c` change moved the production-artifact guard
+from the integration bundle to the service bundle, so the total remains 706
+while the split changes from 21/412 to 20/413. The full current non-UI attempt
+is not a green inventory result: it is retained as INCONCLUSIVE at a hosted
+Secure Boot fixture path boundary. The accepted current SourceLease evidence
+is the bounded 138/138 commit-bound selection plus 130/130 controls result,
+not a complete-tree claim.
