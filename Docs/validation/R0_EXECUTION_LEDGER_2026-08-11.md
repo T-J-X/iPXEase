@@ -116,6 +116,8 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 
 | 2026-08-12T01:05:00Z | Bounded beta-5 Xcode security-settings retrospective | `04b6981` | — | `PASS` (read-only audit) | `audit-xcode-security-settings` plugin `1.3.0` at upstream `e9206b8`; beta-5 `xcodebuild -showBuildSettings -json` normalized to the installed helper schema; helper exit `0`; hardened runtime, entitlements, signing boundary, and project list retained under `/Users/terry/Documents/PXE-Evidence/2026-08-12/xcode-security-audit-04b6981-20260812/` | no mutation made; public Developer ID/notarization remains outside local-only scope; final release/security claims and Section 19.1 remain open | `04b6981` | preserve the read-only audit and continue dependency-critical runtime/lifecycle gates |
 
+| 2026-08-12T00:55:32Z | Q1 phase-0 current-tip non-privileged preflight | `a4fee34` | — | `INCONCLUSIVE` (preflight only) | `/Users/terry/Documents/PXE-Evidence/2026-08-12/phase0-preflight-a4fee34-20260812/`; en7 active at `192.168.68.107`, required route/interface snapshots retained, no UDP PXE or TCP HTTP/SMB listeners observed, installed daemon PID observed | privileged state-directory/installed-schema inspection, live capture, configured publication, client admission/resource selection, and Q1/Q2 packet-bearing qualification remain open; no server or client transaction was started | `a4fee34` | preserve the no-listener baseline and request the named privileged/live-capture gates only for a prepared server/client run |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
