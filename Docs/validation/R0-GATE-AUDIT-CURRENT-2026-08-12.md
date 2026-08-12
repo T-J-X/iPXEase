@@ -3,9 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` `2936758`; the source/test
-tree under qualification remains unchanged from `c29040c`; this is not a
-package, installed, fresh-clone, or release-qualified candidate.
+**Repository state at audit:** current source/test checkpoint base is
+`b859467` plus the harness repair being recorded in this checkpoint; this is
+not a package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -18,12 +18,12 @@ package, installed, fresh-clone, or release-qualified candidate.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 706 non-UI declarations (20 integration,
-  184 app, 413 service, 89 core), 14 ProductionLaunch UI methods, and 19
+- The current dynamic inventory is 707 non-UI declarations (20 integration,
+  184 app, 414 service, 89 core), 14 ProductionLaunch UI methods, and 20
   ReleaseTooling tests. The exact current count is recorded in
-  `TEST_INVENTORY_CURRENT_2026-08-12.md`. The retained ReleaseTooling result
-  proves 19/19, while the complete current 706-declaration tree has not
-  been rerun merely for reassurance.
+  `TEST_INVENTORY_CURRENT_2026-08-12.md`. The current beta-5 component
+  campaign proves 414/414 Service, 89/89 Core, 184/184 App, and 20/20
+  Integration/ReleaseTooling with public non-zero XCResults.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
   commit-bound source-exit selection is 138/138 passed, 0 failed/skipped
   (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not
@@ -43,8 +43,8 @@ package, installed, fresh-clone, or release-qualified candidate.
   after reopen, and disposable-cache prune. The broader installed/runtime
   sleep/relaunch and UI truth matrix remains open.
 - Immediately before this audit update, two consecutive XcodeGen runs were
-  deterministic at `c29040c`: PBX `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
-  and shared scheme `879bb33e4644f8936a19152ae68b1594ce1cc59831696167e7993a5f198e5a90`;
+  deterministic at the current source checkpoint: PBX `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
+  and shared scheme `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`;
   run/profile/test macro expansion all bind `PXEStudioApp`. Xcode's later
   post-test scheme normalization is recorded separately and is not treated as
   source-byte identity.
@@ -105,9 +105,10 @@ lease negotiation/enforcement and authenticated transport-to-cache/publication
 path, the broader installed/runtime sleep/relaunch and UI truth matrix, and
 any named unavailable admin/UI Human Gate. The source implementation for the
 v20 gate and cache-backed publication handoff is already present and covered
-by the accepted c5a1a1d bounded results; current-tip beta-5 reruns are open
-because the test action stalls before launching xctest. The current worktree
-is not
+  by the accepted c5a1a1d bounded results. Current-tip beta-5 execution has
+  now reached the runner and produced public non-zero results; the earlier
+  pre-runner stall is retained as diagnostic history, not current truth. The
+  current worktree is not
 package/install/fresh-clone/soak qualified.
 
 **NEXT:** Stage 5 typed Boot/Install Customization Profiles, then Stage 6
@@ -135,14 +136,13 @@ tree with matching hashes recorded in
 resource inclusion, and the `PXEStudioApp` run/profile/test-macro assertions
 passed.
 
-The attempted current non-UI campaign at `c29040c` is retained as
-INCONCLUSIVE, not a pass: it executed non-zero tests and later stopped at a
-hosted Secure Boot fixture that accessed the repository from `#filePath`.
-The subsequent auxiliary resource/scheme experiment stalled in Xcode beta 5
-before test execution and was removed; it is not evidence. The retained
-SourceLease acceptance remains the commit-bound `c5a1a1d` result (138/138)
-plus the 130/130 current controls result above. This audit does not claim a
-complete 706-test pass, installed qualification, package, or soak.
+The current beta-5 component campaign is now retained as public evidence:
+Service 414/414, Core 89/89, App 184/184, and Integration 20/20. The
+Integration result includes all 20 ReleaseTooling declarations and follows
+the `release-security.sh` replacement of sandbox-hostile here-string
+iteration. The complete current 707-declaration tree is reconciled from
+these four non-zero public bundles. This audit does not claim installed
+qualification, package, fresh clone, or soak.
 
 The latest Stage 4 review findings are implemented in source: protocol v20 is
 negotiated and required for current descriptor mutation, both reconciliation
@@ -154,9 +154,9 @@ acceptance work is current-tip public-result requalification plus the broader
 sleep/relaunch, source-health, installed/runtime, and UI truth matrix; the
 source implementation is not being called green from static inspection alone.
 
-The subsequent `test-without-building` fallback selected only
-`PXEServiceKitTests/SourceObservationXPCTests` against existing beta-5 build
-products. It reached “Writing result bundle” but did not launch `xctest` or
-finalize an XCResult `Info.plist`, so it is also INCONCLUSIVE. The installed
-daemon PID 17250 was observed but not touched. Current-tip test requalification
-therefore remains open under the bounded Xcode beta-5 test-action blocker.
+The retained v5 evidence also records the runner boundary: the first v5
+method-filter invocation reached `xctest` but selected zero Swift Testing
+methods and is diagnostic only; the complete Integration selection is the
+authoritative non-zero result. The installed daemon PID 17250 was observed
+but not touched. Installed/runtime sleep/relaunch, source-health/UI truth,
+and the remaining Stage 4 qualification remain open.

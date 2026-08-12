@@ -1,33 +1,37 @@
 # Current TestInventoryRecord — 2026-08-12
 
-Source/test tree measured at clean source tip `c29040c`; the current repository
-audit tip is `2936758` and contains documentation-only corrections afterward.
-This is a declaration inventory, not a claim that the complete current tree has passed or that it is
-package/install/release-qualified.
+Source/test tree measured at checkpoint base `b859467` plus the pending
+`release-security.sh` harness repair. The beta-5 Integration result below was
+built and executed after that repair. This is a declaration inventory and
+component-result reconciliation, not a package/install/release qualification.
 
 | Inventory | Count | Basis |
 |---|---:|---|
 | Integration declarations | 20 | `Tests/PXEStudioIntegrationTests` |
 | App declarations | 184 | `Tests/PXEStudioAppTests` |
-| Service declarations | 413 | `Tests/PXEServiceKitTests` |
+| Service declarations | 414 | `Tests/PXEServiceKitTests` |
 | Core declarations | 89 | `Tests/PXECoreTests` |
-| Non-UI declarations | **706** | Sum of the four rows above |
+| Non-UI declarations | **707** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
-| ReleaseTooling tests | **19** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
+| ReleaseTooling tests | **20** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
-The owner-supplied current floor was 695 (21 integration + 184 app + 402
-service + 88 core). The dynamic current tree is 706 (20 integration + 184
-app + 413 service + 89 core); this is authoritative for the active worktree
-and is not silently rounded down. The current Stage 4 source-exit selection
-retained 138/138 passed across its selected suites (15 Core + 57 ServiceKit +
-66 StudioApp), not the complete 706-test tree. The commit-bound result is
-`Stage4SourceLeaseCommit-c5a1a1d.xcresult`.
+The owner-supplied 695 floor is historical. The dynamic current tree is 707
+(20 integration + 184 app + 414 service + 89 core); this is authoritative for
+the active tree and is not silently rounded down. The current beta-5 component
+campaign has public non-zero results for Service 414/414, Core 89/89, App
+184/184, and Integration 20/20. The Integration result includes all 20
+ReleaseTooling declarations.
 
-The retained independent ReleaseTooling evidence remains 19 passed, 0 failed,
-0 skipped under the Xcode beta-5 harness. The current Stage 4 source subset
-retained here is not a full-tree regression: the current public Stage 4
-source-exit summary is 138/138 passed for its selected Core, Service, and App
-suites.
+The exact public results are retained at:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-service-all-20260812.xcresult` — 414/414.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-core-all-20260812.xcresult` — 89/89.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-app-all-20260812.xcresult` — 184/184.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-integration-all-v5-20260812.xcresult` — 20/20 after the harness repair.
+
+The focused filter attempt is retained as diagnostic only because Swift
+Testing ran zero methods when given XCTest-style method names. The complete
+Integration selection is the authoritative ReleaseTooling result.
 
 The declaration check is reproducible from the repository root:
 
@@ -41,14 +45,12 @@ rg -n '^[[:space:]]*@Test\b' \
   Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift | wc -l
 ```
 
-The prior 681 record remains historical. Every future acceptance inventory
+The prior 681/706 records remain historical. Every future acceptance inventory
 must be regenerated at the final candidate and must reconcile selected test
 plans, zero-test filters, skips, and retained public XCResult summaries.
 
-The current test-only `c29040c` change moved the production-artifact guard
-from the integration bundle to the service bundle, so the total remains 706
-while the split changes from 21/412 to 20/413. The full current non-UI attempt
-is not a green inventory result: it is retained as INCONCLUSIVE at a hosted
-Secure Boot fixture path boundary. The accepted current SourceLease evidence
-is the bounded 138/138 commit-bound selection plus 130/130 controls result,
-not a complete-tree claim.
+The complete current non-UI tree is reconciled from four public non-zero
+component bundles rather than claimed as one single-process run. The current
+SourceLease acceptance remains the bounded 138/138 commit-bound selection plus
+130/130 controls result; the 707 component campaign does not close installed,
+runtime lifecycle, package, or final-soak gates.

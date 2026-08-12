@@ -92,7 +92,7 @@ pxe_verify_release_archive_structure() {
     return 65
   fi
 
-  while IFS= read -r archive_entry; do
+  for archive_entry in "${(@f)archive_listing}"; do
     if [[ -z "$archive_entry" ||
           "$archive_entry" == /* ||
           "$archive_entry" == *\\* ||
@@ -120,7 +120,7 @@ pxe_verify_release_archive_structure() {
       return 65
     fi
     seen_archive_entries[$normalized_entry]=1
-  done <<< "$archive_listing"
+  done
 }
 
 pxe_verify_release_archive() {
@@ -279,7 +279,7 @@ pxe_verify_payload_bom() {
     echo "$bom_listing" >&2
     return 65
   fi
-  while IFS= read -r payload_entry; do
+  for payload_entry in "${(@f)bom_listing}"; do
     case "$payload_entry" in
       "."|"./PXE Studio.app"|"./PXE Studio.app/"*|"./._PXE Studio.app") ;;
       *)
@@ -287,7 +287,7 @@ pxe_verify_payload_bom() {
         return 65
         ;;
     esac
-  done <<< "$bom_listing"
+  done
 }
 
 pxe_verify_installer_versions() {

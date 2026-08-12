@@ -141,6 +141,8 @@ append-only. The correction row above is authoritative for those transitions:
 the correct pairs are `7ea5f04` before → `bfa0864` after, and `bfa0864` before →
 `3e5873a` after.
 
+| 2026-08-12T09:08:00+01:00 | Stage 4 current-tip beta-5 component campaign and ReleaseTooling harness repair | `b859467+worktree` | — | `PASS` (current component campaign; Stage 4 remains open) | `TEST_INVENTORY_CURRENT_2026-08-12.md` reconciles 707 non-UI declarations (20 integration, 184 app, 414 service, 89 core), 14 UI methods, and 20 ReleaseTooling tests; public beta-5 XCResults prove Service 414/414, Core 89/89, App 184/184, and Integration 20/20 at `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/`; `Scripts/release-security.sh` now avoids sandbox-hostile here-string temp-file creation; XcodeGen PBX/scheme hashes are deterministic and `PXEStudioApp` is the run/profile/test-macro target | this is a component-result reconciliation, not a single-process 707-test claim; UI baseline S06/S37, installed/runtime sleep/relaunch/volume reconnect/source-health truth, later stages, package/install/fresh-clone, frozen-candidate soak, and Section 19.1 remain open | `b859467+worktree` | commit this meaningful checkpoint, then continue Stage 4 executable qualification without package/install/soak churn |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
