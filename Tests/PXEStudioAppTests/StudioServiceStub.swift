@@ -29,6 +29,7 @@ final class StudioServiceStub: StudioServiceFacade {
         UInt64
     ) async throws -> ReferencedImagePreparationResult)?
     var upsertedLibrarySources: [StudioLibrarySource] = []
+    var listLibrarySourcesCalls = 0
     var removedLibrarySources: [StudioLibrarySource] = []
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
     var prunedLibrarySourceCaches: [StudioLibrarySource] = []
@@ -127,6 +128,7 @@ final class StudioServiceStub: StudioServiceFacade {
     }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {
+        listLibrarySourcesCalls += 1
         guard !librarySourceListingResults.isEmpty else {
             return StudioLibrarySourceListing(sources: [], discoveredImages: [])
         }

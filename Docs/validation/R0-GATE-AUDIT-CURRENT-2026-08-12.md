@@ -3,9 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` is `94f9f8b`; the current
-source-only checkpoint is not a package, installed, fresh-clone, or
-release-qualified candidate.
+**Repository state at audit:** clean current `HEAD` is `6f1de63`; the current
+source-only wake/reconcile fix is being recorded in this checkpoint and is not
+a package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -29,6 +29,12 @@ release-qualified candidate.
   SourceRefresh plus SourceObservationRuntime 34/34, and
   `OnDemandMediaCacheTests` 12/12. These are bounded functional selections;
   they do not prove installed sleep/relaunch or physical-volume reconnect.
+- The wake boundary now re-reads the authoritative library-source listing
+  after system wake instead of treating pre-sleep filesystem observations as
+  current. The rebuilt beta-5 `Stage4-wake-refresh-test-v1-20260812.xcresult`
+  has a public summary of 2/2 passed, 0 failed/skipped, and its test build
+  succeeded. This proves source/model reconciliation only; it does not prove
+  installed sleep/relaunch or removable-volume reconnect.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
   commit-bound source-exit selection is 138/138 passed, 0 failed/skipped
   (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not

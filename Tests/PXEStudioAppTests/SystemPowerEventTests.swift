@@ -38,6 +38,16 @@ struct SystemPowerEventTests {
         var refreshed = online
         refreshed.phase = .offline
         service.refreshSnapshotResults = [.success(refreshed)]
+        let source = StudioLibrarySource(
+            name: "Wake source",
+            isEnabled: true,
+            bookmarkData: Data("wake-bookmark".utf8),
+            bookmarkSHA256: String(repeating: "a", count: 64),
+            folderDisplayHint: "Wake source"
+        )
+        service.librarySourceListingResults = [
+            .success(.init(sources: [source], discoveredImages: [])),
+        ]
 
         let model = StudioAppModel(
             service: service,
@@ -53,10 +63,14 @@ struct SystemPowerEventTests {
         model.handleSystemWake()
 
         await waitUntil {
-            service.refreshSnapshotCalls == 1 && model.snapshot.phase == .offline
+            service.refreshSnapshotCalls == 1
+                && service.listLibrarySourcesCalls == 1
+                && model.snapshot.phase == .offline
         }
 
         #expect(service.refreshSnapshotCalls == 1)
+        #expect(service.listLibrarySourcesCalls == 1)
+        #expect(model.librarySources.map(\.id) == [source.id])
         #expect(model.snapshot.phase == .offline)
         #expect(model.snapshot.serverAddress == "192.168.50.21")
     }

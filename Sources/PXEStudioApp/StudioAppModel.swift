@@ -3378,6 +3378,10 @@ final class StudioAppModel {
         startHeartbeatLoop()
         if helperStatus == .enabled {
             reconcileServiceState()
+            // Filesystem notifications are hints only. A sleep/wake boundary
+            // can drop events or remount a source volume, so re-read the
+            // authoritative source listing before presenting it as current.
+            refreshLibrarySources()
         }
     }
 

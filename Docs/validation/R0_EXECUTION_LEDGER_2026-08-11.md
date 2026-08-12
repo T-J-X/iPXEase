@@ -147,6 +147,8 @@ the correct pairs are `7ea5f04` before → `bfa0864` after, and `bfa0864` before
 
 | 2026-08-12T09:20:00+01:00 | `HG-S4-IRL` installed-runtime lifecycle boundary | `94f9f8b` | — | `HUMAN GATE` | Safe source-only Stage 4 lanes are exhausted and current beta-5 public results are retained; the prior installed snapshot is explicitly non-current-tip. Exact action requested: authorize a bounded current-candidate package/install or replacement with rollback, followed by Stop/Quit/relaunch, sleep/wake, and removable-volume reconnect; record hashes and cleanup | no network transaction, final soak, or later Stage 5+ work is included in this gate; R0 and Section 19.1 remain open | `94f9f8b` | pause at this named gate until owner authorization changes the current no-lifecycle-mutation/package-install boundary |
 
+| 2026-08-12T09:24:00+01:00 | Stage 4 wake/reconcile source fix | `6f1de63+worktree` | — | `PASS` (source/model fix; Stage 4 remains open) | `StudioAppModel.handleSystemWake()` now refreshes the authoritative source listing; `Stage4-wake-refresh-test-v1-20260812.xcresult` is 2/2 passed with a successful beta-5 test build; `swift-concurrency-expert` guidance was applied to keep wake reconciliation actor-safe and bounded | installed sleep/relaunch, removable-volume reconnect, package/install, fresh-clone, later stages, final soak, and Section 19.1 remain open; no lifecycle mutation was accepted from the Xcode replacement prompt | `6f1de63+worktree` | commit this source/test checkpoint, then pause at `HG-S4-IRL` |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved
