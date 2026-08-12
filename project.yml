@@ -181,6 +181,9 @@ targets:
     platform: macOS
     sources:
       - path: Tests/PXEServiceKitTests
+    resources:
+      - path: Tests/PXEServiceKitTests/Fixtures
+        type: folder
     dependencies:
       - target: PXECore
       - target: PXEServiceKit
