@@ -171,6 +171,51 @@ struct ReferencedImagePreparationModelTests {
         }
     }
 
+    @Test("reference-in-place receipts forbid managed claims and round-trip")
+    func referenceInPlaceBindingAndRoundTrip() throws {
+        let request = request()
+        let commandID = UUID()
+        let result = ReferencedImagePreparationResult(
+            commandID: commandID,
+            imageID: request.imageID,
+            referencedLocationID: request.referencedLocationID,
+            managedLocationID: ReferencedImagePreparationResult.referenceOnlyManagedLocationID,
+            sourceID: request.sourceID,
+            observationID: request.observationID,
+            sourceRevision: request.expectedSourceRevision,
+            observationFingerprintSHA256: request.observationFingerprintSHA256,
+            contentSHA256: request.expectedSHA256,
+            verifiedByteCount: request.expectedByteCount,
+            storedFilename: "",
+            catalogRevision: request.expectedCatalogRevision,
+            status: .actionRequired,
+            storageMode: .referenceInPlace
+        )
+        try result.validate(commandID: commandID, for: request)
+        let roundTrip = try JSONDecoder().decode(
+            ReferencedImagePreparationResult.self,
+            from: JSONEncoder().encode(result)
+        )
+        #expect(roundTrip == result)
+
+        var invalid = result
+        invalid.storageMode = .managedCopy
+        #expect(throws: ReferencedImagePreparationContractError.self) {
+            try invalid.validate(commandID: commandID, for: request)
+        }
+
+        var legacyData = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(self.result(commandID: commandID, request: request))
+        ) as! [String: Any]
+        legacyData.removeValue(forKey: "storageMode")
+        let legacyBytes = try JSONSerialization.data(withJSONObject: legacyData)
+        let legacyRoundTrip = try JSONDecoder().decode(
+            ReferencedImagePreparationResult.self,
+            from: legacyBytes
+        )
+        #expect(legacyRoundTrip.storageMode == .managedCopy)
+    }
+
     @Test("catalog operation kinds expose preparation separately from generic import")
     func preparationOperationKind() {
         #expect(CatalogOperationKind.prepareReferencedImage.rawValue == "prepareReferencedImage")
