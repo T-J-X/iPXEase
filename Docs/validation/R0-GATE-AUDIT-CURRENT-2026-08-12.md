@@ -3,7 +3,7 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` `c2eef75`; this is not a
+**Repository state at audit:** clean current `HEAD` `c5a1a1d`; this is not a
 package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
@@ -24,20 +24,23 @@ package, installed, fresh-clone, or release-qualified candidate.
   proves 19/19, while the complete current 706-declaration tree has not
   been rerun merely for reassurance.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
-  current-tip source-exit selection is 138/138 passed, 0 failed/skipped
+  commit-bound source-exit selection is 138/138 passed, 0 failed/skipped
   (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not
   full-tree or installed qualification. The selected source tree is committed
-  at `c2eef75` and is bound to
-  `Stage4SourceLeaseSourceExit-v3.xcresult` with process exit 0 and public
-  non-zero test counts.
+  at `c5a1a1d` and is bound to
+  `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4SourceLeaseCommit-c5a1a1d.xcresult`
+  with process exit 0 and public non-zero test counts.
 - The default authenticated referenced-image preparation route now returns a
   `referenceInPlace` receipt after verifying the read-only descriptor,
   bookmark/resource identity, observation, digest, stable seal, and lease. It
   leaves the referenced catalog location and revision unchanged and does not
   create `Library/Images/<image>.iso`; the old `prepareReferencedISO` method is
   retained only for explicit managed-copy compatibility callers. This behavior
-  is proved by the current Stage 4 runtime test and remains unqualified until
-  the reconnect/release/revoke publication session matrix is complete.
+  is proved by the current Stage 4 runtime test. The commit-bound runtime
+  selection also proves authenticated publication handoff, Stop release,
+  fresh-runtime reconnect, shutdown revoke, durable `leaseRevoked` rejection
+  after reopen, and disposable-cache prune. The broader installed/runtime
+  sleep/relaunch and UI truth matrix remains open.
 - Immediately before this audit update, two consecutive XcodeGen runs were
   deterministic: PBX `65b9f04f5e91045f9aadde8a82547c175e19ef13bc8ab3ec463df1fc15b24892`
   and shared scheme `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`;
@@ -90,8 +93,10 @@ package, installed, fresh-clone, or release-qualified candidate.
 
 **CURRENT:** Stage 4 reference-in-place SourceLease exit. The current source
 lease/cache implementation, focused replay/concurrency/identity tests, and
-app-facing truth checks are green in bounded beta-5 selections. Remaining work
-is the full installed/runtime sleep/relaunch/reconnect UI truth matrix, plus
+app-facing truth checks are green in bounded beta-5 selections. The
+authenticated runtime publication handoff, Stop release, reconnect, and
+shutdown revoke path is also green in the commit-bound selection. Remaining
+work is the full installed/runtime sleep/relaunch and UI truth matrix, plus
 any named unavailable admin/UI Human Gate. The current worktree is not
 package/install/fresh-clone/soak qualified.
 
