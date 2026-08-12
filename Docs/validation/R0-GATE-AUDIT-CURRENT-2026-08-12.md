@@ -3,7 +3,7 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean checkpoint commit `3e5873a`
+**Repository state at audit:** clean checkpoint commit `f20ae14`
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -35,6 +35,10 @@
   separate migration/identity result
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-identity-migration-20260812/Stage4IdentityMigration-v3.xcresult`
   is 17/17 passed, including v16→v17 access-policy/release defaults.
+  The focused XPC/cache contract result
+  `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-xpc-prune-contract-20260812/XPCPruneContract.xcresult`
+  is 52/52 passed, including typed prune request/response binding and
+  zero-revision rejection.
 - The retained authorized installed-state snapshot at
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/privileged-snapshot-5af2431-20260812/`
   is read-only evidence only: it binds the previously installed app/daemon
