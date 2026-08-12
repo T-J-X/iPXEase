@@ -315,6 +315,129 @@ struct SourceObservationRuntimeTests {
             atPath: fixture.baseRoot.appendingPathComponent("Library/Images/(imageID.uuidString).iso").path
         ))
 
+        let publicationPublisher = BootScriptPublisher(
+            libraryRoot: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true)
+        )
+        try await runtime.configurePublicationContextForTesting(
+            publisher: publicationPublisher,
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+        #expect(await publicationPublisher.hasPublicationSourceURL(for: imageID) == false)
+        let handoffRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "DB82BE51-03F6-42E9-B5AE-52784A61A1C0")!,
+            payload: .prepareReferencedImage(sessionPreparation)
+        )
+        let handoffDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let handoffResponse = await runtime.prepareReferencedImage(
+            handoffRequest,
+            readOnlyFileHandle: handoffDescriptor,
+            client: fixture.owner
+        )
+        try handoffDescriptor.close()
+        guard case .referencedImagePrepared = try handoffResponse.successPayload(
+            for: handoffRequest
+        ) else {
+            Issue.record("The active publication context did not accept the reference-only handoff")
+            return
+        }
+        #expect(await publicationPublisher.hasPublicationSourceURL(for: imageID))
+
+        let stopResponse = await runtime.handle(
+            DaemonXPCRequest(payload: .stop(.init(
+                reason: "end reference-only publication test",
+                gracePeriod: 0
+            ))),
+            client: fixture.owner
+        )
+        #expect(stopResponse.failure == nil)
+        #expect(await publicationPublisher.hasPublicationSourceURL(for: imageID) == false)
+        let cleanupLibrary = try ManagedLibrary(
+            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
+            mounter: nil
+        )
+        let cleanup = try await cleanupLibrary.pruneLibrarySourceDerivedCache(
+            .init(
+                sourceID: sessionPreparation.sourceID,
+                expectedSourceRevision: sessionPreparation.expectedSourceRevision
+            ),
+            commandID: UUID()
+        )
+        #expect(cleanup.prunedFileCount == 1)
+
+        // A relaunched runtime must be able to establish a new publication
+        // session, and shutdown must revoke that session rather than merely
+        // releasing its cache pin. This exercises the authenticated producer
+        // -> cache -> publication -> reconnect -> revoke path without
+        // starting listeners or touching the installed service.
+        var reconnectedPreparation = preparation
+        reconnectedPreparation.sourceLease = try LibrarySourceLease.issue(
+            source: currentSource,
+            observation: currentObservation,
+            bookmarkSHA256: admissionPayload.bookmarkSHA256,
+            generation: 2,
+            issuedAt: Date().addingTimeInterval(-1),
+            lifetime: 120
+        )
+        let reconnectedRuntime = DaemonServiceRuntime(
+            baseRoot: fixture.baseRoot,
+            managementPolicy: fixture.policy
+        )
+        let reconnectedPublisher = BootScriptPublisher(
+            libraryRoot: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true)
+        )
+        try await reconnectedRuntime.configurePublicationContextForTesting(
+            publisher: reconnectedPublisher,
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+        let reconnectRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "F7C73DBD-55EE-4C34-BA6C-0BC0E9A5484B")!,
+            payload: .prepareReferencedImage(reconnectedPreparation)
+        )
+        let reconnectDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let reconnectResponse = await reconnectedRuntime.prepareReferencedImage(
+            reconnectRequest,
+            readOnlyFileHandle: reconnectDescriptor,
+            client: fixture.owner
+        )
+        try reconnectDescriptor.close()
+        guard case .referencedImagePrepared = try reconnectResponse.successPayload(
+            for: reconnectRequest
+        ) else {
+            Issue.record("The reconnected runtime did not establish a reference-only publication session")
+            return
+        }
+        let revokedLease = try #require(reconnectedPreparation.sourceLease)
+        #expect(await reconnectedPublisher.hasPublicationSourceURL(for: imageID))
+        try await reconnectedRuntime.shutdown()
+        #expect(await reconnectedPublisher.hasPublicationSourceURL(for: imageID) == false)
+        let reopenedAfterRevoke = try ManagedLibrary(
+            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
+            mounter: nil
+        )
+        let revokedKey = try OnDemandMediaCacheKey(
+            sourceID: revokedLease.sourceID,
+            generation: revokedLease.generation,
+            relativePath: "publication/\(imageID.uuidString.lowercased()).iso",
+            contentSHA256: preparation.expectedSHA256
+        )
+        let revokedReadError = await #expect(throws: OnDemandMediaCacheError.self) {
+            try await reopenedAfterRevoke.readSourceDerivedMedia(
+                key: revokedKey,
+                lease: revokedLease
+            )
+        }
+        #expect(revokedReadError == .leaseRevoked)
+        let revokedCleanup = try await reopenedAfterRevoke.pruneLibrarySourceDerivedCache(
+            .init(
+                sourceID: reconnectedPreparation.sourceID,
+                expectedSourceRevision: reconnectedPreparation.expectedSourceRevision
+            ),
+            commandID: UUID()
+        )
+        #expect(revokedCleanup.prunedFileCount == 1)
+
         let commandID = UUID(uuidString: "B172E5F7-98B0-448A-AE01-E6725CBE918B")!
         let library = try ManagedLibrary(
             root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),

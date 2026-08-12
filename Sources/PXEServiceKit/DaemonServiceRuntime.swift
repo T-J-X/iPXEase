@@ -179,6 +179,9 @@ public actor DaemonServiceRuntime {
     private var library: ManagedLibrary?
     private var downloadManager: DownloadManager?
     private var publisher: BootScriptPublisher?
+    /// Lease IDs held by reference-in-place publication projections. These
+    /// stay pinned only while the authenticated runtime owns the session.
+    private var activePublicationLeaseIDs: Set<UUID> = []
     private var windowsInstallSessions: WindowsInstallSessionManager?
     private var serviceConfiguration: PXECore.ServerConfiguration?
     private var lease: ServiceLease?
@@ -743,6 +746,9 @@ public actor DaemonServiceRuntime {
                         image.id: projectedPublicationSource
                     ])
                 }
+                if let publicationLeaseID = payload.sourceLease?.leaseID {
+                    activePublicationLeaseIDs.insert(publicationLeaseID)
+                }
                 publicationSessionHandedOff = true
                 _ = try? await reconcileLibraryOperationsIfRequired(library)
             }
@@ -1015,6 +1021,12 @@ public actor DaemonServiceRuntime {
             cleanupBlocked = false
             revision &+= 1
             await recordRevisionChange()
+        }
+        do {
+            try await cleanupPublicationSessions(revoking: true)
+        } catch {
+            cleanupBlocked = true
+            throw error
         }
         do {
             try await Self.runBounded(timeout: 10, label: "PXEase orphan cleanup") {
@@ -1332,6 +1344,7 @@ public actor DaemonServiceRuntime {
                 endingSessions: true,
                 reason: "PXE service observation stopped."
             )
+            try await cleanupPublicationSessions(revoking: false)
             self.lease = nil
             self.owner = nil
             revision &+= 1
@@ -1364,6 +1377,12 @@ public actor DaemonServiceRuntime {
             endingSessions: true,
             reason: "PXE service observation stopped."
         )
+        do {
+            try await cleanupPublicationSessions(revoking: false)
+        } catch {
+            cleanupBlocked = true
+            throw error
+        }
         revision &+= 1
         await recordBackendObservations(await coordinator.snapshot())
         await recordRevisionChange()
@@ -2412,6 +2431,26 @@ public actor DaemonServiceRuntime {
             serverAddress: active.endpoint.address.rawValue,
             httpPort: active.endpoint.port
         )
+    }
+
+    /// Clears the publisher's short-lived source map and releases the cache
+    /// lease that kept a reference-in-place projection pinned. Process exit
+    /// uses revocation so a future runtime cannot replay an abandoned session.
+    private func cleanupPublicationSessions(revoking: Bool) async throws {
+        await publisher?.clearPublicationSourceURLs()
+        guard let library, !activePublicationLeaseIDs.isEmpty else {
+            activePublicationLeaseIDs.removeAll(keepingCapacity: true)
+            return
+        }
+        let leaseIDs = activePublicationLeaseIDs
+        for leaseID in leaseIDs {
+            if revoking {
+                try await library.revokeSourceLease(leaseID)
+            } else {
+                try await library.releaseSourceLease(leaseID)
+            }
+        }
+        activePublicationLeaseIDs.subtract(leaseIDs)
     }
 
     private nonisolated static func publishOperation(
@@ -3754,6 +3793,25 @@ public actor DaemonServiceRuntime {
     }
 
 #if DEBUG
+    /// Local-only seam for exercising the authenticated publication handoff
+    /// without starting listeners, child processes, or ServiceManagement.
+    func configurePublicationContextForTesting(
+        publisher: BootScriptPublisher,
+        serverAddress: String,
+        httpPort: Int
+    ) throws {
+        self.publisher = publisher
+        self.serviceConfiguration = try PXECore.ServerConfiguration(
+            interfaceName: "en0",
+            subnet: PXECore.IPv4Subnet(cidr: "192.0.2.0/24"),
+            serverAddress: PXECore.IPv4Address(serverAddress),
+            httpPort: httpPort,
+            libraryRootPath: baseRoot.appendingPathComponent("Library", isDirectory: true).path,
+            tftpRootPath: baseRoot.appendingPathComponent("TFTP", isDirectory: true).path,
+            secureBootEnabled: false
+        )
+    }
+
     /// Deterministic test seam for exercising real requests suspended in the
     /// production mutation queue. It is excluded from release builds.
     func beginHeldMutationForTesting() async throws {
