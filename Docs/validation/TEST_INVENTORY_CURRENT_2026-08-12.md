@@ -1,7 +1,7 @@
 # Current TestInventoryRecord — 2026-08-12
 
 Source/test tree measured for the Stage 5 profile/editor checkpoint at commit
-`1d786e7`; the beta-5 component results below were built and executed against
+`293eb39`; the beta-5 component results below were built and executed against
 that current source tree. This is a declaration inventory and
 component-result reconciliation, not a package/install/release qualification.
 

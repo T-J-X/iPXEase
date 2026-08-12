@@ -3,9 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source commit is `1d786e7` (`Complete
+**Repository state at audit:** current source commit is `293eb39` (`Complete
 typed boot profile editor`), after Stage 4 source commit `4660612`. The Stage 5
-source/test evidence below is bound to `1d786e7`; it is not package, installed,
+source/test evidence below is bound to `293eb39`; it is not package, installed,
 fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
