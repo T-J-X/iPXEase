@@ -99,10 +99,14 @@ lease/cache implementation, focused replay/concurrency/identity tests, and
 app-facing truth checks are green in bounded beta-5 selections. The
 authenticated runtime publication handoff, Stop release, reconnect, and
 shutdown revoke path is also green in the commit-bound selection. Remaining
-work includes the mandatory current-lane lease negotiation/enforcement proof,
-production publication-path proof through authenticated transport to cache and
-serve, the full installed/runtime sleep/relaunch and UI truth matrix, and any
-named unavailable admin/UI Human Gate. The current worktree is not
+work includes current-tip requalification of the v20 mandatory current-lane
+lease negotiation/enforcement and authenticated transport-to-cache/publication
+path, the broader installed/runtime sleep/relaunch and UI truth matrix, and
+any named unavailable admin/UI Human Gate. The source implementation for the
+v20 gate and cache-backed publication handoff is already present and covered
+by the accepted c5a1a1d bounded results; current-tip beta-5 reruns are open
+because the test action stalls before launching xctest. The current worktree
+is not
 package/install/fresh-clone/soak qualified.
 
 **NEXT:** Stage 5 typed Boot/Install Customization Profiles, then Stage 6
@@ -139,14 +143,15 @@ SourceLease acceptance remains the commit-bound `c5a1a1d` result (138/138)
 plus the 130/130 current controls result above. This audit does not claim a
 complete 706-test pass, installed qualification, package, or soak.
 
-The latest Stage 4 review keeps two functional blockers open: current
-mutation/publication requests still need an explicit negotiated capability or
-protocol rule that rejects lease-free current clients while preserving only
-the justified historical replay path; and the production publication route
-must prove authenticated transport/session handling through cache publication
-and serving, then release/revoke/Stop/reconnect, without unconditional full
-source-image copying. The direct actor/cache tests and the bounded runtime
-handoff result do not by themselves close either requirement.
+The latest Stage 4 review findings are implemented in source: protocol v20 is
+negotiated and required for current descriptor mutation, both reconciliation
+and referenced-preparation lanes reject lease-free requests, and the
+authenticated runtime hands referenced bytes through the helper-owned cache
+to publication before release/revoke/Stop/reconnect cleanup. The accepted
+c5a1a1d runtime/source selections cover that bounded handoff. The remaining
+acceptance work is current-tip public-result requalification plus the broader
+sleep/relaunch, source-health, installed/runtime, and UI truth matrix; the
+source implementation is not being called green from static inspection alone.
 
 The subsequent `test-without-building` fallback selected only
 `PXEServiceKitTests/SourceObservationXPCTests` against existing beta-5 build
