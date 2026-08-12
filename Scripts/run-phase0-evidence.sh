@@ -326,17 +326,40 @@ compile_filter() {
   validate_capture_filter
   require_cmd tcpdump
 
+  # On macOS, tcpdump -d/-ddd without -r can still open the default capture
+  # device and request capture privileges. Static filter validation does not
+  # need a live device, so compile against a retained read-only pcap instead.
+  # The link type is recorded because it affects generated BPF instructions.
+  local compile_pcap="${PXE_PHASE0_COMPILE_PCAP:-}"
+  if [[ -z "$compile_pcap" ]]; then
+    compile_pcap="$(rg --files "$evidence_base" 2>/dev/null | rg '\.pcap$' | head -n 1 || true)"
+  fi
+  if [[ -z "$compile_pcap" || ! -r "$compile_pcap" ]]; then
+    {
+      echo "capture-filter: $pcap_filter"
+      echo "interface: $phase0_interface"
+      echo "compile-source: unavailable-read-only-pcap"
+      echo "compile-result: INCONCLUSIVE_OR_FAIL"
+      echo "action-required: set PXE_PHASE0_COMPILE_PCAP to a readable retained pcap"
+    } > "$filter_dir/manifest.txt"
+    echo "filter-compile-missing-read-only-pcap" >&2
+    return 1
+  fi
+
   local result=0
   local mode
   for mode in d ddd; do
     local target_file="$filter_dir/tcpdump-$mode.txt"
-    local -a tcpdump_cmd=(tcpdump "-$mode" -i "$phase0_interface" -n "$pcap_filter")
-    run_root_capture_command "tcpdump-$mode" "$target_file" "${tcpdump_cmd[@]}" || result=1
+    local -a tcpdump_cmd=(tcpdump "-$mode" -r "$compile_pcap" -n "$pcap_filter")
+    run_capture_command "tcpdump-$mode" "$target_file" "${tcpdump_cmd[@]}" || result=1
   done
 
   {
     echo "capture-filter: $pcap_filter"
     echo "interface: $phase0_interface"
+    echo "compile-source-pcap: $compile_pcap"
+    echo "compile-source-sha256: $(shasum -a 256 "$compile_pcap" | awk '{print $1}')"
+    echo "compile-source-mode: read-only-offline-pcap"
     echo "compile-result: $([[ "$result" == "0" ]] && echo PASS || echo INCONCLUSIVE_OR_FAIL)"
     echo "fixtures: $filter_dir/tcpdump-d.txt $filter_dir/tcpdump-ddd.txt"
   } > "$filter_dir/manifest.txt"
