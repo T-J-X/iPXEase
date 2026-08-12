@@ -155,6 +155,8 @@ the correct pairs are `7ea5f04` before → `bfa0864` after, and `bfa0864` before
 
 | 2026-08-12T09:36:00Z | Stage 4 installed local diagnostics after reconnect | `560ac35` | — | `PASS` (bounded installed preflight; Stage 4 remains open) | `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-installed-runtime-4660612-20260812/lifecycle-installed-diagnostics-v1.txt` and matching screenshot; Run Diagnostics completed 10/10 checks passed while PXEase remained `Offline, Not configured · —`; no current PXE listeners were found and the daemon remained healthy | full-system Sleep→physical wake remains the named Human Gate; this is not live client/data-plane, full UI, package/fresh-clone, final-soak, or Section 19.1 evidence | `560ac35` | complete the named physical Sleep/wake action, then capture installed UI/daemon state once |
 
+| 2026-08-12T09:41:00Z | Stage 4 installed diagnostic configuration attribution | `b930ec2` | — | `CORRECTED` | Installed sandbox `dev.pxestudio.app.plist` decodes `PXEase.preferences.httpPort = 9091`; source `StudioPreferences.defaultHTTPPort` remains 8080. Therefore the installed diagnostic's `TCP 9091` is the persisted user-selected configuration and is not a mismatch with the configurable HTTP contract; no preference mutation was made | full-system Sleep→physical wake remains the named Human Gate; current candidate is not client/data-plane, fresh-clone, final-release, final-soak, or Section 19.1 qualified | `b930ec2` | retain the truthful port attribution and complete the named physical Sleep/wake action |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved

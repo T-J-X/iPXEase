@@ -3,11 +3,12 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current clean `HEAD` is `4660612`
-(`Reconcile sources after helper-unavailable wake`). The current candidate was
-rebuilt with Xcode beta 5, packaged locally, and installed through the
-owner-authorized `HG-S4-IRL` window. It is not fresh-clone, final-release, or
-soak qualified.
+**Repository state at audit:** current clean `HEAD` is `b930ec2`
+(`Record installed diagnostics checkpoint`); the source/package candidate is
+clean source commit `4660612` (`Reconcile sources after helper-unavailable
+wake`). The candidate was rebuilt with Xcode beta 5, packaged locally, and
+installed through the owner-authorized `HG-S4-IRL` window. It is not
+fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -259,3 +260,8 @@ rewrite those historical rows. The current clean candidate is `4660612`.
   report confirms no current PXE listeners and preserves the truthful
   `Offline, Not configured · —` state; this is a local preflight result, not a
   live client/data-plane qualification.
+- The diagnostic's `TCP 9091` label is truthful current configuration, not a
+  port-contract mismatch: the installed sandbox preference payload decodes to
+  `PXEase.preferences.httpPort = 9091`, while the source default remains
+  `StudioPreferences.defaultHTTPPort = 8080`. R0 treats HTTP as configured,
+  not hard-coded; no preference mutation was made during this check.
