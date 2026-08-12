@@ -3,10 +3,10 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source commit is `7a3c7e5` (`Qualify
+**Repository state at audit:** current source commit is `d6566ef` (`Qualify
 vendor-neutral Windows driver contracts`) after the Stage 5 source commit
 `293eb39`. Stage 5 evidence is bound to `293eb39`; the Stage 6 focused result
-is bound to `7a3c7e5`. Neither is package, installed, fresh-clone,
+is bound to `d6566ef`. Neither is package, installed, fresh-clone,
 final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 

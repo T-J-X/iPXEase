@@ -1,7 +1,7 @@
 # Current TestInventoryRecord — 2026-08-12
 
 Source/test tree measured for the Stage 6 driver-contract checkpoint at commit
-`7a3c7e5`; the beta-5 component results below are historical Stage 5 component
+`d6566ef`; the beta-5 component results below are historical Stage 5 component
 results plus the current focused Stage 6 result. This is a declaration
 inventory and component-result reconciliation, not a package/install/release
 qualification.
