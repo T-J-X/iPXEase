@@ -3,9 +3,11 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current `HEAD` is `5a5fb77` plus the pending
-helper-agnostic wake/reconcile fix; the current source-only checkpoint is not a
-package, installed, fresh-clone, or release-qualified candidate.
+**Repository state at audit:** current clean `HEAD` is `4660612`
+(`Reconcile sources after helper-unavailable wake`). The current candidate was
+rebuilt with Xcode beta 5, packaged locally, and installed through the
+owner-authorized `HG-S4-IRL` window. It is not fresh-clone, final-release, or
+soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -42,6 +44,11 @@ package, installed, fresh-clone, or release-qualified candidate.
   the current app component `Stage4-current-tip-app-all-wake-v3-20260812.xcresult`
   is 185/185 passed, 0 failed/skipped. This remains source/model evidence, not
   installed lifecycle proof.
+- The current-tip SourceLease selection was requalified against clean `HEAD`
+  `4660612` with Xcode beta 5: `Stage4SourceLeaseCurrentTip-4660612-v1-20260812.xcresult`
+  is 140/140 passed, 0 failed/skipped with a public non-zero summary. The
+  current app component result remains 185/185 passed. These are bounded
+  current-tip results, not a full 708-test rerun.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
   commit-bound source-exit selection is 138/138 passed, 0 failed/skipped
   (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not
@@ -87,12 +94,12 @@ package, installed, fresh-clone, or release-qualified candidate.
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-xpc-prune-contract-20260812/XPCPruneContract.xcresult`
   is 52/52 passed, including typed prune request/response binding and
   zero-revision rejection.
-- The retained authorized installed-state snapshot at
+- The retained earlier installed-state snapshot at
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/privileged-snapshot-5af2431-20260812/`
-  is read-only evidence only: it binds the previously installed app/daemon
-  pair and shows no listener, but it is not current-tip UI/runtime proof. No
-  new live capture, server/client transaction, lifecycle mutation,
-  package/install, fresh-clone, or soak has been started after it.
+  remains read-only historical evidence: it binds the previously installed
+  app/daemon pair and is not current-tip UI/runtime proof. The later
+  `HG-S4-IRL` result below is the current lifecycle evidence; it did not start
+  a server/client transaction or final soak.
 - The S39 idle observer PID `58332` is stopped and invalidated by candidate
   churn. It is diagnostic pre-soak only; S39 is not in progress and must not
   restart until a final candidate/configuration is frozen and hash-bound.
@@ -109,6 +116,28 @@ package, installed, fresh-clone, or release-qualified candidate.
   `ENABLE_POINTER_AUTHENTICATION=NO`, and
   `ENABLE_SECURITY_COMPILER_WARNINGS=NO` remain open decisions for a later
   target-by-target skill workflow and owner review. No mutation was made.
+- `HG-S4-IRL` current-candidate lifecycle evidence is retained under
+  `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-installed-runtime-4660612-20260812/`.
+  The local arm64 package was built from clean `4660612`; its package manifest
+  bound app CDHash `e784106c94b172c429dcbd6999916a53a50d0133` and helper CDHash
+  `c820a83f5ae133c16794dd0afb18f23856388ced`, and the installed manifest and
+  codesign hashes matched exactly after the Installer reported success. The
+  pre-install app and metadata rollback copy is retained under
+  `rollback-preinstall/`; postinstall launchctl mutation left the exact pair
+  running and its failure cleanup remains fail-closed.
+- The installed app reached `Offline, Not configured · —` without a network
+  transaction. Stop/Quit/relaunch was bounded and clean: the app exited, the
+  daemon stayed healthy, and relaunch restored the same truthful offline UI.
+  After `diskutil eject` and `diskutil mountDisk` of the external APFS volume
+  `PXEease Dev`, device `disk16s1` and volume UUID
+  `C6F0EE6D-8BB0-4BD1-A571-8C804A127363` were unchanged; the post-reconnect
+  hierarchy and screenshot are retained. This proves software eject/remount
+  continuity, not a physical unplug/replug claim.
+- The installed sleep subgate is `INCONCLUSIVE`, not PASS. `pmset sleepnow`
+  produced display sleep/wake evidence and app/daemon continuity, but macOS
+  logged no authoritative full-system sleep event (`Total Sleep/Wakes since
+  boot: 0`). The task-owned awake jobs were stopped at their launchd source;
+  full-system Sleep followed by physical wake remains a named Human Gate.
 
 ## Stage order
 
@@ -120,8 +149,8 @@ authenticated runtime publication handoff, Stop release, reconnect, and
 shutdown revoke path is also green in the commit-bound selection. Remaining
 work includes current-tip requalification of the v20 mandatory current-lane
 lease negotiation/enforcement and authenticated transport-to-cache/publication
-path, the broader installed/runtime sleep/relaunch and UI truth matrix, and
-any named unavailable admin/UI Human Gate. The source implementation for the
+path, the broader installed/runtime UI truth matrix, and the full-system
+sleep/wake Human Gate. The source implementation for the
 v20 gate and cache-backed publication handoff is already present and covered
   by the accepted c5a1a1d bounded results. Current-tip beta-5 execution has
   now reached the runner and produced public non-zero results; the earlier
@@ -134,15 +163,16 @@ vendor-neutral Rufus-WUE/driver catalog and qualified worker, then client and
 network qualification, UI refinement, final regression/package/install/
 fresh-clone, freeze, and only then the uninterrupted 24-hour soak.
 
-**BLOCKED/HUMAN GATE:** `HG-S4-IRL` is now reached. The owner must authorize a
-bounded installed-runtime lifecycle window for the current candidate: exact
-candidate package/install or replacement with rollback, then Stop/Quit/
-relaunch, sleep/wake, and removable-volume reconnect. This window excludes
-network transactions, final soak, and later-stage work. The prior installed
-snapshot cannot substitute for current-tip proof.
+**BLOCKED/HUMAN GATE:** `HG-S4-IRL` is partially executed. Package/install with
+rollback, Stop/Quit/relaunch, and software eject/remount passed as bounded
+current-candidate evidence. The remaining named action is a real full-system
+Sleep followed by physical wake, after which the installed UI and daemon must
+be checked once more. This window excludes network transactions, final soak,
+and later-stage work.
 
-Current source/test work is not fresh-clone, package, installed, or final-soak
-qualified. No gate is closed by this audit alone.
+Current source/test work is not fresh-clone, final-release, or final-soak
+qualified. The bounded package/install/lifecycle result is not a Section 19.1
+completion claim.
 
 ## Current-test integrity continuation — 2026-08-12
 
@@ -186,3 +216,38 @@ source-only follow-up bundles are:
 - `Stage4-current-tip-source-health-lifecycle-v1-20260812.xcresult` — 21/21.
 - `Stage4-current-tip-sourcelease-runtime-v1-20260812.xcresult` — 34/34.
 - `Stage4-current-tip-cache-durability-v1-20260812.xcresult` — 12/12.
+
+## HG-S4-IRL current-candidate lifecycle checkpoint — 2026-08-12
+
+This section supersedes the earlier “no lifecycle mutation/package/install”
+status that was true before the owner authorized `HG-S4-IRL`; it does not
+rewrite those historical rows. The current clean candidate is `4660612`.
+
+- Build/package: Xcode beta 5 local arm64 build/archive and
+  `PXEStudio-local-helper-0.1.0-4660612-20260812T091138Z.pkg` completed. The
+  builder attributed the four `write: Permission denied` lines to the known
+  BOM AppleDouble `com.apple.provenance` diagnostics and retained the raw
+  pkgbuild log. Package SHA-256 is recorded in `post-install-state.txt`.
+- Install/rollback: Installer reported success; receipt version is `4660612`.
+  The pre-install app and exact peer/launchd metadata are recoverable in
+  `rollback-preinstall/`. The installed app/helper CDHashes exactly match the
+  package peer manifest and postinstall bootstrapped the daemon with exact-pair
+  validation before launchctl mutation. No server/client network transaction
+  was started.
+- Stop/Quit/relaunch: the installed app reached `Offline, Not configured · —`;
+  quit removed only the app process while the daemon remained healthy, and
+  relaunch restored the same offline state. The retained AX hierarchy and
+  screenshot after volume reconnect show no UI crash, overlap, or stale
+  source-state claim. This is a bounded lifecycle result, not S06/S37 visual
+  acceptance.
+- Volume reconnect: `diskutil eject` followed by `diskutil mountDisk` succeeded
+  for `PXEease Dev` (`disk16s1`, UUID
+  `C6F0EE6D-8BB0-4BD1-A571-8C804A127363`). This proves software eject/remount
+  continuity; the volume reports `Removable Media: Fixed`, so no physical
+  unplug/replug result is claimed.
+- Sleep/wake: `INCONCLUSIVE`. `pmset sleepnow` and power logs show display
+  sleep/wake and app/daemon continuity, but no full-system sleep event was
+  recorded (`Total Sleep/Wakes since boot: 0`). The task-owned launchd awake
+  jobs were stopped at their source. A real Apple-menu Sleep followed by
+  physical wake and one final installed-state capture remains the named Human
+  Gate before Stage 4 exit.
