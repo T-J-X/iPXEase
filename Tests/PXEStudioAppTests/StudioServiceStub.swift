@@ -17,6 +17,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var librarySourceUpsertHandler: ((StudioLibrarySource) async throws -> StudioLibrarySourceListing)?
     var librarySourceRemovalResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceScanCommitResults: [Result<StudioLibrarySourceListing, any Error>] = []
+    var librarySourceCachePruneResults: [Result<PXECore.LibrarySourceDerivedCachePruneResult, any Error>] = []
     var librarySourceReconciliationResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
     var librarySourceReferenceAdmissionResults: [Result<LibrarySourceObservationReconciliationResult, any Error>] = []
     var referencedImagePreparationResults: [Result<ReferencedImagePreparationResult, any Error>] = []
@@ -30,6 +31,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var upsertedLibrarySources: [StudioLibrarySource] = []
     var removedLibrarySources: [StudioLibrarySource] = []
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
+    var prunedLibrarySourceCaches: [StudioLibrarySource] = []
     var reconciledLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
     var admittedLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
     var referencedImagePreparationCalls: [(
@@ -282,7 +284,9 @@ final class StudioServiceStub: StudioServiceFacade {
     func pruneLibrarySourceDerivedCache(
         _ source: StudioLibrarySource
     ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult {
-        throw StubError.unimplemented
+        prunedLibrarySourceCaches.append(source)
+        guard !librarySourceCachePruneResults.isEmpty else { throw StubError.unimplemented }
+        return try librarySourceCachePruneResults.removeFirst().get()
     }
 
     func reconcileLibrarySourceObservation(

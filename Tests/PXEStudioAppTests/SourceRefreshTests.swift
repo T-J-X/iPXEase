@@ -117,6 +117,64 @@ struct SourceRefreshTests {
         #expect(model.presentedError?.contains("Source scan failed") == true)
     }
 
+    @Test("release and Ask Every Time controls persist truthful source state")
+    func sourceAccessControlsPersistTruthfulState() async throws {
+        let source = makeSource()
+        let service = StudioServiceStub()
+        service.librarySourceUpsertHandler = { incoming in
+            var persisted = incoming
+            persisted.revision += 1
+            return StudioLibrarySourceListing(sources: [persisted], discoveredImages: [])
+        }
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+
+        model.setLibrarySourceAccessPolicy(source.id, policy: .askEveryTime)
+        await waitUntil {
+            service.upsertedLibrarySources.count == 1 && !model.isLibrarySourceDomainBusy
+        }
+        let asked = try #require(service.upsertedLibrarySources.first)
+        #expect(asked.accessPolicy == .askEveryTime)
+        #expect(!asked.isAccessReleased)
+        #expect(model.librarySources.first?.accessPolicy == .askEveryTime)
+
+        model.releaseLibrarySource(source.id)
+        await waitUntil {
+            service.upsertedLibrarySources.count == 2 && !model.isLibrarySourceDomainBusy
+        }
+        let released = try #require(service.upsertedLibrarySources.last)
+        #expect(released.isAccessReleased)
+        #expect(!released.isEnabled)
+        #expect(released.availability == .permissionDenied)
+        #expect(released.errorCode == "accessReleased")
+        #expect(model.librarySources.first?.isAccessReleased == true)
+    }
+
+    @Test("derived-cache prune presents a bounded helper result")
+    func derivedCachePrunePresentsBoundedResult() async throws {
+        let source = makeSource()
+        let service = StudioServiceStub()
+        service.librarySourceCachePruneResults = [.success(.init(
+            commandID: UUID(),
+            sourceID: source.id,
+            expectedSourceRevision: source.revision,
+            prunedFileCount: 2,
+            prunedByteCount: 42,
+            cacheWasPresent: true
+        ))]
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+
+        model.pruneLibrarySourceDerivedCache(source.id)
+        await waitUntil {
+            service.prunedLibrarySourceCaches.count == 1 && model.librarySourceCacheNotice != nil
+        }
+
+        #expect(service.prunedLibrarySourceCaches.first?.id == source.id)
+        #expect(model.librarySourceCacheNotice == "Pruned 2 derived-cache files (42 bytes).")
+        #expect(model.presentedError == nil)
+    }
+
     @Test("replacing a disabled source preserves its enabled state")
     func replacementPreservesEnabledState() async throws {
         var prior = makeSource()
