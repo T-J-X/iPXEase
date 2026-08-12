@@ -149,6 +149,9 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
     public var bookmarkSHA256: String
     public var intent: LibrarySourceObservationReconciliationIntent
     public var admissionEvidence: LibrarySourceObservationAdmissionEvidence?
+    /// Optional for compatibility with older clients; production source
+    /// observation handoffs issue this short-lived descriptor-bound lease.
+    public var sourceLease: LibrarySourceLease?
 
     public init(
         sourceID: UUID,
@@ -157,7 +160,8 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
         bookmarkData: Data,
         bookmarkSHA256: String? = nil,
         intent: LibrarySourceObservationReconciliationIntent = .verifyOnly,
-        admissionEvidence: LibrarySourceObservationAdmissionEvidence? = nil
+        admissionEvidence: LibrarySourceObservationAdmissionEvidence? = nil,
+        sourceLease: LibrarySourceLease? = nil
     ) {
         self.sourceID = sourceID
         self.observationID = observationID
@@ -166,6 +170,7 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
         self.bookmarkSHA256 = bookmarkSHA256 ?? OpaqueBookmarkGrant.digest(bookmarkData)
         self.intent = intent
         self.admissionEvidence = admissionEvidence
+        self.sourceLease = sourceLease
     }
 
     public func validate() throws {
@@ -182,6 +187,26 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
             throw LibrarySourceContractError.invalid(
                 "The source-observation bookmark is empty, oversized, or has an invalid digest."
             )
+        }
+        if let sourceLease {
+            try sourceLease.validate()
+            guard sourceLease.sourceID == sourceID,
+                  sourceLease.sourceRevision == expectedSourceRevision,
+                  sourceLease.observationID == observationID,
+                  sourceLease.bookmarkSHA256 == bookmarkSHA256 else {
+                throw LibrarySourceContractError.invalid(
+                    "The source lease is not bound to this observation request."
+                )
+            }
+            if let admissionEvidence {
+                guard sourceLease.observationFingerprintSHA256 == admissionEvidence.observationFingerprintSHA256,
+                      sourceLease.contentSHA256 == nil || sourceLease.contentSHA256 == admissionEvidence.contentSHA256,
+                      sourceLease.verifiedByteCount == admissionEvidence.verifiedByteCount else {
+                    throw LibrarySourceContractError.invalid(
+                        "The source lease is not bound to the admission evidence."
+                    )
+                }
+            }
         }
         switch intent {
         case .verifyOnly:

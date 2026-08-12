@@ -11,7 +11,12 @@ unofficial packaging mirror, not an Apple distribution channel.
 - Supported install commands: `codex plugin marketplace add mariusfanu/xcode-skills`; `codex plugin add xcode-skills@xcode-skills`
 - Installed root: `/Users/terry/.codex/plugins/cache/xcode-skills/xcode-skills/1.3.0`
 - Audited payload file count: 84 (excluding `.git`)
-- Aggregate SHA-256 of the sorted per-file SHA-256 manifest: `33ae3b515fde17db48b8b93146b3e7572c14f7cae6b489d483709f80d7443c01`
+- Aggregate SHA-256 recorded during the installation audit: `33ae3b515fde17db48b8b93146b3e7572c14f7cae6b489d483709f80d7443c01`
+
+The standalone 84-file per-file hash list is not retained in the evidence
+tree; only this aggregate value and the selected native/repository hashes
+below are retained. The aggregate must not be described as an independently
+reproducible per-file manifest.
 
 ## Plugin-list retention
 
@@ -53,9 +58,10 @@ swiftui-whats-new-27 installed/repository 2b0fea2d9fe5215cb2f6335a1c2bf98aff613e
 audit-xcode-security-settings installed/repository b4e9689979ddd97d9c0dd32bd0f863615c9107c96f5ba6d79c543de541577748
 ```
 
-All five selected comparisons are exact byte matches. The full machine-generated
-84-file aggregate and the prior audit’s native/repository comparison are also
-retained. No selected skill was used from an unaudited payload.
+All five selected comparisons are exact byte matches. The aggregate value from
+the installation audit and the prior audit’s native/repository comparison are
+retained, but no standalone 84-file per-file manifest is claimed. No selected
+skill was used from an unaudited payload.
 
 ## Applicability
 

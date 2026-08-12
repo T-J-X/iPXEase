@@ -911,6 +911,8 @@ struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
     var lastSeenAt: Date
     var missingSince: Date?
     var identity: PXECore.LibrarySourceObservationIdentity?
+    /// Normalized identity from PXECore; never reconstructed from display data.
+    let observationFingerprintSHA256: String
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
@@ -929,6 +931,7 @@ struct StudioDiscoveredLibraryImage: Identifiable, Hashable, Sendable {
         lastSeenAt = core.lastSeenAt
         missingSince = core.missingSince
         identity = core.identity
+        observationFingerprintSHA256 = core.observationFingerprintSHA256
     }
 }
 

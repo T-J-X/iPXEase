@@ -30,6 +30,7 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
     public var expectedByteCount: Int64
     public var createInitialProfile: Bool
     public var preferredDisplayName: String?
+    public var sourceLease: LibrarySourceLease?
 
     public init(
         imageID: UUID,
@@ -42,7 +43,8 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
         expectedSHA256: String,
         expectedByteCount: Int64,
         createInitialProfile: Bool = true,
-        preferredDisplayName: String? = nil
+        preferredDisplayName: String? = nil,
+        sourceLease: LibrarySourceLease? = nil
     ) {
         self.imageID = imageID
         self.referencedLocationID = referencedLocationID
@@ -54,6 +56,7 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
         self.expectedSHA256 = expectedSHA256
         self.expectedByteCount = expectedByteCount
         self.createInitialProfile = createInitialProfile
+        self.sourceLease = sourceLease
         if let preferredDisplayName {
             let normalized = preferredDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
             self.preferredDisplayName = normalized.isEmpty ? nil : normalized
@@ -100,6 +103,19 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
                   !preferredDisplayName.contains("\n") else {
                 throw ReferencedImagePreparationContractError.invalid(
                     "The preferred image display name is invalid or too long."
+                )
+            }
+        }
+        if let sourceLease {
+            try sourceLease.validate()
+            guard sourceLease.sourceID == sourceID,
+                  sourceLease.sourceRevision == expectedSourceRevision,
+                  sourceLease.observationID == observationID,
+                  sourceLease.observationFingerprintSHA256 == observationFingerprintSHA256,
+                  sourceLease.contentSHA256 == nil || sourceLease.contentSHA256 == expectedSHA256,
+                  sourceLease.verifiedByteCount == expectedByteCount else {
+                throw ReferencedImagePreparationContractError.invalid(
+                    "The source lease is not bound to the referenced-image evidence."
                 )
             }
         }

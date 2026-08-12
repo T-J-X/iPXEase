@@ -153,6 +153,7 @@ final class ProductionStudioService: StudioServiceFacade {
     private struct ReadOnlySourceObservationAccess {
         let fileHandle: FileHandle
         let bookmarkData: Data
+        let sourceLease: PXECore.LibrarySourceLease
     }
 
     private struct SessionRateObservation {
@@ -784,7 +785,8 @@ final class ProductionStudioService: StudioServiceFacade {
                 expectedSHA256: identity.contentSHA256,
                 expectedByteCount: identity.verifiedByteCount,
                 createInitialProfile: true,
-                preferredDisplayName: nil
+                preferredDisplayName: nil,
+                sourceLease: access.sourceLease
             )
             try request.validate()
             let commandID = UUID()
@@ -826,7 +828,8 @@ final class ProductionStudioService: StudioServiceFacade {
                 expectedSourceRevision: source.revision,
                 bookmarkData: access.bookmarkData,
                 intent: intent,
-                admissionEvidence: admissionEvidence
+                admissionEvidence: admissionEvidence,
+                sourceLease: access.sourceLease
             )
             try request.validate()
             let commandID = UUID()
@@ -885,9 +888,19 @@ final class ProductionStudioService: StudioServiceFacade {
             expectedByteCount: observation.byteCount
         )
         defer { try? handle.close() }
+        let lease = try PXECore.LibrarySourceLease.issue(
+            source: coreSource,
+            observationID: observation.id,
+            observationFingerprintSHA256: observation.observationFingerprintSHA256,
+            contentSHA256: observation.identity?.contentSHA256,
+            verifiedByteCount: observation.byteCount,
+            bookmarkSHA256: PXECore.OpaqueBookmarkGrant.digest(bookmark),
+            generation: source.revision
+        )
         return try await operation(ReadOnlySourceObservationAccess(
             fileHandle: handle,
-            bookmarkData: bookmark
+            bookmarkData: bookmark,
+            sourceLease: lease
         ))
     }
 

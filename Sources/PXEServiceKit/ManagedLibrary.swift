@@ -65,6 +65,7 @@ public actor ManagedLibrary {
     public let operationJournalURL: URL
     private let catalogStore: CatalogStore
     private let operationJournal: LibraryOperationJournal
+    private let onDemandMediaCache: OnDemandMediaCache
     private let configuredClassifier: (any ISOClassifying)?
     private let recipePackTrustStore: RecipePackTrustStore
     private let recipePackVerificationContext: RecipePackVerificationContext
@@ -159,6 +160,11 @@ public actor ManagedLibrary {
         self.operationJournalURL = canonicalState.appendingPathComponent("library-operations.json")
         self.catalogStore = CatalogStore(catalogURL: canonicalRoot.appendingPathComponent("catalog.sqlite3"))
         self.operationJournal = try LibraryOperationJournal(journalURL: self.operationJournalURL)
+        self.onDemandMediaCache = try OnDemandMediaCache(
+            root: canonicalSourceCache.appendingPathComponent("OnDemand", isDirectory: true),
+            quotaBytes: 512 * 1_024 * 1_024,
+            availableCapacity: availableCapacity
+        )
         self.configuredClassifier = classifier
         self.recipePackTrustStore = recipePackTrustStore
         self.recipePackVerificationContext = RecipePackVerificationContext(appVersion: appVersion)
@@ -877,6 +883,19 @@ public actor ManagedLibrary {
                 "The referenced ISO authority changed before preparation began. Refresh and try again."
             )
         }
+        if let sourceLease = request.sourceLease {
+            try sourceLease.validate()
+            guard sourceLease.sourceID == request.sourceID,
+                  sourceLease.sourceRevision == request.expectedSourceRevision,
+                  sourceLease.observationID == request.observationID,
+                  sourceLease.observationFingerprintSHA256 == request.observationFingerprintSHA256,
+                  sourceLease.contentSHA256 == nil || sourceLease.contentSHA256 == request.expectedSHA256,
+                  sourceLease.verifiedByteCount == request.expectedByteCount else {
+                throw ServiceError.importFailed(
+                    "The referenced-image source lease is not bound to the selected observation."
+                )
+            }
+        }
         let safeFilename = URL(fileURLWithPath: preflight.observation.filename).lastPathComponent
         guard safeFilename == preflight.observation.filename,
               safeFilename.utf8.count <= 255,
@@ -1519,6 +1538,17 @@ public actor ManagedLibrary {
             }
             return .replay(replay)
         }
+        if let sourceLease = request.sourceLease {
+            try sourceLease.validateBinding(
+                sourceID: source.id,
+                sourceRevision: source.revision,
+                observationID: observation.id,
+                bookmarkSHA256: request.bookmarkSHA256,
+                observationFingerprintSHA256: observationFingerprintSHA256,
+                byteCount: observation.byteCount,
+                contentSHA256: observation.identity?.contentSHA256
+            )
+        }
         let verification = try await ReadOnlyISODescriptorVerifier.verifySourceObservation(
             descriptor: input.fileDescriptor,
             source: source,
@@ -1680,8 +1710,9 @@ public actor ManagedLibrary {
     public func pruneLibrarySourceDerivedCache(
         _ request: PXECore.LibrarySourceDerivedCachePruneRequest,
         commandID: UUID
-    ) throws -> PXECore.LibrarySourceDerivedCachePruneResult {
+    ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult {
         try request.validate()
+        let onDemandPrune = try await onDemandMediaCache.prune(sourceID: request.sourceID)
         let sourceRoot = sourceCacheDirectory
             .appendingPathComponent(request.sourceID.uuidString, isDirectory: true)
             .standardizedFileURL
@@ -1693,9 +1724,9 @@ public actor ManagedLibrary {
                 commandID: commandID,
                 sourceID: request.sourceID,
                 expectedSourceRevision: request.expectedSourceRevision,
-                prunedFileCount: 0,
-                prunedByteCount: 0,
-                cacheWasPresent: false
+                prunedFileCount: onDemandPrune.removedEntryCount,
+                prunedByteCount: onDemandPrune.removedByteCount,
+                cacheWasPresent: onDemandPrune.removedEntryCount > 0
             )
         }
         try Self.validateExistingManagedDirectory(sourceRoot)
@@ -1729,10 +1760,44 @@ public actor ManagedLibrary {
             commandID: commandID,
             sourceID: request.sourceID,
             expectedSourceRevision: request.expectedSourceRevision,
-            prunedFileCount: fileCount,
-            prunedByteCount: byteCount,
+            prunedFileCount: fileCount + onDemandPrune.removedEntryCount,
+            prunedByteCount: byteCount + onDemandPrune.removedByteCount,
             cacheWasPresent: true
         )
+    }
+
+    /// Reserves and commits only helper-owned derived bytes. The caller must
+    /// supply a descriptor-bound lease; this API never accepts a source path.
+    public func reserveSourceDerivedMedia(
+        key: OnDemandMediaCacheKey,
+        lease: PXECore.LibrarySourceLease,
+        byteCount: Int64
+    ) async throws -> OnDemandMediaCacheReservation {
+        try await onDemandMediaCache.reserve(key: key, lease: lease, byteCount: byteCount)
+    }
+
+    @discardableResult
+    public func commitSourceDerivedMedia(
+        _ reservation: OnDemandMediaCacheReservation,
+        data: Data,
+        lease: PXECore.LibrarySourceLease
+    ) async throws -> OnDemandMediaCacheEntry {
+        try await onDemandMediaCache.commit(reservation, data: data, lease: lease)
+    }
+
+    public func readSourceDerivedMedia(
+        key: OnDemandMediaCacheKey,
+        lease: PXECore.LibrarySourceLease
+    ) async throws -> Data {
+        try await onDemandMediaCache.read(key: key, lease: lease)
+    }
+
+    public func releaseSourceLease(_ leaseID: UUID) async throws {
+        try await onDemandMediaCache.release(leaseID: leaseID)
+    }
+
+    public func revokeSourceLease(_ leaseID: UUID) async throws {
+        try await onDemandMediaCache.revoke(leaseID: leaseID)
     }
 
     public func applyImageMetadataBulk(

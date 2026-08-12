@@ -3,7 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean checkpoint commit `f20ae14`
+**Repository state at audit:** clean current `HEAD` (verify with
+`git rev-parse HEAD`); this is not a package, installed, fresh-clone, or
+release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -16,10 +18,17 @@
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current inventory is 681 non-UI tests (21 integration, 181 app, 394
-  service, 85 core), 14 ProductionLaunch UI methods, and 19 ReleaseTooling
-  tests. The retained beta-5 canonical log proves the 681 non-UI floor; the
-  retained ReleaseTooling result proves 19/19.
+- The current dynamic inventory is 697 non-UI declarations (21 integration,
+  184 app, 404 service, 88 core), 14 ProductionLaunch UI methods, and 19
+  ReleaseTooling tests. This exceeds the owner-supplied 695 floor by two new
+  Stage 4 cache adversarial declarations; the exact current count is recorded
+  in `TEST_INVENTORY_CURRENT_2026-08-12.md`. The retained ReleaseTooling
+  result proves 19/19, while the complete current 697-declaration tree has not
+  been rerun merely for reassurance.
+- Current-tip Stage 4 focused evidence is retained separately: the corrected
+  OnDemandMediaCache suite is 6/6, the selected Core+Service SourceLease
+  contracts are 64/64, and the current app-facing SourceLease checks are
+  34/34. These are bounded subsets, not full-tree or installed qualification.
 - Stage 4 SourceLease current-tip rerun is retained at
   `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-current-ui-controls-20260812/SourceLeaseCurrentUIControls.xcresult`:
   process exit 0 and public top-level summary 129 total, 129 passed, 0
@@ -55,18 +64,21 @@
   Trash; the prior “no fixture homes remained” claim is corrected. Trash
   copies are recoverable and no user/nonfixture directory was removed.
 - The Xcode security result is `PASS (subset: settings collection/filter)`;
-  it is not a complete security PASS. `ENABLE_ENHANCED_SECURITY=NO`,
+  the raw external manifest's `project-result: PASS` wording is superseded by
+  `XCODE_SECURITY_AUDIT_CLASSIFICATION_CORRECTION_2026-08-12.md` and must not
+  be reused as a complete security PASS. `ENABLE_ENHANCED_SECURITY=NO`,
   `ENABLE_POINTER_AUTHENTICATION=NO`, and
   `ENABLE_SECURITY_COMPILER_WARNINGS=NO` remain open decisions for a later
   target-by-target skill workflow and owner review. No mutation was made.
 
 ## Stage order
 
-**CURRENT:** Stage 4 reference-in-place SourceLease exit. Source-level
-restart/replay, volume mismatch/reconnect failure, release, authorization,
-and disposable-cache paths are now executable and green. Remaining work is
-the full installed/runtime sleep/relaunch/reconnect UI truth matrix, plus any
-named unavailable admin/UI Human Gate.
+**CURRENT:** Stage 4 reference-in-place SourceLease exit. The current source
+lease/cache implementation, focused replay/concurrency/identity tests, and
+app-facing truth checks are green in bounded beta-5 selections. Remaining work
+is the full installed/runtime sleep/relaunch/reconnect UI truth matrix, plus
+any named unavailable admin/UI Human Gate. The current worktree is not
+package/install/fresh-clone/soak qualified.
 
 **NEXT:** Stage 5 typed Boot/Install Customization Profiles, then Stage 6
 vendor-neutral Rufus-WUE/driver catalog and qualified worker, then client and
