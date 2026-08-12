@@ -147,3 +147,10 @@ must prove authenticated transport/session handling through cache publication
 and serving, then release/revoke/Stop/reconnect, without unconditional full
 source-image copying. The direct actor/cache tests and the bounded runtime
 handoff result do not by themselves close either requirement.
+
+The subsequent `test-without-building` fallback selected only
+`PXEServiceKitTests/SourceObservationXPCTests` against existing beta-5 build
+products. It reached “Writing result bundle” but did not launch `xctest` or
+finalize an XCResult `Info.plist`, so it is also INCONCLUSIVE. The installed
+daemon PID 17250 was observed but not touched. Current-tip test requalification
+therefore remains open under the bounded Xcode beta-5 test-action blocker.
