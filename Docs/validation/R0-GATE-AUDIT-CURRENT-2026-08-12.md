@@ -3,7 +3,7 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` `8ab8a94`; this is not a
+**Repository state at audit:** clean current `HEAD` `c2eef75`; this is not a
 package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
@@ -17,18 +17,19 @@ package, installed, fresh-clone, or release-qualified candidate.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 705 non-UI declarations (21 integration,
-  184 app, 412 service, 88 core), 14 ProductionLaunch UI methods, and 19
+- The current dynamic inventory is 706 non-UI declarations (21 integration,
+  184 app, 412 service, 89 core), 14 ProductionLaunch UI methods, and 19
   ReleaseTooling tests. The exact current count is recorded in
   `TEST_INVENTORY_CURRENT_2026-08-12.md`. The retained ReleaseTooling result
-  proves 19/19, while the complete current 705-declaration tree has not
+  proves 19/19, while the complete current 706-declaration tree has not
   been rerun merely for reassurance.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
-  current-worktree source-exit selection is 137/137 passed, 0 failed/skipped;
-  it is a bounded subset, not full-tree or installed qualification. The
-  selected source tree is identical to committed `8ab8a94`; its pre-commit
-  diff binding is
-  `01169dffdecb9694ce8abb66ec052f06e0e70a3a8a5f510f02edee113cc78e07`.
+  current-tip source-exit selection is 138/138 passed, 0 failed/skipped
+  (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not
+  full-tree or installed qualification. The selected source tree is committed
+  at `c2eef75` and is bound to
+  `Stage4SourceLeaseSourceExit-v3.xcresult` with process exit 0 and public
+  non-zero test counts.
 - The default authenticated referenced-image preparation route now returns a
   `referenceInPlace` receipt after verifying the read-only descriptor,
   bookmark/resource identity, observation, digest, stable seal, and lease. It

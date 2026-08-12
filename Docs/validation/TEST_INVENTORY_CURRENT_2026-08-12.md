@@ -1,6 +1,6 @@
 # Current TestInventoryRecord — 2026-08-12
 
-Source tree measured at clean current `HEAD` `8ab8a94`. This is a declaration
+Source tree measured at clean current `HEAD` `c2eef75`. This is a declaration
 inventory, not a claim that the complete current tree has passed or that it is
 package/install/release-qualified.
 
@@ -9,22 +9,22 @@ package/install/release-qualified.
 | Integration declarations | 21 | `Tests/PXEStudioIntegrationTests` |
 | App declarations | 184 | `Tests/PXEStudioAppTests` |
 | Service declarations | 412 | `Tests/PXEServiceKitTests` |
-| Core declarations | 88 | `Tests/PXECoreTests` |
-| Non-UI declarations | **705** | Sum of the four rows above |
+| Core declarations | 89 | `Tests/PXECoreTests` |
+| Non-UI declarations | **706** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
 | ReleaseTooling tests | **19** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
 The owner-supplied current floor was 695 (21 integration + 184 app + 402
-service + 88 core). The dynamic current tree is 705 (21 integration + 184
-app + 412 service + 88 core); this is authoritative for the active worktree
+service + 88 core). The dynamic current tree is 706 (21 integration + 184
+app + 412 service + 89 core); this is authoritative for the active worktree
 and is not silently rounded down. The current Stage 4 source-exit selection
-retained 137/137 passed across its selected suites, not the complete 705-test
-tree.
+retained 138/138 passed across its selected suites (15 Core + 57 ServiceKit +
+66 StudioApp), not the complete 706-test tree.
 
 The retained independent ReleaseTooling evidence remains 19 passed, 0 failed,
 0 skipped under the Xcode beta-5 harness. The current Stage 4 source subset
 retained here is not a full-tree regression: the current public Stage 4
-source-exit summary is 137/137 passed for its selected Core, Service, and App
+source-exit summary is 138/138 passed for its selected Core, Service, and App
 suites.
 
 The declaration check is reproducible from the repository root:
