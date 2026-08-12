@@ -37,6 +37,35 @@ struct WindowsDriverInventoryTests {
         #expect(inspection.sourceSHA256.count == 64)
     }
 
+    @Test("INF catalog and payload closure is retained only when every file exists")
+    func retainsCompletePayloadClosure() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxease-driver-closure-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("sys".utf8).write(to: root.appendingPathComponent("driver.sys"), options: .atomic)
+        try Data("cat".utf8).write(to: root.appendingPathComponent("driver.cat"), options: .atomic)
+        try """
+        [Version]
+        Provider = Example
+        Class = Net
+        CatalogFile = driver.cat
+        [Manufacturer]
+        Example = Example,NTamd64
+        [Example.NTamd64]
+        %Device% = Install, PCI\\VEN_1234&DEV_5678
+        [Install]
+        CopyFiles = Payload
+        [Payload]
+        driver.sys
+        """.write(to: root.appendingPathComponent("driver.inf"), atomically: true, encoding: .utf8)
+
+        let inspection = try WindowsDriverInventory.inspect(url: root)
+        let record = try #require(inspection.records.first)
+        #expect(record.payloadRelativePaths == ["driver.sys"])
+        #expect(record.catalogRelativePath == "driver.cat")
+    }
+
     @Test("RST executables are recognized but never executed or treated as injected")
     func recognizesSelfExtractingExecutableWithoutExecution() throws {
         let url = FileManager.default.temporaryDirectory
@@ -156,6 +185,39 @@ struct WindowsDriverInventoryTests {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
         #expect(throws: WindowsDriverInventoryError.invalidSource) {
             try WindowsDriverInventory.inspect(url: link)
+        }
+    }
+
+    @Test("malformed INF and missing payload closure fail closed")
+    func rejectsMalformedAndIncompleteINF() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxease-driver-malformed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let malformed = root.appendingPathComponent("malformed.inf")
+        try "[Version]\nProvider=Example\n".write(to: malformed, atomically: true, encoding: .utf8)
+        #expect(throws: WindowsDriverInventoryError.malformedINF) {
+            try WindowsDriverInventory.inspect(url: root)
+        }
+
+        try? FileManager.default.removeItem(at: malformed)
+        try """
+        [Version]
+        Provider = Example
+        Class = Net
+        DriverVer = 06/01/2026,1.0.0.0
+        [Manufacturer]
+        Example = Example,NTamd64
+        [Example.NTamd64]
+        %Device% = Install, PCI\\VEN_1234&DEV_5678
+        [Install]
+        CopyFiles = Payload
+        [Payload]
+        missing.sys
+        """.write(to: malformed, atomically: true, encoding: .utf8)
+        #expect(throws: WindowsDriverInventoryError.missingPayload("missing.sys")) {
+            try WindowsDriverInventory.inspect(url: root)
         }
     }
 }

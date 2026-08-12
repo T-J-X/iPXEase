@@ -402,6 +402,181 @@ public struct WindowsDriverSourceRecord: Codable, Identifiable, Hashable, Sendab
     }
 }
 
+/// The only package-level unit that an attended or unattended Windows flow may
+/// select.  A source summary is not sufficient: the selected INF, catalog,
+/// payload closure, exact hardware IDs, and worker-produced trust result must
+/// travel together as one reviewable record.
+public enum WindowsDriverTrustStatus: String, Codable, CaseIterable, Hashable, Sendable {
+    case notEvaluated
+    case verified
+    case unsigned
+    case tampered
+    case revoked
+    case expired
+    case unsupported
+}
+
+public enum WindowsDriverDeliveryMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case attendedLoadDriver
+    case unattendedAutomatic
+}
+
+public enum WindowsDriverInstallPhase: String, Codable, CaseIterable, Hashable, Sendable {
+    case winPEBootstrap
+    case windowsPEShare
+    case offlineServicing
+    case installedOSFirstBoot
+}
+
+public struct WindowsDriverPackageRecord: Codable, Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var sourceID: UUID
+    public var infRelativePath: String
+    public var catalogRelativePath: String?
+    public var payloadRelativePaths: [String]
+    public var infSHA256: String
+    public var catalogSHA256: String?
+    public var payloadSHA256: [String: String]
+    public var provider: String
+    public var className: String
+    public var driverDate: String?
+    public var driverVersion: String?
+    public var architecture: MachineArchitecture
+    public var decoratedOSConstraints: [String]
+    public var hardwareIDs: [String]
+    public var trust: WindowsDriverTrustStatus
+    public var deliveryModes: Set<WindowsDriverDeliveryMode>
+    public var installPhases: Set<WindowsDriverInstallPhase>
+    public var provenance: String
+    public var license: String
+
+    public init(
+        id: UUID = UUID(),
+        sourceID: UUID,
+        infRelativePath: String,
+        catalogRelativePath: String? = nil,
+        payloadRelativePaths: [String],
+        infSHA256: String,
+        catalogSHA256: String? = nil,
+        payloadSHA256: [String: String],
+        provider: String,
+        className: String,
+        driverDate: String? = nil,
+        driverVersion: String? = nil,
+        architecture: MachineArchitecture,
+        decoratedOSConstraints: [String],
+        hardwareIDs: [String],
+        trust: WindowsDriverTrustStatus = .notEvaluated,
+        deliveryModes: Set<WindowsDriverDeliveryMode> = [.attendedLoadDriver],
+        installPhases: Set<WindowsDriverInstallPhase> = [.windowsPEShare],
+        provenance: String,
+        license: String
+    ) {
+        self.id = id
+        self.sourceID = sourceID
+        self.infRelativePath = infRelativePath
+        self.catalogRelativePath = catalogRelativePath
+        self.payloadRelativePaths = payloadRelativePaths
+        self.infSHA256 = infSHA256
+        self.catalogSHA256 = catalogSHA256
+        self.payloadSHA256 = payloadSHA256
+        self.provider = provider
+        self.className = className
+        self.driverDate = driverDate
+        self.driverVersion = driverVersion
+        self.architecture = architecture
+        self.decoratedOSConstraints = decoratedOSConstraints
+        self.hardwareIDs = hardwareIDs
+        self.trust = trust
+        self.deliveryModes = deliveryModes
+        self.installPhases = installPhases
+        self.provenance = provenance
+        self.license = license
+    }
+
+    public func validateForQualification() throws {
+        guard id != PXECoreContractIdentifiers.zeroUUID,
+              sourceID != PXECoreContractIdentifiers.zeroUUID else {
+            throw CatalogMetadataContractError.invalid("A driver package must have non-zero identity.")
+        }
+        guard !infRelativePath.isEmpty else {
+            throw CatalogMetadataContractError.invalid("The driver INF path is empty.")
+        }
+        _ = try ManagedRelativePath(infRelativePath)
+        if let catalogRelativePath {
+            guard !catalogRelativePath.isEmpty else {
+                throw CatalogMetadataContractError.invalid("The driver catalog path is empty.")
+            }
+            _ = try ManagedRelativePath(catalogRelativePath)
+        }
+        guard !payloadRelativePaths.isEmpty,
+              Set(payloadRelativePaths).count == payloadRelativePaths.count,
+              Set(payloadSHA256.keys) == Set(payloadRelativePaths),
+              !provider.isEmpty,
+              !className.isEmpty,
+              architecture != .unknown,
+              !decoratedOSConstraints.isEmpty,
+              !hardwareIDs.isEmpty,
+              !deliveryModes.isEmpty,
+              !installPhases.isEmpty,
+              !provenance.isEmpty,
+              !license.isEmpty else {
+            throw CatalogMetadataContractError.invalid("The driver package is incomplete or ambiguous.")
+        }
+        try CatalogMetadataValidation.digest(infSHA256, field: "driver INF digest")
+        try CatalogMetadataValidation.optionalDigest(catalogSHA256, field: "driver catalog digest")
+        for path in payloadRelativePaths { _ = try ManagedRelativePath(path) }
+        for (path, digest) in payloadSHA256 {
+            _ = try ManagedRelativePath(path)
+            try CatalogMetadataValidation.digest(digest, field: "driver payload digest")
+        }
+        for id in hardwareIDs {
+            guard !id.isEmpty, id.count <= 160, !id.contains(where: { $0.isWhitespace }) else {
+                throw CatalogMetadataContractError.invalid("A driver hardware ID is invalid.")
+            }
+        }
+        guard trust == .verified else {
+            throw CatalogMetadataContractError.invalid("The driver package is not verified by the supported Windows worker.")
+        }
+    }
+}
+
+public struct WindowsDriverTargetInventory: Codable, Hashable, Sendable {
+    public var architecture: MachineArchitecture
+    public var operatingSystem: String
+    public var hardwareIDs: [String]
+
+    public init(architecture: MachineArchitecture, operatingSystem: String, hardwareIDs: [String]) {
+        self.architecture = architecture
+        self.operatingSystem = operatingSystem
+        self.hardwareIDs = hardwareIDs
+    }
+}
+
+public struct WindowsDriverPackageSelection: Codable, Hashable, Sendable {
+    public var target: WindowsDriverTargetInventory
+    public var packages: [WindowsDriverPackageRecord]
+    public var missingHardwareIDs: [String]
+    public var blockReason: String?
+
+    public var isReady: Bool {
+        blockReason == nil && missingHardwareIDs.isEmpty
+            && (!packages.isEmpty || target.hardwareIDs.isEmpty)
+    }
+
+    public init(
+        target: WindowsDriverTargetInventory,
+        packages: [WindowsDriverPackageRecord],
+        missingHardwareIDs: [String],
+        blockReason: String? = nil
+    ) {
+        self.target = target
+        self.packages = packages
+        self.missingHardwareIDs = missingHardwareIDs
+        self.blockReason = blockReason
+    }
+}
+
 public struct WindowsDriverSourceDeletion: Codable, Hashable, Sendable {
     public var id: UUID
     public var expectedRevision: UInt64

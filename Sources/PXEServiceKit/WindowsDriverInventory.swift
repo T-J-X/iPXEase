@@ -26,6 +26,8 @@ public struct WindowsDriverSourceInspection: Codable, Equatable, Sendable {
         public var driverVersion: String?
         public var architectures: Set<PXECore.MachineArchitecture>
         public var hardwareIDs: [String]
+        public var payloadRelativePaths: [String]
+        public var catalogRelativePath: String?
 
         public init(
             relativePath: String,
@@ -33,7 +35,9 @@ public struct WindowsDriverSourceInspection: Codable, Equatable, Sendable {
             className: String? = nil,
             driverVersion: String? = nil,
             architectures: Set<PXECore.MachineArchitecture> = [],
-            hardwareIDs: [String] = []
+            hardwareIDs: [String] = [],
+            payloadRelativePaths: [String] = [],
+            catalogRelativePath: String? = nil
         ) {
             self.relativePath = relativePath
             self.provider = provider
@@ -41,6 +45,8 @@ public struct WindowsDriverSourceInspection: Codable, Equatable, Sendable {
             self.driverVersion = driverVersion
             self.architectures = architectures
             self.hardwareIDs = hardwareIDs
+            self.payloadRelativePaths = payloadRelativePaths
+            self.catalogRelativePath = catalogRelativePath
         }
     }
 
@@ -131,6 +137,9 @@ public enum WindowsDriverInventoryError: Error, LocalizedError, Equatable, Senda
     case sourceTooLarge
     case tooManyINFRecords
     case malformedExecutable
+    case malformedINF
+    case pathCollision
+    case missingPayload(String)
 
     public var errorDescription: String? {
         switch self {
@@ -138,6 +147,9 @@ public enum WindowsDriverInventoryError: Error, LocalizedError, Equatable, Senda
         case .sourceTooLarge: "The Windows driver source exceeds the bounded inspection size."
         case .tooManyINFRecords: "The Windows driver source contains too many INF records."
         case .malformedExecutable: "The Windows driver executable has no valid PE header."
+        case .malformedINF: "The Windows driver INF is malformed or lacks a bounded hardware/architecture declaration."
+        case .pathCollision: "The Windows driver source contains case-colliding paths."
+        case .missingPayload(let path): "The Windows driver INF references a missing payload: \(path)."
         }
     }
 }
@@ -231,12 +243,53 @@ public enum WindowsDriverInventory {
         )
     }
 
+    /// Selects already worker-verified package records for one target. This is
+    /// a review calculation only: it never copies a source, mounts a share, or
+    /// mutates a WIM. Matching is exact on normalized hardware ID, architecture,
+    /// OS constraint, delivery mode, and install phase.
+    public static func selectPackages(
+        _ packages: [PXECore.WindowsDriverPackageRecord],
+        target: PXECore.WindowsDriverTargetInventory,
+        deliveryMode: PXECore.WindowsDriverDeliveryMode,
+        phase: PXECore.WindowsDriverInstallPhase
+    ) -> PXECore.WindowsDriverPackageSelection {
+        let requested = Array(Set(target.hardwareIDs.map(normalizeHardwareID).filter { !$0.isEmpty })).sorted()
+        guard target.architecture != .unknown, !target.operatingSystem.isEmpty else {
+            return .init(target: target, packages: [], missingHardwareIDs: requested, blockReason: "The target architecture or operating system is unspecified.")
+        }
+        let eligible = packages.filter { package in
+            guard package.architecture == target.architecture,
+                  package.deliveryModes.contains(deliveryMode),
+                  package.installPhases.contains(phase),
+                  package.decoratedOSConstraints.contains(where: { constraint in
+                      constraint == "*" || constraint.caseInsensitiveCompare(target.operatingSystem) == .orderedSame
+                  }) else { return false }
+            return package.hardwareIDs.contains { candidate in
+                requested.contains(normalizeHardwareID(candidate))
+            }
+        }
+        do {
+            for package in eligible { try package.validateForQualification() }
+        } catch {
+            return .init(target: target, packages: [], missingHardwareIDs: requested, blockReason: error.localizedDescription)
+        }
+        let covered = Set(eligible.flatMap { $0.hardwareIDs.map(normalizeHardwareID) })
+        let missing = requested.filter { !covered.contains($0) }
+        return .init(
+            target: target,
+            packages: eligible.sorted { $0.infRelativePath < $1.infRelativePath },
+            missingHardwareIDs: missing,
+            blockReason: missing.isEmpty ? nil : "No exact compatible verified package covers every requested hardware ID."
+        )
+    }
+
     private static func inspectDirectory(_ root: URL) throws -> WindowsDriverSourceInspection {
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
         ]
         guard let enumerator = FileManager.default.enumerator(
-            at: root,
+            at: canonicalRoot,
             includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles]
         ) else {
@@ -244,31 +297,42 @@ public enum WindowsDriverInventory {
         }
 
         var files: [(relativePath: String, url: URL, byteCount: Int64)] = []
+        var allRelativePaths = Set<String>()
+        var normalizedRelativePaths = Set<String>()
         var totalBytes: Int64 = 0
         while let item = enumerator.nextObject() as? URL {
             let values = try item.resourceValues(forKeys: keys)
             if values.isSymbolicLink == true {
-                enumerator.skipDescendants()
-                continue
-            }
-            if values.isDirectory == true { continue }
-            guard values.isRegularFile == true else { continue }
-            guard item.pathExtension.caseInsensitiveCompare("inf") == .orderedSame else { continue }
-            guard let fileSize = values.fileSize, fileSize >= 0,
-                  Int64(fileSize) <= Int64(maximumINFBytes) else {
-                throw WindowsDriverInventoryError.sourceTooLarge
-            }
-            let relative = item.path.replacingOccurrences(of: root.path + "/", with: "")
-            guard !relative.isEmpty,
-                  !relative.contains("\0"),
-                  relative.count <= 512 else {
                 throw WindowsDriverInventoryError.invalidSource
             }
-            files.append((relative, item, Int64(fileSize)))
+            if values.isDirectory == true { continue }
+            guard values.isRegularFile == true else {
+                throw WindowsDriverInventoryError.invalidSource
+            }
+            let relative = item.resolvingSymlinksInPath().path
+                .replacingOccurrences(of: canonicalRoot.path + "/", with: "")
+            guard !relative.isEmpty,
+                  !relative.contains("\0"),
+                  relative.count <= 512,
+                  !relative.split(separator: "/").contains(where: { $0 == ".." || $0.isEmpty }) else {
+                throw WindowsDriverInventoryError.invalidSource
+            }
+            guard allRelativePaths.insert(relative).inserted,
+                  normalizedRelativePaths.insert(relative.lowercased()).inserted else {
+                throw WindowsDriverInventoryError.pathCollision
+            }
+            guard let fileSize = values.fileSize, fileSize >= 0 else {
+                throw WindowsDriverInventoryError.invalidSource
+            }
             totalBytes += Int64(fileSize)
             guard totalBytes <= maximumSourceBytes else {
                 throw WindowsDriverInventoryError.sourceTooLarge
             }
+            guard item.pathExtension.caseInsensitiveCompare("inf") == .orderedSame else { continue }
+            guard Int64(fileSize) <= Int64(maximumINFBytes) else {
+                throw WindowsDriverInventoryError.sourceTooLarge
+            }
+            files.append((relative, item, Int64(fileSize)))
             guard files.count <= maximumINFRecords else {
                 throw WindowsDriverInventoryError.tooManyINFRecords
             }
@@ -287,12 +351,16 @@ public enum WindowsDriverInventory {
             hasher.update(data: Data([0]))
             hasher.update(data: data)
             hashedBytes += file.byteCount
-            records.append(parseINF(data: data, relativePath: file.relativePath))
+            records.append(try parseINF(
+                data: data,
+                relativePath: file.relativePath,
+                availablePaths: allRelativePaths
+            ))
         }
 
         return WindowsDriverSourceInspection(
             sourceKind: .extractedDirectory,
-            sourceName: root.lastPathComponent,
+            sourceName: canonicalRoot.lastPathComponent,
             sourceSHA256: hex(hasher.finalize()),
             sourceByteCount: hashedBytes,
             disposition: records.isEmpty ? .noDriverINF : .inventoryReady,
@@ -334,8 +402,9 @@ public enum WindowsDriverInventory {
 
     private static func parseINF(
         data: Data,
-        relativePath: String
-    ) -> WindowsDriverSourceInspection.INFRecord {
+        relativePath: String,
+        availablePaths: Set<String>
+    ) throws -> WindowsDriverSourceInspection.INFRecord {
         let isUTF16LE = data.starts(with: [0xFF, 0xFE])
             || (data.count >= 2 && data.dropFirst().contains(0))
         let text = ((isUTF16LE
@@ -344,18 +413,26 @@ public enum WindowsDriverInventory {
             ?? String(data: data, encoding: .utf16LittleEndian)
             ?? "")
             .replacingOccurrences(of: "\u{FEFF}", with: "")
+        guard !text.isEmpty else { throw WindowsDriverInventoryError.malformedINF }
         var section = ""
+        var sawVersion = false
+        var sawManufacturer = false
         var provider: String?
         var className: String?
         var driverVersion: String?
+        var catalogRelativePath: String?
         var architectures = Set<PXECore.MachineArchitecture>()
         var hardwareIDs = Set<String>()
+        var copyFileSections = Set<String>()
+        var payloadNames = Set<String>()
 
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix(";") else { continue }
             if line.first == "[", line.last == "]" {
                 section = String(line.dropFirst().dropLast()).lowercased()
+                if section == "version" { sawVersion = true }
+                if section == "manufacturer" { sawManufacturer = true }
                 if section.contains("arm64") { architectures.insert(.arm64) }
                 if section.contains("amd64") || section.contains("ntamd64") {
                     architectures.insert(.x86_64)
@@ -363,12 +440,32 @@ public enum WindowsDriverInventory {
                 continue
             }
             let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2,
+               parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "copyfiles" {
+                for name in parts[1].split(separator: ",") {
+                    let sectionName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'@"))
+                        .lowercased()
+                    if !sectionName.isEmpty { copyFileSections.insert(sectionName) }
+                }
+            }
             if section == "version", parts.count == 2 {
                 let key = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
                 let value = parts[1].trimmingCharacters(in: .whitespaces)
                 if key == "provider" { provider = value }
                 if key == "class" { className = value }
                 if key == "driverver" { driverVersion = value }
+                if key == "catalogfile" {
+                    catalogRelativePath = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                }
+            }
+            if copyFileSections.contains(section), !line.contains("=") {
+                if let first = line.split(separator: ",", maxSplits: 1).first {
+                    let payload = String(first)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'@"))
+                    if !payload.isEmpty { payloadNames.insert(payload) }
+                }
             }
             for token in line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," || $0 == ";" }) {
                 let candidate = token.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
@@ -379,18 +476,55 @@ public enum WindowsDriverInventory {
                 hardwareIDs.insert(candidate)
             }
         }
+        guard sawVersion, sawManufacturer,
+              !architectures.isEmpty, !hardwareIDs.isEmpty else {
+            throw WindowsDriverInventoryError.malformedINF
+        }
+        let rawDirectory = (relativePath as NSString).deletingLastPathComponent
+        let directory = rawDirectory == "." || rawDirectory == "/" ? "" : rawDirectory
+        let availableKeys = Set(availablePaths.map(relativePathKey))
+        let payloadRelativePaths = payloadNames.map { payload in
+            payload.contains("/") || directory.isEmpty ? payload : "\(directory)/\(payload)"
+        }.sorted()
+        for payload in payloadRelativePaths {
+            guard availableKeys.contains(relativePathKey(payload)) else {
+                throw WindowsDriverInventoryError.missingPayload(payload)
+            }
+        }
+        let resolvedCatalogRelativePath: String?
+        if let catalogRelativePath {
+            let catalog = catalogRelativePath.contains("/") || directory.isEmpty
+                ? catalogRelativePath
+                : "\(directory)/\(catalogRelativePath)"
+            guard availableKeys.contains(relativePathKey(catalog)) else {
+                throw WindowsDriverInventoryError.missingPayload(catalog)
+            }
+            resolvedCatalogRelativePath = catalog
+        } else {
+            resolvedCatalogRelativePath = nil
+        }
         return .init(
             relativePath: relativePath,
             provider: provider,
             className: className,
             driverVersion: driverVersion,
             architectures: architectures,
-            hardwareIDs: hardwareIDs.sorted()
+            hardwareIDs: hardwareIDs.sorted(),
+            payloadRelativePaths: payloadRelativePaths,
+            catalogRelativePath: resolvedCatalogRelativePath
         )
     }
 
     private static func normalizeHardwareID(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    private static func relativePathKey(_ value: String) -> String {
+        value.replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .filter { $0 != "." }
+            .joined(separator: "/")
+            .lowercased()
     }
 
     private static func fileByteCount(_ url: URL) throws -> Int64 {

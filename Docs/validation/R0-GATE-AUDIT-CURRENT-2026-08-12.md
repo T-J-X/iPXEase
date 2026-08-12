@@ -3,10 +3,11 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source commit is `293eb39` (`Complete
-typed boot profile editor`), after Stage 4 source commit `4660612`. The Stage 5
-source/test evidence below is bound to `293eb39`; it is not package, installed,
-fresh-clone, final-release, or soak qualified.
+**Repository state at audit:** current source commit is `7a3c7e5` (`Qualify
+vendor-neutral Windows driver contracts`) after the Stage 5 source commit
+`293eb39`. Stage 5 evidence is bound to `293eb39`; the Stage 6 focused result
+is bound to `7a3c7e5`. Neither is package, installed, fresh-clone,
+final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -19,13 +20,13 @@ fresh-clone, final-release, or soak qualified.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 710 non-UI declarations (20 integration,
-  185 app, 414 service, 91 core), 14 ProductionLaunch UI methods, and 19
+- The current dynamic inventory is 714 non-UI declarations (20 integration,
+  185 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 19
   ReleaseTooling tests. The exact current count is recorded in
-  `TEST_INVENTORY_CURRENT_2026-08-12.md`. The current beta-5 component
-  campaign proves 414/414 Service, 91/91 Core, 185/185 App, and 20/20
-  Integration with public non-zero XCResults; the Integration result contains
-  all 19 ReleaseTooling tests.
+  `TEST_INVENTORY_CURRENT_2026-08-12.md`. Retained Stage 5 beta-5 component
+  results prove 414/414 Service, 91/91 Core, 185/185 App, and 20/20
+  Integration; the current Stage 6 focused result proves 13/13 driver-contract
+  tests. The Integration result contains all 19 ReleaseTooling tests.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and
@@ -70,9 +71,10 @@ fresh-clone, final-release, or soak qualified.
   reconnect, and truthful-negative-state matrix; S06/S37 visual/accessibility
   refinement remains intentionally deferred to Stage 8.
 - Immediately before this audit update, two consecutive XcodeGen runs were
-  deterministic at the current source checkpoint: PBX `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
-  and shared scheme `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`;
-  run/profile/test macro expansion all bind `PXEStudioApp`. Xcode's later
+  deterministic at the current Stage 6 worktree: PBX `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
+  and shared scheme `879bb33e4644f8936a19152ae68b1594ce1cc59831696167e7993a5f198e5a90`;
+  run/profile/test macro expansion all bind `PXEStudioApp`. The earlier
+  `b31cdfb4…` value was stale audit metadata and is superseded here. Xcode's later
   post-test scheme normalization is recorded separately and is not treated as
   source-byte identity.
 - Historical Stage 4 SourceLease controls rerun is retained at
@@ -168,11 +170,12 @@ v20 gate and cache-backed publication handoff is already present and covered
   current worktree is not
 package/install/fresh-clone/soak qualified.
 
-**NEXT:** Stage 5 typed Boot/Install Customization Profiles and its complete
-Action Required editor/qualification is now current. Stage 6 vendor-neutral
-Rufus-WUE/driver catalog and qualified worker follows, then client/network
-qualification, UI refinement, final regression/package/install/fresh-clone,
-freeze, and only then the uninterrupted 24-hour soak.
+**NEXT:** Stage 6 vendor-neutral Rufus-WUE/driver catalog qualification is
+current. Its local contract subset is green, while the Windows worker,
+SMB2/3 Setup browsing, ADK/DISM/WinPE servicing, and attended/unattended guest
+proof remain open. Then execute client/network qualification, deferred UI
+refinement, final regression/package/install/fresh-clone, freeze, and only then
+the uninterrupted 24-hour soak.
 
 **BLOCKED/HUMAN GATE:** None for Stage 4. `HG-S4-IRL` is closed as a bounded
 current-candidate lifecycle result: package/install with rollback,

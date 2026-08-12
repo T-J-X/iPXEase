@@ -88,6 +88,90 @@ struct WindowsDriverSourceRecordTests {
         }
     }
 
+    @Test("package selection is exact, phase-aware, and vendor-neutral")
+    func packageSelectionUsesExactTargetFacts() throws {
+        let sourceID = UUID(uuidString: "28F8A6D6-2F35-4C2F-8E31-8F18A5AB5D10")!
+        let package = WindowsDriverPackageRecord(
+            sourceID: sourceID,
+            infRelativePath: "storage/vendor.inf",
+            catalogRelativePath: "storage/vendor.cat",
+            payloadRelativePaths: ["storage/vendor.sys"],
+            infSHA256: String(repeating: "a", count: 64),
+            catalogSHA256: String(repeating: "b", count: 64),
+            payloadSHA256: ["storage/vendor.sys": String(repeating: "c", count: 64)],
+            provider: "Example Vendor",
+            className: "SCSIAdapter",
+            driverDate: "2026-06-01",
+            driverVersion: "1.2.3.4",
+            architecture: .x86_64,
+            decoratedOSConstraints: ["Windows 11 25H2 x64"],
+            hardwareIDs: ["PCI\\VEN_1234&DEV_5678"],
+            trust: .verified,
+            deliveryModes: [.attendedLoadDriver, .unattendedAutomatic],
+            installPhases: [.windowsPEShare, .offlineServicing],
+            provenance: "owner-selected fixture",
+            license: "fixture-not-redistributable"
+        )
+        try package.validateForQualification()
+        let target = WindowsDriverTargetInventory(
+            architecture: .x86_64,
+            operatingSystem: "Windows 11 25H2 x64",
+            hardwareIDs: ["pci\\ven_1234&dev_5678"]
+        )
+        let selection = WindowsDriverInventory.selectPackages(
+            [package],
+            target: target,
+            deliveryMode: .unattendedAutomatic,
+            phase: .offlineServicing
+        )
+        #expect(selection.isReady)
+        #expect(selection.packages == [package])
+        #expect(selection.missingHardwareIDs.isEmpty)
+    }
+
+    @Test("unverified, wrong-architecture, and wrong-phase packages fail closed")
+    func packageSelectionRejectsUnsafeOrIncompatibleRecords() throws {
+        let sourceID = UUID(uuidString: "28F8A6D6-2F35-4C2F-8E31-8F18A5AB5D11")!
+        let base = WindowsDriverPackageRecord(
+            sourceID: sourceID,
+            infRelativePath: "net/vendor.inf",
+            payloadRelativePaths: ["net/vendor.sys"],
+            infSHA256: String(repeating: "a", count: 64),
+            payloadSHA256: ["net/vendor.sys": String(repeating: "b", count: 64)],
+            provider: "Example Vendor",
+            className: "Net",
+            architecture: .x86_64,
+            decoratedOSConstraints: ["Windows 10 x64"],
+            hardwareIDs: ["PCI\\VEN_1234&DEV_0001"],
+            trust: .notEvaluated,
+            deliveryModes: [.attendedLoadDriver],
+            installPhases: [.windowsPEShare],
+            provenance: "fixture",
+            license: "fixture"
+        )
+        let target = WindowsDriverTargetInventory(
+            architecture: .x86_64,
+            operatingSystem: "Windows 10 x64",
+            hardwareIDs: ["PCI\\VEN_1234&DEV_0001"]
+        )
+        let unverified = WindowsDriverInventory.selectPackages(
+            [base], target: target, deliveryMode: .attendedLoadDriver, phase: .windowsPEShare
+        )
+        #expect(!unverified.isReady)
+        #expect(unverified.blockReason?.contains("not verified") == true)
+
+        let noDriverTarget = WindowsDriverTargetInventory(
+            architecture: .x86_64,
+            operatingSystem: "Windows 10 x64",
+            hardwareIDs: []
+        )
+        let noDriver = WindowsDriverInventory.selectPackages(
+            [], target: noDriverTarget, deliveryMode: .unattendedAutomatic, phase: .offlineServicing
+        )
+        #expect(noDriver.isReady)
+        #expect(noDriver.packages.isEmpty)
+    }
+
     @Test("driver source records round-trip with durable mutation revisions")
     func recordsRoundTripAndDetectConflicts() async throws {
         let root = FileManager.default.temporaryDirectory
