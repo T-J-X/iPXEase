@@ -172,6 +172,63 @@ struct SourceRefreshTests {
         #expect(model.presentedError == nil)
     }
 
+    @Test("a persisted folder bookmark reopens for a real read-only scan without mutating the source")
+    func persistedFolderBookmarkReopensForRealScan() async throws {
+        let folder = try makeTemporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let iso = folder.appendingPathComponent("Ubuntu.iso")
+        let originalBytes = Data("reference-in-place-iso".utf8)
+        try originalBytes.write(to: iso)
+        let bookmark = try folder.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: [.volumeIdentifierKey],
+            relativeTo: nil
+        )
+        var prior = StudioLibrarySource(
+            id: UUID(),
+            name: folder.lastPathComponent,
+            isEnabled: true,
+            bookmarkData: bookmark,
+            bookmarkSHA256: LibrarySource.digest(bookmark),
+            folderDisplayHint: folder.lastPathComponent
+        )
+        prior.accessPolicy = .persistedBookmark
+
+        let service = StudioServiceStub()
+        service.librarySourceUpsertResults = [
+            .success(.init(sources: [prior], discoveredImages: [])),
+        ]
+        service.librarySourceScanCommitResults = [
+            .success(.init(
+                sources: [prior],
+                discoveredImages: [StudioDiscoveredLibraryImage(
+                    core: DiscoveredLibraryImage(
+                        id: UUID(),
+                        sourceID: prior.id,
+                        relativePath: "Ubuntu.iso",
+                        filename: "Ubuntu.iso",
+                        byteCount: Int64(originalBytes.count),
+                        modificationDate: Date(),
+                        availability: .available
+                    ),
+                    sourceName: prior.name
+                )]
+            )),
+        ]
+        let model = authorizedModel(service: service)
+        model.librarySources = [prior]
+
+        model.upsertLibrarySource(from: folder, replacing: prior.id)
+        await waitUntil {
+            service.committedLibrarySourceScans.count == 1 && !model.isLibrarySourceDomainBusy
+        }
+
+        #expect(service.committedLibrarySourceScans.count == 1)
+        #expect(service.committedLibrarySourceScans.first?.images.count == 1)
+        #expect(model.librarySourceFailure == nil)
+        #expect(try Data(contentsOf: iso) == originalBytes)
+    }
+
     @Test("source pattern editor normalizes bounded include and exclude lists")
     func sourcePatternPresentationIsBoundedAndDeterministic() {
         let parsed = StudioLibrarySourcePatternPresentation.parse(

@@ -159,7 +159,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 16
+    static let databaseSchemaVersion: Int32 = 17
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -176,6 +176,7 @@ public actor CatalogStore {
         include_patterns, exclude_patterns, created_at, updated_at, last_scan_attempted_at,
         last_scan_succeeded_at, availability, error_code, error_message,
         volume_identifier_hint, bookmark_is_stale, revision, sort_order
+        , access_policy, access_released
         """
     private static let discoveredImageProjection = """
         observation.id, observation.source_id, observation.relative_path,
@@ -2041,8 +2042,9 @@ public actor CatalogStore {
                     id, name, enabled, bookmark, bookmark_sha256, folder_display_hint, recursive,
                     include_patterns, exclude_patterns, created_at, updated_at, last_scan_attempted_at,
                     last_scan_succeeded_at, availability, error_code, error_message,
-                    volume_identifier_hint, bookmark_is_stale, revision, sort_order
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    volume_identifier_hint, bookmark_is_stale, revision, sort_order,
+                    access_policy, access_released
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     enabled = excluded.enabled,
@@ -2061,7 +2063,9 @@ public actor CatalogStore {
                     volume_identifier_hint = excluded.volume_identifier_hint,
                     bookmark_is_stale = excluded.bookmark_is_stale,
                     revision = excluded.revision,
-                    sort_order = excluded.sort_order
+                    sort_order = excluded.sort_order,
+                    access_policy = excluded.access_policy,
+                    access_released = excluded.access_released
                 """
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -2088,6 +2092,8 @@ public actor CatalogStore {
                   sqlite3_bind_int(statement, 18, source.bookmarkIsStale ? 1 : 0) == SQLITE_OK,
                   sqlite3_bind_int64(statement, 19, Int64(storedRevision)) == SQLITE_OK,
                   sqlite3_bind_int64(statement, 20, Int64(requestedPosition)) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 21, source.accessPolicy.rawValue, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_bind_int(statement, 22, source.isAccessReleased ? 1 : 0) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a library source", operation: .write)
             }
@@ -3384,6 +3390,9 @@ public actor CatalogStore {
             errorMessage: text(at: 15, from: statement),
             volumeIdentifierHint: text(at: 16, from: statement),
             bookmarkIsStale: sqlite3_column_int(statement, 17) == 1,
+            accessPolicy: PXECore.LibrarySourceAccessPolicy(rawValue: text(at: 20, from: statement) ?? "")
+                ?? .persistedBookmark,
+            isAccessReleased: sqlite3_column_int(statement, 21) == 1,
             sortOrder: sqlite3_column_type(statement, 19) == SQLITE_NULL
                 ? nil
                 : sqlite3_column_int64(statement, 19),
@@ -4941,6 +4950,10 @@ public actor CatalogStore {
             try migrateFromVersionFifteen(database, operation: operation)
             migratedVersion = 16
         }
+        if migratedVersion == 16 {
+            try migrateFromVersionSixteen(database, operation: operation)
+            migratedVersion = 17
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -6353,6 +6366,41 @@ public actor CatalogStore {
         committed = true
     }
 
+    private func migrateFromVersionSixteen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            """
+            ALTER TABLE library_source
+            ADD COLUMN access_policy TEXT NOT NULL DEFAULT 'persistedBookmark'
+                CHECK (access_policy IN ('persistedBookmark', 'askEveryTime'))
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            ALTER TABLE library_source
+            ADD COLUMN access_released INTEGER NOT NULL DEFAULT 0
+                CHECK (access_released IN (0, 1))
+            """,
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 17 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 17", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -7675,6 +7723,7 @@ public actor CatalogStore {
                 "recursive", "include_patterns", "exclude_patterns", "created_at", "updated_at",
                 "last_scan_attempted_at", "last_scan_succeeded_at", "availability", "error_code",
                 "error_message", "volume_identifier_hint", "bookmark_is_stale", "revision", "sort_order",
+                "access_policy", "access_released",
             ],
             "discovered_library_image": [
                 "id", "source_id", "relative_path", "filename", "byte_count", "modification_date",

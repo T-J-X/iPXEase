@@ -176,6 +176,7 @@ final class StudioAppModel {
         operations.hasActiveOperation(in: .librarySource)
     }
     var presentedError: String?
+    var librarySourceCacheNotice: String?
     var lastCommandLabel: String? { operations.mostRecentActiveLabel }
     var helperStatus: HelperRegistrationStatus = .notFound
     var helperOperationState: StudioHelperOperationState = .idle {
@@ -2029,7 +2030,10 @@ final class StudioAppModel {
                 applyLibrarySourceListing(listing)
                 guard persistedSource.isEnabled else { return }
                 do {
-                    let result = try await LibrarySourceScanner().scan(persistedSource.asCore())
+                    let result = try await LibrarySourceScanner().scan(
+                        persistedSource.asCore(),
+                        permitOneTimeAuthorization: true
+                    )
                     applyLibrarySourceScanListing(
                         try await service.commitLibrarySourceScan(result),
                         sourceID: persistedSource.id
@@ -2065,6 +2069,53 @@ final class StudioAppModel {
             } catch {
                 outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .removing, sourceID: sourceID)
+            }
+        }
+    }
+
+    func releaseLibrarySource(_ sourceID: UUID) {
+        updateLibrarySource(sourceID) { source in
+            source.isAccessReleased = true
+            source.isEnabled = false
+            source.availability = .permissionDenied
+            source.errorCode = "accessReleased"
+            source.errorMessage = "Folder access released. Choose the folder again to relink this source."
+            source.updatedAt = .now
+        }
+    }
+
+    func setLibrarySourceAccessPolicy(
+        _ sourceID: UUID,
+        policy: StudioLibrarySourceAccessPolicy
+    ) {
+        updateLibrarySource(sourceID) { source in
+            source.accessPolicy = policy
+            source.isAccessReleased = false
+            source.availability = .unknown
+            source.errorCode = nil
+            source.errorMessage = nil
+            source.updatedAt = .now
+        }
+    }
+
+    func pruneLibrarySourceDerivedCache(_ sourceID: UUID) {
+        let operationKey = StudioOperationKey.librarySource(sourceID)
+        guard admitPrivilegedOperation("prune derived source cache"),
+              admitPrivilegedServiceAuthority("prune derived source cache"),
+              !isRefreshingLibrarySources,
+              let source = librarySources.first(where: { $0.id == sourceID }),
+              let operationID = beginOperation(operationKey, label: "Pruning derived source cache…") else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            do {
+                let result = try await service.pruneLibrarySourceDerivedCache(source)
+                librarySourceCacheNotice = result.cacheWasPresent
+                    ? "Pruned \(result.prunedFileCount) derived-cache file\(result.prunedFileCount == 1 ? "" : "s") (\(result.prunedByteCount) bytes)."
+                    : "No derived cache was present for \(source.name)."
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                recordLibrarySourceFailure(error, phase: .saving, sourceID: sourceID)
             }
         }
     }
@@ -2143,6 +2194,10 @@ final class StudioAppModel {
               admitPrivilegedServiceAuthority("scan a library source"),
               !isRefreshingLibrarySources else { return }
         guard let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
+        guard source.accessPolicy == .persistedBookmark else {
+            presentedError = "This source is set to Ask Every Time. Choose ‘Authorize & scan…’ first."
+            return
+        }
         let operationKey = StudioOperationKey.librarySource(sourceID)
         guard let operationID = beginOperation(operationKey, label: "Scanning library source…") else { return }
         Task {
@@ -2333,6 +2388,8 @@ final class StudioAppModel {
             lastScanSucceededAt: prior?.lastScanSucceededAt,
             availability: .unknown,
             volumeIdentifierHint: values?.volumeIdentifier.map { String(describing: $0) },
+            accessPolicy: prior?.accessPolicy ?? .persistedBookmark,
+            isAccessReleased: false,
             sortOrder: prior?.sortOrder,
             revision: prior?.revision ?? 1
         )

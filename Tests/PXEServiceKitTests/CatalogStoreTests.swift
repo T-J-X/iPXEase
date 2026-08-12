@@ -85,6 +85,22 @@ func catalogSchemaSixteenDriverSourceMigrationRollbackAndRecovery() async throws
         at: databaseURL,
         sql: "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'windows_driver_source_updated'"
     ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'access_policy'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('library_source') WHERE name = 'access_released'"
+    ) == 1)
+    #expect(try SQLiteCatalogProbe.text(
+        at: databaseURL,
+        sql: "SELECT access_policy FROM library_source LIMIT 1"
+    ) == "persistedBookmark")
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT access_released FROM library_source LIMIT 1"
+    ) == 0)
 }
 
 @Test("schema 15 observed firmware migration rolls back and recovers")

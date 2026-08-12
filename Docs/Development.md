@@ -14,7 +14,7 @@
 The current R0 execution authority is
 [`PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md`](PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md).
 The frozen scope and append-only checkpoint ledger are
-[`R0_EXECUTION_SCOPE_2026-08-11.md`](validation/R0_EXECUTION_SCOPE_2026-08-11.md)
+[`R0_EXECUTION_SCOPE_2026-08-12-v4.md`](validation/R0_EXECUTION_SCOPE_2026-08-12-v4.md) (current authority; v3 is historical)
 and [`R0_EXECUTION_LEDGER_2026-08-11.md`](validation/R0_EXECUTION_LEDGER_2026-08-11.md).
 
 ## Fast development loop

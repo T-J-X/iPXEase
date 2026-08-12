@@ -60,6 +60,9 @@ protocol StudioServiceFacade: AnyObject {
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
     func removeLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
     func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing
+    func pruneLibrarySourceDerivedCache(
+        _ source: StudioLibrarySource
+    ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult
     func reconcileLibrarySourceObservation(
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage
@@ -702,6 +705,22 @@ final class ProductionStudioService: StudioServiceFacade {
             PXECore.LibrarySourceScanCommitRequest(result: result)
         ))
         return adapt(try decodeLibrarySourceListing(response))
+    }
+
+    func pruneLibrarySourceDerivedCache(
+        _ source: StudioLibrarySource
+    ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult {
+        try await connect()
+        let request = PXECore.LibrarySourceDerivedCachePruneRequest(
+            sourceID: source.id,
+            expectedSourceRevision: source.revision
+        )
+        let response = try await client.send(payload: .pruneLibrarySourceDerivedCache(request))
+        guard case .librarySourceDerivedCachePruned(let result) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(for: request)
+        return result
     }
 
     func reconcileLibrarySourceObservation(

@@ -45,6 +45,8 @@ Tests alone, a generated menu, a running daemon, a successful package install, a
 
 ### 1.3 Frozen R0 ExecutionScopeRecord
 
+The current authority is `Docs/validation/R0_EXECUTION_SCOPE_2026-08-12-v4.md` (`R0-ESR-2026-08-12-v4`). The prior v3 record remains the historical source of its earlier evidence and is superseded for current bindings.
+
 Before the first mutation, Slice A creates and freezes a tracked `ExecutionScopeRecord`. It classifies every A–T exit, every named smoke row in Section 15’s S00–S44 series, and every OS/firmware/manual/unattended/driver/Secure-Boot/distribution row as:
 
 - `MUST`: required to close R0;

@@ -20,7 +20,7 @@ reference-in-place SourceLease stage and before Windows DISM/unattended gates.
 | Scenario | Required evidence | Status |
 |---|---|---|
 | Load driver over IPv4 | With WinPE networking already initialized, a clearly named PXEase Drivers repository is reachable through read-only SMB2/SMB3 or an equivalent Setup-browsable filesystem; no SMB1 or guest access | MUST; execute on supported x64 Windows Setup |
-| Positive storage case | Select the exact compatible VMD/RAID/AHCI INF from the mapped repository; the previously hidden target disk becomes visible; source remains unchanged | MUST; fixture is not proof until worker/client evidence exists |
+| Positive storage case | Select one exact compatible storage-controller INF from the mapped repository by hardware ID, architecture, and OS; the previously hidden target disk becomes visible; source remains unchanged | MUST; Intel VMD/RAID/AHCI is an optional fixture/example, not an R0 vendor requirement |
 | Wrong package | Wrong HWID, architecture, OS, vendor, unsigned/tampered, or incomplete closure is visibly rejected; no destructive disk action occurs | MUST negative |
 | Missing NIC | Prove the share is unavailable when WinPE lacks its NIC driver and route to derived boot.wim/bootstrap-driver workflow; do not claim HTTP/SMB solves it | MUST negative |
 | Session controls | Per-session ACL, one-time credential, read-only share, clear Browse/Load Driver fallback card, mapping teardown on success/failure, and no secret in logs/commands/answer files/PCAP | MUST |
@@ -31,7 +31,7 @@ reference-in-place SourceLease stage and before Windows DISM/unattended gates.
 |---|---|---|
 | Reviewed selection | Exact target hardware inventory maps to explicit INF/CAT/payload hashes; selection and changes are shown before Start | MUST |
 | Phase placement | Only required signed packages are placed in derived boot.wim for WinPE NIC/storage bootstrap, referenced during windowsPE when networking is available, or staged through qualified offlineServicing/PnP/first-boot paths | MUST; no recursive vendor-archive injection |
-| Positive VMD/storage | Disposable target disk is discovered, partitioned/applied, first boot succeeds, and guest verifies provider/version/driver | MUST |
+| Positive compatible storage-controller driver | Disposable target disk is discovered, partitioned/applied, first boot succeeds, and guest verifies provider/version/driver for the exact selected package; Intel, AMD, and other vendors use the same schema | MUST; no vendor-specific RST/VMD hardware outcome is required |
 | NIC bootstrap | Without the NIC package network access fails; a derived boot.wim containing only the selected signed package enables PXE/share access; worker, ADK, servicing log, artifact hash and cleanup are retained | MUST |
 | No-driver path | A target needing no driver receives no unnecessary package and still completes the qualified path | MUST negative |
 | Fail-closed negatives | Wrong HWID/architecture/OS, unsigned/tampered package, stale/missing source, unavailable share, signature failure, or ambiguous selection stops before disk mutation and offers attended recovery | MUST |

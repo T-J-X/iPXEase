@@ -61,6 +61,29 @@ struct LibrarySourceModelTests {
         #expect(throws: LibrarySourceContractError.self) { try source.validateForPersistence() }
     }
 
+    @Test("source access policy defaults safely and released sources cannot claim availability")
+    func sourceAccessPolicyDefaultsAndReleaseTruth() throws {
+        let source = LibrarySource(
+            name: "Fixture",
+            bookmarkData: Data("opaque-bookmark".utf8),
+            folderDisplayHint: "/Volumes/Fixture"
+        )
+        #expect(source.accessPolicy == .persistedBookmark)
+        #expect(!source.isAccessReleased)
+        let encoded = try JSONEncoder().encode(source)
+        var decoded = try JSONDecoder().decode(LibrarySource.self, from: encoded)
+        #expect(decoded == source)
+
+        decoded.accessPolicy = .askEveryTime
+        decoded.isAccessReleased = true
+        decoded.availability = .permissionDenied
+        try decoded.validateForPersistence()
+        decoded.availability = .available
+        #expect(throws: LibrarySourceContractError.self) {
+            try decoded.validateForPersistence()
+        }
+    }
+
     @Test("nested discovery paths and bulk per-target results are bounded and exact")
     func recursivePathAndBulkContracts() throws {
         let sourceID = UUID()

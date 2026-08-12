@@ -33,7 +33,7 @@ implemented or verified.
 
 | ID | Final requirement |
 |---|---|
-| CO-01 | The owner must be able to run PXE Studio on the Mac, add a supported operating-system image, network-boot an Intel ASUS laptop over wired IPv4 without a USB drive, choose an image from a generated menu, and reach the installer/live/recovery environment. |
+| CO-01 | The owner must be able to run PXE Studio on the Mac, add a supported operating-system image, network-boot a representative supported x86_64 client over wired IPv4 without a USB drive, choose an image from a generated menu, and reach the installer/live/recovery environment using the client’s capability-based BIOS/UEFI path. |
 | CO-02 | The normal router must continue to supply the IPv4 lease. PXE Studio must supply ProxyDHCP boot metadata only and must not require router reconfiguration or operate a competing full DHCP server. |
 | CO-03 | Wired, same-layer-2 IPv4 ProxyDHCP is the primary supported network path. |
 | CO-04 | Compatibility must be recipe-driven, versioned, and evidence-based. Arbitrary ISOs must not be presented as universally bootable. |
@@ -154,8 +154,8 @@ implemented or verified.
 |---|---|
 | NW-01 | Wired same-L2 IPv4 ProxyDHCP remains the primary supported and release-gated path. |
 | NW-02 | Wi-Fi PXE is an experimental research track only. No UI or documentation may present it as supported without a complete tested preboot path. |
-| NW-03 | Research must establish whether the target ASUS firmware provides genuine preboot Wi-Fi boot. |
-| NW-04 | Research must examine UEFI wireless-driver availability and firmware Wi-Fi security/authentication constraints. |
+| NW-03 | Vendor-specific firmware or preboot Wi-Fi research is optional follow-up and is not an R0 acceptance requirement. |
+| NW-04 | Optional future research may examine UEFI wireless-driver availability and firmware Wi-Fi security/authentication constraints; R0 remains vendor-neutral wired IPv4. |
 | NW-05 | IPv6 research must cover DHCPv6 PXE and UEFI HTTP Boot, including router/client requirements and macOS listener behavior. |
 | NW-06 | Research must examine iPXE wireless support and whether a wired bootstrap followed by another transfer path is useful, without calling that firmware Wi-Fi PXE. |
 | NW-07 | Wi-Fi and IPv6 each require explicit packet, firmware, asset, installer, cleanup, hardware, and regression acceptance criteria before support claims. |

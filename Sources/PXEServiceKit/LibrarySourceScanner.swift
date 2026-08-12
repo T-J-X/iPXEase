@@ -92,11 +92,21 @@ public struct FoundationLibrarySourceAccessResolver: LibrarySourceAccessResolvin
         guard url.startAccessingSecurityScopedResource() else {
             throw LibrarySourceAccessError.permissionDenied
         }
-        return ResolvedLibrarySourceAccess(
-            rootURL: url,
-            volumeIdentifierHint: source.volumeIdentifierHint,
-            endAccess: { url.stopAccessingSecurityScopedResource() }
-        )
+        do {
+            let values = try url.resourceValues(forKeys: [.volumeIdentifierKey])
+            return ResolvedLibrarySourceAccess(
+                rootURL: url,
+                // This is measured from the resolved bookmark target. Never
+                // echo the persisted hint back as if it were live identity.
+                volumeIdentifierHint: values.volumeIdentifier.map(String.init(describing:)),
+                endAccess: { url.stopAccessingSecurityScopedResource() }
+            )
+        } catch {
+            url.stopAccessingSecurityScopedResource()
+            throw LibrarySourceAccessError.unavailable(
+                "The selected folder volume identity could not be revalidated."
+            )
+        }
     }
 }
 
@@ -114,12 +124,38 @@ public struct LibrarySourceScanner: Sendable {
         self.now = now
     }
 
-    public func scan(_ source: LibrarySource, jobID: UUID = UUID()) async throws -> LibrarySourceScanResult {
+    public func scan(
+        _ source: LibrarySource,
+        jobID: UUID = UUID(),
+        permitOneTimeAuthorization: Bool = false
+    ) async throws -> LibrarySourceScanResult {
         try source.validateForPersistence()
+        let startedAt = now()
+        if source.isAccessReleased {
+            return failedResult(
+                sourceID: source.id,
+                expectedSourceRevision: source.revision,
+                jobID: jobID,
+                startedAt: startedAt,
+                availability: .permissionDenied,
+                code: "accessReleased",
+                message: "This source was released. Choose the folder again before scanning."
+            )
+        }
         guard source.isEnabled else {
             throw LibrarySourceContractError.invalid("A disabled library source cannot be scanned.")
         }
-        let startedAt = now()
+        if source.accessPolicy == .askEveryTime && !permitOneTimeAuthorization {
+            return failedResult(
+                sourceID: source.id,
+                expectedSourceRevision: source.revision,
+                jobID: jobID,
+                startedAt: startedAt,
+                availability: .permissionDenied,
+                code: "authorizationRequired",
+                message: "This source requires a new folder authorization before scanning."
+            )
+        }
         let access: ResolvedLibrarySourceAccess
         do {
             access = try resolver.resolve(source)
@@ -141,7 +177,11 @@ public struct LibrarySourceScanner: Sendable {
         let root = access.rootURL.standardizedFileURL
         let rootValues: URLResourceValues
         do {
-            rootValues = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            rootValues = try root.resourceValues(forKeys: [
+                .isDirectoryKey,
+                .isSymbolicLinkKey,
+                .volumeIdentifierKey,
+            ])
         } catch {
             return failedResult(
                 sourceID: source.id,
@@ -163,6 +203,30 @@ public struct LibrarySourceScanner: Sendable {
                 code: "invalidRoot",
                 message: "The bookmark no longer resolves to a regular directory."
             )
+        }
+        if let expectedVolume = source.volumeIdentifierHint, !expectedVolume.isEmpty {
+            guard let actualVolume = access.volumeIdentifierHint else {
+                return failedResult(
+                    sourceID: source.id,
+                    expectedSourceRevision: source.revision,
+                    jobID: jobID,
+                    startedAt: startedAt,
+                    availability: .unavailable,
+                    code: "volumeIdentityUnavailable",
+                    message: "The selected folder volume identity could not be revalidated."
+                )
+            }
+            guard actualVolume == expectedVolume else {
+                return failedResult(
+                    sourceID: source.id,
+                    expectedSourceRevision: source.revision,
+                    jobID: jobID,
+                    startedAt: startedAt,
+                    availability: .volumeMissing,
+                    code: "volumeIdentityMismatch",
+                    message: "The selected folder is no longer on the authorized volume. Choose it again."
+                )
+            }
         }
 
         let keys: [URLResourceKey] = [

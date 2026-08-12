@@ -748,6 +748,22 @@ enum StudioLibrarySourceAvailability: String, Sendable {
     }
 }
 
+enum StudioLibrarySourceAccessPolicy: String, Sendable {
+    case persistedBookmark
+    case askEveryTime
+
+    init(core value: PXECore.LibrarySourceAccessPolicy) {
+        self = StudioLibrarySourceAccessPolicy(rawValue: value.rawValue) ?? .persistedBookmark
+    }
+
+    var displayTitle: String {
+        switch self {
+        case .persistedBookmark: "Reopen with saved access"
+        case .askEveryTime: "Ask Every Time"
+        }
+    }
+}
+
 struct StudioLibrarySource: Identifiable, Hashable, Sendable {
     let id: UUID
     var name: String
@@ -767,6 +783,8 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
     var errorMessage: String?
     var volumeIdentifierHint: String?
     var bookmarkIsStale: Bool
+    var accessPolicy: StudioLibrarySourceAccessPolicy
+    var isAccessReleased: Bool
     var sortOrder: Int64?
     var revision: UInt64
 
@@ -793,6 +811,8 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         errorMessage = source.errorMessage
         volumeIdentifierHint = source.volumeIdentifierHint
         bookmarkIsStale = source.bookmarkIsStale
+        accessPolicy = StudioLibrarySourceAccessPolicy(core: source.accessPolicy)
+        isAccessReleased = source.isAccessReleased
         sortOrder = source.sortOrder
         revision = source.revision
     }
@@ -816,6 +836,8 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         errorMessage: String? = nil,
         volumeIdentifierHint: String? = nil,
         bookmarkIsStale: Bool = false,
+        accessPolicy: StudioLibrarySourceAccessPolicy = .persistedBookmark,
+        isAccessReleased: Bool = false,
         sortOrder: Int64? = nil,
         revision: UInt64 = 1
     ) {
@@ -837,6 +859,8 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
         self.errorMessage = errorMessage
         self.volumeIdentifierHint = volumeIdentifierHint
         self.bookmarkIsStale = bookmarkIsStale
+        self.accessPolicy = accessPolicy
+        self.isAccessReleased = isAccessReleased
         self.sortOrder = sortOrder
         self.revision = revision
     }
@@ -861,6 +885,9 @@ struct StudioLibrarySource: Identifiable, Hashable, Sendable {
             errorMessage: errorMessage,
             volumeIdentifierHint: volumeIdentifierHint,
             bookmarkIsStale: bookmarkIsStale,
+            accessPolicy: PXECore.LibrarySourceAccessPolicy(rawValue: accessPolicy.rawValue)
+                ?? .persistedBookmark,
+            isAccessReleased: isAccessReleased,
             sortOrder: sortOrder,
             revision: revision
         )

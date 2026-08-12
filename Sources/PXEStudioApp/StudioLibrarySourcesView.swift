@@ -15,6 +15,7 @@ struct StudioLibrarySourcesManager: View {
     let presentation: StudioLibrarySourcesPresentation
 
     @State private var sourcePendingRemoval: StudioLibrarySource?
+    @State private var sourcePendingRelease: StudioLibrarySource?
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -24,6 +25,13 @@ struct StudioLibrarySourcesManager: View {
 
             if model.librarySourcesAreStale, let failure = model.librarySourceFailure {
                 staleSourceNotice(failure)
+            }
+
+            if let notice = model.librarySourceCacheNotice {
+                Label(notice, systemImage: "trash.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             sourceListing
@@ -63,6 +71,19 @@ struct StudioLibrarySourcesManager: View {
             Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
         } message: {
             Text("PXEase removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
+        }
+        .confirmationDialog(
+            "Release access to this folder?",
+            isPresented: Binding(
+                get: { sourcePendingRelease != nil },
+                set: { if !$0 { sourcePendingRelease = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Release Folder Access", role: .destructive, action: releasePendingSource)
+            Button("Cancel", role: .cancel) { sourcePendingRelease = nil }
+        } message: {
+            Text("PXEase stops using this folder and keeps its catalog history. The source is not deleted; choose it again to relink.")
         }
         .onAppear(perform: refreshSourcesIfNeeded)
     }
@@ -180,6 +201,7 @@ struct StudioLibrarySourcesManager: View {
                     canMoveLater: index < model.librarySources.index(before: model.librarySources.endIndex),
                     setEnabled: { model.setLibrarySourceEnabled(source.id, enabled: $0) },
                     setRecursive: { model.setLibrarySourceRecursive(source.id, recursive: $0) },
+                    setAccessPolicy: { model.setLibrarySourceAccessPolicy(source.id, policy: $0) },
                     setPatterns: { include, exclude in
                         model.setLibrarySourcePatterns(
                             source.id,
@@ -190,6 +212,8 @@ struct StudioLibrarySourcesManager: View {
                     moveEarlier: { model.moveLibrarySource(source.id, by: -1) },
                     moveLater: { model.moveLibrarySource(source.id, by: 1) },
                     scan: { model.scanLibrarySource(source.id) },
+                    pruneCache: { model.pruneLibrarySourceDerivedCache(source.id) },
+                    release: { sourcePendingRelease = source },
                     remove: { sourcePendingRemoval = source }
                 )
                 if source.id != model.librarySources.last?.id {
@@ -225,6 +249,13 @@ struct StudioLibrarySourcesManager: View {
         sourcePendingRemoval = nil
     }
 
+    private func releasePendingSource() {
+        if let sourcePendingRelease {
+            model.releaseLibrarySource(sourcePendingRelease.id)
+        }
+        sourcePendingRelease = nil
+    }
+
     private func refreshSourcesIfNeeded() {
         guard !model.isRefreshingLibrarySources,
               !model.isLibrarySourceDomainBusy else { return }
@@ -242,10 +273,13 @@ private struct StudioLibrarySourceRow: View {
     let canMoveLater: Bool
     let setEnabled: (Bool) -> Void
     let setRecursive: (Bool) -> Void
+    let setAccessPolicy: (StudioLibrarySourceAccessPolicy) -> Void
     let setPatterns: ([String], [String]) -> Void
     let moveEarlier: () -> Void
     let moveLater: () -> Void
     let scan: () -> Void
+    let pruneCache: () -> Void
+    let release: () -> Void
     let remove: () -> Void
 
     @State private var isPatternEditorExpanded = false
@@ -262,10 +296,13 @@ private struct StudioLibrarySourceRow: View {
         canMoveLater: Bool,
         setEnabled: @escaping (Bool) -> Void,
         setRecursive: @escaping (Bool) -> Void,
+        setAccessPolicy: @escaping (StudioLibrarySourceAccessPolicy) -> Void,
         setPatterns: @escaping ([String], [String]) -> Void,
         moveEarlier: @escaping () -> Void,
         moveLater: @escaping () -> Void,
         scan: @escaping () -> Void,
+        pruneCache: @escaping () -> Void,
+        release: @escaping () -> Void,
         remove: @escaping () -> Void
     ) {
         self.source = source
@@ -276,10 +313,13 @@ private struct StudioLibrarySourceRow: View {
         self.canMoveLater = canMoveLater
         self.setEnabled = setEnabled
         self.setRecursive = setRecursive
+        self.setAccessPolicy = setAccessPolicy
         self.setPatterns = setPatterns
         self.moveEarlier = moveEarlier
         self.moveLater = moveLater
         self.scan = scan
+        self.pruneCache = pruneCache
+        self.release = release
         self.remove = remove
         _includePatternsText = State(initialValue: source.includePatterns.joined(separator: "\n"))
         _excludePatternsText = State(initialValue: source.excludePatterns.joined(separator: "\n"))
@@ -429,6 +469,16 @@ private struct StudioLibrarySourceRow: View {
             )
         )
         .accessibilityIdentifier("librarySource.\(source.id.uuidString).recursive")
+        Toggle(
+            "Ask Every Time",
+            isOn: Binding(
+                get: { source.accessPolicy == .askEveryTime },
+                set: { asksEveryTime in
+                    setAccessPolicy(asksEveryTime ? .askEveryTime : .persistedBookmark)
+                }
+            )
+        )
+        .accessibilityIdentifier("librarySource.\(source.id.uuidString).askEveryTime")
     }
 
     @ViewBuilder
@@ -449,15 +499,31 @@ private struct StudioLibrarySourceRow: View {
         .help(canMoveLater ? "Move this folder later" : "This folder is already last")
         .accessibilityLabel("Move \(source.name) later")
         .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveLater")
-        Button("Scan now", action: scan)
-            .disabled(isRunning || !canScan || !source.isEnabled)
-            .accessibilityIdentifier("librarySource.\(source.id.uuidString).scan")
+        if source.accessPolicy == .askEveryTime {
+            StudioLibrarySourcePickerButton(
+                title: "Authorize & scan…",
+                systemImage: "person.badge.key",
+                replacingSourceID: source.id
+            )
+            .disabled(isRunning || !canManage || !source.isEnabled || source.isAccessReleased)
+            .accessibilityIdentifier("librarySource.\(source.id.uuidString).authorizeAndScan")
+        } else {
+            Button("Scan now", action: scan)
+                .disabled(isRunning || !canScan || !source.isEnabled || source.isAccessReleased)
+                .accessibilityIdentifier("librarySource.\(source.id.uuidString).scan")
+        }
         StudioLibrarySourcePickerButton(
             title: source.bookmarkIsStale ? "Repair bookmark…" : "Replace folder…",
             systemImage: "folder.badge.gearshape",
             replacingSourceID: source.id
         )
         .disabled(isRunning || !canManage)
+        Button("Release access", role: .destructive, action: release)
+            .disabled(isRunning || !canManage || source.isAccessReleased)
+            .accessibilityIdentifier("librarySource.\(source.id.uuidString).release")
+        Button("Prune derived cache", action: pruneCache)
+            .disabled(isRunning || !canManage)
+            .accessibilityIdentifier("librarySource.\(source.id.uuidString).pruneCache")
         Button("Remove", role: .destructive, action: remove)
             .disabled(isRunning || !canManage)
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).remove")

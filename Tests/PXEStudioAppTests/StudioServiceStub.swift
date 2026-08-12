@@ -279,6 +279,12 @@ final class StudioServiceStub: StudioServiceFacade {
         return try librarySourceScanCommitResults.removeFirst().get()
     }
 
+    func pruneLibrarySourceDerivedCache(
+        _ source: StudioLibrarySource
+    ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult {
+        throw StubError.unimplemented
+    }
+
     func reconcileLibrarySourceObservation(
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage

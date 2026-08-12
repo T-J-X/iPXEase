@@ -2,7 +2,7 @@
 
 **Status:** procedure only; not executed
 **Target host adapter:** `en7`
-**Target client:** Intel ASUS laptop
+**Target client:** representative supported x86_64 IPv4 client
 **Network:** wired, same layer 2 as one existing router/DHCP authority
 **Media:** one official supported Ubuntu LTS Desktop x86-64 image
 **Terminal success:** installer/live entrypoint only; no installation or client-disk mutation
@@ -11,7 +11,7 @@
 
 This is the first bounded feasibility gate. It answers one question:
 
-> Can this Mac, on `en7`, coexist with the existing router's IPv4 DHCP service and take one physical ASUS client through ProxyDHCP, TFTP, iPXE, the HTTP menu, and one verified Ubuntu LTS installer/live entrypoint?
+> Can this Mac, on `en7`, coexist with the existing router's IPv4 DHCP service and take one representative supported x86_64 client through ProxyDHCP, TFTP, iPXE, the HTTP menu, and one verified Ubuntu LTS installer/live entrypoint?
 
 A successful run proves only that exact topology, media version, firmware mode, adapter, and build. It does not prove:
 
@@ -29,12 +29,12 @@ A successful run proves only that exact topology, media version, firmware mode, 
 
 Proceed only when every item is true:
 
-- The Mac and ASUS are connected by wire to the same controlled layer-2 LAN/VLAN as exactly one existing router DHCP authority.
+- The Mac and representative client are connected by wire to the same controlled layer-2 LAN/VLAN as exactly one existing router DHCP authority.
 - `en7` is the Mac's selected active Ethernet interface and its numeric IPv4/netmask are recorded immediately before the run.
 - Wi-Fi is not selected by PXE Studio. Do not treat simultaneous `en0` activity as part of the test.
 - Router configuration is not changed. PXE Studio remains proxy-only.
-- The ASUS data is backed up. No disk installation, partitioning, formatting, recovery write, or unattended answer file is allowed.
-- The ASUS uses UEFI IPv4 network boot with Secure Boot disabled for this gate, unless the test record explicitly chooses a different non-Secure-Boot path.
+- The client data is backed up. No disk installation, partitioning, formatting, recovery write, or unattended answer file is allowed.
+- The client uses its supported UEFI or legacy BIOS IPv4 network-boot path with Secure Boot disabled for this gate, unless the test record explicitly chooses a different capability-supported path.
 - No competing DHCP/PXE/TFTP service is present.
 - The official ISO, publisher checksums, signature evidence, exact byte count, and final SHA-256 are retained.
 - The extracted kernel and initrd are manually confirmed non-empty and plausible before Start.
@@ -61,7 +61,7 @@ Record a topology sketch in the run notes:
 existing router/DHCP authority
   └── controlled wired switch/VLAN
       ├── Mac: en7, <MAC_IPV4>/<PREFIX>
-      └── ASUS: wired NIC, DHCP client, UEFI IPv4 network boot
+      └── representative client: wired NIC, DHCP client, capability-supported IPv4 network boot
 ```
 
 Create a dedicated evidence directory outside the repository, for example:
@@ -132,7 +132,7 @@ route -n get default
 /usr/sbin/ipconfig getpacket en7
 ```
 
-If the network-service display name differs, record the discovered exact name rather than guessing. Confirm that `en7` is up/running Ethernet with one intended numeric IPv4 and a contiguous netmask. Record the router DHCP `server_identifier` from cached lease evidence, but do not treat the Mac's cached lease as proof of the ASUS lease; the PCAP provides that proof.
+If the network-service display name differs, record the discovered exact name rather than guessing. Confirm that `en7` is up/running Ethernet with one intended numeric IPv4 and a contiguous netmask. Record the router DHCP `server_identifier` from cached lease evidence, but do not treat the Mac's cached lease as proof of the client lease; the PCAP provides that proof.
 
 ### 5.2 Confirm no conflicts before Start
 
@@ -221,7 +221,7 @@ Leave it running. Confirm the first capture file exists and grows before pressin
 
 The 100 MB × 4-file ring bounds capture size. Use the controlled network because the capture can contain LAN metadata. Restrict the evidence folder after the run.
 
-## 8. Start PXE Studio and verify listeners before booting the ASUS
+## 8. Start PXE Studio and verify listeners before booting the client
 
 1. Press Start once in the app.
 2. Record the app snapshot/time and exact configuration.
@@ -246,17 +246,17 @@ pgrep -alf 'PXEStudioDaemon|PXEHTTPServer|dnsmasq'
 
 If any condition fails, press Stop, complete cleanup, mark FAIL, and do not boot the client.
 
-## 9. Boot the ASUS and collect the evidence chain
+## 9. Boot the representative client and collect the evidence chain
 
-Use the ASUS one-time boot menu to choose the wired IPv4 network device. Do not enable Wi-Fi PXE, IPv6 network boot, Secure Boot, or local-disk fallback for this evidence attempt.
+Use the client’s one-time boot menu to choose the wired IPv4 network device. Do not enable Wi-Fi PXE, IPv6 network boot, Secure Boot, or local-disk fallback for this evidence attempt.
 
 Record approximate wall-clock time and a screen photograph at each stage.
 
 ### 9.1 Prove the router supplies the normal IPv4 lease
 
-In the PCAP identify the ASUS MAC and the normal DHCP DORA exchange. Record packet numbers and decoded fields showing:
+In the PCAP identify the client MAC and the normal DHCP DORA exchange. Record packet numbers and decoded fields showing:
 
-- ASUS DHCPDISCOVER/REQUEST;
+- client DHCPDISCOVER/REQUEST;
 - router DHCPOFFER/ACK;
 - nonzero assigned client `yiaddr`/IPv4;
 - router DHCP server identifier/MAC/IP;
@@ -294,16 +294,16 @@ Record the second DHCP request from iPXE and option 175. Prove the reply supplie
 
 Record:
 
-- TCP connection from ASUS to the numeric Mac `en7` address on 8080;
+- TCP connection from the client to the numeric Mac `en7` address on 8080;
 - `GET /boot/menu.ipxe` and HTTP 200;
-- generated menu displayed on the ASUS;
+- generated menu displayed on the client;
 - operator selection of the one verified Ubuntu image;
 - `GET /boot/image/<UUID>.ipxe` and HTTP 200;
 - the selected script's exact kernel/initrd/source URLs.
 
 ### 9.6 Prove required asset requests
 
-Record the ASUS requests for:
+Record the client requests for:
 
 - the selected kernel;
 - the selected initrd;
@@ -352,7 +352,7 @@ If cleanup cannot be proved, keep the Mac on the controlled test network, captur
 
 Review the PCAP after the run in Wireshark or `tcpdump -r`; do not rely solely on live scrolling. Annotate packet numbers for:
 
-1. ASUS DHCP discover/request;
+1. client DHCP discover/request;
 2. router offer/ack and assigned address;
 3. PXE Studio ProxyDHCP/PXE metadata;
 4. architecture-specific TFTP RRQ and transfer;
@@ -371,7 +371,7 @@ Mark PASS only if every required link is evidenced, Ubuntu reaches the entrypoin
 
 The earned claim is:
 
-> On the recorded date, build, `en7` address, router, ASUS firmware configuration, and verified Ubuntu 24.04.x LTS Desktop amd64 image, PXE Studio completed one wired same-L2 IPv4 ProxyDHCP → TFTP → iPXE → HTTP menu → Ubuntu entrypoint run while the router remained the normal DHCP lease authority, and Stop/Quit removed the observed data-plane resources.
+> On the recorded date, build, `en7` address, router, representative client capability/firmware configuration, and verified Ubuntu 24.04.x LTS Desktop amd64 image, PXE Studio completed one wired same-L2 IPv4 ProxyDHCP → TFTP → iPXE → HTTP menu → Ubuntu entrypoint run while the router remained the normal DHCP lease authority, and Stop/Quit removed the observed data-plane resources.
 
 ### FAIL
 

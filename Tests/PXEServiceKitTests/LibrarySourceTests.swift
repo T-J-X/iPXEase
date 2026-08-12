@@ -901,6 +901,144 @@ struct LibrarySourceTests {
         #expect(result.errorCode == "staleBookmark")
     }
 
+    @Test("Ask Every Time and released sources fail closed before resolver access")
+    func sourceAuthorizationPoliciesFailClosed() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let counter = AccessCounter()
+        let scanner = LibrarySourceScanner(
+            resolver: FixedSourceResolver(
+                root: root,
+                counter: counter
+            )
+        )
+        var ask = sourceFixture(name: "Ask")
+        ask.accessPolicy = .askEveryTime
+        let automatic = try await scanner.scan(ask)
+        #expect(automatic.errorCode == "authorizationRequired")
+        #expect(counter.closeCount == 0)
+
+        let oneTime = try await scanner.scan(ask, permitOneTimeAuthorization: true)
+        #expect(oneTime.outcome == .completed)
+        #expect(counter.closeCount == 1)
+
+        var released = sourceFixture(name: "Released")
+        released.isAccessReleased = true
+        released.isEnabled = false
+        released.availability = .permissionDenied
+        let releasedResult = try await scanner.scan(released)
+        #expect(releasedResult.errorCode == "accessReleased")
+        #expect(counter.closeCount == 1)
+    }
+
+    @Test("a resolved folder on a different volume fails closed before enumeration")
+    func mismatchedResolvedVolumeFailsClosed() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("must not be enumerated".utf8).write(to: root.appendingPathComponent("blocked.iso"))
+
+        var source = sourceFixture(name: "Moved")
+        source.volumeIdentifierHint = "authorized-volume"
+        let counter = AccessCounter()
+        let scanner = LibrarySourceScanner(
+            resolver: FixedSourceResolver(
+                root: root,
+                counter: counter,
+                resolvedVolumeIdentifier: "different-volume"
+            )
+        )
+
+        let result = try await scanner.scan(source)
+        #expect(result.outcome == .failed)
+        #expect(result.availability == .volumeMissing)
+        #expect(result.errorCode == "volumeIdentityMismatch")
+        #expect(result.images.isEmpty)
+        #expect(counter.closeCount == 1)
+    }
+
+    @Test("the production bookmark resolver reopens a real folder for a read-only scan")
+    func foundationResolverReopensRealFolder() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let iso = root.appendingPathComponent("Reference.iso")
+        let originalBytes = Data("security-scoped-reference".utf8)
+        try originalBytes.write(to: iso)
+        let bookmark = try root.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: [.volumeIdentifierKey],
+            relativeTo: nil
+        )
+        let volumeHint = try root.resourceValues(forKeys: [.volumeIdentifierKey])
+            .volumeIdentifier
+            .map { String(describing: $0) }
+        let source = LibrarySource(
+            name: "Reference",
+            bookmarkData: bookmark,
+            folderDisplayHint: "Reference",
+            volumeIdentifierHint: volumeHint
+        )
+
+        let result = try await LibrarySourceScanner(
+            resolver: FoundationLibrarySourceAccessResolver()
+        ).scan(source)
+
+        #expect(result.outcome == .completed)
+        #expect(result.availability == .available)
+        #expect(result.images.map(\.relativePath) == ["Reference.iso"])
+        #expect(try Data(contentsOf: iso) == originalBytes)
+    }
+
+    @Test("derived source cache is helper-owned, rebuildable, and safely prunable")
+    func derivedSourceCacheCreationAndPrune() async throws {
+        let parent = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let libraryRoot = parent.appendingPathComponent("Library", isDirectory: true)
+        let sourceRoot = parent.appendingPathComponent("Reference", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
+        let sourceBytes = Data("user-owned-source-bytes".utf8)
+        let sourceFile = sourceRoot.appendingPathComponent("Ubuntu.iso")
+        try sourceBytes.write(to: sourceFile)
+
+        let source = sourceFixture(name: "Reference")
+        let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        try await library.upsertLibrarySource(source)
+        let scan = LibrarySourceScanResult(
+            sourceID: source.id,
+            expectedSourceRevision: source.revision,
+            startedAt: Date(timeIntervalSince1970: 1_900_000_000),
+            completedAt: Date(timeIntervalSince1970: 1_900_000_001),
+            outcome: .completed,
+            availability: .available,
+            images: [discoveredFixture(sourceID: source.id, filename: "Ubuntu.iso", byteCount: Int64(sourceBytes.count))]
+        )
+        try await library.commitLibrarySourceScan(scan)
+
+        let manifest = library.sourceCacheDirectory
+            .appendingPathComponent(source.id.uuidString, isDirectory: true)
+            .appendingPathComponent("manifest.json")
+        #expect(FileManager.default.fileExists(atPath: manifest.path))
+        let manifestText = String(data: try Data(contentsOf: manifest), encoding: .utf8) ?? ""
+        #expect(!manifestText.contains(sourceRoot.path))
+        #expect(try Data(contentsOf: sourceFile) == sourceBytes)
+
+        let prune = try await library.pruneLibrarySourceDerivedCache(
+            .init(sourceID: source.id, expectedSourceRevision: source.revision),
+            commandID: UUID()
+        )
+        #expect(prune.cacheWasPresent)
+        #expect(prune.prunedFileCount == 1)
+        #expect(prune.prunedByteCount > 0)
+        #expect(!FileManager.default.fileExists(atPath: manifest.path))
+        #expect(try Data(contentsOf: sourceFile) == sourceBytes)
+
+        let secondPrune = try await library.pruneLibrarySourceDerivedCache(
+            .init(sourceID: source.id, expectedSourceRevision: source.revision),
+            commandID: UUID()
+        )
+        #expect(!secondPrune.cacheWasPresent)
+        #expect(secondPrune.prunedFileCount == 0)
+    }
+
     @Test("manual scanning observes task cancellation and balances folder access")
     func scanCancellation() async throws {
         let root = try makeSourceTestDirectory()
@@ -920,9 +1058,20 @@ struct LibrarySourceTests {
 private struct FixedSourceResolver: LibrarySourceAccessResolving {
     let root: URL
     let counter: AccessCounter
+    let resolvedVolumeIdentifier: String?
+
+    init(root: URL, counter: AccessCounter, resolvedVolumeIdentifier: String? = nil) {
+        self.root = root
+        self.counter = counter
+        self.resolvedVolumeIdentifier = resolvedVolumeIdentifier
+    }
 
     func resolve(_ source: LibrarySource) throws -> ResolvedLibrarySourceAccess {
-        ResolvedLibrarySourceAccess(rootURL: root, endAccess: { counter.closed() })
+        ResolvedLibrarySourceAccess(
+            rootURL: root,
+            volumeIdentifierHint: resolvedVolumeIdentifier,
+            endAccess: { counter.closed() }
+        )
     }
 }
 

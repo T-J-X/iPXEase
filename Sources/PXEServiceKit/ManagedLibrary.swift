@@ -34,6 +34,16 @@ struct VerifiedLibrarySourceObservation: Equatable, Sendable {
     let verifiedAt: Date
 }
 
+private struct LibrarySourceDerivedCacheManifest: Codable, Sendable {
+    static let currentVersion = 1
+
+    var version: Int
+    var sourceID: UUID
+    var sourceRevision: UInt64
+    var generatedAt: Date
+    var images: [PXECore.DiscoveredLibraryImage]
+}
+
 enum LibrarySourceObservationReconciliationPreparation: Equatable, Sendable {
     case replay(LibrarySourceObservationReconciliationReplay)
     case verified(VerifiedLibrarySourceObservation)
@@ -49,6 +59,7 @@ public actor ManagedLibrary {
     public let root: URL
     public let imagesDirectory: URL
     public let assetsDirectory: URL
+    public nonisolated let sourceCacheDirectory: URL
     public let supportDirectory: URL
     public let recipePacksDirectory: URL
     public let operationJournalURL: URL
@@ -128,18 +139,21 @@ public actor ManagedLibrary {
         let canonicalRoot = root.standardizedFileURL
         let canonicalImages = canonicalRoot.appendingPathComponent("Images", isDirectory: true)
         let canonicalAssets = canonicalRoot.appendingPathComponent("Assets", isDirectory: true)
+        let canonicalSourceCache = canonicalRoot.appendingPathComponent("SourceCache", isDirectory: true)
         let canonicalSupport = canonicalRoot.appendingPathComponent("Support", isDirectory: true)
         let canonicalRecipePacks = canonicalSupport.appendingPathComponent("Packs", isDirectory: true)
         let canonicalState = canonicalRoot.deletingLastPathComponent().appendingPathComponent("State", isDirectory: true)
         try Self.createOrValidateManagedDirectory(canonicalRoot)
         try Self.createOrValidateManagedDirectory(canonicalImages)
         try Self.createOrValidateManagedDirectory(canonicalAssets)
+        try Self.createOrValidateManagedDirectory(canonicalSourceCache)
         try Self.createOrValidateManagedDirectory(canonicalSupport)
         try Self.createOrValidateManagedDirectory(canonicalRecipePacks)
         try Self.createOrValidateManagedDirectory(canonicalState)
         self.root = canonicalRoot
         self.imagesDirectory = canonicalImages
         self.assetsDirectory = canonicalAssets
+        self.sourceCacheDirectory = canonicalSourceCache
         self.supportDirectory = canonicalSupport
         self.recipePacksDirectory = canonicalRecipePacks
         self.operationJournalURL = canonicalState.appendingPathComponent("library-operations.json")
@@ -1606,7 +1620,119 @@ public actor ManagedLibrary {
         catalogMutationInProgress = true
         defer { catalogMutationInProgress = false }
         try await catalogStore.commitLibrarySourceScan(result)
+        if result.outcome == .completed {
+            try materializeLibrarySourceDerivedCache(result)
+        }
         cachedCatalog = nil
+    }
+
+    /// Writes only rebuildable metadata under the helper-owned SourceCache
+    /// root. It never opens, copies, or mutates the user-selected source.
+    public func materializeLibrarySourceDerivedCache(
+        _ result: PXECore.LibrarySourceScanResult,
+        generatedAt: Date = Date()
+    ) throws {
+        try result.validateForPersistence()
+        guard result.outcome == .completed else { return }
+        let sourceRoot = sourceCacheDirectory
+            .appendingPathComponent(result.sourceID.uuidString, isDirectory: true)
+            .standardizedFileURL
+        guard sourceRoot.deletingLastPathComponent() == sourceCacheDirectory.standardizedFileURL else {
+            throw ServiceError.unsafePath("The derived-cache source namespace escaped its managed root.")
+        }
+        try Self.createOrValidateManagedDirectory(sourceRoot)
+        let manifest = LibrarySourceDerivedCacheManifest(
+            version: LibrarySourceDerivedCacheManifest.currentVersion,
+            sourceID: result.sourceID,
+            sourceRevision: result.expectedSourceRevision,
+            generatedAt: generatedAt,
+            images: result.images
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(manifest)
+        let temporary = sourceRoot.appendingPathComponent(".manifest-\(UUID().uuidString).tmp")
+        let destination = sourceRoot.appendingPathComponent("manifest.json")
+        try data.write(to: temporary, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            var info = stat()
+            guard lstat(destination.path, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFREG,
+                  info.st_uid == geteuid(),
+                  info.st_mode & mode_t(0o022) == 0 else {
+                try? FileManager.default.removeItem(at: temporary)
+                throw ServiceError.unsafePath("The derived-cache manifest changed type or ownership.")
+            }
+            try FileManager.default.removeItem(at: destination)
+        }
+        do {
+            try FileManager.default.moveItem(at: temporary, to: destination)
+            try synchronizeDirectory(at: sourceRoot)
+            try synchronizeDirectory(at: sourceCacheDirectory)
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            throw error
+        }
+    }
+
+    public func pruneLibrarySourceDerivedCache(
+        _ request: PXECore.LibrarySourceDerivedCachePruneRequest,
+        commandID: UUID
+    ) throws -> PXECore.LibrarySourceDerivedCachePruneResult {
+        try request.validate()
+        let sourceRoot = sourceCacheDirectory
+            .appendingPathComponent(request.sourceID.uuidString, isDirectory: true)
+            .standardizedFileURL
+        guard sourceRoot.deletingLastPathComponent() == sourceCacheDirectory.standardizedFileURL else {
+            throw ServiceError.unsafePath("The derived-cache source namespace escaped its managed root.")
+        }
+        guard FileManager.default.fileExists(atPath: sourceRoot.path) else {
+            return .init(
+                commandID: commandID,
+                sourceID: request.sourceID,
+                expectedSourceRevision: request.expectedSourceRevision,
+                prunedFileCount: 0,
+                prunedByteCount: 0,
+                cacheWasPresent: false
+            )
+        }
+        try Self.validateExistingManagedDirectory(sourceRoot)
+        var fileCount = 0
+        var byteCount: Int64 = 0
+        let enumerator = FileManager.default.enumerator(
+            at: sourceRoot,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: []
+        )
+        while let item = enumerator?.nextObject() as? URL {
+            var info = stat()
+            guard lstat(item.path, &info) == 0,
+                  info.st_uid == geteuid(),
+                  info.st_mode & mode_t(0o022) == 0 else {
+                throw ServiceError.unsafePath("A derived-cache entry changed ownership, mode, or type.")
+            }
+            switch info.st_mode & S_IFMT {
+            case S_IFREG:
+                fileCount += 1
+                byteCount += Int64(info.st_size)
+            case S_IFDIR:
+                break
+            default:
+                throw ServiceError.unsafePath("A derived-cache entry is not a regular file or directory.")
+            }
+        }
+        try FileManager.default.removeItem(at: sourceRoot)
+        try synchronizeDirectory(at: sourceCacheDirectory)
+        return .init(
+            commandID: commandID,
+            sourceID: request.sourceID,
+            expectedSourceRevision: request.expectedSourceRevision,
+            prunedFileCount: fileCount,
+            prunedByteCount: byteCount,
+            cacheWasPresent: true
+        )
     }
 
     public func applyImageMetadataBulk(

@@ -417,6 +417,15 @@ public actor DaemonServiceRuntime {
                         .init(sourceID: payload.result.sourceID)
                     ))
                 )
+            case .pruneLibrarySourceDerivedCache(let payload):
+                response = .success(
+                    for: request,
+                    payload: .librarySourceDerivedCachePruned(try await pruneLibrarySourceDerivedCache(
+                        payload,
+                        operationID: request.commandID,
+                        client: client
+                    ))
+                )
             case .installRecipePack(let payload):
                 response = .success(
                     for: request,
@@ -2073,6 +2082,36 @@ public actor DaemonServiceRuntime {
         try await library.commitLibrarySourceScan(result)
         revision &+= 1
         await recordRevisionChange()
+    }
+
+    private func pruneLibrarySourceDerivedCache(
+        _ request: PXECore.LibrarySourceDerivedCachePruneRequest,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult {
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .changeLibraryConfiguration,
+            target: "library-source-cache-prune:\(request.sourceID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        guard let source = try await library.librarySources().first(where: { $0.id == request.sourceID }) else {
+            throw ServiceError.invalidConfiguration("The selected source no longer exists.")
+        }
+        guard source.revision == request.expectedSourceRevision else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        let result = try await library.pruneLibrarySourceDerivedCache(request, commandID: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return result
     }
 
     private func authoritativeActiveWorkCount() async -> Int {

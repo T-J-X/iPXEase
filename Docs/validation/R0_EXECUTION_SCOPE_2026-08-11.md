@@ -2,6 +2,7 @@
 
 **Record:** `R0-ESR-2026-08-11-v3`
 **Supersedes:** `R0-ESR-2026-08-11-v2`
+**Current status:** superseded by `R0-ESR-2026-08-12-v4`; retained unchanged as historical authority/evidence.
 **Plan:** `PXEASE-CAP-2026-08-11`
 **Frozen:** 2026-08-11 (UTC timestamp recorded in the execution ledger)
 **Repository:** `/Users/terry/Documents/PXE`

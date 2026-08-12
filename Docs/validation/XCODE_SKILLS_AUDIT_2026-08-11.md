@@ -44,7 +44,7 @@ used. No existing user skill was overwritten or replaced.
 | TestInventoryRecord, ReleaseTooling inventory and harness coverage | `modernize-tests` · plugin `1.3.0` · upstream `e9206b8` | Applicable. Existing UI XCTest remains XCTest because XCUIAutomation cannot be migrated; existing Swift Testing ReleaseTooling remains unchanged. | Inventory recorded 681 non-UI + 14 UI + 19 ReleaseTooling. Xcode beta-5 authoritative run executed 19, passed 19, failed 0, skipped 0. No gratuitous migration churn. `TEST_INVENTORY_CURRENT_2026-08-11.md`; retained ReleaseTooling XCResult. |
 | 14 ProductionLaunch UI methods on My Mac | `device-interaction` · plugin `1.3.0` · upstream `e9206b8` | Applicable and active for the serial UI campaign. Apply explicit destination, pre/post observation discipline, retained screenshots/hierarchy where available, and classify runner hangs as INCONCLUSIVE. | Campaign begins after one build-for-testing; unique per-method XCResult/logs are required. Native Xcode XCTest is the authoritative runner because no callable Xcode DeviceInteraction MCP tool is exposed in this turn. |
 | SwiftUI/macOS 27 toolbar and minimum-window behavior | `swiftui-specialist` · plugin `1.3.0` · upstream `e9206b8`; `swiftui-whats-new-27` · same revision | Applicable to the existing toolbar/minimum-window slice and later visual refinement only. Review state/data flow, stable view identity, localization/layout, and SDK 27 toolbar overflow/visibility behavior before any source change. | Read the installed main skills and relevant structure/modifier/localization/toolbar references. The current UI source is being tested before visual refinement; no API churn or new visual change is authorized in this baseline slice. |
-| Bounded Xcode security-settings gate | `audit-xcode-security-settings` · plugin `1.3.0` · upstream `e9206b8` | Applicable as a read-only audit; no build-setting or entitlement mutation is made without an explicit reviewed plan. | Beta-5 `xcodebuild -showBuildSettings -json` retained. Current Debug settings show `ENABLE_HARDENED_RUNTIME=YES`, `ENABLE_ENHANCED_SECURITY=NO`, local/ad-hoc identity, and no public Developer ID claim. `build-settings.json`, `project-list.json`, and the native export are retained in the evidence directory. |
+| Bounded Xcode security-settings gate | `audit-xcode-security-settings` · plugin `1.3.0` · upstream `e9206b8` | Applicable as a read-only collection/filter subset; no build-setting or entitlement mutation is authorized in Stage 4. | The helper exit `0` proves collection/filtering only, not a complete security PASS. Retained settings include `ENABLE_HARDENED_RUNTIME=YES`, `ENABLE_ENHANCED_SECURITY=NO`, `ENABLE_POINTER_AUTHENTICATION=NO`, and `ENABLE_SECURITY_COMPILER_WARNINGS=NO`; target-by-target applicability/default-off classification, decision/plan record, owner review, and the full workflow remain open. |
 | App Intents, UIKit modernization, document-based SwiftUI, C bounds safety | `app-intents-specialist`, `app-intents-whats-new-27`, `uikit-app-modernization`, `building-document-based-swiftui-applications`, `adopt-c-bounds-safety` · plugin `1.3.0` · upstream `e9206b8` | Not applicable to the current PXEase source/test slice; no source trigger and no invented work. | Installed and inventoried for completeness; explicitly deferred. |
 
 The plugin was not hot-loaded into the already-running Codex turn. The selected
@@ -65,9 +65,11 @@ Retained evidence:
 `/Users/terry/Documents/PXE-Evidence/2026-08-12/xcode-security-audit-04b6981-20260812/manifest.txt`,
 `build-settings.json`, `build-settings-normalized.json`,
 `security-settings-filtered.txt`, `project-list.json`, and the four source
-entitlement JSON exports. The result is a bounded audit PASS with no setting,
-entitlement, signing, or hardened-runtime mutation. `ENABLE_HARDENED_RUNTIME`
-is `YES`; the app is sandboxed with user-selected read-only file access and a
-scoped daemon Mach lookup; production helper library validation remains
-enabled, with the disabled-library-validation entitlement confined to the
-explicit local ad-hoc profile.
+entitlement JSON exports. The result is `PASS (subset: settings collection/filter)`
+only. It is not a complete security-settings acceptance result. The retained
+`ENABLE_ENHANCED_SECURITY=NO`, `ENABLE_POINTER_AUTHENTICATION=NO`, and
+`ENABLE_SECURITY_COMPILER_WARNINGS=NO` values are open decisions requiring
+target-by-target applicability/default-off classification, a decision/plan
+record, and owner review. No setting, entitlement, signing, or hardened-runtime
+mutation was made. The full installed-skill workflow is scheduled for the
+security/refinement boundary, after the current Stage 4 SourceLease work.

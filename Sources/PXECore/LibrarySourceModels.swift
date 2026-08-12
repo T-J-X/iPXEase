@@ -11,6 +11,17 @@ public enum LibrarySourceAvailability: String, Codable, CaseIterable, Hashable, 
     case failed
 }
 
+/// Controls how PXEase may reacquire a user-selected source folder.
+///
+/// The bookmark remains opaque capability material; the display hint is never
+/// authority. `askEveryTime` keeps the source in the catalog but requires the
+/// app to present the folder picker before a new scan. `persistedBookmark` is
+/// the normal reopen policy after an explicit user grant.
+public enum LibrarySourceAccessPolicy: String, Codable, CaseIterable, Hashable, Sendable {
+    case persistedBookmark
+    case askEveryTime
+}
+
 public enum LibrarySourceScanOutcome: String, Codable, CaseIterable, Hashable, Sendable {
     case completed
     case cancelled
@@ -67,6 +78,10 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
     public var errorMessage: String?
     public var volumeIdentifierHint: String?
     public var bookmarkIsStale: Bool
+    public var accessPolicy: LibrarySourceAccessPolicy
+    /// A released source remains in the catalog for truthful history, but its
+    /// bookmark is no longer an active capability until the user relinks it.
+    public var isAccessReleased: Bool
     /// The zero-based user-visible position requested for this source. A nil
     /// value keeps an existing source in place and appends a new source, which
     /// preserves compatibility with payloads produced before ordering existed.
@@ -92,6 +107,8 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         errorMessage: String? = nil,
         volumeIdentifierHint: String? = nil,
         bookmarkIsStale: Bool = false,
+        accessPolicy: LibrarySourceAccessPolicy = .persistedBookmark,
+        isAccessReleased: Bool = false,
         sortOrder: Int64? = nil,
         revision: UInt64 = 1
     ) {
@@ -113,8 +130,49 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         self.errorMessage = errorMessage
         self.volumeIdentifierHint = volumeIdentifierHint
         self.bookmarkIsStale = bookmarkIsStale
+        self.accessPolicy = accessPolicy
+        self.isAccessReleased = isAccessReleased
         self.sortOrder = sortOrder
         self.revision = revision
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isEnabled, bookmarkData, bookmarkSHA256, folderDisplayHint
+        case isRecursive, includePatterns, excludePatterns, createdAt, updatedAt
+        case lastScanAttemptedAt, lastScanSucceededAt, availability, errorCode
+        case errorMessage, volumeIdentifierHint, bookmarkIsStale, accessPolicy
+        case isAccessReleased, sortOrder, revision
+    }
+
+    /// Decode old catalog/XPC payloads without silently turning a missing new
+    /// policy field into an authority grant or a released source.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(UUID.self, forKey: .id),
+            name: try values.decode(String.self, forKey: .name),
+            isEnabled: try values.decode(Bool.self, forKey: .isEnabled),
+            bookmarkData: try values.decode(Data.self, forKey: .bookmarkData),
+            bookmarkSHA256: try values.decode(String.self, forKey: .bookmarkSHA256),
+            folderDisplayHint: try values.decode(String.self, forKey: .folderDisplayHint),
+            isRecursive: try values.decode(Bool.self, forKey: .isRecursive),
+            includePatterns: try values.decode([String].self, forKey: .includePatterns),
+            excludePatterns: try values.decode([String].self, forKey: .excludePatterns),
+            createdAt: try values.decode(Date.self, forKey: .createdAt),
+            updatedAt: try values.decode(Date.self, forKey: .updatedAt),
+            lastScanAttemptedAt: try values.decodeIfPresent(Date.self, forKey: .lastScanAttemptedAt),
+            lastScanSucceededAt: try values.decodeIfPresent(Date.self, forKey: .lastScanSucceededAt),
+            availability: try values.decode(LibrarySourceAvailability.self, forKey: .availability),
+            errorCode: try values.decodeIfPresent(String.self, forKey: .errorCode),
+            errorMessage: try values.decodeIfPresent(String.self, forKey: .errorMessage),
+            volumeIdentifierHint: try values.decodeIfPresent(String.self, forKey: .volumeIdentifierHint),
+            bookmarkIsStale: try values.decodeIfPresent(Bool.self, forKey: .bookmarkIsStale) ?? false,
+            accessPolicy: try values.decodeIfPresent(LibrarySourceAccessPolicy.self, forKey: .accessPolicy)
+                ?? .persistedBookmark,
+            isAccessReleased: try values.decodeIfPresent(Bool.self, forKey: .isAccessReleased) ?? false,
+            sortOrder: try values.decodeIfPresent(Int64.self, forKey: .sortOrder),
+            revision: try values.decodeIfPresent(UInt64.self, forKey: .revision) ?? 1
+        )
     }
 
     public func validateForPersistence() throws {
@@ -150,6 +208,11 @@ public struct LibrarySource: Codable, Identifiable, Hashable, Sendable {
         }
         guard (1...UInt64(Int64.max)).contains(revision) else {
             throw LibrarySourceContractError.invalid("The source revision is invalid.")
+        }
+        if isAccessReleased && availability == .available {
+            throw LibrarySourceContractError.invalid(
+                "A released source cannot be reported as available."
+            )
         }
     }
 
@@ -347,6 +410,61 @@ public struct LibrarySourceRemovalRequest: Codable, Hashable, Sendable {
 public struct LibrarySourceScanCommitRequest: Codable, Hashable, Sendable {
     public var result: LibrarySourceScanResult
     public init(result: LibrarySourceScanResult) { self.result = result }
+}
+
+/// Requests disposal of PXEase-managed artifacts derived from one referenced
+/// source. The source bookmark and user-owned folder are never addressed by
+/// this request; only the helper-owned cache namespace for `sourceID` may be
+/// removed.
+public struct LibrarySourceDerivedCachePruneRequest: Codable, Hashable, Sendable {
+    public var sourceID: UUID
+    public var expectedSourceRevision: UInt64
+
+    public init(sourceID: UUID, expectedSourceRevision: UInt64 = 1) {
+        self.sourceID = sourceID
+        self.expectedSourceRevision = expectedSourceRevision
+    }
+
+    public func validate() throws {
+        guard (1...UInt64(Int64.max)).contains(expectedSourceRevision) else {
+            throw LibrarySourceContractError.invalid("The derived-cache source revision is invalid.")
+        }
+    }
+}
+
+public struct LibrarySourceDerivedCachePruneResult: Codable, Hashable, Sendable {
+    public var commandID: UUID
+    public var sourceID: UUID
+    public var expectedSourceRevision: UInt64
+    public var prunedFileCount: Int
+    public var prunedByteCount: Int64
+    public var cacheWasPresent: Bool
+
+    public init(
+        commandID: UUID,
+        sourceID: UUID,
+        expectedSourceRevision: UInt64,
+        prunedFileCount: Int,
+        prunedByteCount: Int64,
+        cacheWasPresent: Bool
+    ) {
+        self.commandID = commandID
+        self.sourceID = sourceID
+        self.expectedSourceRevision = expectedSourceRevision
+        self.prunedFileCount = prunedFileCount
+        self.prunedByteCount = prunedByteCount
+        self.cacheWasPresent = cacheWasPresent
+    }
+
+    public func validate(for request: LibrarySourceDerivedCachePruneRequest) throws {
+        try request.validate()
+        guard sourceID == request.sourceID,
+              expectedSourceRevision == request.expectedSourceRevision,
+              prunedFileCount >= 0,
+              prunedByteCount >= 0 else {
+            throw LibrarySourceContractError.invalid("The derived-cache prune result is invalid or mismatched.")
+        }
+    }
 }
 
 public struct LibrarySourceListingRequest: Codable, Hashable, Sendable {

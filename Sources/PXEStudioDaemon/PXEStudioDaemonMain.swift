@@ -85,6 +85,7 @@ struct PXEStudioDaemonMain {
                              .listImageLocations, .listCatalogMetadata,
                              .listLibrarySources, .upsertLibrarySource, .removeLibrarySource,
                              .commitLibrarySourceScan,
+                             .pruneLibrarySourceDerivedCache,
                              .listRecipePacks, .installRecipePack, .activateRecipePack,
                              .rollbackRecipePack, .removeRecipePack,
                              .listDownloads, .installUserTrustedDownloadSource,

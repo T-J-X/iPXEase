@@ -27,6 +27,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case upsertLibrarySource
     case removeLibrarySource
     case commitLibrarySourceScan
+    case pruneLibrarySourceDerivedCache
     case installRecipePack
     case activateRecipePack
     case rollbackRecipePack
@@ -201,6 +202,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case upsertLibrarySource(PXECore.LibrarySourceUpsertRequest)
     case removeLibrarySource(PXECore.LibrarySourceRemovalRequest)
     case commitLibrarySourceScan(PXECore.LibrarySourceScanCommitRequest)
+    case pruneLibrarySourceDerivedCache(PXECore.LibrarySourceDerivedCachePruneRequest)
     case installRecipePack(PXECore.RecipePackInstallRequest)
     case activateRecipePack(PXECore.RecipePackActivationRequest)
     case rollbackRecipePack(PXECore.RecipePackRollbackRequest)
@@ -239,6 +241,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .upsertLibrarySource: .upsertLibrarySource
         case .removeLibrarySource: .removeLibrarySource
         case .commitLibrarySourceScan: .commitLibrarySourceScan
+        case .pruneLibrarySourceDerivedCache: .pruneLibrarySourceDerivedCache
         case .installRecipePack: .installRecipePack
         case .activateRecipePack: .activateRecipePack
         case .rollbackRecipePack: .rollbackRecipePack
@@ -289,6 +292,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case librarySourceUpserted(PXECore.LibrarySourceListing)
     case librarySourceRemoved(PXECore.LibrarySourceListing)
     case librarySourceScanCommitted(PXECore.LibrarySourceListing)
+    case librarySourceDerivedCachePruned(PXECore.LibrarySourceDerivedCachePruneResult)
     case recipePackInstalled(PXECore.RecipePackMutationResult)
     case recipePackActivated(PXECore.RecipePackMutationResult)
     case recipePackRolledBack(PXECore.RecipePackMutationResult)
@@ -327,6 +331,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .librarySourceUpserted: .upsertLibrarySource
         case .librarySourceRemoved: .removeLibrarySource
         case .librarySourceScanCommitted: .commitLibrarySourceScan
+        case .librarySourceDerivedCachePruned: .pruneLibrarySourceDerivedCache
         case .recipePackInstalled: .installRecipePack
         case .recipePackActivated: .activateRecipePack
         case .recipePackRolledBack: .rollbackRecipePack
@@ -426,6 +431,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
                 throw PXECore.LibrarySourceContractError.invalid("The source removal revision is invalid.")
             }
         case .commitLibrarySourceScan(let request): try request.result.validateForPersistence()
+        case .pruneLibrarySourceDerivedCache(let request): try request.validate()
         case .installRecipePack(let request): try request.validate()
         case .activateRecipePack(let request): try request.validate()
         case .rollbackRecipePack(let request): try request.validate()
@@ -760,6 +766,11 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try listing.validate(for: .init())
             case (.commitLibrarySourceScan(let scanCommit), .librarySourceScanCommitted(let listing)):
                 try listing.validate(for: .init(sourceID: scanCommit.result.sourceID))
+            case (
+                .pruneLibrarySourceDerivedCache(let pruneRequest),
+                .librarySourceDerivedCachePruned(let result)
+            ):
+                try result.validate(for: pruneRequest)
             case (.mutateCatalogMetadata(let mutationRequest), .catalogMetadataMutated(let receipt)):
                 try receipt.validate(for: mutationRequest.mutation)
             case (.bulkMutateImageMetadata(let bulkRequest), .imageMetadataBulkMutated(let result)):
@@ -1320,6 +1331,7 @@ extension DaemonXPCRequestKind {
              .mutateCatalogMetadata, .bulkMutateImageMetadata,
              .detachImageLocation, .setPrimaryImageLocation,
              .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
+             .pruneLibrarySourceDerivedCache,
              .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
              .createDownloadJob, .controlDownloadJob,
