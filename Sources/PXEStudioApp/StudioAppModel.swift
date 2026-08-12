@@ -3376,12 +3376,13 @@ final class StudioAppModel {
     func handleSystemWake() {
         refreshNetworkInterfaces()
         startHeartbeatLoop()
+        // The source catalog is independently authoritative from helper
+        // connectivity. Reconcile it after wake even when the helper is
+        // offline so a remounted or changed source is never presented from
+        // stale pre-sleep state.
+        refreshLibrarySources()
         if helperStatus == .enabled {
             reconcileServiceState()
-            // Filesystem notifications are hints only. A sleep/wake boundary
-            // can drop events or remount a source volume, so re-read the
-            // authoritative source listing before presenting it as current.
-            refreshLibrarySources()
         }
     }
 

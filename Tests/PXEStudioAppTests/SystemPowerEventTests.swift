@@ -75,6 +75,40 @@ struct SystemPowerEventTests {
         #expect(model.snapshot.serverAddress == "192.168.50.21")
     }
 
+    @Test("system wake refreshes sources while the helper is unavailable")
+    func systemWakeRefreshesSourcesWithoutHelper() async {
+        let service = StudioServiceStub()
+        var online = StudioSnapshot.empty
+        online.connectionState = .available
+        online.phase = .online
+        service.initialSnapshot = online
+        let source = StudioLibrarySource(
+            name: "Offline-helper source",
+            isEnabled: true,
+            bookmarkData: Data("offline-helper-bookmark".utf8),
+            bookmarkSHA256: String(repeating: "b", count: 64),
+            folderDisplayHint: "Offline-helper source"
+        )
+        service.librarySourceListingResults = [
+            .success(.init(sources: [source], discoveredImages: [])),
+        ]
+
+        let model = StudioAppModel(service: service)
+        model.helperStatus = .notFound
+        model.snapshot = online
+        model.handleSystemSleep()
+        model.handleSystemWake()
+
+        await waitUntil {
+            service.listLibrarySourcesCalls == 1
+                && model.librarySources.map(\.id) == [source.id]
+        }
+
+        #expect(service.listLibrarySourcesCalls == 1)
+        #expect(service.refreshSnapshotCalls == 0)
+        #expect(model.librarySources.map(\.id) == [source.id])
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(2),
         condition: @escaping @MainActor () -> Bool

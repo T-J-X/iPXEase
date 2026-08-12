@@ -3,9 +3,9 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** clean current `HEAD` is `6f1de63`; the current
-source-only wake/reconcile fix is being recorded in this checkpoint and is not
-a package, installed, fresh-clone, or release-qualified candidate.
+**Repository state at audit:** current `HEAD` is `5a5fb77` plus the pending
+helper-agnostic wake/reconcile fix; the current source-only checkpoint is not a
+package, installed, fresh-clone, or release-qualified candidate.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -18,12 +18,13 @@ a package, installed, fresh-clone, or release-qualified candidate.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 707 non-UI declarations (20 integration,
-  184 app, 414 service, 89 core), 14 ProductionLaunch UI methods, and 20
+- The current dynamic inventory is 708 non-UI declarations (20 integration,
+  185 app, 414 service, 89 core), 14 ProductionLaunch UI methods, and 19
   ReleaseTooling tests. The exact current count is recorded in
   `TEST_INVENTORY_CURRENT_2026-08-12.md`. The current beta-5 component
-  campaign proves 414/414 Service, 89/89 Core, 184/184 App, and 20/20
-  Integration/ReleaseTooling with public non-zero XCResults.
+  campaign proves 414/414 Service, 89/89 Core, 185/185 App, and 20/20
+  Integration with public non-zero XCResults; the Integration result contains
+  all 19 ReleaseTooling tests.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and
@@ -35,6 +36,12 @@ a package, installed, fresh-clone, or release-qualified candidate.
   has a public summary of 2/2 passed, 0 failed/skipped, and its test build
   succeeded. This proves source/model reconciliation only; it does not prove
   installed sleep/relaunch or removable-volume reconnect.
+- The helper-agnostic wake correction now performs that source refresh even
+  when the helper is unavailable. The rebuilt beta-5
+  `Stage4-wake-helper-agnostic-test-v1-20260812.xcresult` is 3/3 passed, and
+  the current app component `Stage4-current-tip-app-all-wake-v3-20260812.xcresult`
+  is 185/185 passed, 0 failed/skipped. This remains source/model evidence, not
+  installed lifecycle proof.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
   commit-bound source-exit selection is 138/138 passed, 0 failed/skipped
   (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not
@@ -151,10 +158,10 @@ resource inclusion, and the `PXEStudioApp` run/profile/test-macro assertions
 passed.
 
 The current beta-5 component campaign is now retained as public evidence:
-Service 414/414, Core 89/89, App 184/184, and Integration 20/20. The
-Integration result includes all 20 ReleaseTooling declarations and follows
+Service 414/414, Core 89/89, App 185/185, and Integration 20/20. The
+Integration result includes all 19 ReleaseTooling declarations and follows
 the `release-security.sh` replacement of sandbox-hostile here-string
-iteration. The complete current 707-declaration tree is reconciled from
+iteration. The complete current 708-declaration tree is reconciled from
 these four non-zero public bundles. This audit does not claim installed
 qualification, package, fresh clone, or soak.
 
