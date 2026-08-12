@@ -32,7 +32,8 @@ window. It is not fresh-clone, final-release, or soak qualified.
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and
   `OnDemandMediaCacheTests` 12/12. These are bounded functional selections;
-  they do not prove installed sleep/relaunch or physical-volume reconnect.
+  the installed lifecycle proof is retained in the current-candidate
+  `HG-S4-IRL` evidence below.
 - The wake boundary now re-reads the authoritative library-source listing
   after system wake instead of treating pre-sleep filesystem observations as
   current. The rebuilt beta-5 `Stage4-wake-refresh-test-v1-20260812.xcresult`
@@ -66,8 +67,10 @@ window. It is not fresh-clone, final-release, or soak qualified.
   is proved by the current Stage 4 runtime test. The commit-bound runtime
   selection also proves authenticated publication handoff, Stop release,
   fresh-runtime reconnect, shutdown revoke, durable `leaseRevoked` rejection
-  after reopen, and disposable-cache prune. The broader installed/runtime
-  sleep/relaunch and UI truth matrix remains open.
+  after reopen, and disposable-cache prune. The current-candidate installed
+  runtime capture below closes the bounded functional sleep/relaunch,
+  reconnect, and truthful-negative-state matrix; S06/S37 visual/accessibility
+  refinement remains intentionally deferred to Stage 8.
 - Immediately before this audit update, two consecutive XcodeGen runs were
   deterministic at the current source checkpoint: PBX `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
   and shared scheme `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`;
@@ -134,27 +137,27 @@ window. It is not fresh-clone, final-release, or soak qualified.
   `C6F0EE6D-8BB0-4BD1-A571-8C804A127363` were unchanged; the post-reconnect
   hierarchy and screenshot are retained. This proves software eject/remount
   continuity, not a physical unplug/replug claim.
-- The installed sleep subgate remains `INCONCLUSIVE`, not PASS. The follow-up
-  power evidence records software sleep followed by DarkWake → FullWake and
-  the post-wake capture confirms app/daemon continuity, but macOS still reports
-  no authoritative full-system sleep count (`Total Sleep/Wakes since boot: 0`).
-  The task-owned awake jobs were stopped at their launchd source. The final
-  post-wake hierarchy, screenshot, hashes, and process state are retained in
-  `lifecycle-post-wake-ui-v2-20260812.txt`,
-  `lifecycle-post-wake-ui-v2-20260812.jpeg`, and
-  `lifecycle-post-wake-final-state-v2-20260812.txt`; no physical unplug/replug
-  or authoritative full-system Sleep gate is claimed.
+- The installed sleep subgate is now `PASS` for the bounded lifecycle gate.
+  macOS recorded two authoritative `Entering Sleep state` events at 10:55:02
+  and 10:55:42, a subsequent `DarkWake to FullWake` at 10:56:18, and
+  `Total Sleep/Wakes since boot: 2`. The post-sleep AX hierarchy, screenshot,
+  hashes, process state, and truthful offline UI are retained in
+  `lifecycle-post-sleep-ui-v3-20260812.txt`,
+  `lifecycle-post-sleep-ui-v3-20260812.jpeg`, and
+  `lifecycle-post-sleep-final-state-v3-20260812.txt`. The volume result remains
+  software eject/remount only; no physical unplug/replug claim is made.
 
 ## Stage order
 
-**CURRENT:** Stage 4 reference-in-place SourceLease qualification remains OPEN.
-The current source
-lease/cache implementation, focused replay/concurrency/identity tests, and
-app-facing truth checks are green in bounded beta-5 selections. The
-authenticated runtime publication handoff, Stop release, reconnect, and
-shutdown revoke path is also green in the commit-bound selection. Remaining
-work includes the remaining installed/runtime UI truth and negative-state
-matrix, plus the full-system sleep/wake Human Gate. The current-tip 140-test
+**CURRENT:** Stage 4 reference-in-place SourceLease qualification has a
+bounded functional exit. The current source lease/cache implementation,
+focused replay/concurrency/identity tests, app-facing truth checks, and
+authenticated runtime publication handoff are green in bounded beta-5
+selections. The owner-authorized installed lifecycle matrix now has exact
+peer-pair, quit/relaunch, software reconnect, two full Sleep → FullWake
+cycles, truthful offline UI, and 10/10 local diagnostics evidence. S06/S37
+visual/accessibility refinement is deferred to Stage 8 by scope and is not
+being used to reopen this functional exit. The current-tip 140-test
 selection is the accepted public requalification of the v20 mandatory
 current-lane lease negotiation/enforcement and authenticated
 transport-to-cache/publication source paths; the installed diagnostic below is
@@ -167,19 +170,18 @@ v20 gate and cache-backed publication handoff is already present and covered
   current worktree is not
 package/install/fresh-clone/soak qualified.
 
-**NEXT:** Resolve the named Stage 4 full-system sleep/wake Human Gate; only
-after Stage 4 exits may Stage 5 typed Boot/Install Customization Profiles
-begin. Later order remains Stage 6 vendor-neutral Rufus-WUE/driver catalog and
-qualified worker, client and network qualification, UI refinement, final
-regression/package/install/fresh-clone, freeze, and only then the uninterrupted
-24-hour soak.
+**NEXT:** Stage 5 typed Boot/Install Customization Profiles and its complete
+Action Required editor/qualification is now current. Stage 6 vendor-neutral
+Rufus-WUE/driver catalog and qualified worker follows, then client/network
+qualification, UI refinement, final regression/package/install/fresh-clone,
+freeze, and only then the uninterrupted 24-hour soak.
 
-**BLOCKED/HUMAN GATE:** `HG-S4-IRL` is partially executed. Package/install with
-rollback, Stop/Quit/relaunch, software eject/remount, and the final post-wake
-installed-state capture passed as bounded current-candidate evidence. The
-sleep subgate remains `INCONCLUSIVE` because the retained power evidence is
-software sleep/DarkWake → FullWake with `Total Sleep/Wakes since boot: 0`.
-This window excludes network transactions, final soak, and later-stage work.
+**BLOCKED/HUMAN GATE:** None for Stage 4. `HG-S4-IRL` is closed as a bounded
+current-candidate lifecycle result: package/install with rollback,
+Stop/Quit/relaunch, software eject/remount, two authoritative full Sleep →
+FullWake cycles, and final installed-state capture are retained. The result
+does not claim physical unplug/replug, network client qualification, final
+release, final soak, or Section 19.1 completion.
 
 Current source/test work is not fresh-clone, final-release, or final-soak
 qualified. The bounded package/install/lifecycle result is not a Section 19.1
@@ -256,14 +258,13 @@ rewrite those historical rows. The current clean candidate is `4660612`.
   `C6F0EE6D-8BB0-4BD1-A571-8C804A127363`). This proves software eject/remount
   continuity; the volume reports `Removable Media: Fixed`, so no physical
   unplug/replug result is claimed.
-- Sleep/wake: `INCONCLUSIVE`. The follow-up power log records software sleep
-  and DarkWake → FullWake, while the final installed-state capture confirms
-  app/helper pair continuity and the truthful offline UI. macOS still reports
-  `Total Sleep/Wakes since boot: 0`, so no authoritative full-system Sleep or
-  physical wake claim is made. The final artifacts are
-  `lifecycle-post-wake-final-state-v2-20260812.txt` and
-  `lifecycle-post-wake-ui-v2-20260812.txt/.jpeg`; the named sleep Human Gate
-  remains open.
+- Sleep/wake: `PASS` for the bounded lifecycle gate. The final power log
+  records two authoritative `Entering Sleep state` events, a subsequent
+  `DarkWake to FullWake`, and `Total Sleep/Wakes since boot: 2`. The final
+  installed-state capture confirms app/helper pair continuity and the truthful
+  offline UI; artifacts are `lifecycle-post-sleep-final-state-v3-20260812.txt`
+  and `lifecycle-post-sleep-ui-v3-20260812.txt/.jpeg`. No physical
+  unplug/replug claim is made.
 - Installed local diagnostics: the app's Run Diagnostics action completed
   `10 of 10 checks passed` while the server remained offline. The retained
   report confirms no current PXE listeners and preserves the truthful
