@@ -114,6 +114,8 @@ scope predicates and explicit approvals in the scope record. It is never a pass.
 
 | 2026-08-12T00:49:05Z | Q1 phase-0 static BPF filter compilation privilege-boundary correction | `5af2431` + worktree | — | `PASS` (static filter subset) | `/Users/terry/Documents/PXE-Evidence/2026-08-12/phase0-static-filter-5af2431-20260812/filter/manifest.txt`; `tcpdump -d` and `-ddd` compiled the required DHCP/ProxyDHCP, TFTP, HTTP, and SMB filter terms from a retained read-only Ethernet pcap without sudo/live-device access; source pcap SHA-256 recorded | live packet capture, PXEase publication, same-L2 client/resource selection, no-listener-before-Start, and Q1/Q2 runtime qualification remain open; no client/data-plane claim | `5af2431` | preserve static evidence, request the named capture/admin Human Gate only when the server/client run is ready |
 
+| 2026-08-12T01:05:00Z | Bounded beta-5 Xcode security-settings retrospective | `04b6981` | — | `PASS` (read-only audit) | `audit-xcode-security-settings` plugin `1.3.0` at upstream `e9206b8`; beta-5 `xcodebuild -showBuildSettings -json` normalized to the installed helper schema; helper exit `0`; hardened runtime, entitlements, signing boundary, and project list retained under `/Users/terry/Documents/PXE-Evidence/2026-08-12/xcode-security-audit-04b6981-20260812/` | no mutation made; public Developer ID/notarization remains outside local-only scope; final release/security claims and Section 19.1 remain open | `04b6981` | preserve the read-only audit and continue dependency-critical runtime/lifecycle gates |
+
 ## Checkpoint notes
 
 - The user-provided canonical plan is currently untracked and is preserved

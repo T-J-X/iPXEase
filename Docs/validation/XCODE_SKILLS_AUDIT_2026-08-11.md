@@ -51,3 +51,23 @@ The plugin was not hot-loaded into the already-running Codex turn. The selected
 SKILL.md files were read completely from the installed root before applying
 their instructions; normal discovery is verified for the next turn by the
 enabled plugin listing.
+
+## 2026-08-12 bounded beta-5 security-settings rerun
+
+The read-only `audit-xcode-security-settings` slice was rerun at source tip
+`04b6981` with `/Applications/Xcode-beta.app`. Xcode beta 5 emits
+`-showBuildSettings -json` as a list of target objects, while the installed
+skill helper consumes the single-object `buildSettings` shape exposed by its
+Xcode MCP example. The retained JSON was normalized with `jq` into that
+documented helper shape; the installed helper then exited `0`.
+
+Retained evidence:
+`/Users/terry/Documents/PXE-Evidence/2026-08-12/xcode-security-audit-04b6981-20260812/manifest.txt`,
+`build-settings.json`, `build-settings-normalized.json`,
+`security-settings-filtered.txt`, `project-list.json`, and the four source
+entitlement JSON exports. The result is a bounded audit PASS with no setting,
+entitlement, signing, or hardened-runtime mutation. `ENABLE_HARDENED_RUNTIME`
+is `YES`; the app is sandboxed with user-selected read-only file access and a
+scoped daemon Mach lookup; production helper library validation remains
+enabled, with the disabled-library-validation entitlement confined to the
+explicit local ad-hoc profile.
