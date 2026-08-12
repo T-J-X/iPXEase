@@ -601,6 +601,36 @@ struct DaemonXPCV2Tests {
         #expect(throws: LibrarySourceContractError.self) {
             try mismatchedCommit.validate(for: committedRequest)
         }
+
+        let pruneRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .pruneLibrarySourceDerivedCache(.init(
+                sourceID: source.id,
+                expectedSourceRevision: 1
+            ))
+        )
+        try pruneRequest.validate()
+        let pruned = DaemonXPCResponse.success(
+            for: pruneRequest,
+            payload: .librarySourceDerivedCachePruned(.init(
+                commandID: pruneRequest.commandID,
+                sourceID: source.id,
+                expectedSourceRevision: 1,
+                prunedFileCount: 1,
+                prunedByteCount: 4,
+                cacheWasPresent: true
+            ))
+        )
+        try pruned.validate(for: pruneRequest)
+        #expect(throws: LibrarySourceContractError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .pruneLibrarySourceDerivedCache(.init(
+                    sourceID: source.id,
+                    expectedSourceRevision: 0
+                ))
+            ).validate()
+        }
     }
 
     @Test("management owner claims reject malformed proof envelopes at request validation")
