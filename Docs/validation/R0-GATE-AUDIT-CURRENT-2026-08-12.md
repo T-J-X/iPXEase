@@ -24,6 +24,11 @@ not a package, installed, fresh-clone, or release-qualified candidate.
   `TEST_INVENTORY_CURRENT_2026-08-12.md`. The current beta-5 component
   campaign proves 414/414 Service, 89/89 Core, 184/184 App, and 20/20
   Integration/ReleaseTooling with public non-zero XCResults.
+- The current source-only Stage 4 follow-up is also green on the rebuilt v5
+  beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
+  SourceRefresh plus SourceObservationRuntime 34/34, and
+  `OnDemandMediaCacheTests` 12/12. These are bounded functional selections;
+  they do not prove installed sleep/relaunch or physical-volume reconnect.
 - Current-tip Stage 4 focused evidence is retained separately. The latest
   commit-bound source-exit selection is 138/138 passed, 0 failed/skipped
   (15 Core + 57 ServiceKit + 66 StudioApp); it is a bounded subset, not
@@ -159,4 +164,9 @@ method-filter invocation reached `xctest` but selected zero Swift Testing
 methods and is diagnostic only; the complete Integration selection is the
 authoritative non-zero result. The installed daemon PID 17250 was observed
 but not touched. Installed/runtime sleep/relaunch, source-health/UI truth,
-and the remaining Stage 4 qualification remain open.
+and the remaining Stage 4 qualification remain open. The accepted current
+source-only follow-up bundles are:
+
+- `Stage4-current-tip-source-health-lifecycle-v1-20260812.xcresult` — 21/21.
+- `Stage4-current-tip-sourcelease-runtime-v1-20260812.xcresult` — 34/34.
+- `Stage4-current-tip-cache-durability-v1-20260812.xcresult` — 12/12.
