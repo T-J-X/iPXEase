@@ -3,8 +3,7 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** `7ea5f04` plus the uncommitted Stage 4 worktree
-shown by `git status`
+**Repository state at audit:** clean checkpoint commit `bfa0864`
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
