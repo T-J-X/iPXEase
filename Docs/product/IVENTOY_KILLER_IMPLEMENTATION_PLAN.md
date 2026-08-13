@@ -178,6 +178,29 @@ then the live Linux/Windows IPv4 client lanes. Any later evidence change must
 update this crosswalk in the same meaningful checkpoint as the authoritative
 R0 audit and execution ledger.
 
+## Current R0 execution status — Slice J checkpoint 2026-08-13T12:11:25+01:00
+
+This append-only correction supersedes the prior current-tip count and binds
+the checklist to source checkpoint `7fb8517`. Historical baseline rows remain
+unchanged. The current inventory is
+`Docs/validation/TEST_INVENTORY_CURRENT_2026-08-13.md`: 734 non-UI (22
+integration, 191 app, 430 service, 91 core), 14 UI methods, and 21
+ReleaseTooling tests. The full current beta-5 result is
+`/Users/terry/PXE-Evidence/2026-08-13/q0-product-full-nonui-current-rerun2/public-summary.json`
+(734/734 passed); focused ReleaseTooling is
+`/Users/terry/PXE-Evidence/2026-08-13/q0-product-release-tooling-current-rerun3/public-summary.json`
+(21/21 passed).
+
+| iVentoy-killer deliverable | Current classification | Exact boundary |
+|---|---|---|
+| Bounded Q0 product transaction launcher and host transport | `PASS (bounded subset)` | `Scripts/run-q0-product-transaction.sh` and live `/Users/terry/PXE-Evidence/2026-08-13/q0-linux-pxe-product-20260813T-current-rerun/qemu-vmnet-bridged-authorized.log` prove attended bridged QEMU reached iPXE, DHCP, and the PXEase HTTP path. No eligible profile was published; “Nothing to boot” is retained as the truthful outcome. |
+| PXEase live IPv4 PXE client/data plane and Q0/Q1 Ubuntu outcome | `OPEN` | No product-published menu entry, TFTP/HTTP boot-resource selection, or BIOS/UEFI Ubuntu terminal result exists yet. |
+| Current source/test baseline | `PASS (bounded subset)` | Current-tip beta-5 public summary is 734/734 with 0 failed/skipped; source/test evidence only. |
+| Windows Q2 positive provider/SMB/WinPE/Setup path | `OPEN` | Local contracts and worker readiness do not prove live SMB2/3 browsing, DISM/driver trust, or attended/unattended guest completion. |
+| UI 14/14, final package/install/fresh-clone/release, 24-hour soak, Section 19.1 | `OPEN` | Existing baseline and release boundaries remain unchanged; no final candidate/soak claim is made here. |
+
+Last reconciled against source/evidence tip: `7fb8517`.
+
 ## Current R0 execution status — Q2 transaction checkpoint 2026-08-13
 
 This superseding traceability row is reconciled against implementation commit

@@ -464,3 +464,24 @@ The current inventory record is
 `Docs/validation/TEST_INVENTORY_CURRENT_2026-08-13.md`. This checkpoint is
 source/test and contract evidence only; it does not qualify the installed
 candidate or any live client.
+
+## Slice J current-tip launcher and Q0 transport checkpoint — 2026-08-13T12:11:25+01:00
+
+This superseding row binds the bounded product transaction launcher to source
+checkpoint `7fb8517`; earlier Q2 and Q0 rows remain historical and append-only.
+The dynamic current inventory is 734 non-UI declarations (22 integration,
+191 app, 430 service, 91 core), 14 ProductionLaunch UI methods, and 21
+ReleaseTooling tests. The focused ReleaseTooling result is 21/21 passed and
+the full non-UI beta-5 selection is 734/734 passed, 0 failed, 0 skipped.
+
+The launcher is `Scripts/run-q0-product-transaction.sh`. It requires an
+attended root-authorized vmnet-bridged context, captures `/healthz` and
+`/boot/menu.ipxe`, records the exact QEMU command and hashes, bounds runtime,
+and cleans only its tracked QEMU process. It does not invoke qualification or
+enable media. The retained live result
+`/Users/terry/PXE-Evidence/2026-08-13/q0-linux-pxe-product-20260813T-current-rerun/qemu-vmnet-bridged-authorized.log`
+proves bridged iPXE link/DHCP and reaching the PXEase HTTP path, but the menu
+contained no eligible BIOS or UEFI profile and QEMU ended with “Nothing to
+boot”. Therefore this is `PASS (bounded transport/harness subset)` only;
+PXEase publication, TFTP/HTTP resource selection, Q0/Q1 Ubuntu terminal
+outcomes, Windows Q2, UI, final release, soak, and Section 19.1 remain open.
