@@ -676,11 +676,7 @@ func unqualifiedUbuntuIsNotPublished() async throws {
 
 @Test("bundled Secure Boot shim stages only its signed sibling as ipxe.efi")
 func secureBootStagingNames() async throws {
-    let repositoryRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-    let thirdParty = repositoryRoot.appendingPathComponent("Resources/App/ThirdParty", isDirectory: true)
+    let thirdParty = bundledThirdPartyTestFixture()
     let locator = try BundledComponentLocator(thirdPartyRoot: thirdParty)
     let components = try await locator.locateAndValidate()
     let tftp = try makeTemporaryDirectory()
@@ -700,13 +696,7 @@ func secureBootStagingNames() async throws {
 
 @Test("Secure Boot provenance cannot be promoted by editing the bundled manifest")
 func secureBootProvenanceFailsClosed() async throws {
-    let repositoryRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-    let sourceManifestURL = repositoryRoot.appendingPathComponent(
-        "Resources/App/ThirdParty/manifest.json"
-    )
+    let sourceManifestURL = bundledThirdPartyTestFixture().appendingPathComponent("manifest.json")
     let fixture = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: fixture) }
     let manifestURL = fixture.appendingPathComponent("manifest.json")
@@ -721,6 +711,14 @@ func secureBootProvenanceFailsClosed() async throws {
     await #expect(throws: ServiceError.self) {
         _ = try await locator.locateAndValidate()
     }
+}
+
+private final class BundledComponentTestBundleAnchor: NSObject {}
+
+private func bundledThirdPartyTestFixture() -> URL {
+    Bundle(for: BundledComponentTestBundleAnchor.self)
+        .resourceURL!
+        .appendingPathComponent("SourceFixtures/Resources/App/ThirdParty", isDirectory: true)
 }
 
 @Test("router DHCP diagnostic requires cached server_identifier evidence")

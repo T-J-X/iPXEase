@@ -5,7 +5,7 @@ import Testing
 struct ReleaseToolingTests {
     @Test("release and installer scripts are valid zsh")
     func scriptsParse() throws {
-        let scripts = [
+        let relativeScripts = [
             "Scripts/build-app.sh",
             "Scripts/release-security.sh",
             "Scripts/notarize.sh",
@@ -22,6 +22,20 @@ struct ReleaseToolingTests {
             "Scripts/run-phase0-evidence.sh",
             "Scripts/run-q0-product-transaction.sh",
         ]
+        let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
+        defer { try? FileManager.default.removeItem(at: stagingRoot) }
+        let scripts = try relativeScripts.map { relativePath -> String in
+            let source = repositoryRoot.appendingPathComponent(relativePath)
+            let staged = stagingRoot.appendingPathComponent(relativePath)
+            try FileManager.default.createDirectory(
+                at: staged.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            // Avoid clonefileat: the Xcode-hosted test sandbox can block the
+            // copy-on-write fast path even when ordinary file I/O is allowed.
+            try Data(contentsOf: source).write(to: staged, options: .atomic)
+            return staged.path
+        }
 
         let result = try run(
             executable: URL(fileURLWithPath: "/bin/zsh"),
@@ -587,10 +601,9 @@ struct ReleaseToolingTests {
     }
 
     private var repositoryRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        Bundle(for: ReleaseToolingBundleAnchor.self)
+            .resourceURL!
+            .appendingPathComponent("ReleaseToolingFixtures")
     }
 
     private func scriptSource(_ relativePath: String) throws -> String {
@@ -744,10 +757,22 @@ struct ReleaseToolingTests {
         environment: [String: String]
     ) throws -> (status: Int32, output: String) {
         let process = Process()
-        let output = Pipe()
+        // Keep child output off an undrained Pipe. A release script can emit
+        // enough diagnostics to fill the pipe buffer before waitUntilExit(),
+        // which deadlocks the child and makes the whole ReleaseTooling suite
+        // look hung. The temporary file also preserves the complete combined
+        // output for the caller's assertion and diagnostics.
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEStudio-release-tooling-\(UUID().uuidString).log")
+        FileManager.default.createFile(atPath: outputURL.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: outputURL) }
+        let output = try FileHandle(forWritingTo: outputURL)
         process.executableURL = executable
         process.arguments = arguments
-        process.currentDirectoryURL = repositoryRoot
+        // The Swift Testing host runs inside the app container. Resolving the
+        // repository as its cwd can block zsh while macOS resolves the path;
+        // all callers pass absolute paths, so a neutral cwd is sufficient.
+        process.currentDirectoryURL = URL(fileURLWithPath: "/")
         var inheritedEnvironment = ProcessInfo.processInfo.environment
         let standardToolDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
             .filter { FileManager.default.isExecutableFile(atPath: $0) }
@@ -761,10 +786,13 @@ struct ReleaseToolingTests {
         process.standardError = output
         try process.run()
         process.waitUntilExit()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
+        try output.close()
+        let data = try Data(contentsOf: outputURL)
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
 }
+
+private final class ReleaseToolingBundleAnchor: NSObject {}
 
 private enum ReleaseToolingFixtureError: Error {
     case commandFailed(String)

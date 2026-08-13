@@ -1101,6 +1101,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8B0DD935D97F30B4230D3073 /* Build configuration list for PBXNativeTarget "PXEStudioIntegrationTests" */;
 			buildPhases = (
+				B0E8F34724C3A42C1D7164CC /* Stage ReleaseTooling source fixtures */,
 				4B288EB932CF435C645AB6A1 /* Sources */,
 				DD2CD9F4A635BCA2BA787910 /* Frameworks */,
 				3BC8162618EC20436C4FBCAE /* Embed Frameworks */,
@@ -1170,6 +1171,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = C1E278A935F0E3CEB4214D36 /* Build configuration list for PBXNativeTarget "PXEServiceKitTests" */;
 			buildPhases = (
+				27014E30DA790917701A9213 /* Stage bundled component test fixtures */,
 				275EE17B4DE0B73181713CF2 /* Sources */,
 				1F48C8FF95FBA5CC937F7F1F /* Resources */,
 				995D9483A3E976EC59534A90 /* Frameworks */,
@@ -1365,6 +1367,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		27014E30DA790917701A9213 /* Stage bundled component test fixtures */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Stage bundled component test fixtures";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nfixture_root=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/SourceFixtures\"\nrm -rf \"$fixture_root\"\nmkdir -p \"$fixture_root\"\nditto \"$SRCROOT/Scripts\" \"$fixture_root/Scripts\"\nditto \"$SRCROOT/Resources\" \"$fixture_root/Resources\"\nditto \"$SRCROOT/project.yml\" \"$fixture_root/project.yml\"\nditto \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$fixture_root/THIRD_PARTY_NOTICES.md\"\n";
+		};
 		7A03DDDECF699C676884EA52 /* Reject fixture content in every app build */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -1402,6 +1423,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\nhelper_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchServices\"\ndaemon_plist_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons\"\nmkdir -p \"$helper_dir\" \"$daemon_plist_dir\"\nditto \"$BUILT_PRODUCTS_DIR/PXEStudioDaemon\" \"$helper_dir/PXEStudioDaemon\"\nditto \"$BUILT_PRODUCTS_DIR/PXEHTTPServer\" \"$helper_dir/PXEHTTPServer\"\nditto \"$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist\" \"$daemon_plist_dir/dev.pxestudio.daemon.plist\"\n# Xcode can make archived tool products non-writable before this\n# phase. Re-signing the copied helpers writes their CodeResources\n# seal, so make only these new local staging files owner-writable\n# before either embedded-helper signing path.\n/bin/chmod u+rwX \"$helper_dir\" \"$helper_dir/PXEStudioDaemon\" \"$helper_dir/PXEHTTPServer\"\nif [ \"${CODE_SIGN_IDENTITY:-}\" = \"-\" ]; then\n  # Xcode gives standalone ad-hoc tool products a generated\n  # identifier. Re-sign the embedded tools with their declared\n  # product identifiers so the local CDHash pairing contract can\n  # bind a stable role without weakening the exact per-build hash.\n  # An ad-hoc local signature must not enable hardened-runtime\n  # library validation: the local Swift frameworks have no Team ID,\n  # and macOS 27 otherwise rejects them as cross-team libraries.\n  /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.daemon \"$helper_dir/PXEStudioDaemon\"\n  /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.http \"$helper_dir/PXEHTTPServer\"\nelif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEStudioDaemon\"\n  /usr/bin/codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime \"$helper_dir/PXEHTTPServer\"\nfi\n";
+		};
+		B0E8F34724C3A42C1D7164CC /* Stage ReleaseTooling source fixtures */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Stage ReleaseTooling source fixtures";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nfixture_root=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures\"\nrm -rf \"$fixture_root\"\nmkdir -p \"$fixture_root\"\nditto \"$SRCROOT/Scripts\" \"$fixture_root/Scripts\"\nditto \"$SRCROOT/Resources\" \"$fixture_root/Resources\"\nditto \"$SRCROOT/project.yml\" \"$fixture_root/project.yml\"\nditto \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$fixture_root/THIRD_PARTY_NOTICES.md\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

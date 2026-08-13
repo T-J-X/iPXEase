@@ -4,10 +4,9 @@ import Testing
 @Suite("Local helper packaging contract")
 struct LocalHelperPackagingTests {
     private var repositoryRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        Bundle(for: LocalHelperPackagingBundleAnchor.self)
+            .resourceURL!
+            .appendingPathComponent("SourceFixtures", isDirectory: true)
     }
 
     @Test("the local lane is parseable and isolated from Developer ID tooling")
@@ -123,3 +122,5 @@ struct LocalHelperPackagingTests {
         return process.terminationStatus
     }
 }
+
+private final class LocalHelperPackagingBundleAnchor: NSObject {}

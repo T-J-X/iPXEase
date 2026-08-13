@@ -182,6 +182,18 @@ targets:
     platform: macOS
     sources:
       - path: Tests/PXEServiceKitTests
+    preBuildScripts:
+      - name: Stage bundled component test fixtures
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          fixture_root="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/SourceFixtures"
+          rm -rf "$fixture_root"
+          mkdir -p "$fixture_root"
+          ditto "$SRCROOT/Scripts" "$fixture_root/Scripts"
+          ditto "$SRCROOT/Resources" "$fixture_root/Resources"
+          ditto "$SRCROOT/project.yml" "$fixture_root/project.yml"
+          ditto "$SRCROOT/THIRD_PARTY_NOTICES.md" "$fixture_root/THIRD_PARTY_NOTICES.md"
     resources:
       - path: Tests/PXEServiceKitTests/Fixtures
         type: folder
@@ -212,6 +224,18 @@ targets:
     platform: macOS
     sources:
       - path: Tests/PXEStudioIntegrationTests
+    preBuildScripts:
+      - name: Stage ReleaseTooling source fixtures
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          fixture_root="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures"
+          rm -rf "$fixture_root"
+          mkdir -p "$fixture_root"
+          ditto "$SRCROOT/Scripts" "$fixture_root/Scripts"
+          ditto "$SRCROOT/Resources" "$fixture_root/Resources"
+          ditto "$SRCROOT/project.yml" "$fixture_root/project.yml"
+          ditto "$SRCROOT/THIRD_PARTY_NOTICES.md" "$fixture_root/THIRD_PARTY_NOTICES.md"
     dependencies:
       - target: PXECore
       - target: PXEServiceKit
