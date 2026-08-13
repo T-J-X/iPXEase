@@ -590,3 +590,24 @@ committed LaunchServices correction and green beta-5 local subset;
 then BIOS/UEFI Q0 and Ubuntu Q1; `BLOCKED/HUMAN GATE` is the named
 `HG-Q0-CAPTURE-START` user terminal action. R0 remains open; Section 19.1
 remains open.
+
+## Current R0 execution status — qualification-window startup correction and beta-5 composite PASS — 2026-08-13T22:03:38Z
+
+This append-only checkpoint records the bounded parser/scene correction after
+the LaunchServices retry. It does not claim a live Q0 result or alter the
+frozen vendor-neutral IPv4, reference-in-place, or fail-closed scope.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Qualification capture startup path | `PASS (bounded source/test correction)` | Current source accepts the script's `seabios` marker and opens the main qualification `WindowGroup` when the exact capture marker is present; the focused `QualificationCaptureLaunchTests` passed 3/3. |
+| Current beta-5 local gate | `PASS (bounded local subset)` | `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh` exited 0 under Xcode beta 5 `27A5237l` / Apple Swift 6.4, passing manifest, SwiftPM, XcodeGen, arm64/x86_64 build, fixture guard, and Q2 scaffold smoke validation. |
+| Exact Ubuntu BIOS capture and live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / named Human Gate` | Latest attended retry root `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T215530Z/` remains `INCONCLUSIVE`: `capture-app.log` and `healthz.json` are empty, with no eligible menu, manifest, serial, resource, or client outcome. The installed candidate must first be replaced with the current source build. |
+| Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No dependent MUST gate advances from the startup-only Q0 boundary or local/scaffold PASS. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` are the
+bounded `seabios` parser/main-window correction and green Xcode beta-5
+composite gate; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is installation
+of the current candidate, then the exact `HG-Q0-CAPTURE-START` retry and its
+authoritative evidence; `BLOCKED/HUMAN GATE` is the named attended installed-
+candidate replacement followed by `HG-Q0-CAPTURE-START`. R0 remains open;
+Section 19.1 remains open.

@@ -92,10 +92,16 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
 
     private static func parseFirmware(_ value: String) -> PXECore.FirmwareMode? {
         switch value.lowercased() {
-        case "bios", "legacybios": .legacyBIOS
+        case "bios", "seabios", "legacybios": .legacyBIOS
         case "uefi", "uefix64": .uefiX64
         default: nil
         }
+    }
+}
+
+enum QualificationCaptureLaunchPolicy {
+    static func shouldOpenMainWindow(arguments: [String]) -> Bool {
+        QualificationCaptureLaunchRequest.parse(arguments: arguments) != nil
     }
 }
 

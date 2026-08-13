@@ -12,14 +12,14 @@ struct QualificationCaptureLaunchTests {
             "PXE Studio",
             "-PXEaseQualificationCapture",
             imageID.uuidString,
-            "uefi",
+            "seabios",
             "en7",
             "192.168.68.107",
             "9091",
             "120"
         ]))
         #expect(request.imageID == imageID)
-        #expect(request.firmware == .uefiX64)
+        #expect(request.firmware == .legacyBIOS)
         #expect(request.configuration.interfaceName == "en7")
         #expect(request.configuration.address == "192.168.68.107")
         #expect(request.configuration.httpPort == 9091)
@@ -41,5 +41,22 @@ struct QualificationCaptureLaunchTests {
         #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["901"]) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: Array(base.dropLast(1))) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: ["PXE Studio"]) == nil)
+    }
+
+    @Test("capture marker requests the main qualification window")
+    func captureMarkerRequestsMainWindow() {
+        let arguments = [
+            "PXE Studio",
+            "-PXEaseQualificationCapture",
+            UUID().uuidString,
+            "seabios",
+            "en7",
+            "192.168.68.107",
+            "9090",
+            "120"
+        ]
+
+        #expect(QualificationCaptureLaunchPolicy.shouldOpenMainWindow(arguments: arguments))
+        #expect(!QualificationCaptureLaunchPolicy.shouldOpenMainWindow(arguments: ["PXE Studio"]))
     }
 }

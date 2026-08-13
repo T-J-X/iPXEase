@@ -99,6 +99,9 @@ struct PXEaseApp: App {
                 .onAppear { appDelegate.model = model }
         } label: {
             StudioMenuBarItemLabel(status: model.shellStatus)
+                .background {
+                    StudioQualificationCaptureWindowOpener()
+                }
                 .onAppear { appDelegate.model = model }
         }
         .menuBarExtraStyle(.window)
@@ -113,6 +116,26 @@ struct PXEaseApp: App {
                 .windowFullScreenBehavior(.disabled)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
+    }
+}
+
+private struct StudioQualificationCaptureWindowOpener: View {
+    @Environment(\.openWindow) private var openWindow
+    @State private var didRequestMainWindow = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                guard !didRequestMainWindow,
+                      QualificationCaptureLaunchPolicy.shouldOpenMainWindow(
+                          arguments: ProcessInfo.processInfo.arguments
+                      ) else { return }
+                didRequestMainWindow = true
+                DispatchQueue.main.async {
+                    openWindow(id: "main")
+                }
+            }
     }
 }
 
