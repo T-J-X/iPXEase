@@ -38,6 +38,13 @@ struct StudioImageLibraryView: View {
 
             content
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .transaction { transaction in
+            // Library refreshes can update readiness and qualification facts
+            // independently of the card collection. Do not animate those
+            // authoritative state updates as collection insertions/reflows.
+            transaction.animation = nil
+        }
         .background { dropBackground }
         .overlay { dropOverlay }
         .dropDestination(for: URL.self) { urls, _ in
@@ -215,36 +222,50 @@ struct StudioImageLibraryView: View {
 
         if model.snapshot.images.isEmpty {
             ScrollView {
-                StudioCard {
-                    StudioImageLibraryEmptyState(manageSources: showISOFolders)
+                VStack(alignment: .leading, spacing: 0) {
+                    StudioCard {
+                        StudioImageLibraryEmptyState(manageSources: showISOFolders)
+                    }
+                    .accessibilityIdentifier("images.emptyState")
+                    .padding(StudioSpacing.xLarge)
                 }
-                .accessibilityIdentifier("images.emptyState")
-                .padding(StudioSpacing.xLarge)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .accessibilityIdentifier("images.collection")
         } else if displayedImages.isEmpty {
             ScrollView {
-                StudioEmptyState(
-                    symbol: "magnifyingglass",
-                    title: "No matching images",
-                    detail: "Clear the filter or try another name, release, architecture, or operating-system family."
-                )
-                .padding(StudioSpacing.xLarge)
+                VStack(alignment: .leading, spacing: 0) {
+                    StudioEmptyState(
+                        symbol: "magnifyingglass",
+                        title: "No matching images",
+                        detail: "Clear the filter or try another name, release, architecture, or operating-system family."
+                    )
+                    .padding(StudioSpacing.xLarge)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .accessibilityIdentifier("images.collection")
         } else {
             switch layout {
             case .grid:
                 ScrollView {
-                    imageGrid(displayedImages)
-                        .padding(.horizontal, StudioSpacing.xLarge)
-                        .padding(.bottom, StudioSpacing.xLarge)
+                    VStack(alignment: .leading, spacing: 0) {
+                        imageGrid(displayedImages)
+                            .padding(.horizontal, StudioSpacing.xLarge)
+                            .padding(.bottom, StudioSpacing.xLarge)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .accessibilityIdentifier("images.collection")
             case .table:
                 imageTable(displayedImages)
                     .padding(.horizontal, StudioSpacing.xLarge)
                     .padding(.bottom, StudioSpacing.xLarge)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .accessibilityIdentifier("images.collection")
             }
         }
@@ -602,6 +623,7 @@ struct StudioImageLibraryView: View {
                 .contextMenu { imageContextMenu(image) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func imageTable(_ displayedImages: [StudioBootImage]) -> some View {
@@ -901,15 +923,23 @@ private struct StudioImageCard: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                    if let qualificationDetail = image.qualificationDetail {
-                        Label("Client publication review", systemImage: "network")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(StudioPalette.amber)
-                        Text(qualificationDetail)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                        .frame(height: 30, alignment: .topLeading)
+                    Group {
+                        if let qualificationDetail = image.qualificationDetail {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Client publication review", systemImage: "network")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(StudioPalette.amber)
+                                Text(qualificationDetail)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        } else {
+                            Color.clear
+                        }
                     }
+                    .frame(height: 48, alignment: .topLeading)
                 }
                 .padding(StudioSpacing.medium)
             }
