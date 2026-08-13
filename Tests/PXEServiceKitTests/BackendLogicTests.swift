@@ -716,9 +716,17 @@ func secureBootProvenanceFailsClosed() async throws {
 private final class BundledComponentTestBundleAnchor: NSObject {}
 
 private func bundledThirdPartyTestFixture() -> URL {
+#if SWIFT_PACKAGE
+    URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Resources/App/ThirdParty", isDirectory: true)
+#else
     Bundle(for: BundledComponentTestBundleAnchor.self)
         .resourceURL!
         .appendingPathComponent("SourceFixtures/Resources/App/ThirdParty", isDirectory: true)
+#endif
 }
 
 @Test("router DHCP diagnostic requires cached server_identifier evidence")

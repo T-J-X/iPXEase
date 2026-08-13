@@ -4,9 +4,16 @@ import Testing
 @Suite("Local helper packaging contract")
 struct LocalHelperPackagingTests {
     private var repositoryRoot: URL {
+#if SWIFT_PACKAGE
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+#else
         Bundle(for: LocalHelperPackagingBundleAnchor.self)
             .resourceURL!
             .appendingPathComponent("SourceFixtures", isDirectory: true)
+#endif
     }
 
     @Test("the local lane is parseable and isolated from Developer ID tooling")

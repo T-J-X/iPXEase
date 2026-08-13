@@ -601,9 +601,16 @@ struct ReleaseToolingTests {
     }
 
     private var repositoryRoot: URL {
+#if SWIFT_PACKAGE
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+#else
         Bundle(for: ReleaseToolingBundleAnchor.self)
             .resourceURL!
             .appendingPathComponent("ReleaseToolingFixtures")
+#endif
     }
 
     private func scriptSource(_ relativePath: String) throws -> String {

@@ -205,6 +205,17 @@ run_swift() {
   fi
 }
 
+stage_swiftpm_frameworks() {
+  local package_frameworks="$project_root/.build/out/Products/Debug/PackageFrameworks"
+  local sparkle_framework="$project_root/.build/out/Products/Debug/Sparkle.framework"
+  local staged_sparkle="$package_frameworks/Sparkle.framework"
+
+  if [[ -d "$sparkle_framework" && ! -e "$staged_sparkle" ]]; then
+    /bin/mkdir -p "$package_frameworks"
+    /bin/ln -s "../Sparkle.framework" "$staged_sparkle"
+  fi
+}
+
 contains_architecture() {
   local search="$1"
   local target="$2"
@@ -286,6 +297,7 @@ echo "Building and testing with Swift Package Manager"
 cd "$project_root"
 run_swift package resolve
 run_swift build
+stage_swiftpm_frameworks
 # SwiftPM schedules test products serially by default, while Swift Testing can
 # still schedule tests within each product concurrently. Pass the option
 # explicitly to the test runner to keep timing-sensitive fixture tests serial.
