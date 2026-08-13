@@ -139,7 +139,7 @@ capture_started=0
 cleanup() {
   (( cleanup_done )) && return
   cleanup_done=1
-  local status="not-running"
+  local cleanup_state="not-running"
   if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" >/dev/null 2>&1; then
     kill -INT "$qemu_pid" >/dev/null 2>&1 || true
     sleep 2
@@ -149,12 +149,12 @@ cleanup() {
     fi
     if kill -0 "$qemu_pid" >/dev/null 2>&1; then
       kill -KILL "$qemu_pid" >/dev/null 2>&1 || true
-      status="forced"
+      cleanup_state="forced"
     else
-      status="interrupted"
+      cleanup_state="interrupted"
     fi
   else
-    status="already-exited"
+    cleanup_state="already-exited"
   fi
   if [[ "$capture_started" == 1 && -n "$capture_app_pid" ]] && kill -0 "$capture_app_pid" >/dev/null 2>&1; then
     kill -TERM "$capture_app_pid" >/dev/null 2>&1 || true
@@ -166,7 +166,7 @@ cleanup() {
   {
     print "ended-utc: $(date -u)"
     print "qemu-pid: ${qemu_pid:-none}"
-    print "cleanup-status: $status"
+    print "cleanup-status: $cleanup_state"
     print "owned-mac: $client_mac"
     print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
     print "capture-app-pid: ${capture_app_pid:-none}"

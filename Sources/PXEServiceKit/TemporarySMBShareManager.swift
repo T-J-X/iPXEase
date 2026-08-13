@@ -284,7 +284,12 @@ public actor TemporarySMBShareManager {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(activeShares())
+        // Persist reservations as well as active shares. A reservation is an
+        // owned recovery record even while it is intentionally absent from
+        // the externally visible share set; activation can race a daemon
+        // death after `sharing -a` has succeeded but before activation is
+        // durably recorded.
+        let data = try encoder.encode(shares.values.sorted { $0.name < $1.name })
         try data.write(to: ledgerURL, options: [.atomic, .completeFileProtectionUnlessOpen])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledgerURL.path)
     }

@@ -154,6 +154,61 @@ struct WindowsInstallTests {
         #expect(await runner.addedNames.isEmpty)
     }
 
+    @Test("reserved SMB records survive restart and clean up an external crash-window share")
+    func reservedShareRecoversAcrossRestartAndExternalAdd() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let source = library.appendingPathComponent("Images", isDirectory: true)
+        let state = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let ledgerURL = state.appendingPathComponent("smb-shares.json")
+        let runner = WindowsSharingRunner()
+        let first = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: ledgerURL,
+            runner: runner
+        )
+        let reservation = try await first.reserveShare(directory: source)
+        let persisted = try JSONDecoder().decode(
+            [TemporarySMBShare].self,
+            from: Data(contentsOf: ledgerURL)
+        )
+        #expect(persisted == [reservation])
+
+        // Simulate a daemon dying after the external registration succeeded,
+        // but before activateShare could persist isActive=true.
+        _ = try await runner.run(
+            executable: URL(fileURLWithPath: "/usr/sbin/sharing"),
+            arguments: ["-a", source.path, "-n", reservation.name, "-S", reservation.name, "-s", "001", "-g", "000", "-E", "1", "-R", "1"],
+            timeout: .seconds(15)
+        )
+
+        let restarted = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: ledgerURL,
+            runner: runner
+        )
+        try await restarted.cleanUpOrphans()
+        #expect(await runner.removedNames == [reservation.name])
+        #expect(await restarted.activeShares().isEmpty)
+
+        // Cleanup is idempotent after the exact owned record has been
+        // removed; a second restart must not recreate or remove anything.
+        let secondRestart = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: ledgerURL,
+            runner: runner
+        )
+        try await secondRestart.cleanUpOrphans()
+        #expect(await runner.removedNames == [reservation.name])
+        let remaining = try JSONDecoder().decode(
+            [TemporarySMBShare].self,
+            from: Data(contentsOf: ledgerURL)
+        )
+        #expect(remaining.isEmpty)
+    }
+
     @Test("mismatched admission is revoked before mount cleanup")
     func mismatchedAdmissionRollsBackSafely() async throws {
         let fixture = try WindowsPublicationFixture()
@@ -204,6 +259,46 @@ struct WindowsInstallTests {
         #expect(await prepared.provider.admitted.count == 1)
         #expect(await prepared.smb.activeShares().count == 1)
         try await prepared.manager.stopAll()
+    }
+
+    @Test("stopAll invalidates admission in flight before it can publish")
+    func stopAllInvalidatesInFlightPreparation() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(mode: .waitForRelease),
+            admissionTimeout: .seconds(5)
+        )
+        let preparation = Task {
+            do {
+                return Result<WindowsBootPublicationContext, Error>.success(
+                    try await prepared.manager.prepareAdditional(
+                        image: prepared.image,
+                        serverAddress: "192.168.50.2",
+                        clientBinding: "windows-client-01"
+                    )
+                )
+            } catch {
+                return Result<WindowsBootPublicationContext, Error>.failure(error)
+            }
+        }
+        await prepared.provider.waitUntilAdmissionStarted()
+
+        // stopAll must invalidate the suspended generation even though no
+        // completed session is present yet.
+        try await prepared.manager.stopAll()
+        await prepared.provider.releaseAdmission()
+
+        let result = await preparation.value
+        if case .success = result {
+            Issue.record("An invalidated preparation published a session.")
+        }
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.provider.admitted.count == 1)
+        #expect(await prepared.provider.revoked.count == 1)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
     }
 
     @Test("existing session rejects a different client binding")
@@ -791,11 +886,14 @@ private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
         case normal
         case wrongClient
         case hang
+        case waitForRelease
     }
     private(set) var admitted: [WindowsSMBSessionAdmission] = []
     private(set) var revoked: [WindowsSMBSessionAdmission] = []
     private var revokeFailuresRemaining: Int
     private let mode: Mode
+    private var admissionStarted = false
+    private var releaseAdmissionFlag = false
 
     init(mode: Mode = .normal, revokeFailuresRemaining: Int = 0) {
         self.mode = mode
@@ -814,9 +912,25 @@ private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
         revoked.append(admission)
     }
 
+    func waitUntilAdmissionStarted() async {
+        for _ in 0..<200 {
+            if admissionStarted { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func releaseAdmission() {
+        releaseAdmissionFlag = true
+    }
+
     func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
+        admissionStarted = true
         if mode == .hang {
             try await Task.sleep(for: .seconds(60))
+            try Task.checkCancellation()
+        }
+        while mode == .waitForRelease, !releaseAdmissionFlag {
+            try await Task.sleep(for: .milliseconds(10))
             try Task.checkCancellation()
         }
         let admission = try WindowsSMBSessionAdmission(

@@ -64,6 +64,8 @@ public actor WindowsInstallSessionManager {
     private var sessions: [UUID: ActiveSession] = [:]
     private var expiryTasks: [UUID: Task<Void, Never>] = [:]
     private var inFlightBindings: [UUID: String] = [:]
+    private var inFlightGenerations: [UUID: UInt64] = [:]
+    private var lifecycleGeneration: UInt64 = 0
     private var durableAdmissions: [UUID: WindowsSMBSessionAdmission] = [:]
     private var batchPreparationInFlight = false
     private let admissionTimeout: Duration
@@ -204,6 +206,11 @@ public actor WindowsInstallSessionManager {
     }
 
     public func stopAll() async throws {
+        // Invalidate preparations that are suspended at an await boundary.
+        // They must re-check this generation before any external activation
+        // or publication. The operation then owns and rolls back its exact
+        // mount/share/admission resources before returning to its caller.
+        lifecycleGeneration &+= 1
         var failures: [String] = []
         for imageID in sessions.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
             do {
@@ -275,8 +282,14 @@ public actor WindowsInstallSessionManager {
         guard inFlightBindings[image.id] == nil else {
             throw WindowsSMBSessionAdmissionFailure.clientConflict
         }
+        let preparationGeneration = lifecycleGeneration
         inFlightBindings[image.id] = clientBinding
-        defer { inFlightBindings.removeValue(forKey: image.id) }
+        inFlightGenerations[image.id] = preparationGeneration
+        defer {
+            inFlightBindings.removeValue(forKey: image.id)
+            inFlightGenerations.removeValue(forKey: image.id)
+        }
+        try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
         guard image.classification.windowsMedia != nil,
               image.classification.recipeID == "org.pxestudio.windows11.ltsc2024",
               let qualification = qualifications.first(where: {
@@ -312,6 +325,12 @@ public actor WindowsInstallSessionManager {
             throw error
         }
         do {
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
+        } catch {
+            _ = await rollbackMountedPreparation(mounted, ledger: ledger)
+            throw error
+        }
+        do {
             try ledger.recordAttached(imageURL: imageURL, mounted: mounted)
         } catch {
             let preparationError = error
@@ -340,13 +359,21 @@ public actor WindowsInstallSessionManager {
             throw validationError
         }
 
-        let share: TemporarySMBShare
+        var share: TemporarySMBShare?
         do {
             // Reserve ownership before admission. The external share remains
             // absent until the client/ACL provider has accepted this request.
-            share = try await smb.reserveShare(directory: mounted.mountPoint)
+            let reserved = try await smb.reserveShare(directory: mounted.mountPoint)
+            share = reserved
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
         } catch {
             let shareError = error
+            // A reservation is itself a durable owned record. If the
+            // lifecycle was invalidated immediately after reserveShare,
+            // remove that exact reservation before detaching its mount.
+            if let share {
+                try? await smb.removeShare(named: share.name)
+            }
             if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
                 throw ServiceError.commandFailed(
                     executable: "Windows install-session preparation",
@@ -356,6 +383,9 @@ public actor WindowsInstallSessionManager {
                 )
             }
             throw shareError
+        }
+        guard let share else {
+            throw ServiceError.invalidConfiguration("The Windows session reservation was not retained.")
         }
 
         let createdAt = now()
@@ -373,6 +403,7 @@ public actor WindowsInstallSessionManager {
             )
             admission = try await admitWithinBound(request)
             admittedCandidate = admission
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             // Retain the non-secret candidate before checking its binding so a
             // mismatched response can still be revoked/reconciled after a
             // crash or provider failure.
@@ -403,7 +434,9 @@ public actor WindowsInstallSessionManager {
             // after activation can therefore be reconciled by a new manager.
             durableAdmissions[admission.sessionID] = admission
             try persistAdmissions()
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             _ = try await smb.activateShare(named: share.name)
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             let context = try Self.publicationContext(
                 imageID: image.id,
                 shareName: share.name,
@@ -412,6 +445,7 @@ public actor WindowsInstallSessionManager {
                 createdAt: createdAt,
                 expiresAt: admission.expiresAt
             )
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             sessions[image.id] = ActiveSession(
                 context: context,
                 mountedImage: mounted,
@@ -432,6 +466,14 @@ public actor WindowsInstallSessionManager {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
             throw error
+        }
+    }
+
+    private func checkPreparationIsCurrent(imageID: UUID, generation: UInt64) throws {
+        try Task.checkCancellation()
+        guard lifecycleGeneration == generation,
+              inFlightGenerations[imageID] == generation else {
+            throw PreparationInvalidated()
         }
     }
 
@@ -674,3 +716,5 @@ public actor WindowsInstallSessionManager {
     }
 
 }
+
+private struct PreparationInvalidated: Error, Sendable {}
