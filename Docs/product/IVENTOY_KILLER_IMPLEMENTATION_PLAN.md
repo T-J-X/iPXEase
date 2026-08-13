@@ -611,3 +611,23 @@ of the current candidate, then the exact `HG-Q0-CAPTURE-START` retry and its
 authoritative evidence; `BLOCKED/HUMAN GATE` is the named attended installed-
 candidate replacement followed by `HG-Q0-CAPTURE-START`. R0 remains open;
 Section 19.1 remains open.
+
+## Current R0 execution status — current-tip local package retained for administrator installation — 2026-08-13T22:09:09Z
+
+This append-only checkpoint records package preparation only. It does not claim
+installation, live client qualification, or release completion.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Current-tip local app/helper package | `PASS (bounded package/preflight subset)` | `/Users/terry/PXE-Evidence/2026-08-13/current-tip-package-fd06f9b-20260813T220618Z/PXEStudio-local-helper-0.1.0-1-20260813T220625Z.pkg`; SHA-256 `8102890e230c5c25a49e997717da4691ab0c5e25b416a9e7cafd9f03e20aa6ca`; source `fd06f9b`; Xcode beta 5 `27A5237l` / Apple Swift 6.4; app/helper CDHashes `c7088e07…f2b` / `2b5c94d8…beb1`. The retained package record and peer-pair manifest bind these identities. |
+| Administrator-approved installed-candidate replacement | `OPEN / named Human Gate` | The package is not installed. `/Applications/PXE Studio.app` remains the older candidate; no installed-current-tip claim is permitted until the administrator installation and pair verification are retained. |
+| Exact Ubuntu BIOS capture and live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / named Human Gate` | After installation, perform the attended `HG-Q0-START` server action and exact `HG-Q0-CAPTURE-START` command. The prior root `q0-product-seabios-20260813T215530Z/` remains startup-only/inconclusive. |
+| Windows/physical, UI/accessibility, release/update/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | These dependent MUST gates cannot advance from package/preflight evidence. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+hash-bound current-tip package and local app/helper preflight; `CURRENTLY
+RUNNING` is none; `STILL OPEN/NEXT` is administrator installation and exact
+pair verification, then the attended Q0 start/capture; `BLOCKED/HUMAN GATE` is
+the named administrator-approved installed-candidate replacement followed by
+`HG-Q0-START` / `HG-Q0-CAPTURE-START`. R0 remains open; Section 19.1 remains
+open.
