@@ -663,3 +663,30 @@ pair verification, then the attended Q0 start/capture; `BLOCKED/HUMAN GATE` is
 the named administrator-approved installed-candidate replacement followed by
 `HG-Q0-START` / `HG-Q0-CAPTURE-START`. R0 remains open; Section 19.1 remains
 open.
+
+## Current R0 execution status — corrected marker-launch source and rebuilt beta-5 package — 2026-08-13T22:41:58Z
+
+This append-only checkpoint supersedes the prior package-preparation row for
+the current source tip. It records package readiness only; it does not claim
+administrator installation, live client qualification, release completion, or
+Section 19.1 closure.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Qualification capture startup correction | `PASS (bounded source/test correction)` | Source commit `98703a1297f99337cd5bb86492a5a53b2b730883` starts the qualification request from the marker-launch path while preserving the main-window policy and model de-duplication. Focused `QualificationCaptureLaunchTests` passed 3/3. |
+| Current beta-5 local validation | `PASS (bounded local subset)` | Xcode beta 5 `27A5237l` / Apple Swift 6.4; `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh` exited 0, including manifest, SwiftPM, full app/service/integration suites, ReleaseTooling, arm64/x86_64 archive, fixture guard, and Q2 scaffold smoke. |
+| Current-tip package | `PASS (package/preflight subset)` | Package `/Users/terry/PXE-Evidence/2026-08-13/current-tip-package-98703a1-20260813T223905Z/PXEStudio-local-helper-0.1.0-1-20260813T223911Z.pkg`; SHA-256 `83412b92934908e6b584b737f28c829a1e8fedcdb633a4779b6de4efbe5081ac`; package record retained beside it. |
+| Administrator-installed current candidate | `OPEN / named Human Gate` | The package is not installed. Do not claim current-tip installed identity until the user performs the administrator installation and the app/helper/pair hashes and receipt are revalidated. |
+| `HG-Q0-START` and `HG-Q0-CAPTURE-START` exact Ubuntu BIOS capture | `OPEN / named Human Gate` | After installed-pair verification, the user must perform the attended Start PXE server action and run the exact command from the handover. The latest retry root `q0-product-seabios-20260813T223242Z/` is startup-only/inconclusive: fallback menu, empty health/capture logs, and no QEMU outcome. |
+| Remaining BIOS/UEFI Q0, Ubuntu Q1, Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, claims/cleanup audit, and Section 19.1 | `OPEN` | No dependent MUST gate advances from package evidence or a fallback-only/incomplete Q0 result. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` are the
+marker-launch correction, beta-5 composite PASS, clean runtime revalidation,
+and hash-bound rebuilt package; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT`
+is administrator installation and exact installed-pair verification, then
+`HG-Q0-START` / `HG-Q0-CAPTURE-START`; `BLOCKED/HUMAN GATE` is the
+administrator-approved current-tip installation followed by the named
+attended Q0 gates. `Latest evidence path/result` is
+`/Users/terry/PXE-Evidence/2026-08-13/current-tip-package-98703a1-20260813T223905Z/`
+(`PASS` for package/preflight only). R0 remains open; Section 19.1 remains
+open.
