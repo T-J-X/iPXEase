@@ -583,3 +583,28 @@ The full run was captured from the equivalent worktree immediately before
 package, installed-state, client, or release qualification. The current audit
 and inventory record are `Docs/validation/TEST_INVENTORY_CURRENT_2026-08-13.md`.
 R0 remains OPEN and Section 19.1 remains OPEN.
+
+## Stage 6 durable reservation and current-tip qualification checkpoint — 2026-08-13T19:30Z
+
+This append-only checkpoint supersedes the immediately preceding Stage 6
+transaction-contract status for source commit `6a9326b` (`Harden SMB
+reservation recovery and Q0 cleanup`). It fixes persistence of inactive owned
+SMB reservations, invalidates in-flight preparation generations when
+`stopAll()` runs, and adds restart/crash-window and stop-during-admission
+coverage. Production Windows SMB capability remains disabled; this is a local
+contract/recovery subset, not a real provider or guest result.
+
+| Gate / evidence | Current result | Exact boundary |
+|---|---|---|
+| Focused Windows transaction/adversarial suite | `PASS (bounded source/test subset)` | `/Users/terry/PXE-Evidence/2026-08-13/stage6-smb-transaction-fix-worktree-rerun2/WindowsInstallTests.xcresult` public summary: 23/23 passed, 0 failed, 0 skipped. |
+| Full current non-UI Swift 6.4 beta-5 selection | `PASS (source/test subset)` | `/Users/terry/PXE-Evidence/2026-08-13/stage6-smb-transaction-fix-swift64-20260813T1930Z/nonui.xcresult` public summary: 741/741 passed, 0 failed, 0 skipped. Dynamic declaration inventory: 22 integration + 194 app + 434 service + 91 core = 741 non-UI tests; 14 UI methods and 21 ReleaseTooling tests are separate. Device aggregate is 746 because three tests use dynamic parameters. |
+| Exact Swift 6.4 toolchain | `PASS (local toolchain subset)` | `/Users/terry/PXE-Evidence/2026-08-13/stage6-smb-transaction-fix-swift64-20260813T1930Z/qualification-record.txt` binds Xcode beta 5 `27A5237l`, Apple Swift 6.4 `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools 6.4, `.v6`, `SWIFT_VERSION=6.0`, and complete strict concurrency. |
+| Q0 product launcher attempt | `INCONCLUSIVE (server-offline preflight)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T182311Z/` retained the attempt root, but health/menu curls could not connect to `192.168.68.107:9091`; QEMU did not start and no PXE/client claim is made. The launcher cleanup collision was corrected in `6a9326b`. |
+| Real SMB provider/credential ACL worker, live SMB2/3 browse/teardown, WinPE/Setup, DISM/WIM, driver trust | `OPEN` | Production capability remains false; no provider or guest evidence exists. |
+| Live vendor-neutral IPv4 PXE client data plane and Q0/Q1 outcome | `OPEN` | The Q0 attempt above is only preflight. A new run requires the installed app to show PXE Server Online and retained health/menu, QEMU serial, cleanup, and client outcome evidence. |
+| Current-tip package/install/fresh-clone/release, UI 14/14/accessibility, final soak, Section 19.1 | `OPEN` | `6a9326b` is source/test qualified only and is not the installed candidate; final release and soak remain deferred until the candidate is frozen and hash-bound. |
+
+The current source/test tip is `6a9326b`; the installed candidate remains the
+earlier `b47e389` build and does not qualify this checkpoint. No XcodeGen
+regeneration was required because project inputs were unchanged. R0 and
+Section 19.1 remain OPEN.

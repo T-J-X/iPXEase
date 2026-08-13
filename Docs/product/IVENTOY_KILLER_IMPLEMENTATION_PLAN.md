@@ -292,3 +292,26 @@ Last reconciled against source/test checkpoint `c5a55f6` and the exact evidence
 paths above. The full run was captured immediately before that commit, so this
 row is source/test evidence only and must not be reused as package, installed,
 fresh-clone, client, or final-release qualification.
+
+## Current R0 execution status — Stage 6 durable reservation checkpoint 2026-08-13T19:30Z
+
+This append-only checklist consumer supersedes the preceding current-status
+rows for source commit `6a9326b`, while preserving historical baselines and
+earlier classifications. It is reconciled against the authoritative audit
+checkpoint and retained beta-5 evidence below. Status is not inferred from
+implementation presence.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| SourceLease/cache and authenticated local publication lifecycle | `PASS (bounded subset)` | Existing Stage 4 local/installed evidence remains bounded. Stage 6 recovery coverage is additionally in `/Users/terry/PXE-Evidence/2026-08-13/stage6-smb-transaction-fix-worktree-rerun2/WindowsInstallTests.xcresult` (23/23); no network/client/final-release claim is inferred. |
+| Windows SMB admission/transaction safety contract | `PASS (bounded subset)` | Commit `6a9326b`; focused public XCResult proves durable inactive reservations, crash-window cleanup/idempotency, stop-during-admission invalidation, rollback, timeout, client conflict, and non-Windows startup. Production provider capability remains false. |
+| Current non-UI Swift 6.4 source/test baseline | `PASS (bounded subset)` | `/Users/terry/PXE-Evidence/2026-08-13/stage6-smb-transaction-fix-swift64-20260813T1930Z/nonui.xcresult`: 741/741 passed, 0 failed/skipped. Inventory: 22 integration, 194 app, 434 service, 91 core; 14 UI methods and 21 ReleaseTooling tests are separate. |
+| Exact Apple Swift 6.4 compiler/toolchain/API currency | `COMPLETE (local/software)` | `/Users/terry/PXE-Evidence/2026-08-13/stage6-smb-transaction-fix-swift64-20260813T1930Z/qualification-record.txt` binds Xcode `27A5237l`, Apple Swift 6.4, SDK 27.0, tools 6.4, `.v6`/`SWIFT_VERSION=6.0`, and complete strict concurrency. This does not qualify final release or clients. |
+| Q0 product launcher | `INCONCLUSIVE (server-offline preflight)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T182311Z/` contains only a failed connection preflight to `192.168.68.107:9091`; QEMU never started. Corrected launcher cleanup is in `6a9326b`. |
+| Live vendor-neutral IPv4 PXE client data plane | `OPEN` | Requires installed PXEase online, a product-published menu, DHCP/ProxyDHCP/TFTP/HTTP/interface binding, and client/resource outcome evidence. |
+| Real SMB provider/ACL worker, live SMB2/3 Setup browse, WinPE/DISM, driver trust, attended/unattended completion | `OPEN` | Local contracts and worker identity do not prove provider, credential/ACL, Setup, servicing, signature/revocation, or guest outcomes. |
+| Current-tip package/install/fresh-clone/release, UI 14/14/accessibility, frozen soak, Section 19.1 | `OPEN` | `6a9326b` is not installed; installed `b47e389` is not current-tip qualified. Final freeze, package/install/fresh-clone, UI, 24-hour S39, and Section 19.1 remain open. |
+
+Last reconciled against source/evidence tip `6a9326b`. Historical rows remain
+append-only; future evidence changes must update this table with the
+authoritative audit at the next meaningful checkpoint.
