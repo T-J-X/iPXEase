@@ -782,3 +782,43 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
   — 21/21 passed, 0 failed, 0 skipped, Xcode beta 5 / macOS 27 My Mac arm64.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — exact-tip qualification runner boundary after launcher checkpoint — 2026-08-13T20:31:00Z
+
+### COMPLETE since the last update
+
+- Clean local `HEAD` is `eba2e08c80f8df8b219a18b53605dede57879037`; the
+  launcher correction and focused ReleaseTooling proof remain committed.
+- The exact-tip beta-5 refresh retained green component results for Core
+  91/91, Service 434/434, and App 194/194. The overall qualification is not
+  accepted because the hosted app test process exited before the Integration
+  lane established its connection.
+
+### CURRENTLY RUNNING
+
+- None. The failed qualification process was cleaned up. Installed PXEase
+  app/helper/runtime processes are observed, but ports 9090/67/69/4011 have
+  no listeners; this is not yet the required final Stop/uninstall proof.
+
+### STILL OPEN/NEXT
+
+- Requalify exact `eba2e08` with the installed app/server fully stopped and
+  retain a non-zero 741/741 result before treating the candidate as source-tip
+  qualified. The failed run must remain retained and is not overwritten.
+- The online Q0 transaction remains fallback-only; S20/Q0, S21, Q1, Windows,
+  physical, UI, release, soak, cleanup, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- This is a bounded test-host runner blocker, not a product PASS or a release
+  blocker declaration: the hosted app exited with `Early unexpected exit,
+  operation never finished bootstrapping` after the component lanes passed.
+  The installed runtime must be stopped through the app before the next
+  qualification attempt; the assistant will not kill the installed helper or
+  disguise the failed XCResult.
+
+### Latest evidence path/result
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T2025Z/nonui.xcresult` — overall failed hosted-app qualification; retained log records Core 91/91, Service 434/434, App 194/194 passed before Integration bootstrap failure.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.

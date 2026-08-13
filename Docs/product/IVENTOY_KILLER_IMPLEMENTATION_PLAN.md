@@ -387,3 +387,19 @@ online transport/cleanup subset and the 21/21 launcher correction test;
 `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is eligible publication then
 Q0/Q1; `BLOCKED/HUMAN GATE` is the `HG-Q0-START` fallback-only boundary and
 the bounded absent-publication blocker. R0 remains open.
+
+## Current R0 execution status — exact-tip qualification runner boundary after launcher checkpoint — 2026-08-13T20:31:00Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact current-tip Swift 6.4 qualification | `INCONCLUSIVE (hosted-app runner failure)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T2025Z/nonui.xcresult` retains Core 91/91, Service 434/434, and App 194/194 green component results, but the hosted app exited before Integration bootstrap completed; no 741/741 PASS is claimed. |
+| Q0 launcher correction | `PASS (focused)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-launcher-eligibility-fix-20260813T1925Z/public-summary.json` proves 21/21 ReleaseTooling tests passed, 0 failed/skipped, under Xcode beta 5. |
+| Installed runtime Stop/cleanup | `OPEN` | No listeners remain on 9090/67/69/4011, but installed PXEase app/helper/runtime processes are still observed; the required app Stop/uninstall proof is not inferred and the helper was not killed. |
+| Live vendor-neutral IPv4 PXE/Q0/Q1/Q2, Windows/physical, UI, final release, frozen soak, Section 19.1 | `OPEN` | The online Q0 transaction remains fallback-only and no dependent MUST gate advances. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+focused launcher correction and green component test subset; `CURRENTLY
+RUNNING` is none; `STILL OPEN/NEXT` is app/runtime Stop, a clean 741/741
+requalification, then the eligible Q0 publication boundary; `BLOCKED/HUMAN
+GATE` is the bounded hosted-app bootstrap failure and required installed-app
+Stop boundary. R0 remains open.
