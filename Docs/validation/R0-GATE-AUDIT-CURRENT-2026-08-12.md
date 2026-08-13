@@ -871,3 +871,39 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
   — hashed `3c60c2405f035ead27301e5d8eff598e9894309886552659b24098561be51580`.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — current-HEAD composite local gate and publication boundary — 2026-08-13T19:57:16Z
+
+### COMPLETE since the last update
+
+- Clean local `HEAD` is `4193b2a3b368a8672239ce1ec670c35118ab13be`; the
+  worktree is clean. This documentation-only checkpoint preserves the exact
+  source qualification binding to `eef1ac2` and does not alter product code.
+- `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+  ./Scripts/check.sh` passed manifests and entitlements, SwiftPM tests,
+  XcodeGen determinism, arm64/x86_64 Xcode build, production fixture guard,
+  and Q2 scaffold smoke validation. Generated scaffold output is retained at
+  `/Users/terry/Documents/PXE/.build/q2-workflow-smoke-20260813T195655Z-HO41BC/`.
+
+### CURRENTLY RUNNING
+
+- None. PXEase has no listeners on TCP 9090 or UDP 67/69/4011. The installed
+  root helper remains present by policy; this local gate started no service
+  lifecycle.
+
+### STILL OPEN/NEXT
+
+- The dependency-ordered next executable gate is an exact-image qualifying
+  Ubuntu publication/capture, then `HG-Q0-START` BIOS, UEFI, and Q1 Linux
+  client transactions. The prior online transaction remains fallback-only.
+- Windows provider/guest, physical S31/S32, UI/accessibility, release/install,
+  S39 soak, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- The bounded blocker is absent eligible product publication. Starting the
+  owner-authorized qualification capture is an administrator/network
+  lifecycle action and requires explicit attended authorization; no
+  image/profile/source mutation was performed here.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.

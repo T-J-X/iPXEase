@@ -419,3 +419,18 @@ RUNNING` is none; `STILL OPEN/NEXT` is app/runtime Stop, a clean 741/741
 requalification, then the eligible Q0 publication boundary; `BLOCKED/HUMAN
 GATE` is the bounded hosted-app bootstrap failure and required installed-app
 Stop boundary. R0 remains open.
+
+## Current R0 execution status — current-HEAD composite local gate and publication boundary — 2026-08-13T19:57:16Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Current-HEAD local software/scaffold gate | `PASS (bounded local subset)` | `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh` passed manifests/entitlements, SwiftPM, XcodeGen determinism, arm64/x86_64 build, production fixture guard, and Q2 scaffold smoke. Generated scaffold output: `/Users/terry/Documents/PXE/.build/q2-workflow-smoke-20260813T195655Z-HO41BC/`. |
+| Live vendor-neutral IPv4 Q0/Q1 | `OPEN / HG-Q0-START` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191924Z/` remains fallback-only; no eligible product publication or client/resource outcome exists. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, release/install/fresh-clone, S39, and Section 19.1 | `OPEN` | No dependent gate advances from local software/scaffold evidence. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+current composite local gate; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT`
+is an authorized qualifying publication followed by Q0/Q1; `BLOCKED/HUMAN
+GATE` is the bounded absent-publication condition and the administrator/
+network-lifecycle authorization required for the capture. R0 remains open;
+Section 19.1 remains open.
