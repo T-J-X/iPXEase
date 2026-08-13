@@ -529,11 +529,18 @@ struct WindowsInstallTests {
             qualifications: [qualification]
         )
         await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
-            try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+            try await manager.prepare(
+                images: [image],
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-01"
+            )
         }
         #expect(await manager.activeContexts().isEmpty)
         #expect(await smb.activeShares().isEmpty)
-        #expect(await mounter.unmountedDevices.isEmpty)
+        #expect(await mounter.unmountedDevices.count == 1)
+        // Admission failed before activation, so the inactive reservation is
+        // removed from PXEase's ledger without invoking external `sharing -r`.
+        #expect(await sharingRunner.addedNames.isEmpty)
         #expect(await sharingRunner.removedNames.isEmpty)
     }
 

@@ -7,6 +7,86 @@ import Testing
 
 @Suite("Atomic boot publication", .serialized)
 struct BootPublicationTests {
+    @Test("publisher honors exact retained qualification instead of static fallback")
+    func publisherHonorsExactQualificationEvidence() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var image = try fixture.makeReadyImage(name: "Ubuntu qualified")
+        image.classification.family = .ubuntu
+        image.classification.version = "24.04.4"
+        image.classification.recipeID = "org.pxestudio.ubuntu.lts"
+
+        let ubuntuRecipe = try #require(
+            PXECore.BootRecipeManifest.builtIn.recipes.first {
+                $0.id == "org.pxestudio.ubuntu.lts"
+            }
+        )
+        let manifest = PXECore.BootRecipeManifest(
+            recipes: [PublicationFixture.recipeManifest.recipes[0], ubuntuRecipe]
+        )
+        let generationID = UUID()
+        let dimensions = PXECore.QualificationEvidenceDimensions(
+            imageSHA256: image.sha256,
+            imageByteCount: image.byteCount,
+            recipeID: image.classification.recipeID,
+            recipeManifestSHA256: String(repeating: "a", count: 64),
+            appBuild: "test-app",
+            helperBuild: "test-helper",
+            toolchainSHA256: String(repeating: "b", count: 64),
+            generationID: generationID,
+            firmware: .legacyBIOS,
+            secureBoot: false,
+            machineIdentifier: "test-machine",
+            topologySHA256: String(repeating: "c", count: 64),
+            clientArchitecture: .x86_64,
+            installMode: .manual
+        )
+        let artifact = PXECore.QualificationEvidenceArtifact(
+            relativePath: "evidence/manifest.json",
+            sha256: String(repeating: "d", count: 64),
+            byteCount: 1,
+            classification: .manifest
+        )
+        let evidence = PXECore.BootEvidenceManifest(
+            captureFilter: "udp port 67 or udp port 4011",
+            terminalOutcome: "fixture boot reached the retained test outcome",
+            artifacts: [artifact],
+            capturedAt: Date()
+        )
+        let records = PXECore.QualificationGate.allCases
+            .filter { $0 == .q0 || $0 == .q1 }
+            .map { gate in
+                PXECore.QualificationEvidenceRecord(
+                    gate: gate,
+                    status: .passed,
+                    dimensions: dimensions,
+                    bootEvidence: evidence,
+                    retainedArtifacts: [artifact],
+                    authorityID: "test-authority"
+                )
+            }
+
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            recipeManifest: manifest,
+            publicationBlockReasonForFamily: PXECore.BootClientPublicationPolicy.blockReason,
+            qualificationRecords: records,
+            qualificationGenerationID: generationID,
+            qualificationDimensionsForImage: { _, _ in [dimensions] }
+        )
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+        let menu = try String(
+            contentsOf: publication.generationURL.appendingPathComponent("menu.ipxe"),
+            encoding: .utf8
+        )
+        #expect(menu.contains(image.id.uuidString.lowercased()))
+    }
+
     @Test("persistent profiles author exact menu order, default, timeout, and typed scripts")
     func profileAuthoredPublication() async throws {
         let fixture = try PublicationFixture()

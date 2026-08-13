@@ -1127,9 +1127,7 @@ public actor DaemonServiceRuntime {
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
         let windowsPublicationContexts = try await windowsSessions.prepare(
-            images: catalog.images.filter {
-                $0.clientPublicationBlockReason == nil
-            },
+            images: WindowsInstallSessionManager.readyWindowsImagesRequiringClientBinding(from: catalog.images),
             serverAddress: payload.address
         )
         let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()

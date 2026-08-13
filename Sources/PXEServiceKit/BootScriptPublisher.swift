@@ -905,7 +905,7 @@ public actor BootScriptPublisher {
             qualificationRecords: qualificationRecords,
             dimensions: qualificationDimensionsForImage(image, generationID),
             now: Date()
-        ) ?? staticReason
+        )
     }
 
     private func ensureSnapshotCapacity(

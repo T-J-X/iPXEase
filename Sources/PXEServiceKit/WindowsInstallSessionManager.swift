@@ -113,9 +113,12 @@ public actor WindowsInstallSessionManager {
         images: [ManagedBootImage],
         serverAddress _: String
     ) async throws -> [UUID: WindowsBootPublicationContext] {
-        guard Self.readyWindowsImagesRequiringClientBinding(from: images).isEmpty else {
-            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
-        }
+        // An unbound daemon start is never an admission point.  Windows
+        // publication needs a client binding, so leave those images
+        // Action Required until the explicit client-bound route is invoked.
+        // In particular, a Linux-only or mixed catalog must still be able to
+        // start its non-Windows publication path without guessing a client or
+        // provisioning an externally reachable session.
         return [:]
     }
 
