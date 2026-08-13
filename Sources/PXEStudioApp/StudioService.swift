@@ -20,6 +20,7 @@ protocol StudioServiceFacade: AnyObject {
     func listRecipePacks() async throws -> PXECore.RecipePackListing
     func listDownloads() async throws -> PXECore.DownloadListing
     func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord]
+    func upsertWindowsDriverSource(_ record: PXECore.WindowsDriverSourceRecord) async throws
     func listImageLocations(
         for imageID: UUID
     ) async throws -> PXECore.ImageLocationDisclosureListing
@@ -583,6 +584,12 @@ final class ProductionStudioService: StudioServiceFacade {
             cursor = page.nextCursor
         } while cursor != nil
         return records
+    }
+
+    func upsertWindowsDriverSource(
+        _ record: PXECore.WindowsDriverSourceRecord
+    ) async throws {
+        _ = try await mutateCatalogMetadata(.upsertWindowsDriverSource(record))
     }
 
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
@@ -1709,18 +1716,17 @@ final class ProductionStudioService: StudioServiceFacade {
             for: image.operatingSystem.family
         )
         let backendReadiness = adaptReadiness(image.status)
-        let readiness: StudioImageReadiness = if backendReadiness == .ready,
-                                                 clientPublicationBlock != nil || image.secureBootPolicy == .required {
-            .actionRequired
-        } else {
-            backendReadiness
-        }
-        var notes = image.statusMessage.map { [$0] } ?? []
+        // Keep source/recipe readiness separate from client publication
+        // qualification. A recipe-backed image can be locally Ready while
+        // the boot menu remains blocked pending Q0/Q1/Q2 evidence.
+        let readiness = backendReadiness
+        let notes = image.statusMessage.map { [$0] } ?? []
+        var qualificationNotes: [String] = []
         if let clientPublicationBlock {
-            notes.append(clientPublicationBlock.serviceMessage)
+            qualificationNotes.append(clientPublicationBlock.serviceMessage)
         }
         if unqualifiedSecureBoot {
-            notes.append("Secure Boot is not qualified; the bundled iPXE 2.0.0 first stage still depends on Microsoft UEFI CA 2011, so any Ready state applies only to the non-Secure-Boot path.")
+            qualificationNotes.append("Secure Boot is not qualified; the bundled iPXE 2.0.0 first stage still depends on Microsoft UEFI CA 2011, so any Ready state applies only to the non-Secure-Boot path.")
         }
         return StudioBootImage(
             id: image.id,
@@ -1742,6 +1748,7 @@ final class ProductionStudioService: StudioServiceFacade {
             checksum: image.sha256,
             importedAt: image.importedAt,
             note: notes.isEmpty ? nil : notes.joined(separator: " "),
+            qualificationNote: qualificationNotes.isEmpty ? nil : qualificationNotes.joined(separator: " "),
             sourceFilename: image.sourceFilename,
             edition: image.operatingSystem.edition,
             metadata: image.metadata,

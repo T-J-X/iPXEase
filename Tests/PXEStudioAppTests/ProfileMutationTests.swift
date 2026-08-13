@@ -283,6 +283,29 @@ struct ProfileMutationTests {
         #expect(draft.customization?.warnings.contains("Draft values are not support evidence and cannot unlock publication.") == true)
     }
 
+    @Test("new profile drafts default to client-decides hardware routing")
+    func profileDraftDefaultsToClientDecides() {
+        let image = StudioBootImage(
+            id: UUID(),
+            name: "Linux installer",
+            release: "24.04",
+            family: .ubuntu,
+            architecture: "x86_64",
+            sizeBytes: 1,
+            readiness: .ready,
+            secureBoot: false,
+            firmwareModes: ["BIOS + UEFI"],
+            supportedFirmware: [.legacyBIOS, .uefiX64],
+            checksum: String(repeating: "a", count: 64),
+            importedAt: Date(),
+            sourceFilename: "ubuntu.iso"
+        )
+
+        let draft = StudioProfileEditorPolicy.draft(for: image, sortOrder: 0)
+
+        #expect(draft.customization?.hardwareTarget == .clientDecides)
+    }
+
     @Test("Action Required drafts can record firmware intent without enabling publication")
     func actionRequiredFirmwareDraftPolicy() {
         let image = StudioBootImage(

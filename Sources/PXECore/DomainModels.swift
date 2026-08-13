@@ -17,6 +17,38 @@ public enum MachineArchitecture: String, Codable, CaseIterable, Hashable, Sendab
     case unknown
 }
 
+/// Operator intent for selecting compatible hardware-specific installation
+/// inputs. This is a routing hint for the typed driver/catalog workflow, not a
+/// claim that a source supports every machine from that vendor.
+public enum BootHardwareTarget: String, Codable, CaseIterable, Hashable, Sendable {
+    case clientDecides
+    case intel
+    case amd
+    case other
+
+    public var title: String {
+        switch self {
+        case .clientDecides: "Client decides"
+        case .intel: "Intel"
+        case .amd: "AMD"
+        case .other: "Other / vendor-neutral"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .clientDecides:
+            "Let the client and the exact compatible catalog entry determine the hardware path."
+        case .intel:
+            "Prefer exact Intel hardware IDs when selecting signed driver packages; generation labels are not sufficient."
+        case .amd:
+            "Prefer exact AMD hardware IDs when selecting signed driver packages; vendor support remains catalog-driven."
+        case .other:
+            "Use the same exact hardware-ID, architecture, OS, and signature checks for any supported vendor."
+        }
+    }
+}
+
 public enum FirmwareMode: String, Codable, CaseIterable, Hashable, Sendable {
     case legacyBIOS
     case uefiX64
@@ -539,6 +571,7 @@ public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
     public var edition: String?
     public var language: String?
     public var architecture: MachineArchitecture
+    public var hardwareTarget: BootHardwareTarget?
     public var partitionLayout: String?
     public var firmwareIntent: [FirmwareMode]
     public var secureBootIntent: BootSecureBootIntent
@@ -562,6 +595,7 @@ public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
         edition: String? = nil,
         language: String? = nil,
         architecture: MachineArchitecture = .unknown,
+        hardwareTarget: BootHardwareTarget? = nil,
         partitionLayout: String? = nil,
         firmwareIntent: [FirmwareMode] = [],
         secureBootIntent: BootSecureBootIntent = .unspecified,
@@ -584,6 +618,7 @@ public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
         self.edition = edition
         self.language = language
         self.architecture = architecture
+        self.hardwareTarget = hardwareTarget
         self.partitionLayout = partitionLayout
         self.firmwareIntent = firmwareIntent
         self.secureBootIntent = secureBootIntent

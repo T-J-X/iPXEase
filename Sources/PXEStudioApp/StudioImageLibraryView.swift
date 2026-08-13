@@ -744,7 +744,7 @@ private struct StudioImageLibraryEmptyState: View {
                 .font(StudioTypography.sectionTitle)
             Text(model.isImporting
                  ? "The helper is copying the selected ISO into managed storage and validating its boot recipe."
-                 : "Import a supported Linux or Windows ISO, or add a folder to discover ISO files without serving them.")
+                 : "Import an ISO to read that source, or add a read-only folder source to discover its ISO files in place. PXEase does not take ownership of the original folder tree.")
                 .font(StudioTypography.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -798,8 +798,8 @@ private struct StudioManageISOFoldersButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button("ISO Folders…", systemImage: "folder.badge.gearshape", action: action)
-            .help("Add, scan, replace, or remove ISO discovery folders")
+        Button("Source Folders…", systemImage: "folder.badge.gearshape", action: action)
+            .help("Add, scan, replace, or remove read-only ISO source folders")
             .accessibilityIdentifier("images.manageSources")
     }
 }
@@ -819,11 +819,34 @@ private struct StudioImageCard: View {
                     )
                     .frame(height: 86)
 
+                    if let artworkURL = image.artworkURL {
+                        AsyncImage(url: artworkURL) { phase in
+                            switch phase {
+                            case .success(let artwork):
+                                artwork
+                                    .resizable()
+                                    .scaledToFill()
+                                    .overlay(.black.opacity(0.28))
+                            case .failure:
+                                Color.clear
+                            case .empty:
+                                Color.black.opacity(0.08)
+                            @unknown default:
+                                Color.clear
+                            }
+                        }
+                        .frame(height: 86)
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+
                     Image(systemName: image.family.symbol)
                         .font(.system(size: 34, weight: .medium))
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(.white.opacity(0.9))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .zIndex(1)
                         .accessibilityHidden(true)
 
                     Text(image.family == .custom ? "ISO image" : image.family.rawValue)
@@ -859,6 +882,11 @@ private struct StudioImageCard: View {
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
                         }
+                        HStack(spacing: StudioSpacing.xSmall) {
+                            StudioImageCardChip(text: image.sourceKindSummary, symbol: image.isReferencedOnly ? "link" : "internaldrive")
+                            StudioImageCardChip(text: image.firmwareSummary, symbol: "cpu")
+                        }
+                        .lineLimit(1)
                     }
                     HStack {
                         StudioStatusPill(
@@ -868,6 +896,19 @@ private struct StudioImageCard: View {
                         )
                         Spacer()
                         Text(image.formattedSize).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Text(image.readinessDetail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    if let qualificationDetail = image.qualificationDetail {
+                        Label("Client publication review", systemImage: "network")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(StudioPalette.amber)
+                        Text(qualificationDetail)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
                 }
                 .padding(StudioSpacing.medium)
@@ -894,6 +935,20 @@ private struct StudioImageCard: View {
     }
 }
 
+private struct StudioImageCardChip: View {
+    let text: String
+    let symbol: String
+
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.06), in: Capsule())
+    }
+}
+
 struct StudioImageInspector: View {
     @Environment(StudioAppModel.self) private var model
     @State private var isShowingProfileDraft = false
@@ -915,6 +970,28 @@ struct StudioImageInspector: View {
                     }
                 }
 
+                if let artworkURL = image.artworkURL {
+                    AsyncImage(url: artworkURL) { phase in
+                        switch phase {
+                        case .success(let artwork):
+                            artwork
+                                .resizable()
+                                .scaledToFill()
+                        case .failure:
+                            Label("Artwork unavailable", systemImage: "photo.badge.exclamationmark")
+                                .foregroundStyle(.secondary)
+                        case .empty:
+                            ProgressView()
+                        @unknown default:
+                            EmptyView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 100)
+                    .clipShape(RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
+                    .accessibilityLabel("Optional artwork from the source metadata")
+                }
+
                 StudioStatusPill(
                     text: image.readiness.rawValue,
                     symbol: image.readiness.symbol,
@@ -924,7 +1001,7 @@ struct StudioImageInspector: View {
                 if image.readiness != .ready {
                     StudioNotice(
                         title: "Review before publishing",
-                        detail: "You can edit a disabled boot-profile draft for this image. PXEase keeps the ISO identity and readiness result authoritative; enabling or advertising it still requires the image and client-qualification gates to pass.",
+                        detail: image.readinessDetail + " You can edit a disabled boot-profile draft, but PXEase keeps the source identity and readiness result authoritative.",
                         symbol: "pencil.and.list.clipboard",
                         tint: StudioPalette.amber
                     )
@@ -944,6 +1021,15 @@ struct StudioImageInspector: View {
                         detail: note,
                         symbol: image.readiness.symbol,
                         tint: StudioPalette.readinessColor(image.readiness)
+                    )
+                }
+
+                if let qualificationDetail = image.qualificationDetail {
+                    StudioNotice(
+                        title: "Client publication review",
+                        detail: qualificationDetail,
+                        symbol: "network",
+                        tint: StudioPalette.amber
                     )
                 }
 
@@ -970,6 +1056,11 @@ struct StudioImageInspector: View {
                 }
                 StudioPropertyRow(title: "Size", value: image.formattedSize)
                 StudioPropertyRow(title: "Firmware", value: image.firmwareSummary)
+                Text(image.firmwareDetail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                StudioPropertyRow(title: "Metadata", value: image.metadataStateSummary)
                 if let layout = image.metadata["partition.layout"] {
                     StudioPropertyRow(title: "Partition layout", value: layout)
                 }
@@ -995,8 +1086,36 @@ struct StudioImageInspector: View {
                 )
                 StudioPropertyRow(
                     title: "Source mode",
-                    value: image.isReferencedOnly ? "Referenced · user-owned" : "Managed library copy"
+                    value: image.sourceKindSummary
                 )
+                if let target = image.metadata["hardware.target"] {
+                    StudioPropertyRow(title: "Hardware target", value: target)
+                }
+
+                if image.releaseChannelSummary != nil || image.latestReleaseSummary != nil {
+                    Divider()
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        Text("Release source")
+                            .font(StudioTypography.groupTitle)
+                        if let channel = image.releaseChannelSummary {
+                            StudioPropertyRow(title: "Channel", value: channel)
+                        }
+                        if let latest = image.latestReleaseSummary {
+                            StudioPropertyRow(title: "Latest reported", value: latest)
+                        }
+                        if let releaseChannelURL = image.releaseChannelURL {
+                            Button("Review newer release…", systemImage: "arrow.up.right.square") {
+                                NSWorkspace.shared.open(releaseChannelURL)
+                            }
+                            .buttonStyle(.bordered)
+                            .help("Open the explicitly supplied release source. PXEase will not replace the referenced ISO automatically.")
+                        }
+                        Text("Review only: replacing or updating a source remains an explicit, hash-verified operation.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
 
                 Divider()
                 let locationState = model.imageLocationState(for: image.id)

@@ -214,9 +214,21 @@ struct StudioBootProfilesView: View {
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Text("\(profile.installMode == .manual ? "Manual" : "Automated draft") · \(profile.firmware) · \(profile.timeoutSeconds)s")
+            if let reason = projection.unavailableReason(for: profile.id) {
+                Label("Publication review", systemImage: "network")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(StudioPalette.amber)
+                    .help(reason)
+                    .lineLimit(1)
+            }
+            Text("\(profile.installMode == .manual ? "Manual" : "Automated draft") · \(profile.firmwareDisplay) · \(profile.timeoutSeconds)s")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.tertiary)
+            if let target = profile.customization?.hardwareTarget {
+                Label(target.title, systemImage: "cpu")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -649,8 +661,7 @@ enum StudioBootMenuPresentation {
             return block.serviceMessage
         }
         guard image.readiness == .ready else {
-            return image.note
-                ?? "The image is \(image.readiness.rawValue.lowercased()) and is not eligible for the client menu."
+            return image.readinessDetail
         }
         guard !profile.allowedFirmware.isEmpty,
               Set(profile.allowedFirmware).isSubset(of: Set(image.supportedFirmware)) else {
@@ -689,12 +700,14 @@ enum StudioProfileEditorPolicy {
             edition: image.edition,
             language: image.metadata["windows.language"],
             architecture: architecture,
+            hardwareTarget: image.metadata["hardware.target"].flatMap(PXECore.BootHardwareTarget.init(rawValue:))
+                ?? .clientDecides,
             partitionLayout: image.metadata["partition.layout"],
             firmwareIntent: image.supportedFirmware,
             secureBootIntent: image.secureBoot ? .required : .unspecified,
             sourceMode: image.isReferencedOnly ? .referencedInPlace : .managedCopy,
             observedFacts: facts,
-            blockedReasons: image.readiness == .ready ? [] : [image.note ?? "Image readiness remains Action Required."],
+            blockedReasons: image.readiness == .ready ? [] : [image.readinessDetail],
             warnings: ["Draft values are not support evidence and cannot unlock publication."]
         )
     }
@@ -793,9 +806,9 @@ struct StudioCustomizationDraftSections: View {
             }
             TextField("Observed partition layout", text: optionalBinding(\PXECore.BootInstallCustomizationProfile.partitionLayout))
         } header: {
-            Text("Action Required metadata draft")
+            Text("Image and installation metadata")
         } footer: {
-            Text("Observed facts are retained with provenance. Suggestions and owner overrides remain draft values and never become support evidence.")
+            Text("Observed facts are retained with provenance. Hardware target is routing intent for exact driver selection; it never becomes support evidence by itself.")
         }
 
         Section {
@@ -1016,7 +1029,7 @@ struct StudioProfileEditor: View {
         !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && selectedImage != nil
             && (!profile.isEnabled || selectedImage?.readiness == .ready)
-            && !profile.allowedFirmware.isEmpty
+            && (!profile.isEnabled || !profile.allowedFirmware.isEmpty)
             && (!customScriptDraftEnabled || !profile.isEnabled)
             && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && installModeCanPersist
@@ -1043,6 +1056,13 @@ struct StudioProfileEditor: View {
         }
     }
 
+    private func hardwareTargetBinding() -> Binding<PXECore.BootHardwareTarget> {
+        Binding(
+            get: { customization.hardwareTarget ?? .clientDecides },
+            set: { customization.hardwareTarget = $0 }
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1052,6 +1072,17 @@ struct StudioProfileEditor: View {
                         ForEach(images) { image in
                             Text("\(image.presentationTitle) — \(image.metadataSummary)").tag(image.id)
                         }
+                    }
+                    Picker("Hardware target", selection: hardwareTargetBinding()) {
+                        ForEach(PXECore.BootHardwareTarget.allCases, id: \.self) { target in
+                            Text(target.title).tag(target)
+                        }
+                    }
+                    if let target = customization.hardwareTarget {
+                        Label(target.detail, systemImage: target == .clientDecides ? "person.2.wave.2" : "cpu")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if let selectedImage, selectedImage.readiness != .ready {
                         Label(

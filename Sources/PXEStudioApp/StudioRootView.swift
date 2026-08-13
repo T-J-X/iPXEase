@@ -180,6 +180,7 @@ struct StudioRootView: View {
         switch model.destination {
         case .overview: StudioOverviewView()
         case .images: StudioImageLibraryView()
+        case .drivers: StudioDriverSourcesView()
         case .downloads: StudioDownloadsView()
         case .profiles: StudioBootProfilesView()
         case .devices: StudioDevicesView()
@@ -293,6 +294,7 @@ private struct StudioSidebar: View {
             Section("Prepare") {
                 sidebarRow(.overview)
                 sidebarRow(.images, badge: model.snapshot.images.count)
+                sidebarRow(.drivers, badge: model.windowsDriverSources.count)
                 sidebarRow(.downloads, badge: activeDownloadCount)
                 sidebarRow(.profiles, badge: model.snapshot.profiles.filter(\.isEnabled).count)
             }

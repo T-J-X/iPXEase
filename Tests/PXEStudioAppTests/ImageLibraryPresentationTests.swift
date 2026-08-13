@@ -143,6 +143,65 @@ struct ImageLibraryPresentationTests {
         #expect(image.metadata["drivers.observed"]?.contains("VMD/RST") == true)
     }
 
+    @Test("Linux-style media exposes client-decides firmware fallback without claiming validation")
+    func clientDecidesFirmwareFallback() {
+        let linux = image(
+            id: UUID(),
+            name: "Debian installer",
+            family: .debian,
+            readiness: .ready
+        )
+        let windows = image(
+            id: UUID(),
+            name: "Windows installer",
+            family: .windows,
+            readiness: .actionRequired
+        )
+
+        #expect(linux.firmwareSummary == "Client decides · BIOS + UEFI fallback")
+        #expect(linux.firmwareDetail.contains("client may choose"))
+        #expect(windows.firmwareSummary == "Firmware not declared")
+        #expect(windows.readiness == .actionRequired)
+    }
+
+    @Test("source and metadata presentation distinguishes read-only references and trusted release hints")
+    func sourceAndReleaseMetadataPresentation() {
+        let image = image(
+            id: UUID(),
+            name: "Custom Linux",
+            family: .custom,
+            metadata: [
+                "artwork.url": "https://example.com/custom.png",
+                "release.channel": "Stable",
+                "release.channel.url": "https://example.com/releases",
+                "release.latest": "2026.08",
+            ],
+            isReferencedOnly: true
+        )
+
+        #expect(image.sourceKindSummary == "Reference in place · read-only")
+        #expect(image.metadataStateSummary == "4 observed metadata facts")
+        #expect(image.artworkURL?.scheme == "https")
+        #expect(image.releaseChannelURL?.host == "example.com")
+        #expect(image.latestReleaseSummary == "2026.08")
+    }
+
+    @Test("artwork and release hints reject credential-bearing URLs")
+    func unsafeRemoteMetadataIsIgnored() {
+        let image = image(
+            id: UUID(),
+            name: "Custom Linux",
+            family: .custom,
+            metadata: [
+                "artwork.url": "https://user:password@example.com/custom.png",
+                "release.channel.url": "http://example.com/releases",
+            ]
+        )
+
+        #expect(image.artworkURL == nil)
+        #expect(image.releaseChannelURL == nil)
+    }
+
     @Test("filters distinguish ready images from every attention state")
     func filters() {
         let ready = image(id: UUID(), name: "Ready", readiness: .ready)

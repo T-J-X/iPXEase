@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 enum StudioDestination: String, CaseIterable, Identifiable {
     case overview
     case images
+    case drivers
     case downloads
     case profiles
     case devices
@@ -22,6 +23,7 @@ enum StudioDestination: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "Overview"
         case .images: "Image Library"
+        case .drivers: "Drivers"
         case .downloads: "Downloads"
         case .profiles: "Boot Profiles"
         case .devices: "Devices & Sessions"
@@ -35,6 +37,7 @@ enum StudioDestination: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "circle.grid.cross"
         case .images: "square.stack.3d.up"
+        case .drivers: "cpu"
         case .downloads: "arrow.down.circle"
         case .profiles: "list.bullet.rectangle.portrait"
         case .devices: "laptopcomputer.and.arrow.down"
@@ -229,6 +232,10 @@ final class StudioAppModel {
     var windowsDriverSourceFailure: String? { windowsDriverSourceState.failure?.message }
     var windowsDriverSourcesAreStale: Bool {
         windowsDriverSourceState.freshness == .stale
+    }
+
+    var canManageWindowsDriverSources: Bool {
+        canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
     private var downloadState = StudioLoadableState(value: PXECore.DownloadListing())
     var downloadListing: PXECore.DownloadListing {
@@ -461,7 +468,7 @@ final class StudioAppModel {
             return selectedProfile.map(StudioInspectorContent.profile)
         case .devices:
             return selectedSession.map(StudioInspectorContent.session)
-        case .overview, .downloads, .activity, .diagnostics:
+        case .overview, .drivers, .downloads, .activity, .diagnostics:
             return .server
         case .network:
             return nil
@@ -1705,6 +1712,30 @@ final class StudioAppModel {
 
     func refreshWindowsDriverSources() {
         Task { await refreshWindowsDriverSources() }
+    }
+
+    func inspectAndAddWindowsDriverSource(from url: URL) {
+        guard canManageWindowsDriverSources else {
+            presentedError = "Stop PXE services and approve the privileged helper before adding a driver source."
+            return
+        }
+        let hasSecurityScope = url.startAccessingSecurityScopedResource()
+        Task { @MainActor [weak self] in
+            defer {
+                if hasSecurityScope { url.stopAccessingSecurityScopedResource() }
+            }
+            guard let self else { return }
+            do {
+                let inspection = try WindowsDriverInventory.inspect(url: url)
+                let record = inspection.reviewRecord(
+                    displayHint: url.lastPathComponent.isEmpty ? "Selected folder" : url.lastPathComponent
+                )
+                try await service.upsertWindowsDriverSource(record)
+                await refreshWindowsDriverSources()
+            } catch {
+                presentedError = "Could not add this driver source: \(error.localizedDescription)"
+            }
+        }
     }
 
     func refreshDownloads() async {

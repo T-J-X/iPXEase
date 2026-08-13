@@ -189,6 +189,7 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var checksum: String
     var importedAt: Date
     var note: String?
+    var qualificationNote: String? = nil
     var sourceFilename = ""
     var edition: String?
     var metadata: [String: String] = [:]
@@ -243,7 +244,85 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
         if let observed = meaningfulMetadataValue(metadata["firmware.observed"]) {
             return "Observed: \(observed) · Not validated"
         }
-        return secureBoot ? "UEFI + Secure Boot" : "Firmware not declared"
+        if secureBoot { return "UEFI + Secure Boot" }
+        switch family {
+        case .ubuntu, .debian, .fedora, .arch, .custom:
+            return "Client decides · BIOS + UEFI fallback"
+        case .windows:
+            return "Firmware not declared"
+        }
+    }
+
+    var firmwareDetail: String {
+        if !supportedFirmware.isEmpty {
+            return "Validated branches: \(supportedFirmware.map(\.rawValue).joined(separator: " + "))"
+        }
+        if meaningfulMetadataValue(metadata["firmware.observed"]) != nil {
+            return "Observed during inspection only; it is not a publication guarantee."
+        }
+        switch family {
+        case .ubuntu, .debian, .fedora, .arch, .custom:
+            return "The client may choose BIOS or UEFI. Publication still requires the image-specific renderer and client gates."
+        case .windows:
+            return "Choose and qualify a compatible firmware branch before enabling this image."
+        }
+    }
+
+    var sourceKindSummary: String {
+        isReferencedOnly ? "Reference in place · read-only" : "Managed library copy"
+    }
+
+    var metadataStateSummary: String {
+        if metadata.isEmpty {
+            return isReferencedOnly ? "Metadata pending preparation" : "Metadata not reported"
+        }
+        return "\(metadata.count) observed metadata fact\(metadata.count == 1 ? "" : "s")"
+    }
+
+    var readinessDetail: String {
+        if let note = meaningfulMetadataValue(note) { return note }
+        switch readiness {
+        case .ready:
+            return "Source metadata is ready for the current local checks; client qualification and publication policy still apply."
+        case .actionRequired:
+            return "Review the source, recipe, firmware, and exact client requirements before enabling this entry."
+        case .importing:
+            return "PXEase is still reading and validating this source in place."
+        case .unsupported:
+            return "This source is retained for reference but is not eligible for the current PXEase publication path."
+        }
+    }
+
+    var qualificationDetail: String? {
+        guard let qualificationNote = meaningfulMetadataValue(qualificationNote) else { return nil }
+        return qualificationNote
+    }
+
+    var artworkURL: URL? {
+        validatedHTTPSURL(metadata["artwork.url"])
+    }
+
+    var releaseChannelURL: URL? {
+        validatedHTTPSURL(metadata["release.channel.url"])
+    }
+
+    var releaseChannelSummary: String? {
+        meaningfulMetadataValue(metadata["release.channel"])
+    }
+
+    var latestReleaseSummary: String? {
+        meaningfulMetadataValue(metadata["release.latest"])
+    }
+
+    private func validatedHTTPSURL(_ value: String?) -> URL? {
+        guard let value = meaningfulMetadataValue(value),
+              let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https",
+              url.host != nil,
+              url.user == nil,
+              url.password == nil else { return nil }
+        return url
     }
 
     private func meaningfulMetadataValue(_ value: String?) -> String? {
@@ -298,6 +377,16 @@ struct StudioBootProfile: Identifiable, Hashable, Sendable {
     var revision: UInt64 = 1
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
+
+    var firmwareDisplay: String {
+        if !firmware.isEmpty { return firmware }
+        switch customization?.family {
+        case .ubuntu, .debian, .fedora, .archLinux, .custom:
+            return "Client decides"
+        case .windows, .unknown, nil:
+            return "Firmware pending"
+        }
+    }
 }
 
 /// Presentation-only copy of the immutable Active client menu. It never

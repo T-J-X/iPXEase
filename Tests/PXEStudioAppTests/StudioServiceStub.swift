@@ -44,6 +44,7 @@ final class StudioServiceStub: StudioServiceFacade {
     )] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
     var windowsDriverSourceResults: [Result<[WindowsDriverSourceRecord], any Error>] = []
+    var upsertedWindowsDriverSources: [WindowsDriverSourceRecord] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
     var recipePackActivationCalls: [RecipePackActivationRequest] = []
@@ -148,6 +149,10 @@ final class StudioServiceStub: StudioServiceFacade {
     func listWindowsDriverSources() async throws -> [WindowsDriverSourceRecord] {
         guard !windowsDriverSourceResults.isEmpty else { return [] }
         return try windowsDriverSourceResults.removeFirst().get()
+    }
+
+    func upsertWindowsDriverSource(_ record: WindowsDriverSourceRecord) async throws {
+        upsertedWindowsDriverSources.append(record)
     }
 
     func listImageLocations(for imageID: UUID) async throws -> ImageLocationDisclosureListing {
