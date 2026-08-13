@@ -509,3 +509,19 @@ attended GUI termination and clean no-listener boundary; `CURRENTLY RUNNING` is
 none; `STILL OPEN/NEXT` is the exact-image capture, then BIOS/UEFI Q0 and Q1;
 `BLOCKED/HUMAN GATE` is the named `HG-Q0-CAPTURE-START` user terminal action.
 R0 remains open; Section 19.1 remains open.
+
+## Current R0 execution status — fresh exact-image startup result and capture-lane correction — 2026-08-13T20:35:49Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact Ubuntu BIOS capture retry | `INCONCLUSIVE (offline health preflight)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T202820Z/` contains only `capture-app.log`, `cleanup.txt`, and empty `healthz.json` (`e3b0c442…b855`); no menu, manifest, serial, QEMU, or client result exists. |
+| Capture launcher and diagnostics correction | `PASS (bounded source/test/toolchain subset)` | Commit `3275d32` launches the capture app in the logged-in console user’s bootstrap session, records launcher/app identities, rejects duplicate GUI instances, and logs asynchronous capture startup errors. Beta-5 `Scripts/check.sh` passed 22 ReleaseTooling, 194 App, 434 Service, 91 Core tests, XcodeGen, arm64/x86_64 build, fixture guard, and Q2 scaffold smoke. |
+| `HG-Q0-CAPTURE-START` exact-image publication/capture | `OPEN / named Human Gate` | Rerun the exact Ubuntu UUID `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F` capture using the corrected repository launcher; no durable profile enablement or source mutation is permitted. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2, Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No dependent MUST gate advances from the third startup-only capture. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+retained inconclusive retry plus the committed console-session launcher
+correction and beta-5 local gate; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the corrected exact-image capture, then BIOS/UEFI Q0 and
+Q1; `BLOCKED/HUMAN GATE` is the named `HG-Q0-CAPTURE-START` user terminal
+action. R0 remains open; Section 19.1 remains open.

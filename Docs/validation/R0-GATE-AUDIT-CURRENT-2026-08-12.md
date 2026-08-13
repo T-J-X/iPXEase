@@ -1104,3 +1104,51 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
   action, not a completion or a Q0 acceptance.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — fresh exact-image startup result and capture-lane correction — 2026-08-13T20:35:49Z
+
+### COMPLETE since the last update
+
+- The user reran the exact Ubuntu BIOS capture. Fresh retained root
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T202820Z/`
+  contains only `capture-app.log`, `cleanup.txt`, and an empty `healthz.json`;
+  no `menu.ipxe`, `manifest.txt`, `serial.log`, or QEMU process exists. The
+  authoritative classification is `INCONCLUSIVE (offline health preflight)`,
+  not a Q0/client result. The empty health hash is
+  `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- The current source HEAD is clean at
+  `3275d3243f3322f1f3d2a1c354454e4c0204617e`. Under Xcode beta 5
+  `27A5237l`, Apple Swift 6.4, SDK 27.0, and complete strict concurrency,
+  `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh`
+  passed SwiftPM, 22 ReleaseTooling tests, 194 App tests, 434 Service tests,
+  91 Core tests, XcodeGen determinism, arm64/x86_64 build, fixture guard, and
+  Q2 scaffold smoke.
+- Commit `3275d32` corrects the capture lane to launch PXEase in the logged-in
+  console user's bootstrap session, retain launcher/app identities, reject a
+  duplicate capture GUI, and emit capture startup errors to the retained log.
+
+### CURRENTLY RUNNING
+
+- None. PXEase is offline, no QEMU client is running, no TCP 9090 or UDP
+  67/69/4011 listener is active, and only the installed root helper remains.
+
+### STILL OPEN/NEXT
+
+- The named `HG-Q0-CAPTURE-START` must be rerun once more using the corrected
+  repository launcher. A successful boundary must retain health, an eligible
+  exact-image menu, manifest/hashes, resource requests, client serial output,
+  and cleanup before BIOS Q0, UEFI Q0, or Ubuntu Q1 can advance.
+- The source observability correction is committed but the installed app has
+  not yet been replaced by this commit; no installed/release/freeze claim is
+  inferred. Durable profile enablement, source-media mutation, vendor-specific
+  networking, Windows/physical/UI/release/install/fresh-clone, S39 soak, and
+  Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-CAPTURE-START` remains the active bounded Human Gate. The user must
+  run the exact capture command in the authenticated root shell; the assistant
+  cannot enter the sudo password. The fresh 20:28Z attempt is retained as
+  inconclusive and does not satisfy Q0.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
