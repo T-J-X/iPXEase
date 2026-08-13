@@ -1,7 +1,7 @@
-# Current TestInventoryRecord — 2026-08-13 Slice J checkpoint
+# Current TestInventoryRecord — 2026-08-13 Swift 6.4 checkpoint
 
-This record supersedes the 2026-08-12 inventory for source checkpoint `7fb8517`
-(`Add bounded Q0 product transaction launcher`). Counts are derived from
+This record supersedes the 2026-08-12 inventory for source checkpoint `c5a55f6`
+(`Harden sandboxed test fixture boundaries`). Counts are derived from
 the current source tree and the single full non-UI beta-5 campaign below.
 This is source/test evidence only; it is not package, install, client, or
 release evidence.
@@ -9,10 +9,10 @@ release evidence.
 | Inventory | Count | Basis |
 |---|---:|---|
 | Integration declarations | 22 | `Tests/PXEStudioIntegrationTests` |
-| App declarations | 191 | `Tests/PXEStudioAppTests` |
+| App declarations | 192 | `Tests/PXEStudioAppTests` |
 | Service declarations | 430 | `Tests/PXEServiceKitTests` |
 | Core declarations | 91 | `Tests/PXECoreTests` |
-| Non-UI declarations | **734** | Sum of the four rows above |
+| Non-UI declarations | **735** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
 | ReleaseTooling tests | **21** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
@@ -24,18 +24,26 @@ targets, with no zero-test filter and parallel testing disabled.
 
 Authoritative full result:
 
-- `/Users/terry/PXE-Evidence/2026-08-13/q0-product-full-nonui-current-rerun2/public-summary.json`
-  — top-level `totalTestCount=734`, `passedTests=734`, `failedTests=0`,
+- `/Users/terry/PXE-Evidence/2026-08-13/ui-transition-159960b-full-nonui-v5-20260813T1443Z/public-summary.json`
+  — top-level `totalTestCount=735`, `passedTests=735`, `failedTests=0`,
   `skippedTests=0`, `result=Passed`.
+  The device aggregate reports 740 because three tests use dynamic parameters;
+  the top-level total and live declaration inventory are authoritative.
 - The retained qualification directory is
-  `/Users/terry/PXE-Evidence/2026-08-13/q0-product-full-nonui-current-rerun2/`.
+  `/Users/terry/PXE-Evidence/2026-08-13/ui-transition-159960b-full-nonui-v5-20260813T1443Z/`.
+  Its qualification record captures the exact Xcode beta 5 / Swift 6.4
+  toolchain and effective strict-concurrency settings. The run was captured
+  from the worktree immediately before `c5a55f6`; it is source/test evidence,
+  not a fresh clean-tip, package, install, or release qualification.
 
 The focused ReleaseTooling result is supporting evidence:
 
-- `/Users/terry/PXE-Evidence/2026-08-13/q0-product-release-tooling-current-rerun3/ReleaseTooling.xcresult`
-  — 21 executed, 21 passed, 0 failed, 0 skipped.
+- `/Users/terry/PXE-Evidence/2026-08-13/releasetooling-harness-fix-159960b-v8/ReleaseTooling.xcresult`
+  and `xcodebuild.log` — 21 executed, 21 passed, 0 failed, 0 skipped.
 
-The prior 733/717-declaration records and all earlier counts remain historical.
+The prior 734/733/717-declaration records and all earlier counts remain
+historical. The 14 UI methods remain a separate baseline/refinement inventory;
+this record does not claim UI 14/14.
 Future acceptance inventories must be regenerated at the final candidate and
 must reconcile selected tests, skips, zero-test filters, and public XCResult
 summaries.

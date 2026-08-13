@@ -3,11 +3,12 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test tip is clean `5837420`
-(`Qualify Windows session admission with Swift 6.4`). The corrected
-source-of-truth `productName: PXE Studio`, typed session-scoped SMB admission
-boundary, and regenerated shared scheme are included in this tip. The latest
-current-tip beta-5 result is bound to this clean commit.
+**Source/test checkpoint under audit:** clean `c5a55f6`
+(`Harden sandboxed test fixture boundaries`). The generated project, bundled
+test-fixture boundary, and deadlock-safe ReleaseTooling harness are included
+in this tip. The latest full beta-5 result was captured from the immediately
+preceding equivalent worktree and is recorded as source/test evidence, not as
+a fresh clean-tip manifest-bound run.
 This documentation checkpoint does not make the source tip package, installed,
 fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
@@ -22,17 +23,19 @@ fresh-clone, final-release, or soak qualified.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 717 non-UI declarations (21 integration,
-  186 app, 419 service, 91 core), 14 ProductionLaunch UI methods, and 20
-  ReleaseTooling tests. The current-tip public beta-5 result
-  `/Users/terry/Documents/PXE-Evidence/2026-08-13/swift64-5837420-20260813T1230Z/nonui.xcresult`
-  proves 717/717 non-UI tests passed with
-  0 failed/skipped; its 21 Integration declarations include all 20
-  ReleaseTooling tests. The retained qualification record binds this result to
-  Xcode 27 beta 5 build `27A5237l`, Apple Swift 6.4
-  `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools 6.4, language mode `.v6` /
-  `SWIFT_VERSION=6.0`, and complete strict concurrency. Exact paths and
-  summaries are recorded in `TEST_INVENTORY_CURRENT_2026-08-12.md`.
+- The current dynamic inventory is 735 non-UI declarations (22 integration,
+  192 app, 430 service, 91 core), 14 ProductionLaunch UI methods, and 21
+  ReleaseTooling tests. The authoritative public beta-5 result
+  `/Users/terry/PXE-Evidence/2026-08-13/ui-transition-159960b-full-nonui-v5-20260813T1443Z/public-summary.json`
+  proves 735/735 top-level non-UI tests passed with 0 failed/skipped. The
+  device aggregate is 740 only because three tests ran with dynamic
+  parameters. The qualification record binds the toolchain to Xcode 27 beta 5
+  `27A5237l`, Apple Swift 6.4 `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools
+  6.4, `.v6` / `SWIFT_VERSION=6.0`, and complete strict concurrency. The
+  focused ReleaseTooling result
+  `/Users/terry/PXE-Evidence/2026-08-13/releasetooling-harness-fix-159960b-v8/ReleaseTooling.xcresult`
+  proves 21/21 with 0 failed/skipped. Exact paths and summaries are recorded
+  in `TEST_INVENTORY_CURRENT_2026-08-13.md`.
 - XcodeGen was regenerated twice after the product-name correction; the
   corrected PBX hash is
   `dc02f2ab4037c8492ee3b1f6a13e605ad95e2ee917bcf8b65ea5e5f9b65a2c32` and
@@ -46,9 +49,9 @@ fresh-clone, final-release, or soak qualified.
   sending a signal. The current beta-5 public ReleaseTooling result
   `ReleaseTooling-c444aba.xcresult` proves 21/21, 0 failed/skipped; the
   additional integration declaration is the ownership contract test.
-- The current Swift 6.4 qualification harness and commit-bound result are
-  retained in `/Users/terry/Documents/PXE-Evidence/2026-08-13/swift64-5837420-20260813T1230Z/`.
-  It captured effective settings for all ten project targets and completed
+- The current Swift 6.4 qualification harness and result are retained in
+  `/Users/terry/PXE-Evidence/2026-08-13/ui-transition-159960b-full-nonui-v5-20260813T1443Z/`.
+  It captured effective settings for all project targets and completed
   build-for-testing followed by test-without-building with a public non-zero
   result. This is a local toolchain/source gate only; it does not close UI,
   Windows guest, client/network, package, fresh-clone, release, soak, or
@@ -555,3 +558,28 @@ result. No installed candidate was replaced.
 | Installed visual recheck, UI 14/14, accessibility, final package/install/fresh-clone/release, S39, Section 19.1 | `OPEN` | The installed candidate remains unchanged; the prior 9 PASS / 5 FAIL UI baseline and interrupted complete-suite truth remain authoritative until the later UI/refinement and release stages. |
 
 Last reconciled against source/evidence tip: `159960b`.
+
+## Current Swift 6.4 fixture-boundary checkpoint — 2026-08-13T14:45:00Z
+
+This append-only checkpoint records source/test checkpoint `c5a55f6`
+(`Harden sandboxed test fixture boundaries`). The ReleaseTooling and component
+tests now use bundled, test-target-owned fixtures rather than repository paths
+that can block or escape the Xcode test sandbox; child output is drained through
+retained temporary logs rather than an undrained pipe. The generated project
+was regenerated twice deterministically after these project-input changes; the
+retained verifier is
+`/Users/terry/PXE-Evidence/2026-08-13/fixture-boundary-fix-159960b-v1/verify-generated-scheme.log`.
+
+| Gate / inventory | Current result | Exact evidence / boundary |
+|---|---|---|
+| Current non-UI Swift 6.4 beta-5 selection | `PASS (source/test subset)` | `/Users/terry/PXE-Evidence/2026-08-13/ui-transition-159960b-full-nonui-v5-20260813T1443Z/public-summary.json` reports top-level 735/735 passed, 0 failed, 0 skipped. The live declaration floor is 22 integration, 192 app, 430 service, and 91 core. The device aggregate is 740 because three tests use dynamic parameters; 735 is the authoritative declaration/result total. |
+| ReleaseTooling harness | `PASS (21/21)` | `/Users/terry/PXE-Evidence/2026-08-13/releasetooling-harness-fix-159960b-v8/ReleaseTooling.xcresult` and `xcodebuild.log` report 21 executed, 21 passed, 0 failed, 0 skipped. |
+| Exact Apple Swift 6.4 toolchain | `PASS (local toolchain subset)` | The qualification record in the full-result directory captures Xcode beta 5 `27A5237l`, Apple Swift 6.4 `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools 6.4, `.v6`, `SWIFT_VERSION=6.0`, and `SWIFT_STRICT_CONCURRENCY=complete`. |
+| UI methods and installed visual acceptance | `OPEN` | 14 UI methods remain a separate baseline/refinement gate; the historical baseline is 9 PASS/5 FAIL and the complete suite was interrupted. The jump/layout correction is bounded source/test evidence only; the installed binary was not replaced by `c5a55f6`. |
+| Windows Q2, live IPv4 PXE/Q0/Q1, final package/install/fresh-clone/release, S39, Section 19.1 | `OPEN` | No real SMB provider/ACL worker, live Setup browse, WinPE/DISM guest outcome, eligible product-published PXE menu, final candidate release, or frozen 24-hour soak is inferred from this source/test checkpoint. |
+
+The full run was captured from the equivalent worktree immediately before
+`c5a55f6`; it is retained source/test evidence and is not a fresh clean-tip,
+package, installed-state, client, or release qualification. The current audit
+and inventory record are `Docs/validation/TEST_INVENTORY_CURRENT_2026-08-13.md`.
+R0 remains OPEN and Section 19.1 remains OPEN.

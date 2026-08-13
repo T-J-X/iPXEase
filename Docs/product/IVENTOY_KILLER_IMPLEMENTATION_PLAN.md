@@ -268,3 +268,27 @@ Reduce Motion-aware workspace transitions, and bounds the UI resize helper.
 | Installed visual recheck, UI 14/14, accessibility, final package/install/fresh-clone/release, live PXE, Windows guest, 24-hour soak, Section 19.1 | `OPEN` | Commit `159960b` was not installed. The existing 9 PASS / 5 FAIL baseline, interrupted complete-suite result, and all live-client/release boundaries remain authoritative. |
 
 Last reconciled against source/evidence tip: `159960b`.
+
+## Current R0 execution status — Swift 6.4 fixture-boundary checkpoint 2026-08-13T14:45:00Z
+
+This append-only checklist consumer records source/test checkpoint `c5a55f6`
+(`Harden sandboxed test fixture boundaries`). Historical baseline rows remain
+unchanged. The ReleaseTooling and component test fixtures are now staged into
+their owning test bundles, and child output capture is bounded without an
+undrained pipe. The generated project was regenerated twice deterministically;
+the verifier log is retained at
+`/Users/terry/PXE-Evidence/2026-08-13/fixture-boundary-fix-159960b-v1/verify-generated-scheme.log`.
+
+| iVentoy-killer deliverable | Current classification | Exact evidence / boundary |
+|---|---|---|
+| Current Swift 6.4 non-UI source/test baseline | `PASS (bounded subset)` | `/Users/terry/PXE-Evidence/2026-08-13/ui-transition-159960b-full-nonui-v5-20260813T1443Z/public-summary.json` reports 735/735 top-level passed, 0 failed, 0 skipped. Inventory: 22 integration, 192 app, 430 service, 91 core; 14 UI methods and 21 ReleaseTooling tests are separate. Dynamic-parameter device aggregate 740 is not the declaration floor. |
+| ReleaseTooling harness and fixture isolation | `PASS (21/21)` | `/Users/terry/PXE-Evidence/2026-08-13/releasetooling-harness-fix-159960b-v8/ReleaseTooling.xcresult` and `xcodebuild.log` report 21/21 passed, 0 failed/skipped. |
+| Workspace/Image Library jump correction | `PASS (bounded source/test subset)` | `159960b` UI evidence remains bounded to the retained WideNetworkWorkspace and InspectorPresentation results; it is not installed-binary or 14/14 acceptance. |
+| Live IPv4 PXE/Q0/Q1 client/data plane | `OPEN` | The earlier QEMU/iPXE evidence reached DHCP and the PXEase HTTP path but had no eligible published menu and ended “Nothing to boot”; no Ubuntu BIOS/UEFI terminal result is proved. |
+| Windows Q2 provider/SMB2/3/WinPE/DISM/attended/unattended path | `OPEN` | Local contracts and worker readiness remain bounded subsets; no live provider, Setup browse, derived-WIM servicing, trust/revocation, or guest completion is proved. |
+| UI 14/14/accessibility, final package/install/fresh-clone/release, frozen 24-hour soak, Section 19.1 | `OPEN` | The historical 9 PASS/5 FAIL UI baseline and interrupted complete-suite truth remain authoritative. The installed binary was not replaced by `c5a55f6`; package/install/final-release and soak remain deferred until a genuinely frozen candidate. |
+
+Last reconciled against source/test checkpoint `c5a55f6` and the exact evidence
+paths above. The full run was captured immediately before that commit, so this
+row is source/test evidence only and must not be reused as package, installed,
+fresh-clone, client, or final-release qualification.
