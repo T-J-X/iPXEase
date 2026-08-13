@@ -134,10 +134,16 @@ capture_app_log="$evidence_root/capture-app.log"
 qemu_pid=""
 cleanup_done=0
 capture_app_pid=""
+capture_app_pids=""
+capture_app_ruid=""
+capture_app_euid=""
+capture_app_uid=""
+capture_app_user=""
 capture_launcher_pid=""
 capture_console_user=""
 capture_console_uid=""
 capture_started=0
+capture_owned_pids=""
 
 menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
@@ -145,18 +151,26 @@ menu_contains_boot_entry() {
 }
 
 capture_process_pids() {
-  [[ -n "${capture_executable:-}" ]] || return 0
-  ps -axo pid=,command= | awk -v executable="$capture_executable" \
-    'index($0, executable) { print $1 }'
+  [[ -n "${capture_executable:-}" && -n "${capture_console_uid:-}" ]] || return 0
+  "$project_root/Scripts/q0-capture-process-pids.sh" "$capture_executable" "$capture_console_uid"
 }
 
-terminate_capture_pid() {
-  local pid="$1"
+capture_pid_is_owned() {
+  local pid="$1" executable="$2" uid="$3"
+  [[ "$pid" =~ '^[0-9]+$' ]] || return 1
+  "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid" |
+    /usr/bin/awk -v expected_pid="$pid" '$1 == expected_pid { found = 1 } END { exit(found ? 0 : 1) }'
+}
+
+terminate_owned_process_pid() {
+  local pid="$1" executable="$2" uid="$3"
   [[ "$pid" =~ '^[0-9]+$' ]] || return 0
   if kill -0 "$pid" >/dev/null 2>&1; then
+    capture_pid_is_owned "$pid" "$executable" "$uid" || return 0
     kill -TERM "$pid" >/dev/null 2>&1 || true
     sleep 2
     if kill -0 "$pid" >/dev/null 2>&1; then
+      capture_pid_is_owned "$pid" "$executable" "$uid" || return 0
       kill -KILL "$pid" >/dev/null 2>&1 || true
     fi
   fi
@@ -183,9 +197,12 @@ cleanup() {
     cleanup_state="already-exited"
   fi
   if [[ "$capture_started" == 1 ]]; then
-    terminate_capture_pid "$capture_app_pid"
+    for capture_pid in ${(f)capture_owned_pids}; do
+      [[ -n "$capture_pid" ]] || continue
+      terminate_owned_process_pid "$capture_pid" "$capture_executable" "$capture_console_uid"
+    done
     if [[ -n "$capture_launcher_pid" && "$capture_launcher_pid" != "$capture_app_pid" ]]; then
-      terminate_capture_pid "$capture_launcher_pid"
+      terminate_owned_process_pid "$capture_launcher_pid" "/bin/launchctl" "0"
     fi
   fi
   {
@@ -195,6 +212,10 @@ cleanup() {
     print "owned-mac: $client_mac"
     print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
     print "capture-app-pid: ${capture_app_pid:-none}"
+    print "capture-app-ruid: ${capture_app_ruid:-none}"
+    print "capture-app-euid: ${capture_app_euid:-none}"
+    print "capture-app-uid: ${capture_app_uid:-none}"
+    print "capture-app-user: ${capture_app_user:-none}"
     print "capture-launcher-pid: ${capture_launcher_pid:-none}"
     print "capture-console-user: ${capture_console_user:-none}"
     print "capture-console-uid: ${capture_console_uid:-none}"
@@ -216,11 +237,12 @@ if [[ -n "$capture_image_id" ]]; then
     fail "could not resolve console user UID: $capture_console_user"
   capture_home="$(dscl . -read "/Users/$capture_console_user" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
   [[ -n "$capture_home" && -d "$capture_home" ]] || fail "could not resolve console user home: $capture_console_user"
+  [[ -x "$project_root/Scripts/q0-capture-process-pids.sh" ]] || fail "capture process matcher is unavailable"
 
-  existing_capture_pids="$(capture_process_pids || true)"
+  existing_capture_pids="$(capture_process_pids)" || fail "could not inspect existing capture process identity"
   [[ -z "$existing_capture_pids" ]] || fail "capture app is already running; quit it through attended UI before retrying"
 
-  launchctl asuser "$capture_console_uid" /usr/bin/env \
+  launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- /usr/bin/env \
     HOME="$capture_home" USER="$capture_console_user" LOGNAME="$capture_console_user" \
     "$capture_executable" \
     -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
@@ -229,7 +251,23 @@ if [[ -n "$capture_image_id" ]]; then
   capture_launcher_pid=$!
   capture_started=1
   sleep 2
-  capture_app_pid="$(capture_process_pids | head -n 1 || true)"
+  capture_app_pids="$(capture_process_pids)" || \
+    fail "could not inspect capture process identity after launch"
+  capture_owned_pids="$capture_app_pids"
+  capture_app_pid_count="$(print -r -- "$capture_app_pids" | /usr/bin/awk 'NF { count++ } END { print count + 0 }')"
+  (( capture_app_pid_count == 1 )) || \
+    fail "capture app identity count was $capture_app_pid_count; expected exactly one console-user process"
+  capture_app_pid="$capture_app_pids"
+  capture_identity="$(/bin/ps -p "$capture_app_pid" -o ruid=,uid=,user= | /usr/bin/awk 'NF { print $1, $2, $3; exit }')"
+  capture_identity_field_count="$(print -r -- "$capture_identity" | /usr/bin/awk 'NF { count += NF } END { print count + 0 }')"
+  (( capture_identity_field_count == 3 )) || fail "capture app identity was not exactly ruid, euid, user"
+  capture_app_ruid="${capture_identity%% *}"
+  capture_identity="${capture_identity#* }"
+  capture_app_euid="${capture_identity%% *}"
+  capture_app_user="${capture_identity#* }"
+  [[ "$capture_app_ruid" == "$capture_console_uid" && "$capture_app_euid" == "$capture_console_uid" ]] || \
+    fail "capture app credentials were ruid=$capture_app_ruid euid=$capture_app_euid; expected console uid $capture_console_uid"
+  capture_app_uid="$capture_app_euid"
 fi
 
 if [[ "$firmware" == uefi ]]; then
@@ -293,6 +331,10 @@ fi
   print "capture-image-id: ${capture_image_id:-none}"
   print "capture-duration-seconds: ${capture_duration_seconds:-none}"
   print "capture-app-pid: ${capture_app_pid:-none}"
+  print "capture-app-ruid: ${capture_app_ruid:-none}"
+  print "capture-app-euid: ${capture_app_euid:-none}"
+  print "capture-app-uid: ${capture_app_uid:-none}"
+  print "capture-app-user: ${capture_app_user:-none}"
   print "capture-launcher-pid: ${capture_launcher_pid:-none}"
   print "capture-console-user: ${capture_console_user:-none}"
   print "capture-console-uid: ${capture_console_uid:-none}"

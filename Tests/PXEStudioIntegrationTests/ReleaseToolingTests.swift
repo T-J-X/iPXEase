@@ -20,6 +20,7 @@ struct ReleaseToolingTests {
             "Scripts/Installer/postinstall",
             "Scripts/LocalInstaller/postinstall",
             "Scripts/run-phase0-evidence.sh",
+            "Scripts/q0-capture-process-pids.sh",
             "Scripts/run-q0-product-transaction.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
@@ -77,6 +78,76 @@ struct ReleaseToolingTests {
         #expect(source.contains("launchctl asuser"))
         #expect(source.contains("capture-console-user"))
         #expect(source.contains("capture-launcher-pid"))
+        #expect(source.contains("/usr/bin/sudo -n -u"))
+        #expect(source.contains("capture-app-uid"))
+    }
+
+    @Test("Q0 capture process matcher rejects self and substring matches")
+    func q0CaptureProcessMatcherIdentity() throws {
+        let matcher = repositoryRoot.appendingPathComponent("Scripts/q0-capture-process-pids.sh")
+        let fixtureRoot = try temporaryDirectory(named: "q0-capture-matcher")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+        let consoleExecutable = URL(fileURLWithPath: "/usr/bin/yes")
+
+        let currentUID = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/id"),
+            arguments: ["-u"],
+            environment: [:]
+        )
+        #expect(currentUID.status == 0)
+        let currentUIDValue = currentUID.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(!currentUIDValue.isEmpty)
+
+        let selfInspection = try run(
+            executable: matcher,
+            arguments: [fixtureRoot.appendingPathComponent("self-inspection-\(UUID().uuidString)/capture-client").path, currentUIDValue],
+            environment: [:],
+            timeout: 5
+        )
+        #expect(selfInspection.status == 0)
+        #expect(selfInspection.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        let consoleProcess = Process()
+        consoleProcess.executableURL = consoleExecutable
+        consoleProcess.arguments = []
+        consoleProcess.standardOutput = FileHandle.nullDevice
+        consoleProcess.standardError = FileHandle.nullDevice
+        try consoleProcess.run()
+        defer {
+            if consoleProcess.isRunning {
+                consoleProcess.terminate()
+                consoleProcess.waitUntilExit()
+            }
+        }
+
+        let exact = try run(
+            executable: matcher,
+            arguments: [consoleExecutable.path, currentUIDValue],
+            environment: [:],
+            timeout: 5
+        )
+        #expect(exact.status == 0)
+        let exactPIDs = exact.output.split(whereSeparator: \.isNewline).map(String.init)
+        #expect(exactPIDs == [String(consoleProcess.processIdentifier)])
+
+        let owner = try run(
+            executable: URL(fileURLWithPath: "/bin/ps"),
+            arguments: ["-p", String(consoleProcess.processIdentifier), "-o", "ruid=,uid="],
+            environment: [:]
+        )
+        #expect(owner.status == 0)
+        let ownerIDs = owner.output.split(whereSeparator: \.isWhitespace).map(String.init)
+        #expect(ownerIDs == [currentUIDValue, currentUIDValue])
+
+        let substring = try run(
+            executable: matcher,
+            arguments: [consoleExecutable.path + "-shadow", currentUIDValue],
+            environment: [:],
+            timeout: 5
+        )
+        #expect(substring.status == 0)
+        #expect(substring.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     @Test("latest local launcher includes direct Xcode products")
@@ -766,7 +837,8 @@ struct ReleaseToolingTests {
     private func run(
         executable: URL,
         arguments: [String],
-        environment: [String: String]
+        environment: [String: String],
+        timeout: TimeInterval? = nil
     ) throws -> (status: Int32, output: String) {
         let process = Process()
         // Keep child output off an undrained Pipe. A release script can emit
@@ -779,6 +851,7 @@ struct ReleaseToolingTests {
         FileManager.default.createFile(atPath: outputURL.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: outputURL) }
         let output = try FileHandle(forWritingTo: outputURL)
+        defer { try? output.close() }
         process.executableURL = executable
         process.arguments = arguments
         // The Swift Testing host runs inside the app container. Resolving the
@@ -797,8 +870,19 @@ struct ReleaseToolingTests {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        process.waitUntilExit()
-        try output.close()
+        if let timeout {
+            let deadline = Date().addingTimeInterval(timeout)
+            while process.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            if process.isRunning {
+                process.terminate()
+                process.waitUntilExit()
+                throw ReleaseToolingFixtureError.commandTimedOut(executable.path)
+            }
+        } else {
+            process.waitUntilExit()
+        }
         let data = try Data(contentsOf: outputURL)
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
     }
@@ -808,6 +892,7 @@ private final class ReleaseToolingBundleAnchor: NSObject {}
 
 private enum ReleaseToolingFixtureError: Error {
     case commandFailed(String)
+    case commandTimedOut(String)
 }
 
 private extension Data {
