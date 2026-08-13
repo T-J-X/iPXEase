@@ -658,6 +658,46 @@ Section 19.1 remain OPEN.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 
+## Goal-mode status — exact-image capture startup boundary — 2026-08-13T20:20:01Z
+
+### COMPLETE since the last update
+
+- The authorized exact-image capture was attempted twice with the authoritative
+  Ubuntu UUID `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F`, BIOS firmware, and a
+  120-second bounded lifetime. Fresh evidence roots are
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T201637Z/`
+  and `.../q0-product-seabios-20260813T201700Z/`.
+- Both attempts fail closed at HTTP health preflight: `healthz.json` is empty,
+  no menu/serial/QEMU artifacts were produced, and cleanup records
+  `qemu-pid: none`, `cleanup-status: already-exited`, and no remaining owned
+  or capture-app processes. This is `INCONCLUSIVE` startup evidence, not a
+  Q0 client or product-publication result.
+
+### CURRENTLY RUNNING
+
+- None. TCP 9090 and UDP 67/69/4011 have no listeners and no QEMU process is
+  running. The installed PXEase GUI process remains resident despite attended
+  Quit requests; the root helper remains resident by policy.
+
+### STILL OPEN/NEXT
+
+- The next bounded action is to fully quit the resident installed GUI through
+  the attended UI, verify its process absence without killing it from the shell,
+  then rerun the same exact-image capture into a fresh evidence root. No
+  durable Ubuntu profile enablement or source copy is permitted.
+- After a successful capture, execute the BIOS/UEFI `HG-Q0-START` and Q1
+  sequences. Windows/physical/UI/accessibility/release/install/fresh-clone,
+  S39 soak, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- The bounded startup blocker is the resident installed GUI/single-instance
+  boundary: the capture executable launched and exited, but no service became
+  reachable while the existing GUI process remained. No shell process kill was
+  used or authorized.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
 ## Goal-mode status — authoritative installed catalog identity captured — 2026-08-13T20:14:55Z
 
 ### COMPLETE since the last update

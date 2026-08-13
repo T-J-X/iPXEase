@@ -450,6 +450,21 @@ installed readiness/fail-closed boundary; `CURRENTLY RUNNING` is none;
 Q0/Q1; `BLOCKED/HUMAN GATE` is the bounded administrator catalog/capture
 authorization. R0 remains open; Section 19.1 remains open.
 
+## Current R0 execution status — exact-image capture startup boundary — 2026-08-13T20:20:01Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact Ubuntu capture attempt | `INCONCLUSIVE (offline health preflight)` | Fresh roots `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T201637Z/` and `.../q0-product-seabios-20260813T201700Z/` retain empty `healthz.json`, capture-app logs, and cleanup with no QEMU or remaining owned process. No menu, serial, or live client result exists. |
+| Installed PXEase lifecycle | `OPEN / bounded startup blocker` | No listeners remain, but the installed GUI process stayed resident after attended Quit requests while the capture executable exited. No shell kill was used. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / HG-Q0-START` | The capture did not reach eligible publication or QEMU; the prior online attempt remains fallback-only. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, release/install/fresh-clone, S39, and Section 19.1 | `OPEN` | No dependent MUST gate advances from this startup-only result. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+retained exact-image startup evidence and clean cleanup; `CURRENTLY RUNNING` is
+none; `STILL OPEN/NEXT` is fully quit the resident GUI, recapture, then Q0/Q1;
+`BLOCKED/HUMAN GATE` is the bounded installed single-instance startup boundary.
+R0 remains open; Section 19.1 remains open.
+
 ## Current R0 execution status — authoritative installed catalog identity captured — 2026-08-13T20:14:55Z
 
 | iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
