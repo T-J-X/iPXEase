@@ -101,6 +101,16 @@ Add-Command "DISM online identity" {
     & dism.exe /English /Online /Get-Intl
 }
 
+Add-Command "DISM engine version and servicing packages" {
+    & dism.exe /English /Get-Version
+    & dism.exe /English /Online /Get-Packages
+}
+
+Add-Command "Installed hotfix inventory" {
+    Get-HotFix | Sort-Object InstalledOn, HotFixID |
+        Select-Object HotFixID, Description, InstalledOn, InstalledBy, Caption
+}
+
 function Add-FileEvidence {
     param([string]$Label, [string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) {
