@@ -263,7 +263,7 @@ This is the observed planning snapshot, not an instruction to assume it remains 
 | Installed helper | receipt `dev.pxestudio.local-helper.component` version 1; embedded `dev.pxestudio.daemon`, thin arm64 ad hoc, CDHash `e2c222b090f5067631fa27da59edf33912c8ca1f`; launchd service running | Capture receipt, plist, pair manifest, CDHashes, process, ports, and ownership anew |
 | Installed listeners | No PXE data-plane listener was visible to the unprivileged audit on UDP 67/69/4011 or TCP 8080 while idle | Make a privileged inert-launch/listener check a permanent smoke gate |
 | Pair/state | root:wheel schema-1 pair manifest under `/Library/Application Support/PXEase` matched the exact hashes/IDs; older `/Library/Application Support/PXE Studio` data root was permission-denied to the audit user | Back up and run redacted schema/`quick_check` inspection with administrator approval before migration |
-| Project target | macOS 26, Swift language mode 6, complete strict concurrency; package tools 6.2 | Preserve deployment and language mode until an ADR proves a change |
+| Project target | macOS 26, Swift 6.4 toolchain, language mode 6, complete strict concurrency; package tools 6.4 | Preserve deployment and language mode until an ADR proves a change |
 | Direct packages | SwiftNIO 2.101.3; Sparkle 2.9.4 | Keep NIO; upgrade Sparkle to 2.9.5 in a dedicated security slice |
 | Transitive packages | swift-atomics 1.3.1; swift-collections 1.6.0; swift-system 1.7.5 | Permit a tested resolver refresh to swift-system 1.8.0; do not add an artificial direct pin |
 | Boot components | dnsmasq 2.93; iPXE 2.0.0; wimboot 2.9.0 | Current stable; retain exact pins and re-audit provenance/qualification |
@@ -389,7 +389,7 @@ Every item ends in one of: `updated`, `already-current`, `retained-with-rational
 
 | Surface | Current local state | Current upstream/SDK state | Required decision |
 |---|---:|---:|---|
-| Swift tools manifest | 6.2 | Xcode 27 includes Swift 6.4 | Keep initially; raise only if intentionally requiring the newer manifest parser |
+| Swift tools manifest | 6.4 | Xcode 27 beta 5 includes Swift 6.4 | Required project toolchain; the manifest parser must remain 6.4-compatible |
 | Swift language mode | 6 / `SWIFT_VERSION=6.0` | Swift 6.4 compiler | Keep; compiler version and language mode are different contracts |
 | macOS deployment | 26.0 | Build with macOS 27 SDK; Xcode 27 supports macOS 12–27 deployment | Keep 26.0 and test real/virtual macOS 26.0, requested 26.5, and current 27 runtimes; if a lawful compatible 26.0 runtime cannot be obtained, raise the minimum only through an owner-approved ADR and requalify every support claim |
 | SwiftNIO | 2.101.3 exact | 2.101.3 | Already current; no artificial bump |
@@ -843,7 +843,7 @@ This slice has separately revertible sub-slices; do not combine them into one di
 - Execute Section 6.3’s per-target sweep against unchanged behavior.
 - Fix only proven compiler/SDK/API issues, one category per commit where practical.
 - Run dedicated macOS 27 SDK visual checks for Settings/menu/context-menu symbols, text fields, state lifetime, menu bar, close/Quit, and inspector/search.
-- Preserve macOS 26 deployment, Swift 6 language mode, and complete strict concurrency unless an approved ADR changes them.
+- Preserve macOS 26 deployment, Swift 6 language mode under the Swift 6.4 compiler, and complete strict concurrency unless an approved ADR changes them.
 - Centralize toolchain discovery only after parity; remove hard-coded beta-3 defaults from scripts/launchers through a manifest-driven preflight with an explicit override.
 - Change global `xcode-select` only after B-T0–B-T4a pass and the owner wants beta 5 as the machine default; keep beta 3 installed until R/T finishes.
 
@@ -1472,7 +1472,7 @@ These are the default decisions. Change one only through a committed ADR that up
 | ADR | Decision | Rationale / consequence |
 |---|---|---|
 | A01 | Freeze R0 before X0 | Produces a usable product and prevents competitive expansion from moving the release target indefinitely |
-| A02 | Keep macOS deployment 26.0 and Swift 6 language mode | Xcode 27/Swift 6.4 is a compiler+SDK upgrade, not a reason to discard compatibility |
+| A02 | Keep macOS deployment 26.0 and Swift 6 language mode under the required Swift 6.4 compiler | Xcode 27/Swift 6.4 is a compiler+SDK upgrade, not a reason to discard compatibility |
 | A03 | Qualify Xcode 27 beta 5 task-locally, retain beta 3 until parity | Current host/beta3 xcrun mismatch requires a supported current tool; side-by-side rollback limits risk |
 | A04 | Use My Mac plus real/virtual exact-minimum and 26.5 macOS lanes; never count iOS Simulator | CoreSimulator does not provide a native macOS runtime and cannot test the helper/data plane |
 | A05 | Keep dnsmasq for ProxyDHCP/TFTP broadcast and SwiftNIO for HTTP | They match required capability; Network.framework does not support UDP broadcast |

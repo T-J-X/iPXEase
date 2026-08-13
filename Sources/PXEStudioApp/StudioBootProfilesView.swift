@@ -36,10 +36,10 @@ struct StudioBootProfilesView: View {
                         StudioEmptyState(
                             symbol: "list.bullet.rectangle",
                             title: "No boot profiles",
-                            detail: readyImages.isEmpty
-                                ? "Import and validate an ISO before a network boot entry can be published."
-                                : "Ready media is available. Create the first entry in the client boot menu.",
-                            actionTitle: readyImages.isEmpty ? "Import ISO" : "New Profile"
+                            detail: profileCreationImages.isEmpty
+                                ? "Import media before creating a boot profile. A profile draft can be saved before publication qualification."
+                                : "Media is available. Create a manual profile draft or a qualified client-menu entry.",
+                            actionTitle: profileCreationImages.isEmpty ? "Import ISO" : "New Profile"
                         ) {
                             if let profile = newProfile() {
                                 editorContext = StudioProfileEditorContext(profile: profile)
@@ -49,7 +49,7 @@ struct StudioBootProfilesView: View {
                             }
                         }
                         .disabled(
-                            readyImages.isEmpty
+                            profileCreationImages.isEmpty
                                 ? !model.canImportImage
                                 : (!model.canEditProfiles || model.isAnyProfileOperationRunning)
                         )
@@ -142,10 +142,10 @@ struct StudioBootProfilesView: View {
                 } label: {
                     Label("New Profile", systemImage: "plus")
                 }
-                .disabled(!model.canEditProfiles || readyImages.isEmpty)
-                .help(readyImages.isEmpty
-                    ? "Import and validate media before creating a profile"
-                    : "Create a persistent profile from a Ready image")
+                .disabled(!model.canEditProfiles || profileCreationImages.isEmpty)
+                .help(profileCreationImages.isEmpty
+                    ? "Import media before creating a profile"
+                    : "Create a manual profile draft; only qualified Ready media can be published")
 
             }
         }
@@ -509,16 +509,20 @@ struct StudioBootProfilesView: View {
         model.snapshot.profiles.filter(\.isEnabled).count
     }
 
-    private var readyImages: [StudioBootImage] {
-        model.snapshot.images.filter { $0.readiness == .ready }
+    private var profileCreationImages: [StudioBootImage] {
+        model.snapshot.images.filter {
+            $0.readiness == .ready || $0.readiness == .actionRequired
+        }
     }
 
     private func newProfile() -> PXECore.BootProfile? {
-        guard let image = readyImages.first else { return nil }
+        guard let image = profileCreationImages.first else { return nil }
+        let isReady = image.readiness == .ready
         return PXECore.BootProfile(
             name: image.name,
             imageID: image.id,
-            isDefault: !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
+            isEnabled: isReady,
+            isDefault: isReady && !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
             sortOrder: model.snapshot.profiles.count,
             timeoutSeconds: 8,
             allowedFirmware: image.supportedFirmware,

@@ -200,6 +200,11 @@ struct WindowsInstallTests {
         let context = WindowsBootPublicationContext(
             imageID: fixture.image.id,
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            admission: try windowsAdmission(
+                sessionID: UUID(),
+                shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+                expiresAt: Date().addingTimeInterval(3_600)
+            ),
             serverAddress: fixture.endpoint.address,
             createdAt: Date(),
             expiresAt: Date().addingTimeInterval(3_600),
@@ -265,7 +270,7 @@ struct WindowsInstallTests {
             classification: qualification.classification(),
             state: .ready
         )
-        let sharingRunner = WindowsSharingRunner(removalFailuresRemaining: 1)
+        let sharingRunner = WindowsSharingRunner()
         let smb = try TemporarySMBShareManager(
             allowedRoot: library,
             ledgerURL: state.appendingPathComponent("smb-shares.json"),
@@ -285,8 +290,8 @@ struct WindowsInstallTests {
         }
         #expect(await manager.activeContexts().isEmpty)
         #expect(await smb.activeShares().isEmpty)
-        #expect(await mounter.unmountedDevices.isEmpty)
-        #expect(await sharingRunner.removedNames.isEmpty)
+        #expect(await mounter.unmountedDevices.count == 1)
+        #expect(await sharingRunner.removedNames.count == 1)
     }
 
     @Test("session preparation rejects an incomplete qualified mount before creating its share")
@@ -338,11 +343,68 @@ struct WindowsInstallTests {
         await #expect(throws: ServiceError.self) {
             try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
         }
-        #expect(await mounter.unmountedDevices.isEmpty)
+        #expect(await mounter.unmountedDevices.count == 1)
         #expect(await smb.activeShares().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(
             "windows-mounts/\(imageID.uuidString).json"
         ).path))
+    }
+
+    @Test("credentialed session admission binds publication and revokes before cleanup")
+    func credentialedAdmissionOwnsSessionLifecycle() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let library = fixture.root.appendingPathComponent("Library", isDirectory: true)
+        let images = library.appendingPathComponent("Images", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        let source = images.appendingPathComponent("\(fixture.image.id.uuidString).iso")
+        try Data("qualified-test-iso".utf8).write(to: source)
+        var image = fixture.image
+        image.storedFilename = source.lastPathComponent
+        image.byteCount = 18
+        image.sha256 = windowsDigest(Data("qualified-test-iso".utf8))
+        image.classification = fixture.qualification.classification()
+        let qualification = WindowsMediaQualification(
+            isoSHA256: image.sha256,
+            isoByteCount: image.byteCount,
+            displayName: "Test Windows",
+            metadata: testWindowsMetadata(),
+            requiredFiles: []
+        )
+        let mount = library.appendingPathComponent("WindowsSessions/Mounts/qualified/Volume", isDirectory: true)
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        try Data("setup".utf8).write(to: mount.appendingPathComponent("setup.exe"))
+        let state = fixture.root.appendingPathComponent("State", isDirectory: true)
+        let runner = WindowsSharingRunner()
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: state.appendingPathComponent("smb-shares.json"),
+            runner: runner
+        )
+        let mounter = WindowsFakeMounter(mountPoint: mount)
+        let provider = WindowsAdmissionProvider()
+        let manager = try WindowsInstallSessionManager(
+            libraryRoot: library,
+            stateRoot: state,
+            smb: smb,
+            mounter: mounter,
+            admissionProvider: provider,
+            timeToLive: 60,
+            qualifications: [qualification]
+        )
+
+        let contexts = try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+        let context = try #require(contexts[image.id])
+        #expect(context.admission.shareName == context.shareName)
+        #expect(context.admission.sessionID != PXECoreContractIdentifiers.zeroUUID)
+        #expect(!context.installScript.contains(Data("password".utf8)))
+        #expect(await provider.admitted.count == 1)
+        #expect(await smb.activeShares().count == 1)
+
+        try await manager.stopAll()
+        #expect(await provider.revoked.count == 1)
+        #expect(await smb.activeShares().isEmpty)
+        #expect(await mounter.unmountedDevices.count == 1)
     }
 }
 
@@ -464,6 +526,34 @@ private actor WindowsSharingRunner: CommandRunning {
     }
 }
 
+private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
+    private(set) var admitted: [WindowsSMBSessionAdmission] = []
+    private(set) var revoked: [WindowsSMBSessionAdmission] = []
+
+    func admit(
+        sessionID: UUID,
+        shareName: String,
+        serverAddress _: PXECore.IPv4Address,
+        clientBinding: String?,
+        expiresAt: Date
+    ) async throws -> WindowsSMBSessionAdmission {
+        let admission = try WindowsSMBSessionAdmission(
+            sessionID: sessionID,
+            shareName: shareName,
+            principal: "session-user",
+            clientBinding: clientBinding ?? "test-client",
+            credentialReference: UUID(),
+            expiresAt: expiresAt
+        )
+        admitted.append(admission)
+        return admission
+    }
+
+    func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        revoked.append(admission)
+    }
+}
+
 private func testWindowsMetadata() -> WindowsMediaMetadata {
     WindowsMediaMetadata(
         qualificationID: "test-windows-26100.1742",
@@ -477,6 +567,21 @@ private func testWindowsMetadata() -> WindowsMediaMetadata {
 
 private func windowsDigest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private func windowsAdmission(
+    sessionID: UUID,
+    shareName: String,
+    expiresAt: Date
+) throws -> WindowsSMBSessionAdmission {
+    try WindowsSMBSessionAdmission(
+        sessionID: sessionID,
+        shareName: shareName,
+        principal: "pxe-session",
+        clientBinding: "test-client",
+        credentialReference: UUID(),
+        expiresAt: expiresAt
+    )
 }
 
 private func windowsTemporaryDirectory() throws -> URL {

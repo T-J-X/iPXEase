@@ -4,6 +4,7 @@ import PXECore
 public struct WindowsBootPublicationContext: Sendable, Equatable {
     public var imageID: UUID
     public var shareName: String
+    public var admission: WindowsSMBSessionAdmission
     public var serverAddress: PXECore.IPv4Address
     public var createdAt: Date
     public var expiresAt: Date
@@ -13,6 +14,7 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
     public init(
         imageID: UUID,
         shareName: String,
+        admission: WindowsSMBSessionAdmission,
         serverAddress: PXECore.IPv4Address,
         createdAt: Date,
         expiresAt: Date,
@@ -21,6 +23,7 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
     ) {
         self.imageID = imageID
         self.shareName = shareName
+        self.admission = admission
         self.serverAddress = serverAddress
         self.createdAt = createdAt
         self.expiresAt = expiresAt
@@ -41,6 +44,7 @@ public actor WindowsInstallSessionManager {
         var mountedImage: MountedDiskImage
         var ledger: DiskImageMountLedger
         var shareRemoved: Bool
+        var admissionRevoked: Bool
         var mountDetached: Bool
     }
 
@@ -51,6 +55,7 @@ public actor WindowsInstallSessionManager {
     private let imagesRoot: URL
     private let stateRoot: URL
     private let smb: TemporarySMBShareManager
+    private let admissionProvider: any WindowsSMBSessionAdmissionProviding
     private let mounter: any DiskImageMounting
     private let timeToLive: TimeInterval
     private let now: @Sendable () -> Date
@@ -63,6 +68,7 @@ public actor WindowsInstallSessionManager {
         stateRoot: URL,
         smb: TemporarySMBShareManager,
         mounter: (any DiskImageMounting)? = nil,
+        admissionProvider: any WindowsSMBSessionAdmissionProviding = UnavailableWindowsSMBSessionAdmissionProvider(),
         timeToLive: TimeInterval = WindowsInstallSessionManager.defaultTimeToLive,
         now: @escaping @Sendable () -> Date = Date.init,
         qualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
@@ -75,6 +81,7 @@ public actor WindowsInstallSessionManager {
         self.imagesRoot = self.libraryRoot.appendingPathComponent("Images", isDirectory: true)
         self.stateRoot = stateRoot.standardizedFileURL
         self.smb = smb
+        self.admissionProvider = admissionProvider
         self.timeToLive = timeToLive
         self.now = now
         self.qualifications = qualifications
@@ -187,7 +194,6 @@ public actor WindowsInstallSessionManager {
         image: ManagedBootImage,
         serverAddress: PXECore.IPv4Address
     ) async throws {
-        try Self.requireCredentialedSMBAdmission()
         guard image.classification.windowsMedia != nil,
               image.classification.recipeID == "org.pxestudio.windows11.ltsc2024",
               let qualification = qualifications.first(where: {
@@ -268,22 +274,56 @@ public actor WindowsInstallSessionManager {
         }
 
         let createdAt = now()
-        let expiresAt = createdAt.addingTimeInterval(timeToLive)
+        let requestedExpiry = createdAt.addingTimeInterval(timeToLive)
+        let sessionID = UUID()
+        let admission: WindowsSMBSessionAdmission
+        do {
+            admission = try await admissionProvider.admit(
+                sessionID: sessionID,
+                shareName: share.name,
+                serverAddress: serverAddress,
+                clientBinding: nil,
+                expiresAt: requestedExpiry
+            )
+            guard admission.sessionID == sessionID,
+                  admission.shareName == share.name,
+                  admission.expiresAt > createdAt,
+                  admission.expiresAt <= requestedExpiry else {
+                throw ServiceError.invalidConfiguration(
+                    "The SMB admission provider returned an unbound or overlong session admission."
+                )
+            }
+        } catch {
+            let admissionError = error
+            var cleanupErrors: [String] = []
+            do { try await smb.removeShare(named: share.name) } catch { cleanupErrors.append(error.localizedDescription) }
+            if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
+                cleanupErrors.append(cleanupFailure)
+            }
+            if cleanupErrors.isEmpty { throw admissionError }
+            throw ServiceError.commandFailed(
+                executable: "Windows SMB session admission",
+                status: -1,
+                message: "Admission failed: \(admissionError.localizedDescription). Cleanup failed: \(cleanupErrors.joined(separator: " "))"
+            )
+        }
         let context = try Self.publicationContext(
             imageID: image.id,
             shareName: share.name,
+            admission: admission,
             serverAddress: serverAddress,
             createdAt: createdAt,
-            expiresAt: expiresAt
+            expiresAt: admission.expiresAt
         )
         sessions[image.id] = ActiveSession(
             context: context,
             mountedImage: mounted,
             ledger: ledger,
             shareRemoved: false,
+            admissionRevoked: false,
             mountDetached: false
         )
-        scheduleExpiry(imageID: image.id, expiresAt: expiresAt)
+        scheduleExpiry(imageID: image.id, expiresAt: admission.expiresAt)
     }
 
     private func rollbackMountedPreparation(
@@ -302,6 +342,11 @@ public actor WindowsInstallSessionManager {
     private func stop(imageID: UUID, cancelExpiryTask: Bool = true) async throws {
         guard var session = sessions[imageID] else { return }
         if cancelExpiryTask { expiryTasks.removeValue(forKey: imageID)?.cancel() }
+        if !session.admissionRevoked {
+            try await admissionProvider.revoke(session.context.admission)
+            session.admissionRevoked = true
+            sessions[imageID] = session
+        }
         if !session.shareRemoved {
             try await smb.removeShare(named: session.context.shareName)
             session.shareRemoved = true
@@ -342,6 +387,7 @@ public actor WindowsInstallSessionManager {
     private nonisolated static func publicationContext(
         imageID: UUID,
         shareName: String,
+        admission: WindowsSMBSessionAdmission,
         serverAddress: PXECore.IPv4Address,
         createdAt: Date,
         expiresAt: Date
@@ -350,6 +396,12 @@ public actor WindowsInstallSessionManager {
               shareName.utf8.count == "PXEStudio-".utf8.count + 32,
               shareName.dropFirst("PXEStudio-".count).allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
             throw ServiceError.invalidConfiguration("The Windows session share name is not an opaque PXEase capability.")
+        }
+        guard admission.shareName == shareName,
+              admission.sessionID != PXECoreContractIdentifiers.zeroUUID,
+              admission.expiresAt > createdAt,
+              admission.expiresAt <= expiresAt else {
+            throw ServiceError.invalidConfiguration("The Windows publication admission is not bound to its share and lifetime.")
         }
         let unc = "\\\\\(serverAddress.rawValue)\\\(shareName)"
         let batch = [
@@ -388,6 +440,7 @@ public actor WindowsInstallSessionManager {
         return WindowsBootPublicationContext(
             imageID: imageID,
             shareName: shareName,
+            admission: admission,
             serverAddress: serverAddress,
             createdAt: createdAt,
             expiresAt: expiresAt,
@@ -396,9 +449,4 @@ public actor WindowsInstallSessionManager {
         )
     }
 
-    private nonisolated static func requireCredentialedSMBAdmission() throws {
-        throw ServiceError.invalidConfiguration(
-            "Windows install sessions require a session-scoped one-time SMB credential and ACL; guest SMB is disabled until that admission path is implemented."
-        )
-    }
 }
