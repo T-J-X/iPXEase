@@ -450,6 +450,21 @@ installed readiness/fail-closed boundary; `CURRENTLY RUNNING` is none;
 Q0/Q1; `BLOCKED/HUMAN GATE` is the bounded administrator catalog/capture
 authorization. R0 remains open; Section 19.1 remains open.
 
+## Current R0 execution status — authoritative installed catalog identity captured — 2026-08-13T20:14:55Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Ubuntu canonical identity | `PASS (authoritative read-only catalog identity)` | Root catalog query returns `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F`, Ubuntu, `ubuntu-24.04.4-desktop-amd64.iso`, `ready`, `ubuntu`, `x86_64`. |
+| Ubuntu profile publication policy | `PASS (fail-closed, not published)` | Profiles `0BFDAEAB-C108-4093-AC39-72D73A86B121` and `2B3C1B1E-2B62-412A-B43B-D1678BD074D2` both have `enabled=0`, `is_default=0`, and `legacyBIOS,uefiX64`; the enabled/default profile is Windows 11 IoT. |
+| Exact-image qualifying capture and live Q0/Q1 | `OPEN / HG-Q0-CAPTURE-START` | Exact UUID is resolved, but no capture, durable profile enablement, or live client/resource outcome has occurred. The next action requires attended confirmation and must remain exact-image, bounded, and fail-closed. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, release/install/fresh-clone, S39, and Section 19.1 | `OPEN` | No dependent MUST gate advances until the Ubuntu capture and Q0/Q1 evidence are retained. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+authoritative catalog identity and disabled-profile proof; `CURRENTLY RUNNING`
+is none; `STILL OPEN/NEXT` is attended exact-image capture then Q0/Q1;
+`BLOCKED/HUMAN GATE` is `HG-Q0-CAPTURE-START`. R0 remains open; Section 19.1
+remains open.
+
 ## Current R0 execution status — current-HEAD composite gate revalidated — 2026-08-13T20:13:47Z
 
 | iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |

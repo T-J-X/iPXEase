@@ -658,6 +658,45 @@ Section 19.1 remain OPEN.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 
+## Goal-mode status — authoritative installed catalog identity captured — 2026-08-13T20:14:55Z
+
+### COMPLETE since the last update
+
+- The administrator read-only query of the installed root-owned catalog
+  succeeded. The exact Ready Ubuntu canonical image is
+  `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F`, display name `Ubuntu`, source
+  `ubuntu-24.04.4-desktop-amd64.iso`, state `ready`, OS family `ubuntu`, and
+  architecture `x86_64`.
+- The catalog contains two Ubuntu profiles, both disabled and non-default:
+  `0BFDAEAB-C108-4093-AC39-72D73A86B121` (`Ubuntu`) and
+  `2B3C1B1E-2B62-412A-B43B-D1678BD074D2` (`Ubuntu draft`); both declare
+  `legacyBIOS,uefiX64`. The only enabled/default profile in the query is the
+  Windows 11 IoT profile. This independently confirms the installed UI's
+  zero-eligible Ubuntu fail-closed boundary.
+
+### CURRENTLY RUNNING
+
+- None. The catalog read was read-only; no source, image, profile, or service
+  state was changed. PXE listeners remain stopped.
+
+### STILL OPEN/NEXT
+
+- The exact Ubuntu identity is resolved. The next dependency-ordered action is
+  the attended, exact-image bounded qualification capture for the UUID above,
+  then the BIOS/UEFI `HG-Q0-START` and Q1 transactions. The capture must not
+  enable a durable profile or copy the referenced source.
+- Windows/physical/UI/accessibility/release/install/fresh-clone/S39 soak and
+  Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-CAPTURE-START` is the exact attended administrator/network-lifecycle
+  gate: explicit confirmation is required immediately before launching the
+  bounded capture and its QEMU client. No capture or service start has occurred
+  in this checkpoint.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
 ## Goal-mode status — current-HEAD composite gate revalidated — 2026-08-13T20:13:47Z
 
 ### COMPLETE since the last update
