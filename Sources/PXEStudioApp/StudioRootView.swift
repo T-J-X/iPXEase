@@ -176,6 +176,7 @@ struct StudioRootView: View {
             model.startHeartbeatLoop()
             model.reconcileServiceState()
             model.refreshLibrarySources()
+            model.startQualificationCaptureIfRequested()
             if !hasCompletedOnboarding {
                 model.isShowingOnboarding = true
             }

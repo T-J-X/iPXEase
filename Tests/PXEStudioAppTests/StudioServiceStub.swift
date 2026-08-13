@@ -98,6 +98,13 @@ final class StudioServiceStub: StudioServiceFacade {
     var prepareForTerminationCalls = 0
 
     func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
+
+    func startQualificationCapture(
+        configuration _: StudioServerConfiguration,
+        imageID _: UUID,
+        firmware _: PXECore.FirmwareMode,
+        durationSeconds _: Int
+    ) async throws -> StudioSnapshot { initialSnapshot }
     func stop() async throws -> StudioSnapshot {
         stopCalls += 1
         guard !stopResults.isEmpty else { return initialSnapshot }

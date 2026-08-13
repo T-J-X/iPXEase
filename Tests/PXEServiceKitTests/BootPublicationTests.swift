@@ -87,6 +87,52 @@ struct BootPublicationTests {
         #expect(menu.contains(image.id.uuidString.lowercased()))
     }
 
+    @Test("qualification capture publishes only the exact Ubuntu image and firmware")
+    func qualificationCaptureFiltersExactImageAndFirmware() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var image = try fixture.makeReadyImage(name: "Ubuntu capture target")
+        image.classification.family = .ubuntu
+        image.classification.version = "24.04.4"
+        image.classification.recipeID = "org.pxestudio.ubuntu.lts"
+        var other = try fixture.makeReadyImage(name: "Ubuntu excluded target")
+        other.classification.family = .ubuntu
+        other.classification.version = "24.04.4"
+        other.classification.recipeID = "org.pxestudio.ubuntu.lts"
+        let ubuntuRecipe = try #require(
+            PXECore.BootRecipeManifest.builtIn.recipes.first {
+                $0.id == "org.pxestudio.ubuntu.lts"
+            }
+        )
+        let manifest = PXECore.BootRecipeManifest(
+            recipes: [PublicationFixture.recipeManifest.recipes[0], ubuntuRecipe]
+        )
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            recipeManifest: manifest,
+            publicationBlockReasonForFamily: { _ in .ubuntuQ0Q1EvidenceRequired },
+            qualificationCaptureImageID: image.id,
+            qualificationCaptureFirmware: .legacyBIOS
+        )
+
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image, other]),
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+        let manifestData = try Data(
+            contentsOf: publication.generationURL.appendingPathComponent("manifest.json")
+        )
+        let generationManifest = try JSONDecoder().decode(BootGenerationManifest.self, from: manifestData)
+        #expect(generationManifest.imageIDs == [image.id])
+        let menuEntries = try #require(generationManifest.menuEntries)
+        #expect(menuEntries.count == 1)
+        let menuEntry = try #require(menuEntries.first)
+        #expect(menuEntry.imageID == image.id)
+        #expect(menuEntry.allowedFirmware == [.legacyBIOS])
+    }
+
     @Test("persistent profiles author exact menu order, default, timeout, and typed scripts")
     func profileAuthoredPublication() async throws {
         let fixture = try PublicationFixture()

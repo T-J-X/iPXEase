@@ -21,6 +21,8 @@ public actor BootScriptPublisher {
     private var qualificationRecords: [PXECore.QualificationEvidenceRecord]
     private let qualificationGenerationID: UUID?
     private let qualificationDimensionsForImage: @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
+    private let qualificationCaptureImageID: UUID?
+    private let qualificationCaptureFirmware: PXECore.FirmwareMode?
     private var publicationSourceURLs: [UUID: URL] = [:]
 
     public init(
@@ -36,7 +38,9 @@ public actor BootScriptPublisher {
         windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
         qualificationRecords: [PXECore.QualificationEvidenceRecord] = [],
         qualificationGenerationID: UUID? = nil,
-        qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] }
+        qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
+        qualificationCaptureImageID: UUID? = nil,
+        qualificationCaptureFirmware: PXECore.FirmwareMode? = nil
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         if let trustedReaderGroupID {
@@ -62,6 +66,8 @@ public actor BootScriptPublisher {
         self.qualificationRecords = qualificationRecords
         self.qualificationGenerationID = qualificationGenerationID
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
+        self.qualificationCaptureImageID = qualificationCaptureImageID
+        self.qualificationCaptureFirmware = qualificationCaptureFirmware
     }
 
     init(
@@ -81,7 +87,9 @@ public actor BootScriptPublisher {
         publicationBlockReasonForFamily: @escaping @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason? = PXECore.BootClientPublicationPolicy.blockReason,
         qualificationRecords: [PXECore.QualificationEvidenceRecord] = [],
         qualificationGenerationID: UUID? = nil,
-        qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] }
+        qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
+        qualificationCaptureImageID: UUID? = nil,
+        qualificationCaptureFirmware: PXECore.FirmwareMode? = nil
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
@@ -100,6 +108,8 @@ public actor BootScriptPublisher {
         self.qualificationRecords = qualificationRecords
         self.qualificationGenerationID = qualificationGenerationID
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
+        self.qualificationCaptureImageID = qualificationCaptureImageID
+        self.qualificationCaptureFirmware = qualificationCaptureFirmware
     }
 
     private func readinessValidator() -> BootReadinessValidator {
@@ -683,6 +693,7 @@ public actor BootScriptPublisher {
             }
         } else {
             for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
+                if let qualificationCaptureImageID, image.id != qualificationCaptureImageID { continue }
                 guard publicationBlockReason(for: image, generationID: generationID) == nil else { continue }
                 let readiness = readinessValidator().assess(
                     image: image,
@@ -723,12 +734,12 @@ public actor BootScriptPublisher {
                     id: "image-\(image.id.uuidString.lowercased())",
                     title: image.classification.displayName,
                     subtitle: image.classification.version,
-                    allowedFirmware: image.classification.supportedFirmware.compactMap { firmware in
+                    allowedFirmware: (qualificationCaptureFirmware.map { [$0] } ?? image.classification.supportedFirmware.compactMap { firmware in
                         switch firmware {
                         case .bios: PXECore.FirmwareMode.legacyBIOS
                         case .uefiX64, .secureBootX64: PXECore.FirmwareMode.uefiX64
                         }
-                    }.sorted { $0.rawValue < $1.rawValue },
+                    }).sorted { $0.rawValue < $1.rawValue },
                     scriptPath: PXECore.ManagedRelativePath("boot/image/\(filename)")
                 )
                 menuEntries.append(menuEntry)
@@ -898,6 +909,9 @@ public actor BootScriptPublisher {
         generationID: UUID
     ) -> PXECore.BootClientPublicationBlockReason? {
         let family = image.classification.family.coreFamily
+        if qualificationCaptureImageID == image.id, family == .ubuntu {
+            return nil
+        }
         guard let staticReason = publicationBlockReasonForFamily(family) else { return nil }
         guard !qualificationRecords.isEmpty else { return staticReason }
         return PXECore.BootClientPublicationPolicy.blockReason(

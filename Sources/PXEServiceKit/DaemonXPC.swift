@@ -611,6 +611,17 @@ private extension DaemonStartPayload {
         guard proxyModeOnly else {
             throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
+        if let qualificationCapture {
+            guard qualificationCapture.imageID != PXECoreContractIdentifiers.zeroUUID else {
+                throw ServiceError.invalidConfiguration("The qualification capture image is invalid.")
+            }
+            guard (5...900).contains(qualificationCapture.durationSeconds) else {
+                throw ServiceError.invalidConfiguration("The qualification capture duration must be 5 to 900 seconds.")
+            }
+            guard qualificationCapture.firmware == .legacyBIOS || qualificationCapture.firmware == .uefiX64 else {
+                throw ServiceError.invalidConfiguration("Secure Boot qualification capture requires its separate gate.")
+            }
+        }
     }
 }
 

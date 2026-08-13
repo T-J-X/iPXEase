@@ -57,6 +57,48 @@ enum StudioHelperOperationState: Equatable {
     case failed(String)
 }
 
+struct QualificationCaptureLaunchRequest: Equatable, Sendable {
+    let imageID: UUID
+    let firmware: PXECore.FirmwareMode
+    let configuration: StudioServerConfiguration
+    let durationSeconds: Int
+
+    static func parse(arguments: [String]) -> Self? {
+        guard let marker = arguments.firstIndex(of: "-PXEaseQualificationCapture"),
+              arguments.count > marker + 6,
+              let imageID = UUID(uuidString: arguments[marker + 1]),
+              let firmware = parseFirmware(arguments[marker + 2]),
+              let httpPort = Int(arguments[marker + 5]),
+              let durationSeconds = Int(arguments[marker + 6]),
+              (5...900).contains(durationSeconds),
+              (1...65_535).contains(httpPort) else {
+            return nil
+        }
+        let configuration = StudioServerConfiguration(
+            interfaceName: arguments[marker + 3],
+            address: arguments[marker + 4],
+            httpPort: httpPort,
+            proxyModeOnly: true
+        )
+        guard !configuration.interfaceName.isEmpty,
+              !configuration.address.isEmpty else { return nil }
+        return Self(
+            imageID: imageID,
+            firmware: firmware,
+            configuration: configuration,
+            durationSeconds: durationSeconds
+        )
+    }
+
+    private static func parseFirmware(_ value: String) -> PXECore.FirmwareMode? {
+        switch value.lowercased() {
+        case "bios", "legacybios": .legacyBIOS
+        case "uefi", "uefix64": .uefiX64
+        default: nil
+        }
+    }
+}
+
 enum StudioInspectorContent {
     case server
     case image(StudioBootImage)
@@ -121,6 +163,7 @@ final class StudioAppModel {
     @ObservationIgnored private var updateAdmissionExpiresAt: Date?
     @ObservationIgnored private var legacyOperationID: UUID?
     @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
+    @ObservationIgnored private var didProcessQualificationCaptureArguments = false
     private static let updateAdmissionLifetime: TimeInterval = 30
     private static let maximumRetiredServiceInstances = 16
     private static let helperDiagnosticID = "helper"
@@ -1043,6 +1086,40 @@ final class StudioAppModel {
                         try await service.start(configuration: currentConfiguration)
                     )
                 }
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                snapshot.markConnectionStale(at: Date())
+                presentedError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Handles the explicitly opt-in operator capture mode used by the
+    /// bounded Q0/Q1 transaction launcher. Ordinary launches never enter this
+    /// path, and the helper still performs owner authorization and exact
+    /// Ready Ubuntu validation.
+    func startQualificationCaptureIfRequested() {
+        guard !didProcessQualificationCaptureArguments else { return }
+        didProcessQualificationCaptureArguments = true
+        guard let request = QualificationCaptureLaunchRequest.parse(
+            arguments: ProcessInfo.processInfo.arguments
+        ) else { return }
+        guard snapshot.phase == .offline else {
+            presentedError = "Qualification capture requires the existing PXEase server to be stopped first."
+            return
+        }
+        guard let operationID = beginOperation(.server, label: "Starting qualification capture…") else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.server, id: operationID, outcome: outcome) }
+            do {
+                snapshot.phase = .starting
+                applySnapshot(try await service.startQualificationCapture(
+                    configuration: request.configuration,
+                    imageID: request.imageID,
+                    firmware: request.firmware,
+                    durationSeconds: request.durationSeconds
+                ))
             } catch {
                 outcome = .failed(error.localizedDescription)
                 snapshot.markConnectionStale(at: Date())

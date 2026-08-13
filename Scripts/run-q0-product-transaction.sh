@@ -11,6 +11,9 @@ http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9091}"
 client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
 firmware="seabios"
 timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
+capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
+capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
+capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
 ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
@@ -28,15 +31,20 @@ Options:
   --mac <mac>              Unique QEMU client MAC address
   --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
   --timeout <seconds>      Bounded client runtime (default: 45)
+  --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
+  --capture-duration <s>   Capture lifetime (5..900 seconds; default: 120)
+  --capture-app <path>     Paired PXEase app to launch for capture mode
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
   --ovmf-code <path>       UEFI code image
   --ovmf-vars <path>       UEFI vars template; copied before use
   --help                   Show this help
 
-The launcher requires an already-running PXEase server. It records the live
-menu, exact QEMU command, serial output, process identity, and cleanup result.
-It does not accept or create qualification records and does not enable media.
+Without --capture-image, the launcher requires an already-running PXEase server.
+With --capture-image, it launches the paired PXEase app in an explicit,
+owner-authorized bounded capture mode. It records the live menu, exact QEMU
+command, serial output, process identity, and cleanup result. It does not
+accept qualification records or enable durable media publication.
 Run it from an attended Terminal when vmnet authorization is required.
 EOF
 }
@@ -72,6 +80,9 @@ while (($#)); do
     --mac) client_mac="${2:?missing MAC}"; shift 2 ;;
     --firmware) firmware="${2:?missing firmware}"; shift 2 ;;
     --timeout) timeout_seconds="${2:?missing timeout}"; shift 2 ;;
+    --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
+    --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
+    --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
     --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
     --qemu) qemu_bin="${2:?missing QEMU path}"; shift 2 ;;
     --ovmf-code) ovmf_code="${2:?missing OVMF code path}"; shift 2 ;;
@@ -87,6 +98,11 @@ validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 900 )) || fail "timeout must be 5..900 seconds"
+if [[ -n "$capture_image_id" ]]; then
+  [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
+  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 900 )) || fail "capture duration must be 5..900 seconds"
+  [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
+fi
 command -v curl >/dev/null || fail "curl is required"
 command -v shasum >/dev/null || fail "shasum is required"
 command -v grep >/dev/null || fail "grep is required"
@@ -110,6 +126,65 @@ serial_log="$evidence_root/serial.log"
 manifest="$evidence_root/manifest.txt"
 cleanup_log="$evidence_root/cleanup.txt"
 vars_copy="$evidence_root/OVMF_VARS.fd"
+capture_app_log="$evidence_root/capture-app.log"
+
+qemu_pid=""
+cleanup_done=0
+capture_app_pid=""
+capture_started=0
+
+cleanup() {
+  (( cleanup_done )) && return
+  cleanup_done=1
+  local status="not-running"
+  if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" >/dev/null 2>&1; then
+    kill -INT "$qemu_pid" >/dev/null 2>&1 || true
+    sleep 2
+    if kill -0 "$qemu_pid" >/dev/null 2>&1; then
+      kill -TERM "$qemu_pid" >/dev/null 2>&1 || true
+      sleep 1
+    fi
+    if kill -0 "$qemu_pid" >/dev/null 2>&1; then
+      kill -KILL "$qemu_pid" >/dev/null 2>&1 || true
+      status="forced"
+    else
+      status="interrupted"
+    fi
+  else
+    status="already-exited"
+  fi
+  if [[ "$capture_started" == 1 && -n "$capture_app_pid" ]] && kill -0 "$capture_app_pid" >/dev/null 2>&1; then
+    kill -TERM "$capture_app_pid" >/dev/null 2>&1 || true
+    sleep 2
+    if kill -0 "$capture_app_pid" >/dev/null 2>&1; then
+      kill -KILL "$capture_app_pid" >/dev/null 2>&1 || true
+    fi
+  fi
+  {
+    print "ended-utc: $(date -u)"
+    print "qemu-pid: ${qemu_pid:-none}"
+    print "cleanup-status: $status"
+    print "owned-mac: $client_mac"
+    print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
+    print "capture-app-pid: ${capture_app_pid:-none}"
+    print "remaining-capture-app-processes: $(if [[ -n "$capture_app_pid" ]] && kill -0 "$capture_app_pid" >/dev/null 2>&1; then print "$capture_app_pid"; else print none; fi)"
+  } > "$cleanup_log"
+}
+trap cleanup EXIT INT TERM
+
+if [[ -n "$capture_image_id" ]]; then
+  capture_firmware="bios"
+  [[ "$firmware" == uefi ]] && capture_firmware="uefi"
+  capture_executable="$capture_app/Contents/MacOS/PXE Studio"
+  [[ -x "$capture_executable" ]] || fail "capture app executable not found: $capture_executable"
+  "$capture_executable" \
+    -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
+    "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds" \
+    > >(tee "$capture_app_log") 2>&1 &
+  capture_app_pid=$!
+  capture_started=1
+  sleep 2
+fi
 
 if [[ "$firmware" == uefi ]]; then
   cp -p "$ovmf_vars" "$vars_copy"
@@ -117,8 +192,17 @@ fi
 
 menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
 health_url="http://${server_address}:${http_port}/healthz"
-curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || fail "PXEase health endpoint is unavailable at $health_url"
-curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || fail "PXEase menu is unavailable at $menu_url"
+ready=0
+for attempt in {1..30}; do
+  if curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
+    && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
+    && grep -Eq '^item ' "$menu_file"; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+(( ready )) || fail "PXEase did not expose a bootable menu within the bounded startup window"
 
 qemu_args=(
   "$qemu_bin" -machine q35,accel=tcg -m 1024 -smp 2 -boot n
@@ -159,39 +243,12 @@ fi
   printf ' %q' "${qemu_args[@]}"
   print
   print "qualification-authority: not invoked"
+  print "capture-mode: $([[ -n "$capture_image_id" ]] && print owner-authorized-bounded || print none)"
+  print "capture-image-id: ${capture_image_id:-none}"
+  print "capture-duration-seconds: ${capture_duration_seconds:-none}"
+  print "capture-app-pid: ${capture_app_pid:-none}"
+  print "capture-app-log: ${capture_app_log:-none}"
 } > "$manifest"
-
-qemu_pid=""
-cleanup_done=0
-cleanup() {
-  (( cleanup_done )) && return
-  cleanup_done=1
-  local status="not-running"
-  if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" >/dev/null 2>&1; then
-    kill -INT "$qemu_pid" >/dev/null 2>&1 || true
-    sleep 2
-    if kill -0 "$qemu_pid" >/dev/null 2>&1; then
-      kill -TERM "$qemu_pid" >/dev/null 2>&1 || true
-      sleep 1
-    fi
-    if kill -0 "$qemu_pid" >/dev/null 2>&1; then
-      kill -KILL "$qemu_pid" >/dev/null 2>&1 || true
-      status="forced"
-    else
-      status="interrupted"
-    fi
-  else
-    status="already-exited"
-  fi
-  {
-    print "ended-utc: $(date -u)"
-    print "qemu-pid: ${qemu_pid:-none}"
-    print "cleanup-status: $status"
-    print "owned-mac: $client_mac"
-    print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
-  } > "$cleanup_log"
-}
-trap cleanup EXIT INT TERM
 
 print "PXEase Slice J transaction: $firmware"
 print "Live menu: $menu_url"

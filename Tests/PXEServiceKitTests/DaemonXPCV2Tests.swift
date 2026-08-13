@@ -944,6 +944,53 @@ struct DaemonXPCV2Tests {
         )
         try boundary.validate()
 
+        let capture = DaemonQualificationCapturePayload(
+            imageID: UUID(),
+            firmware: .legacyBIOS,
+            durationSeconds: 5
+        )
+        let captureRequest = DaemonXPCRequest(
+            issuedAt: now,
+            payload: .start(.init(
+                interfaceName: baseInterface,
+                address: "192.168.1.10",
+                qualificationCapture: capture
+            ))
+        )
+        try captureRequest.validate()
+        let encodedCapture = try JSONEncoder().encode(captureRequest)
+        #expect(try JSONDecoder().decode(DaemonXPCRequest.self, from: encodedCapture) == captureRequest)
+
+        #expect(throws: ServiceError.self) {
+            try DaemonXPCRequest(
+                issuedAt: now,
+                payload: .start(.init(
+                    interfaceName: baseInterface,
+                    address: "192.168.1.10",
+                    qualificationCapture: .init(
+                        imageID: PXECoreContractIdentifiers.zeroUUID,
+                        firmware: .legacyBIOS
+                    )
+                ))
+            ).validate()
+        }
+        for duration in [4, 901] {
+            #expect(throws: ServiceError.self) {
+                try DaemonXPCRequest(
+                    issuedAt: now,
+                    payload: .start(.init(
+                        interfaceName: baseInterface,
+                        address: "192.168.1.10",
+                        qualificationCapture: .init(
+                            imageID: UUID(),
+                            firmware: .uefiX64,
+                            durationSeconds: duration
+                        )
+                    ))
+                ).validate()
+            }
+        }
+
         #expect(throws: ServiceError.self) {
             try DaemonXPCRequest(
                 issuedAt: now,

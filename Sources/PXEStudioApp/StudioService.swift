@@ -10,6 +10,12 @@ protocol StudioServiceFacade: AnyObject {
     var requiresEnabledHelper: Bool { get }
     var supportsProfileEditing: Bool { get }
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
+    func startQualificationCapture(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        firmware: PXECore.FirmwareMode,
+        durationSeconds: Int
+    ) async throws -> StudioSnapshot
     func stop() async throws -> StudioSnapshot
     func prepareForHelperMaintenance() async throws -> StudioSnapshot
     func refreshSnapshot() async throws -> StudioSnapshot
@@ -198,6 +204,28 @@ final class ProductionStudioService: StudioServiceFacade {
             address: configuration.address,
             httpPort: configuration.httpPort,
             proxyModeOnly: configuration.proxyModeOnly
+        )))
+        snapshot = try await decodeSnapshot(response)
+        return snapshot
+    }
+
+    func startQualificationCapture(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        firmware: PXECore.FirmwareMode,
+        durationSeconds: Int
+    ) async throws -> StudioSnapshot {
+        try await connect()
+        let response = try await client.send(payload: .start(DaemonStartPayload(
+            interfaceName: configuration.interfaceName,
+            address: configuration.address,
+            httpPort: configuration.httpPort,
+            proxyModeOnly: configuration.proxyModeOnly,
+            qualificationCapture: DaemonQualificationCapturePayload(
+                imageID: imageID,
+                firmware: firmware,
+                durationSeconds: durationSeconds
+            )
         )))
         snapshot = try await decodeSnapshot(response)
         return snapshot

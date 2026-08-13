@@ -2,17 +2,44 @@ import Darwin
 import Foundation
 import PXECore
 
+public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
+    public var imageID: UUID
+    public var firmware: PXECore.FirmwareMode
+    public var durationSeconds: Int
+
+    public init(
+        imageID: UUID,
+        firmware: PXECore.FirmwareMode,
+        durationSeconds: Int = 120
+    ) {
+        self.imageID = imageID
+        self.firmware = firmware
+        self.durationSeconds = durationSeconds
+    }
+}
+
 public struct DaemonStartPayload: Codable, Sendable, Equatable {
     public var interfaceName: String
     public var address: String
     public var httpPort: Int
     public var proxyModeOnly: Bool
+    /// Temporary owner-authorized Q0/Q1 capture. This never accepts evidence
+    /// or changes durable profiles; it permits one exact image and firmware
+    /// for a bounded server lifetime.
+    public var qualificationCapture: DaemonQualificationCapturePayload?
 
-    public init(interfaceName: String, address: String, httpPort: Int = 8080, proxyModeOnly: Bool = true) {
+    public init(
+        interfaceName: String,
+        address: String,
+        httpPort: Int = 8080,
+        proxyModeOnly: Bool = true,
+        qualificationCapture: DaemonQualificationCapturePayload? = nil
+    ) {
         self.interfaceName = interfaceName
         self.address = address
         self.httpPort = httpPort
         self.proxyModeOnly = proxyModeOnly
+        self.qualificationCapture = qualificationCapture
     }
 }
 
@@ -179,6 +206,8 @@ public actor DaemonServiceRuntime {
     private var library: ManagedLibrary?
     private var downloadManager: DownloadManager?
     private var publisher: BootScriptPublisher?
+    private var qualificationCaptureTask: Task<Void, Never>?
+    private var qualificationCaptureOwner: DaemonXPCClientIdentity?
     /// Lease IDs held by reference-in-place publication projections. These
     /// stay pinned only while the authenticated runtime owns the session.
     private var activePublicationLeaseIDs: Set<UUID> = []
@@ -1054,6 +1083,9 @@ public actor DaemonServiceRuntime {
             target: "server:\(payload.interfaceName)",
             client: client
         )
+        guard !(payload.qualificationCapture != nil && coordinator != nil) else {
+            throw ServiceError.serviceAlreadyRunning
+        }
         if owner != nil, let coordinator {
             let snapshot = await coordinator.snapshot()
             if snapshot.state == .running, let currentLease = lease ?? snapshot.lease {
@@ -1110,6 +1142,29 @@ public actor DaemonServiceRuntime {
         let library = try ensureManagedLibrary()
         let activeRecipePack = try await library.activeRecipePack()
         let catalog = try await library.catalogSnapshot()
+        let qualificationCapture = payload.qualificationCapture
+        if let qualificationCapture {
+            _ = try await ensureManagementPolicy().authorize(
+                operationID: operationID,
+                operation: .manageQualificationEvidence,
+                target: "qualification-capture:\(qualificationCapture.imageID.uuidString):\(qualificationCapture.firmware.rawValue)",
+                client: client
+            )
+            guard let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
+                  image.state == .ready,
+                  image.classification.family == .ubuntu,
+                  image.classification.architecture == .x86_64,
+                  image.classification.supportedFirmware.contains(where: {
+                      switch ($0, qualificationCapture.firmware) {
+                      case (.bios, .legacyBIOS), (.uefiX64, .uefiX64): true
+                      default: false
+                      }
+                  }) else {
+                throw ServiceError.invalidConfiguration(
+                    "Qualification capture requires one Ready Ubuntu x86_64 image and a matching BIOS or UEFI path."
+                )
+            }
+        }
         let smb = try TemporarySMBShareManager(
             allowedRoot: libraryRoot,
             ledgerURL: stateRoot.appendingPathComponent("smb-shares.json")
@@ -1142,7 +1197,9 @@ public actor DaemonServiceRuntime {
             windowsWimbootURL: tftpRoot.appendingPathComponent("wimboot"),
             windowsPublicationContexts: windowsPublicationContexts,
             qualificationRecords: qualificationRecords,
-            qualificationDimensionsForImage: qualificationDimensionsProvider()
+            qualificationDimensionsForImage: qualificationDimensionsProvider(),
+            qualificationCaptureImageID: qualificationCapture?.imageID,
+            qualificationCaptureFirmware: qualificationCapture?.firmware
         )
         self.publisher = publisher
         _ = try await library.reconcileOperations(publish: { catalog, record in
@@ -1173,7 +1230,9 @@ public actor DaemonServiceRuntime {
         let initialPublication = try await Self.publishOperation(
             publisher: publisher,
             catalog: catalog,
-            profiles: try await library.catalogMetadataSnapshot().profiles,
+            profiles: qualificationCapture == nil
+                ? try await library.catalogMetadataSnapshot().profiles
+                : nil,
             operationID: operationID,
             serverAddress: payload.address,
             httpPort: payload.httpPort,
@@ -1257,6 +1316,18 @@ public actor DaemonServiceRuntime {
         self.serviceConfiguration = coreConfiguration
         self.lease = lease
         self.owner = client
+        if let qualificationCapture {
+            qualificationCaptureOwner = client
+            qualificationCaptureTask = Task { [weak self] in
+                do {
+                    try await Task.sleep(for: .seconds(qualificationCapture.durationSeconds))
+                    guard !Task.isCancelled else { return }
+                    await self?.expireQualificationCapture()
+                } catch {
+                    // Cancellation is the expected path for an explicit Stop.
+                }
+            }
+        }
         revision &+= 1
         await recordBackendObservations(await coordinator.snapshot())
         await recordRevisionChange()
@@ -1318,6 +1389,9 @@ public actor DaemonServiceRuntime {
             target: "server",
             client: client
         )
+        qualificationCaptureTask?.cancel()
+        qualificationCaptureTask = nil
+        qualificationCaptureOwner = nil
         var clearMaintenanceOnFailure = false
         defer {
             if clearMaintenanceOnFailure {
@@ -1401,6 +1475,21 @@ public actor DaemonServiceRuntime {
 
     private func authorizeLibraryMutation(_ client: DaemonXPCClientIdentity) throws {
         if let owner, owner != client { throw ServiceError.leaseRejected }
+    }
+
+    private func expireQualificationCapture() async {
+        guard let owner = qualificationCaptureOwner, coordinator != nil else { return }
+        do {
+            try await stop(
+                operationID: UUID(),
+                gracePeriod: 10,
+                holdForMaintenance: false,
+                client: owner
+            )
+        } catch {
+            // The existing cleanup/stop retry paths remain authoritative. The
+            // capture must never extend its bounded lifetime on this error.
+        }
     }
 
     private func preflightImageRemoval(
@@ -2419,7 +2508,7 @@ public actor DaemonServiceRuntime {
     private nonisolated static func publishOperation(
         publisher: BootScriptPublisher,
         catalog: ImageCatalog,
-        profiles: [PXECore.BootProfile],
+        profiles: [PXECore.BootProfile]?,
         operationID: UUID,
         serverAddress: String,
         httpPort: Int,
