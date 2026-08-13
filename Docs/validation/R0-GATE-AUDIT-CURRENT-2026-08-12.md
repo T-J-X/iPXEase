@@ -372,3 +372,37 @@ revocation on the Windows worker, derived DISM/WIM servicing, SMB2/3 Setup
 browsing, attended/unattended guest completion, or live PXE/client behavior.
 The guest SMB admission test passing here is a fail-closed negative contract,
 not a positive share qualification.
+
+## Stage 6 authorized bridged-worker probe — 2026-08-13
+
+An authorized disposable-worker probe used the recorded QEMU disk and OVMF
+vars with `vmnet-bridged` on `en7`. The installed PXEase app reported
+`Online, 192.168.68.107 · en7`, but the selected installed Windows image was
+the older managed-copy Business 25H2 entry in Action Required, and Boot
+Profiles reported 0 eligible / 0 enabled entries. Start therefore published 0
+immutable entries. The worker and server were stopped cleanly; no PXE client
+transaction, DHCP/ProxyDHCP, TFTP, HTTP, WinPE, Setup, or SMB positive result
+was recorded. Retained command/process boundary:
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-windows-worker-20260813/qemu-live-pxe-bridged-en7-20260813T0745Z.log`.
+This is an INCONCLUSIVE/preflight boundary, not a client PASS. Candidate
+replacement/install and exact LTSC import are required before the next
+positive attempt.
+
+## Stage 6 installed candidate and qualified LTSC profile — 2026-08-13
+
+The owner-authorized native Installer completed successfully for the candidate
+built from source tip `6e469b9`. Receipt, package digest, installed app/helper/
+HTTP CDHashes, and exact app/helper peer-pair equality are retained at
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/local-helper-install-6e469b9-20260813T0900Z/`.
+The installed UI then imported the qualified Windows 11 IoT Enterprise LTSC
+2024 ISO from the user-selected path. It displayed build `26100`, servicing
+`1742`, `en-US`, x86-64, the three LTSC editions, and SHA-256
+`4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a`.
+
+The resulting Windows profile is `Enabled · not eligible` and `Configured
+default`; the UI reports `0 eligible · 1 enabled`. Its explicit reason is that
+the complete wimboot, WinPE, and session-scoped install-source path lacks Q2
+evidence. No profile was force-enabled, no immutable entry was published, and
+no PXE/client result is claimed. Retained detail:
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/local-helper-install-6e469b9-20260813T0900Z/installed-media-profile-checkpoint.md`.
+This corrects the prior pre-install boundary; it does not close Windows Q2.
