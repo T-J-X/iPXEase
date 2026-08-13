@@ -236,3 +236,20 @@ unchanged. The focused beta-5 Image Library result is
 | UI 14/14, accessibility, final package/install/fresh-clone/release, 24-hour soak, Section 19.1 | `OPEN` | The baseline and release boundaries remain unchanged; current-candidate visual confirmation and final matrix evidence are absent. |
 
 Last reconciled against source/evidence tip: `ca44b34`.
+
+## Current R0 execution status — Stage 6 Windows boundary checkpoint 2026-08-13T13:03:14Z
+
+This append-only checkpoint supersedes only the immediately preceding
+Stage 6/current-test boundary and is reconciled against clean source tip
+`d0e7211`. The current dynamic inventory remains 734 non-UI declarations (22
+integration, 191 app, 430 service, 91 core), 14 UI methods, and 21
+ReleaseTooling tests.
+
+| iVentoy-killer deliverable | Current classification | Exact evidence / boundary |
+|---|---|---|
+| Boot publication, qualification-context, vendor-neutral driver inventory, and Windows session transaction contracts | `PASS (bounded subset)` | `/Users/terry/PXE-Evidence/2026-08-13/stage6-windows-boundary-d0e7211-20260813T130000Z/public-summary.json` and retained `WindowsBoundaryCurrentTip.xcresult` prove 53/53 passed, 0 failed/skipped under Xcode beta 5. This is source/test contract evidence only. |
+| Real SMB provider/credential ACL, live SMB2/3 Setup browse/teardown, WinPE/DISM/driver trust, attended/unattended guest completion | `OPEN` | No qualified provider or guest outcome is proved; production capability remains fail-closed. |
+| Live IPv4 PXE client data plane and Q0/Q1 outcome | `OPEN` | Earlier bridged QEMU evidence remains transport-only and published no eligible menu. |
+| UI 14/14/accessibility, final package/install/fresh-clone/release, 24-hour soak, Section 19.1 | `OPEN` | Existing baseline and release boundaries remain unchanged. |
+
+Last reconciled against source/evidence tip: `d0e7211`.

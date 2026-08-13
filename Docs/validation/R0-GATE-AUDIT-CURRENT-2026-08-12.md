@@ -499,3 +499,33 @@ at `/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-full-nonui/publi
 This is source/test evidence for bounded layout stability only; the installed
 binary was not replaced, so current-candidate visual confirmation, the 14/14
 UI campaign, accessibility, final release, soak, and Section 19.1 remain open.
+
+## Stage 6 current-tip Windows publication/session boundary checkpoint — 2026-08-13T13:03:14Z
+
+This append-only checkpoint binds the current clean source tip `d0e7211` to a
+bounded beta-5 contract selection. The explicit selection ran on My Mac arm64
+with Xcode 27 beta 5 (`27A5237l`) and produced a public non-zero result:
+`/Users/terry/PXE-Evidence/2026-08-13/stage6-windows-boundary-d0e7211-20260813T130000Z/WindowsBoundaryCurrentTip.xcresult`.
+The public summary at
+`/Users/terry/PXE-Evidence/2026-08-13/stage6-windows-boundary-d0e7211-20260813T130000Z/public-summary.json`
+reports 53/53 passed, 0 failed, and 0 skipped across BootPublication,
+QualificationPublicationContext, WindowsDriverInventory, and WindowsInstall
+tests. The result proves only the local publication/session boundary and
+fail-closed contracts; it does not prove a real provider, credential/ACL
+worker, live SMB2/3 Setup browse, WinPE/DISM servicing, driver trust, guest
+completion, or a live PXE client.
+
+The current dynamic inventory remains 734 non-UI declarations (22
+integration, 191 app, 430 service, 91 core), 14 ProductionLaunch UI methods,
+and 21 ReleaseTooling tests. The earlier zero-test XCTest line in the raw log
+is a test-host preamble; the public XCResult is authoritative and contains 53
+executed tests.
+
+| Gate | Current result | Boundary |
+|---|---|---|
+| Boot publication, qualification dimensions, driver inventory, and Windows session contract | `PASS (bounded source/test subset)` | 53/53 current-tip beta-5 XCResult above; no live provider or guest outcome is inferred. |
+| Real SMB provider/ACL worker, WinPE/Setup, DISM/WIM servicing, Authenticode/catalog/revocation | `OPEN` | Production capability remains fail-closed and no worker/guest proof exists. |
+| Live vendor-neutral IPv4 PXE/Q0/Q1 client data plane | `OPEN` | Prior bridged evidence remains transport-only with no eligible published menu. |
+| UI 14/14, final package/install/fresh-clone/release, S39, Section 19.1 | `OPEN` | Existing baseline and release boundaries remain unchanged. |
+
+Last reconciled against source/evidence tip: `d0e7211`.
