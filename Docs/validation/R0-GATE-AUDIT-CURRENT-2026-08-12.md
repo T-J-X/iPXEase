@@ -529,3 +529,29 @@ executed tests.
 | UI 14/14, final package/install/fresh-clone/release, S39, Section 19.1 | `OPEN` | Existing baseline and release boundaries remain unchanged. |
 
 Last reconciled against source/evidence tip: `d0e7211`.
+
+## UI workspace transition stability checkpoint — 2026-08-13T13:57:00+01:00
+
+This append-only checkpoint binds the bounded UI correction to source commit
+`159960b`. The Image Library now uses an explicit four-column wide / three-column
+compact topology instead of adaptive reflow, and workspace geometry changes use
+a short motion-aware transition that respects Reduce Motion. The test-only
+window-size hook makes the wide-workspace case hermetic; the resize helper has
+bounded process wait/termination and no longer clamps enlargement ratios.
+
+The public beta-5 XCResult summary for
+`/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-ui-v8/WideNetworkWorkspace.xcresult`
+reports 1/1 passed, 0 failed, and 0 skipped on My Mac arm64/macOS 27. The
+focused app result
+`/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-focused-v7/InspectorPresentationTests.xcresult`
+reports 8/8 passed, 0 failed, and 0 skipped. The earlier v7 UI bundle is
+retained as diagnostic evidence only because it was run concurrently with the
+app-test host and failed to discover its window; it is not an acceptance
+result. No installed candidate was replaced.
+
+| Gate | Current result | Boundary |
+|---|---|---|
+| Workspace/Image Library transition stability | `PASS (bounded source/test subset)` | `159960b`; public beta-5 summaries above prove the layout policy and the wide-workspace transition method. |
+| Installed visual recheck, UI 14/14, accessibility, final package/install/fresh-clone/release, S39, Section 19.1 | `OPEN` | The installed candidate remains unchanged; the prior 9 PASS / 5 FAIL UI baseline and interrupted complete-suite truth remain authoritative until the later UI/refinement and release stages. |
+
+Last reconciled against source/evidence tip: `159960b`.

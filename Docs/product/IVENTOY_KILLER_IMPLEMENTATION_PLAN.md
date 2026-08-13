@@ -253,3 +253,18 @@ ReleaseTooling tests.
 | UI 14/14/accessibility, final package/install/fresh-clone/release, 24-hour soak, Section 19.1 | `OPEN` | Existing baseline and release boundaries remain unchanged. |
 
 Last reconciled against source/evidence tip: `d0e7211`.
+
+## Current R0 execution status — UI workspace transition checkpoint 2026-08-13T13:57:00+01:00
+
+This append-only consumer row binds the bounded UI correction to source commit
+`159960b`. Historical iVentoy baseline rows and the earlier 14-method baseline
+are unchanged. The correction removes adaptive Image Library card reflow,
+reserves a stable 4-column wide / 3-column compact topology, adds
+Reduce Motion-aware workspace transitions, and bounds the UI resize helper.
+
+| iVentoy-killer deliverable | Current classification | Exact evidence / boundary |
+|---|---|---|
+| Workspace/Image Library transition stability | `PASS (bounded source/test subset)` | `/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-ui-v8/WideNetworkWorkspace.xcresult` public summary: 1/1 passed, 0 failed/skipped; `/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-focused-v7/InspectorPresentationTests.xcresult` public summary: 8/8 passed, 0 failed/skipped. |
+| Installed visual recheck, UI 14/14, accessibility, final package/install/fresh-clone/release, live PXE, Windows guest, 24-hour soak, Section 19.1 | `OPEN` | Commit `159960b` was not installed. The existing 9 PASS / 5 FAIL baseline, interrupted complete-suite result, and all live-client/release boundaries remain authoritative. |
+
+Last reconciled against source/evidence tip: `159960b`.
