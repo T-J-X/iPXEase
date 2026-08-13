@@ -136,3 +136,40 @@ clone at exact `b1dee188a0315e273267a24e9a0894e202ab25a8`: the direct arm64
 gate passed 19/162/364/77 tests (622 total), the Debug build, production
 fixture guard, and Q2 workflow smoke. This confirms checkout reproducibility;
 it does not close the external Stage 5/6/7 gates listed above.
+
+---
+
+## Current R0 execution status — 2026-08-13 (supersedes current-status prose)
+
+The baseline, branch ledger, old counts, and historical 2026-08-09 rows above
+remain retained provenance. This appended crosswalk is the current checklist
+consumer for the canonical R0 execution and is reconciled against commit
+`ca4e52c` (source tip `6e469b9`), the authoritative audit
+`Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-12.md`, and the current
+inventory `Docs/validation/TEST_INVENTORY_CURRENT_2026-08-12.md`.
+Each deliverable is deliberately classified as `COMPLETE (local/software)`,
+`PASS (bounded subset)`, `OPEN`, `BLOCKED/HUMAN GATE`, or `OUT`; no status here
+is inferred from implementation presence or a structural workflow manifest.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Reference-in-place sources, SourceLease/cache, and authenticated publication lifecycle | `PASS (bounded subset)` | Stage 4 functional/source and installed lifecycle evidence in `Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-12.md`; bounded current-tip results include `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4SourceLeaseCurrentTip-4660612-v1-20260812.xcresult` and installed evidence under `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-installed-runtime-4660612-20260812/`. Network/client publication and final release are not proved. |
+| Installed stop/quit/relaunch, software volume reconnect, and sleep/wake truth | `PASS (bounded subset)` | `HG-S4-IRL` evidence under `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-installed-runtime-4660612-20260812/`; software eject/remount only, not physical unplug/replug. |
+| Typed Boot/Install Customization Profiles and Action Required editor | `COMPLETE (local/software)` | Source checkpoint `293eb39` (ledger `2026-08-12T11:36`); Stage 5 results `Stage5CoreFull-v5.xcresult` (91/91), `Stage5ServiceKitFull-v5.xcresult` (414/414), and `Stage5AppFull-v6.xcresult` (185/185) under `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage5-profile-action-required-20260812/`. This is a software/editor exit only. |
+| Vendor-neutral Windows DriverSource/DriverPackage catalog and exact selection contracts | `PASS (bounded subset)` | `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage6-driver-contract-20260812/Stage6DriverContract-v5.xcresult` (13/13) and `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-current-tip-driver-contracts/WindowsDriverCurrentTip-20260813-productname.xcresult` (17/17). Authenticode/catalog/revocation and guest servicing remain open. |
+| Windows worker identity and ADK/WinPE readiness | `PASS (bounded subset)` | Owner-attested `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-windows-worker-20260813/worker-identity-v1.md`; ADK `10.1.26100.2454`, matching WinPE add-on, and KB5101684 patches. This is not guest Setup/DISM proof. |
+| Q2 workflow/scaffold and track traceability | `PASS (bounded subset)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q2-compatibility-20260813T063511Z/q2-completion-manifest.json` reports scaffold completeness only; it does not prove PXEase network boot, WinPE/Setup, SMB, or client outcome. |
+| Current source/test baseline | `PASS (bounded subset)` | Commit `6e469b9`; `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-6e469b9-20260813T0835Z/CurrentTipNonUI-6e469b9-summary.json` proves 716/716, 0 failed/skipped. Source/test evidence only. |
+| Candidate local-helper package | `PASS (bounded subset)` | Built at `/Users/terry/Documents/PXE-Evidence/2026-08-13/local-helper-6e469b9-20260813T0820Z/`; **built, NOT installed** because administrator authorization did not complete. Prior installed pair remains authoritative. |
+| Live IPv4 PXE client/data plane, including DHCP/ProxyDHCP, TFTP, HTTP, interface binding, admission and resource selection | `OPEN` | No current-tip live client transaction is proved. Required ports/data-plane and wrong-client/interface/resource evidence remain open. |
+| Windows UEFI WinPE/Setup entry, authenticated SMB2/3 browsing/teardown, derived DISM/WIM servicing, and attended/unattended completion | `OPEN` | Current implementation remains fail-closed for credentialed SMB admission; no guest Setup or derived-image proof exists. |
+| Driver Authenticode/catalog/revocation qualification and exact guest driver outcomes | `OPEN` | Local parser/trust contracts are bounded only; supported Windows worker verification and guest evidence remain open. |
+| Physical supported x86_64 client, physical Secure Boot, and firmware-specific outcomes | `OPEN` | Capability-based vendor-neutral scope applies; no ASUS-specific requirement is reinstated. Physical/Secure-Boot predicates remain open or conditional in the R0 scope. |
+| 14/14 UI methods, accessibility, and deferred visual refinement | `OPEN` | Baseline is 9 PASS / 5 FAIL with interrupted complete-suite summary; current-tip 14/14 proof is absent. |
+| Final package/install, fresh-clone, freeze, and release claim | `OPEN` | The current candidate package was not installed; current source/test tip is not fresh-clone or final-release qualified. |
+| Uninterrupted 24-hour S39 soak and Section 19.1 completion audit | `OPEN` | S39 is not restarted until the final candidate/configuration is frozen and hash-bound; Section 19.1 remains open. |
+
+The next dependency-critical work remains Stage 6 Windows qualification and
+then the live Linux/Windows IPv4 client lanes. Any later evidence change must
+update this crosswalk in the same meaningful checkpoint as the authoritative
+R0 audit and execution ledger.
