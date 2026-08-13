@@ -3,11 +3,13 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test tip is clean `ee38e62`
-(`Add fail-closed Windows DISM qualification workflow`) after the Stage 6
+**Repository state at audit:** current source/test tip is clean `38badec`
+(`Parameterize Q0 interface and clarify user-net probes`) after the Stage 6
 driver-contract source commit `d6566ef`. The current-tip beta-5 results below
-are bound to `ee38e62`; this documentation checkpoint does not make the source
-tip package, installed, fresh-clone, final-release, or soak qualified.
+are bound to clean parent `ee38e62`; the Q0-only harness correction did not
+change product/test declarations. This documentation checkpoint does not make
+the source tip package, installed, fresh-clone, final-release, or soak
+qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -29,6 +31,11 @@ tip package, installed, fresh-clone, final-release, or soak qualified.
   `WindowsDriverCurrentTip-20260813T055102Z-ee38e62.xcresult` proves 17/17
   passed with 0 failed/skipped. Exact paths and summaries are recorded in
   `TEST_INVENTORY_CURRENT_2026-08-12.md`.
+- XcodeGen was regenerated twice after the Q0 harness correction; the retained
+  PBX hash is `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
+  and the shared-scheme hash is
+  `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`.
+  Launch, profile, and test macro expansion remain bound to `PXEStudioApp`.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and
