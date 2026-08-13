@@ -872,7 +872,7 @@ func diskImageMountCrashCleanup() async throws {
     let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99")
     try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
-    #expect(await runner.detachTargets == ["/dev/disk99"])
+    #expect(await runner.ejectTargets == ["/dev/disk99"])
 }
 
 @Test("orphaned manual ISO cleanup unmounts before detaching the exact whole device")
@@ -908,7 +908,7 @@ func diskImageManualMountCrashCleanupOrder() async throws {
         unmountURL: URL(fileURLWithPath: "/sbin/umount")
     )
 
-    #expect(await runner.cleanupSequence == ["umount", "detach"])
+    #expect(await runner.cleanupSequence == ["umount", "eject"])
     #expect(!mountState.isMounted)
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
@@ -990,7 +990,7 @@ func diskImageMountLedgerPersistence() async throws {
     )
     let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk99")
     try await reopened.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    #expect(await runner.detachTargets == ["/dev/disk99"])
+    #expect(await runner.ejectTargets == ["/dev/disk99"])
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
 
@@ -1006,7 +1006,7 @@ func provisionalDiskImageMountCrashCleanup() async throws {
 
     let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk98")
     try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    #expect(await runner.detachTargets == ["/dev/disk98"])
+    #expect(await runner.ejectTargets == ["/dev/disk98"])
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
 
@@ -1053,7 +1053,7 @@ func legacySliceDiskImageMountCrashCleanup() async throws {
     )
     let runner = DiskImageStateRunner(imagePath: fixture.image.path, device: "/dev/disk96")
     try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
-    #expect(await runner.detachTargets == ["/dev/disk96"])
+    #expect(await runner.ejectTargets == ["/dev/disk96"])
     #expect(!FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
 
@@ -1074,7 +1074,7 @@ func duplicateDiskImageMountCrashCleanupFailsClosed() async throws {
     await #expect(throws: ServiceError.self) {
         try await ledger.cleanOrphan(runner: runner, executableURL: URL(fileURLWithPath: "/usr/bin/true"))
     }
-    #expect(await runner.detachTargets.isEmpty)
+    #expect(await runner.ejectTargets.isEmpty)
     #expect(FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
 }
 
@@ -1104,7 +1104,7 @@ func corruptDiskImageMountLedger() async throws {
         )
     }
     #expect(FileManager.default.fileExists(atPath: fixture.ledgerURL.path))
-    #expect(await runner.detachTargets.isEmpty)
+    #expect(await runner.ejectTargets.isEmpty)
 }
 
 @Test("malformed hdiutil state preserves the ISO recovery ledger")
@@ -1676,7 +1676,7 @@ private actor DiskImageStateRunner: CommandRunning {
     let imagePath: String
     private var devices: Set<String>
     private let mountState: SyntheticMountState?
-    private(set) var detachTargets: [String] = []
+    private(set) var ejectTargets: [String] = []
     private(set) var cleanupSequence: [String] = []
     private(set) var infoQueryCount = 0
 
@@ -1716,9 +1716,9 @@ private actor DiskImageStateRunner: CommandRunning {
             mountState?.setMounted(false)
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
-        if arguments.first == "detach", let target = arguments.last {
-            cleanupSequence.append("detach")
-            detachTargets.append(target)
+        if arguments.first == "eject", let target = arguments.last {
+            cleanupSequence.append("eject")
+            ejectTargets.append(target)
             devices.remove(target)
             mountState?.setMounted(false)
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())

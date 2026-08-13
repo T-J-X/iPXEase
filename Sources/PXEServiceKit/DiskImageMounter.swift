@@ -160,7 +160,7 @@ public struct DiskImageMountRecord: Codable, Sendable, Equatable {
 
 /// Durable crash-recovery state for read-only ISO inspection. A provisional
 /// image-path record is written before `diskutil image attach`; startup then
-/// consults hdiutil's exact image association before detaching any device.
+/// consults hdiutil's exact image association before ejecting any device.
 public struct DiskImageMountLedger: Sendable {
     public let ledgerURL: URL
     public let allowedImagesRoot: URL
@@ -240,6 +240,7 @@ public struct DiskImageMountLedger: Sendable {
     public func cleanOrphan(
         runner: any CommandRunning = FoundationCommandRunner(),
         executableURL: URL = URL(fileURLWithPath: "/usr/bin/hdiutil"),
+        ejectURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
         unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
         awaitProvisionalAttachment: Bool = true
     ) async throws {
@@ -310,28 +311,28 @@ public struct DiskImageMountLedger: Sendable {
             }
         }
 
-        let detach: CommandResult
+        let eject: CommandResult
         do {
-            detach = try await runCancellationResistantCommand(
+            eject = try await runCancellationResistantCommand(
                 runner: runner,
-                executable: executableURL,
-                arguments: ["detach", target],
+                executable: ejectURL,
+                arguments: ["eject", target],
                 timeout: .seconds(30)
             )
         } catch {
             throw ServiceError.commandFailed(
-                executable: executableURL.path,
+                executable: ejectURL.path,
                 status: -1,
                 message: [unmountFailure, error.localizedDescription]
                     .filter { !$0.isEmpty }
                     .joined(separator: " ")
             )
         }
-        guard detach.status == 0 else {
+        guard eject.status == 0 else {
             throw ServiceError.commandFailed(
-                executable: executableURL.path,
-                status: detach.status,
-                message: [unmountFailure, detach.errorString]
+                executable: ejectURL.path,
+                status: eject.status,
+                message: [unmountFailure, eject.errorString]
                     .filter { !$0.isEmpty }
                     .joined(separator: " ")
             )
@@ -343,9 +344,9 @@ public struct DiskImageMountLedger: Sendable {
         )
         guard !remaining.contains(where: { $0.wholeDevice == target }) else {
             throw ServiceError.commandFailed(
-                executable: executableURL.path,
+                executable: ejectURL.path,
                 status: -1,
-                message: "The ledgered PXEase inspection device remains attached after detach."
+                message: "The ledgered PXEase inspection device remains attached after eject."
             )
         }
         if let recordedMountPoint,

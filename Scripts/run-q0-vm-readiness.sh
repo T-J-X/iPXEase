@@ -15,8 +15,12 @@ timeout_ovmf="${PXE_Q0_TIMEOUT_OVMF:-10}"
 timeout_smoke="${PXE_Q0_TIMEOUT_ISO_SMOKE:-18}"
 
 iso_path="/Users/terry/Documents/ISOS/ubuntu-24.04.4-desktop-amd64.iso"
-ovmf_code="${PXE_Q0_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-i386-code.fd}"
-ovmf_vars="${PXE_Q0_OVMF_VARS:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}"
+default_ovmf_code="/opt/homebrew/share/qemu/edk2-x86_64-code.fd"
+[[ -f "$default_ovmf_code" ]] || default_ovmf_code="/opt/homebrew/share/qemu/edk2-i386-code.fd"
+default_ovmf_vars="/opt/homebrew/share/qemu/edk2-x86_64-vars.fd"
+[[ -f "$default_ovmf_vars" ]] || default_ovmf_vars="/opt/homebrew/share/qemu/edk2-i386-vars.fd"
+ovmf_code="${PXE_Q0_OVMF_CODE:-$default_ovmf_code}"
+ovmf_vars="${PXE_Q0_OVMF_VARS:-$default_ovmf_vars}"
 
 usage() {
   cat <<'EOF_USAGE'
