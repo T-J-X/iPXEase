@@ -106,10 +106,16 @@ struct StudioRootView: View {
             .navigationSplitViewStyle(.balanced)
             .toolbar(removing: .sidebarToggle)
             .inspector(isPresented: inspectorPresentation) {
-                if let inspectorContent = model.inspectorContent {
-                    StudioInspectorView(content: inspectorContent)
-                        .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
-                }
+                // Keep the inspector child topology stable while the model
+                // refreshes helper/library state during launch and server
+                // start. On macOS 27 beta 5, adding/removing the child from
+                // this builder while NavigationSplitView is negotiating its
+                // minimum sizes can re-enter AppKit constraint updates until
+                // the window throws NSGenericException. The presentation
+                // binding still controls whether the column is shown; the
+                // fallback only keeps the hosted view's type/size stable.
+                StudioInspectorView(content: model.inspectorContent ?? .server)
+                    .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
             }
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
