@@ -1,4 +1,4 @@
-/goal Complete and freeze PXEase R0 by reading and executing /Users/terry/Documents/PXE/Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md in dependency order; first freeze its default R0 ExecutionScopeRecord, continue every safe independent lane, and do not mark the goal complete until every MUST gate and Section 19.1 is proved, pausing only for a named Human Gate, an emergency safety stop, or the bounded-blocker rule.
+/goal Complete and freeze PXEase R0 by first reading /Users/terry/Documents/PXE/Docs/PXEASE_R0_LIVE_HANDOVER_AND_NEXT_GOAL_2026-08-13.md and every authority it orders in full, revalidating clean local HEAD and ephemeral runtime/evidence state, then executing /Users/terry/Documents/PXE/Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md in dependency order with Xcode 27 beta 5, Apple Swift 6.4 and only the applicable installed Xcode/Swift/security skills; preserve the frozen vendor-neutral IPv4, reference-in-place and fail-closed scope, update COMPLETE/CURRENTLY RUNNING/STILL OPEN/BLOCKED plus the iVentoy checklist at meaningful checkpoints, pause only for an exact named Human Gate or bounded-blocker rule, and do not mark the goal complete until every applicable MUST gate and Section 19.1 has retained authoritative proof.
 
 # PXEase R0 live handover and next Goal Mode task
 
@@ -248,7 +248,7 @@ Use the installed skill only when the slice matches it, and record the skill rev
 - Swift concurrency/session state and transaction recovery: `swift-concurrency-expert`, `xcode-skills:modernize-tests`, plus a bounded security diff/threat review. Review actor isolation, cancellation, durable state, rollback and XPC boundaries.
 - SwiftUI/macOS 27 behavior and later visual/accessibility work: `xcode-skills:swiftui-specialist`, `xcode-skills:swiftui-whats-new-27`, `xcode-skills:device-interaction`, and `swiftui-view-refactor`/`swiftui-performance-audit` only when their slice is actually active.
 - Installed UI/Xcode interaction: `computer-use` and `xcode-skills:device-interaction` for app/device observations; Terminal, `xcodebuild`, public `xcresulttool` summaries and retained logs remain authoritative.
-- Packaging/release: `macos-spm-app-packaging` and `xcode-skills:audit-xcode-security-settings` at the later package/security boundary, not as a substitute for the current live gates.
+- Packaging/release: use the project’s Xcode/XcodeGen packaging scripts and ReleaseTooling with Xcode beta 5; use `xcode-skills:audit-xcode-security-settings`, relevant security validation, and `xcode-skills:device-interaction` only where the release slice actually requires them.
 - Meaningful checkpoints: `review-swarm` and `review-and-simplify-changes` when a code checkpoint is ready; do not invoke skills ceremonially or let skill reading replace a gate.
 
 ## 12. Fresh-task operating rules
