@@ -494,3 +494,18 @@ current-HEAD local gate and retained scaffold; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the root catalog identity, exact publication, then Q0/Q1;
 `BLOCKED/HUMAN GATE` is the bounded administrator catalog/capture gate. R0
 remains open; Section 19.1 remains open.
+
+## Current R0 execution status — attended GUI termination and fresh exact-image capture boundary — 2026-08-13T20:25:51Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Installed PXEase runtime cleanup | `PASS (bounded attended lifecycle boundary)` | Activity Monitor `Quit` terminated the user-owned PXEase GUI; fresh process/listener revalidation finds no PXEase GUI, no QEMU, no TCP 9090, and no UDP 67/69/4011. The installed root helper remains and was not touched. |
+| Exact Ubuntu BIOS capture attempts | `INCONCLUSIVE (offline health preflight)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T201637Z/` and `...201700Z/` retain only `capture-app.log`, `cleanup.txt`, and empty `healthz.json`; no menu, manifest, serial, or live client result exists. |
+| `HG-Q0-CAPTURE-START` exact-image publication/capture | `OPEN / named Human Gate` | Rerun from the already-authenticated root shell with the exact Ubuntu UUID `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F`, `--firmware seabios`, and bounded capture duration; do not launch a separate GUI instance and do not enable a profile durably. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2, Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No dependent MUST gate advances from the inconclusive startup-only captures or the earlier fallback-only menu. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+attended GUI termination and clean no-listener boundary; `CURRENTLY RUNNING` is
+none; `STILL OPEN/NEXT` is the exact-image capture, then BIOS/UEFI Q0 and Q1;
+`BLOCKED/HUMAN GATE` is the named `HG-Q0-CAPTURE-START` user terminal action.
+R0 remains open; Section 19.1 remains open.

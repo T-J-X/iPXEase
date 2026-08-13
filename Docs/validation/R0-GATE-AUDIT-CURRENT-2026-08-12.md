@@ -1060,3 +1060,47 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
   image/profile/source mutation was performed here.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — attended GUI termination and fresh exact-image capture boundary — 2026-08-13T20:25:51Z
+
+### COMPLETE since the last update
+
+- Fresh read-only revalidation from source HEAD
+  `55f12e60ab6ea1423316d753f2b4b2a7ef9928e0` reports a clean worktree on
+  `master...origin/master`.
+- The two exact Ubuntu BIOS capture attempts remain retained as
+  `INCONCLUSIVE (offline health preflight)`: each root contains only
+  `capture-app.log`, `cleanup.txt`, and an empty `healthz.json`; neither has a
+  `menu.ipxe`, `serial.log`, or `manifest.txt`, so no QEMU/client transaction
+  or publication PASS is claimed.
+- The installed user-owned PXEase GUI was quit through attended Activity
+  Monitor action. Revalidation finds no PXEase GUI, no QEMU client, and no
+  TCP 9090 or UDP 67/69/4011 listener. The installed root helper remains
+  present and was intentionally left untouched.
+
+### CURRENTLY RUNNING
+
+- None. PXEase is offline, no PXE listener is active, no QEMU client is
+  running, and only the installed root helper remains.
+
+### STILL OPEN/NEXT
+
+- The next dependency boundary is the named `HG-Q0-CAPTURE-START`: rerun the
+  exact-image, bounded Ubuntu capture from the already-authenticated root
+  shell while not launching a separate PXEase GUI instance. If its health,
+  eligible menu, resource requests, and client serial outcome are all
+  retained, continue with BIOS Q0, UEFI Q0, and Ubuntu Q1 in order.
+- No durable profile enablement, source-media mutation, or vendor-specific
+  networking change is authorized or inferred. Windows, physical S31/S32,
+  UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1
+  remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-CAPTURE-START` is the active bounded Human Gate: the user must run
+  the exact capture command in the already-authenticated root terminal. The
+  assistant cannot enter the user's sudo password. The prior attempts are
+  retained as inconclusive and do not satisfy Q0; this is a bounded user
+  action, not a completion or a Q0 acceptance.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
