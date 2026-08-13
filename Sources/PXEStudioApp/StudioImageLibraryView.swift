@@ -10,7 +10,6 @@ enum StudioImageLibraryImportSelection {
 
 struct StudioImageLibraryView: View {
     @Environment(StudioAppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchQuery = ""
     @State private var layout: StudioImageLibraryLayout = .grid
     @State private var filter: StudioImageLibraryFilter = .all
@@ -40,12 +39,6 @@ struct StudioImageLibraryView: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .transaction { transaction in
-            // Library refreshes can update readiness and qualification facts
-            // independently of the card collection. Do not animate those
-            // authoritative state updates as collection insertions/reflows.
-            transaction.animation = nil
-        }
         .background { dropBackground }
         .overlay { dropOverlay }
         .dropDestination(for: URL.self) { urls, _ in
@@ -633,13 +626,9 @@ struct StudioImageLibraryView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        // Keep card identity and authoritative refreshes stable, while
-        // allowing an intentional inspector/sidebar resize to move cards
-        // into their new columns instead of making them jump.
-        .animation(
-            reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0),
-            value: model.inspectorFitsCurrentWindow
-        )
+        // The workspace owns the single layout transition. A second
+        // value-driven animation here races the native split-view resize and
+        // makes cards visibly jump when the inspector/sidebar changes.
     }
 
     private func imageTable(_ displayedImages: [StudioBootImage]) -> some View {

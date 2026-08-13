@@ -118,6 +118,7 @@ struct PXEaseApp: App {
 
 private final class StudioWindowConfigurationView: NSView {
     private var didApplyUITestWindowSize = false
+    private var isApplyingUITestWindowSize = false
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -154,10 +155,21 @@ private final class StudioWindowConfigurationView: NSView {
             return
         }
 
-        var frame = window.frame
-        frame.size = NSSize(width: width, height: height)
-        window.setFrame(frame, display: true, animate: false)
-        didApplyUITestWindowSize = true
+        guard !isApplyingUITestWindowSize else { return }
+        isApplyingUITestWindowSize = true
+
+        // WindowGroup applies its default size after the content view first
+        // attaches. Defer the test-only override one main-queue turn so it
+        // wins that initial sizing pass instead of being immediately
+        // replaced by the default window frame.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window else { return }
+            var frame = window.frame
+            frame.size = NSSize(width: width, height: height)
+            window.setFrame(frame, display: true, animate: false)
+            self.didApplyUITestWindowSize = true
+            self.isApplyingUITestWindowSize = false
+        }
     }
 }
 

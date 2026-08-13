@@ -60,6 +60,12 @@ enum StudioWorkspaceLayoutPolicy {
     }
 }
 
+private struct StudioWorkspaceTransitionState: Equatable {
+    let sidebarVisible: Bool
+    let rightPanelVisible: Bool
+    let inspectorFits: Bool
+}
+
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -70,6 +76,14 @@ struct StudioRootView: View {
 
     private var workspaceTransition: Animation? {
         reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)
+    }
+
+    private var workspaceTransitionState: StudioWorkspaceTransitionState {
+        StudioWorkspaceTransitionState(
+            sidebarVisible: sidebarVisible,
+            rightPanelVisible: model.isRightPanelVisibleInWorkspace,
+            inspectorFits: model.inspectorFitsCurrentWindow
+        )
     }
 
     var body: some View {
@@ -105,8 +119,7 @@ struct StudioRootView: View {
                     // proposal. Animate that geometry at the workspace
                     // boundary so responsive pages do not jump between their
                     // compact and wide arrangements.
-                    .animation(workspaceTransition, value: sidebarVisible)
-                    .animation(workspaceTransition, value: model.isRightPanelVisibleInWorkspace)
+                    .animation(workspaceTransition, value: workspaceTransitionState)
                     .overlay(alignment: .topTrailing) {
                         StudioToolbarDock()
                             .padding(.top, StudioSpacing.small)
