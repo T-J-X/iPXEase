@@ -1191,3 +1191,42 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
   from this local composite PASS.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — duplicate-instance capture boundary and attended GUI termination — 2026-08-13T20:54:10Z
+
+### COMPLETE since the last update
+
+- The user attempted the exact Ubuntu BIOS capture again. Fresh retained root
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T205029Z/`
+  contains only `cleanup.txt` (283 bytes; SHA-256
+  `60d917ea702715436451fb278ff81926af1bc3c3767fc8d2ff28679407c7dd16`).
+  Its authoritative record says `qemu-pid: none`, `capture-app-pid: none`,
+  and `cleanup-status: already-exited`; the terminal output says the launcher
+  rejected the attempt because a capture app was already running. This is
+  `INCONCLUSIVE (duplicate-instance startup boundary)`, not a PXE/client result.
+- Through attended Activity Monitor action, the user-owned PXEase PID 98811
+  was force-quit after normal Quit did not terminate it. Post-action process
+  and listener revalidation finds only the installed root helper PID 66435,
+  with no QEMU and no TCP 9090 or UDP 67/69/4011 listener.
+
+### CURRENTLY RUNNING
+
+- None. The capture app and QEMU are stopped; the root helper remains
+  intentionally untouched.
+
+### STILL OPEN/NEXT
+
+- Rerun the exact `HG-Q0-CAPTURE-START` command from the clean attended state.
+  A qualifying boundary still requires health, an eligible exact-image menu,
+  manifest/hashes, resource requests, client serial output, and cleanup before
+  BIOS Q0, UEFI Q0, or Ubuntu Q1 can advance. Windows/physical/UI/release/
+  install/fresh-clone, S39 soak, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-CAPTURE-START` remains the active bounded Human Gate. The prior
+  attempt is retained as an inconclusive duplicate-instance boundary; the
+  attended termination now satisfies the launcher’s clean-single-instance
+  precondition, but does not itself satisfy Q0.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.

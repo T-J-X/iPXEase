@@ -539,3 +539,19 @@ current-HEAD beta-5 local composite PASS; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the exact-image capture, then BIOS/UEFI Q0 and Ubuntu Q1;
 `BLOCKED/HUMAN GATE` is the named `HG-Q0-CAPTURE-START` user terminal action.
 R0 remains open; Section 19.1 remains open.
+
+## Current R0 execution status — duplicate-instance capture boundary and attended GUI termination — 2026-08-13T20:54:10Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact Ubuntu BIOS capture retry | `INCONCLUSIVE (duplicate-instance startup boundary)` | Fresh root `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T205029Z/` contains only `cleanup.txt` (283 bytes, SHA-256 `60d917ea…7dd16`); it proves no QEMU/capture app remained, but no health, menu, manifest, serial, or client outcome exists. |
+| Attended stale-GUI termination | `PASS (bounded lifecycle boundary)` | Activity Monitor attended action force-quit user-owned PXEase PID 98811 after normal Quit did not terminate it. Post-action revalidation finds only root helper PID 66435 and no PXE listeners; the root helper was not touched. |
+| `HG-Q0-CAPTURE-START` exact-image publication/capture | `OPEN / named Human Gate` | Rerun the exact Ubuntu UUID `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F` capture now that the duplicate GUI is gone; no durable profile enablement or source mutation is permitted. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2, Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No dependent MUST gate advances from a duplicate-instance preflight or attended process termination. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+retained duplicate-instance cleanup boundary plus attended stale-GUI
+termination; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is the exact
+capture, then BIOS/UEFI Q0 and Ubuntu Q1; `BLOCKED/HUMAN GATE` is the named
+`HG-Q0-CAPTURE-START` user terminal action. R0 remains open; Section 19.1
+remains open.
