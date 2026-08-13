@@ -555,3 +555,19 @@ termination; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is the exact
 capture, then BIOS/UEFI Q0 and Ubuntu Q1; `BLOCKED/HUMAN GATE` is the named
 `HG-Q0-CAPTURE-START` user terminal action. R0 remains open; Section 19.1
 remains open.
+
+## Current R0 execution status — repeated duplicate-instance boundaries and clean runtime revalidation — 2026-08-13T21:00:56Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact Ubuntu BIOS capture retry | `INCONCLUSIVE (duplicate-instance startup boundary)` | Fresh roots `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T205742Z/`, `...205802Z/`, and `...205903Z/` each contain only `cleanup.txt`; the retained records prove no QEMU/capture app remained, but no health, menu, manifest, serial, resource, or client outcome exists. |
+| Runtime cleanup/revalidation | `PASS (bounded read-only lifecycle boundary)` | Current process/listener revalidation finds no user PXEase, no QEMU, and no TCP 9090 or UDP 67/69/4011 listener; only the protected installed root helper remains. |
+| `HG-Q0-CAPTURE-START` exact-image publication/capture | `OPEN / named Human Gate` | Rerun the exact Ubuntu UUID `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F` capture from the clean authenticated root shell without launching a separate GUI instance or enabling a profile durably. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2, Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No dependent MUST gate advances from duplicate-instance preflight boundaries or runtime cleanup. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+three retained duplicate-instance boundaries and clean runtime revalidation;
+`CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is the exact capture, then
+BIOS/UEFI Q0 and Ubuntu Q1; `BLOCKED/HUMAN GATE` is the named
+`HG-Q0-CAPTURE-START` user terminal action. R0 remains open; Section 19.1
+remains open.

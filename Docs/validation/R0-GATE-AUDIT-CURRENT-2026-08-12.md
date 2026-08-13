@@ -658,6 +658,47 @@ Section 19.1 remain OPEN.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 
+## Goal-mode status — repeated duplicate-instance capture boundaries and clean runtime revalidation — 2026-08-13T21:00:56Z
+
+### COMPLETE since the last update
+
+- Three further user attempts at the exact Ubuntu BIOS capture were retained
+  as fresh evidence roots: `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T205742Z/`,
+  `...205802Z/`, and `...205903Z/`. Each contains only the authoritative
+  283-byte `cleanup.txt` record (SHA-256 respectively
+  `a62d6712ee13ef33151160c59f26f0fe1a9641ca43595edd65b1a376b4f73621`,
+  `b6111ac7e349bb2c5bea6bce3eb812f1f04497605f202b29f2cbda311d7d82ad`,
+  and `1422981fc647307cf9702375546bc2b1c3c04a4e2f90ad335123ce391144cbf`).
+  Each records `qemu-pid: none`, no capture app or launcher PID, and
+  `cleanup-status: already-exited`; the terminal boundary was the launcher’s
+  duplicate-capture-app rejection. These are `INCONCLUSIVE (duplicate-instance
+  startup boundary)`, not PXE/client results.
+- A current read-only runtime revalidation finds no user PXEase process, no
+  QEMU process, and no TCP 9090 or UDP 67/69/4011 listener. The installed
+  root helper remains intentionally untouched.
+
+### CURRENTLY RUNNING
+
+- None. The duplicate attempts have exited and the runtime is clean for the
+  next attended retry.
+
+### STILL OPEN/NEXT
+
+- Retry the exact `HG-Q0-CAPTURE-START` command from the clean authenticated
+  root shell without separately launching PXEase. A qualifying boundary still
+  requires health, an eligible exact-image menu, manifest/hashes, resource
+  requests, client serial output, and cleanup before BIOS Q0, UEFI Q0, or
+  Ubuntu Q1 can advance. Windows/physical/UI/release/install/fresh-clone,
+  S39 soak, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-CAPTURE-START` remains the active named Human Gate. The repeated
+  duplicate-instance boundaries are retained and do not satisfy Q0; no
+  profile/source/catalog mutation or network-authority change was performed.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
 ## Goal-mode status — exact-image capture startup boundary — 2026-08-13T20:20:01Z
 
 ### COMPLETE since the last update
