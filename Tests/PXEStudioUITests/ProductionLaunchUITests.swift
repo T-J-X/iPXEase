@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Darwin
 
 final class ProductionLaunchUITests: XCTestCase {
     override func setUpWithError() throws {
@@ -242,7 +243,10 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     func testWideNetworkWorkspaceKeepsRailAndToolbarDockStable() {
         let app = productionApplication()
-        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+        ]
         app.launch()
 
         let window = app.windows.firstMatch
@@ -967,18 +971,35 @@ final class ProductionLaunchUITests: XCTestCase {
             .runningApplications(withBundleIdentifier: "dev.pxestudio.app")
         if let runningApplication = runningApplications.first(where: \.isActive)
             ?? runningApplications.first {
-            let script = "tell application \"System Events\" to tell (first application process whose unix id is \(runningApplication.processIdentifier)) to set size of window 1 to {\(Int(size.width)), \(Int(size.height))}"
+            let processID = runningApplication.processIdentifier
+            let script = "tell application \"System Events\" to tell (first application process whose unix id is \(processID)) to set size of window 1 to {\(Int(size.width)), \(Int(size.height))}"
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             process.arguments = ["-e", script]
             do {
                 try process.run()
-                process.waitUntilExit()
-                if process.terminationStatus == 0 {
-                    Thread.sleep(forTimeInterval: 0.25)
-                    if abs(window.frame.width - size.width) <= 24,
-                       abs(window.frame.height - size.height) <= 24 {
-                        return
+                let deadline = Date(timeIntervalSinceNow: 3)
+                while process.isRunning, Date() < deadline {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                }
+                if process.isRunning {
+                    process.terminate()
+                    let terminationDeadline = Date(timeIntervalSinceNow: 0.5)
+                    while process.isRunning, Date() < terminationDeadline {
+                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                    }
+                    if process.isRunning {
+                        _ = Darwin.kill(process.processIdentifier, SIGKILL)
+                    }
+                }
+                if !process.isRunning, process.terminationStatus == 0 {
+                    let resizeDeadline = Date(timeIntervalSinceNow: 1)
+                    while Date() < resizeDeadline {
+                        if abs(window.frame.width - size.width) <= 24,
+                           abs(window.frame.height - size.height) <= 24 {
+                            return
+                        }
+                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
                     }
                 }
             } catch {
@@ -987,14 +1008,23 @@ final class ProductionLaunchUITests: XCTestCase {
         }
 
         let target = CGVector(
-            dx: max(0.1, min(1.0, size.width / initial.width)),
-            dy: max(0.1, min(1.0, size.height / initial.height))
+            dx: max(0.1, size.width / initial.width),
+            dy: max(0.1, size.height / initial.height)
         )
         window.coordinate(withNormalizedOffset: CGVector(dx: 1.0, dy: 1.0))
             .press(
                 forDuration: 0.2,
                 thenDragTo: window.coordinate(withNormalizedOffset: target)
             )
+
+        let fallbackDeadline = Date(timeIntervalSinceNow: 2)
+        while Date() < fallbackDeadline {
+            if abs(window.frame.width - size.width) <= 24,
+               abs(window.frame.height - size.height) <= 24 {
+                return
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
     }
 
     @MainActor

@@ -51,14 +51,26 @@ enum StudioWorkspaceLayoutPolicy {
             || inspectorFits(width: currentWidth, sidebarVisible: !sidebarVisible)
                 != inspectorFits(width: proposedWidth, sidebarVisible: !sidebarVisible)
     }
+
+    /// Keep the Image Library's row topology stable while a wide workspace
+    /// opens or closes its inspector. A responsive count is still used at the
+    /// compact breakpoint, where four columns would make cards too narrow.
+    static func imageLibraryColumnCount(inspectorFits: Bool) -> Int {
+        inspectorFits ? 4 : 3
+    }
 }
 
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(PXEasePreferenceKeys.sidebarVisible) private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var workspaceWidth: CGFloat = 0
+
+    private var workspaceTransition: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -89,6 +101,12 @@ struct StudioRootView: View {
                     )
                     .background(Color.clear)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // Sidebar and inspector changes alter the detail-column
+                    // proposal. Animate that geometry at the workspace
+                    // boundary so responsive pages do not jump between their
+                    // compact and wide arrangements.
+                    .animation(workspaceTransition, value: sidebarVisible)
+                    .animation(workspaceTransition, value: model.isRightPanelVisibleInWorkspace)
                     .overlay(alignment: .topTrailing) {
                         StudioToolbarDock()
                             .padding(.top, StudioSpacing.small)

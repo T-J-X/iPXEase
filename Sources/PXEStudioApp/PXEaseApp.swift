@@ -117,6 +117,8 @@ struct PXEaseApp: App {
 }
 
 private final class StudioWindowConfigurationView: NSView {
+    private var didApplyUITestWindowSize = false
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         configureWindow()
@@ -130,6 +132,32 @@ private final class StudioWindowConfigurationView: NSView {
         if window.identifier != StudioWindowIdentity.main {
             window.identifier = StudioWindowIdentity.main
         }
+        applyUITestWindowSizeIfRequested(to: window)
+    }
+
+    private func applyUITestWindowSizeIfRequested(to window: NSWindow) {
+        guard !didApplyUITestWindowSize,
+              let argumentIndex = ProcessInfo.processInfo.arguments.firstIndex(
+                of: "-PXEaseUITestWindowSize"
+              ),
+              argumentIndex + 1 < ProcessInfo.processInfo.arguments.count else {
+            return
+        }
+
+        let sizeText = ProcessInfo.processInfo.arguments[argumentIndex + 1]
+        let components = sizeText.split(separator: "x", omittingEmptySubsequences: true)
+        guard components.count == 2,
+              let width = Double(components[0]),
+              let height = Double(components[1]),
+              width >= 900,
+              height >= 620 else {
+            return
+        }
+
+        var frame = window.frame
+        frame.size = NSSize(width: width, height: height)
+        window.setFrame(frame, display: true, animate: false)
+        didApplyUITestWindowSize = true
     }
 }
 

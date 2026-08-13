@@ -10,6 +10,7 @@ enum StudioImageLibraryImportSelection {
 
 struct StudioImageLibraryView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchQuery = ""
     @State private var layout: StudioImageLibraryLayout = .grid
     @State private var filter: StudioImageLibraryFilter = .all
@@ -612,7 +613,15 @@ struct StudioImageLibraryView: View {
     }
 
     private func imageGrid(_ displayedImages: [StudioBootImage]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 300), spacing: StudioSpacing.medium)], spacing: StudioSpacing.medium) {
+        let columnCount = StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            inspectorFits: model.inspectorFitsCurrentWindow
+        )
+        let columns = Array(
+            repeating: GridItem(.flexible(minimum: 180), spacing: StudioSpacing.medium),
+            count: columnCount
+        )
+
+        return LazyVGrid(columns: columns, spacing: StudioSpacing.medium) {
             ForEach(displayedImages) { image in
                 Button {
                     updateSelection(for: image, in: displayedImages)
@@ -624,6 +633,13 @@ struct StudioImageLibraryView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        // Keep card identity and authoritative refreshes stable, while
+        // allowing an intentional inspector/sidebar resize to move cards
+        // into their new columns instead of making them jump.
+        .animation(
+            reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0),
+            value: model.inspectorFitsCurrentWindow
+        )
     }
 
     private func imageTable(_ displayedImages: [StudioBootImage]) -> some View {

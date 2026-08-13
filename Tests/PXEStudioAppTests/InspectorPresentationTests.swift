@@ -85,6 +85,12 @@ struct InspectorPresentationTests {
         ))
     }
 
+    @Test("image library keeps its wide row topology stable")
+    func imageLibraryColumnPolicy() {
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(inspectorFits: true) == 4)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(inspectorFits: false) == 3)
+    }
+
     @Test("temporary workspace constraints preserve the user's inspector preference")
     func effectiveVisibilityPreservesPreference() {
         let store = InspectorPreferencesStore(
