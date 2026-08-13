@@ -17,7 +17,10 @@ capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
 ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
-ovmf_vars="${PXE_Q0_PRODUCT_OVMF_VARS:-/opt/homebrew/share/qemu/edk2-x86_64-vars.fd}"
+# Homebrew QEMU 11.0.3's x86_64 firmware manifest intentionally maps the
+# x86_64 code image to the i386-named NVRAM template. Keep this default aligned
+# with the installed manifest; callers can still override it explicitly.
+ovmf_vars="${PXE_Q0_PRODUCT_OVMF_VARS:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}"
 
 usage() {
   cat <<'EOF'
