@@ -13,6 +13,12 @@ timeout_vmnet="${PXE_Q0_TIMEOUT_VMNET:-6}"
 timeout_seabios="${PXE_Q0_TIMEOUT_SEABIOS:-10}"
 timeout_ovmf="${PXE_Q0_TIMEOUT_OVMF:-10}"
 timeout_smoke="${PXE_Q0_TIMEOUT_ISO_SMOKE:-18}"
+host_interface="${PXE_Q0_INTERFACE:-en7}"
+
+if [[ ! "$host_interface" =~ '^[A-Za-z0-9._-]+$' ]]; then
+  echo "PXE_Q0_INTERFACE contains unsafe characters: $host_interface" >&2
+  exit 64
+fi
 
 iso_path="/Users/terry/Documents/ISOS/ubuntu-24.04.4-desktop-amd64.iso"
 default_ovmf_code="/opt/homebrew/share/qemu/edk2-x86_64-code.fd"
@@ -37,7 +43,7 @@ Options:
   --help                  Show this help text.
 
 Environment:
-  PXE_Q0_EVIDENCE_ROOT, PXE_Q0_EVIDENCE_BASE, PXE_Q0_OVMF_CODE, PXE_Q0_OVMF_VARS.
+  PXE_Q0_EVIDENCE_ROOT, PXE_Q0_EVIDENCE_BASE, PXE_Q0_INTERFACE, PXE_Q0_OVMF_CODE, PXE_Q0_OVMF_VARS.
 EOF_USAGE
 }
 
@@ -146,8 +152,8 @@ run_probe() {
   echo "QEMU:"
   qemu-system-x86_64 --version | head -n 1
   echo
-  echo "host-interface: en7"
-  ifconfig en7
+  echo "host-interface: $host_interface"
+  ifconfig "$host_interface"
   echo
   echo "iso: $iso_path"
   if [[ -f "$iso_path" ]]; then
@@ -187,7 +193,8 @@ Expected interpretation:
 - vmnet-bridged commands may fail outside a privileged session.
 - user-net SeaBIOS and OVMF dry-runs should still reach firmware boot stages.
 - `--iso-smoke` also checks a local ISO handoff path with `-boot d -cdrom` for SeaBIOS + OVMF.
-- successful Q0-A/B/C capture still needs an authorized full PXEase run against en7.
+- successful Q0-A/B/C capture still needs an authorized full PXEase run against
+  the explicitly configured physical interface.
 EOFREADME
 
 cat > "$evidence_root/next-actions.txt" <<EOF_ACTIONS
@@ -197,13 +204,13 @@ cat > "$evidence_root/next-actions.txt" <<EOF_ACTIONS
 EOF_ACTIONS
 
 if (( run_vmnet_probe )); then
-  run_probe "qemu-vmnet-bridged-e1000-en7" "$timeout_vmnet" \
+  run_probe "qemu-vmnet-bridged-e1000-$host_interface" "$timeout_vmnet" \
     qemu-system-x86_64 \
     -machine q35,accel=tcg \
     -m 1024 \
     -smp 2 \
     -boot n \
-    -netdev vmnet-bridged,id=net0,ifname=en7 \
+    -netdev vmnet-bridged,id=net0,ifname="$host_interface" \
     -device e1000,netdev=net0,mac=52:54:00:12:34:58 \
     -display none \
     -nographic \
@@ -211,7 +218,7 @@ if (( run_vmnet_probe )); then
     -monitor none
 fi
 
-run_probe "qemu-seabios-usernet-e1000-en7" "$timeout_seabios" \
+run_probe "qemu-seabios-usernet-e1000" "$timeout_seabios" \
   qemu-system-x86_64 \
   -machine q35,accel=tcg \
   -m 1024 \
@@ -225,7 +232,7 @@ run_probe "qemu-seabios-usernet-e1000-en7" "$timeout_seabios" \
   -monitor none \
   -name q0-seabios-dryrun
 
-run_probe "qemu-ovmf-e1000e-usernet-en7" "$timeout_ovmf" \
+run_probe "qemu-ovmf-e1000e-usernet" "$timeout_ovmf" \
   qemu-system-x86_64 \
   -machine q35,accel=tcg \
   -m 1024 \
@@ -237,13 +244,12 @@ run_probe "qemu-ovmf-e1000e-usernet-en7" "$timeout_ovmf" \
   -device e1000e,netdev=net0,mac=52:54:00:12:34:5a \
   -display none \
   -nographic \
-  -serial mon:stdio \
   -monitor none \
   -name q0-ovmf-dryrun
 
 if (( run_iso_smoke )); then
   if [[ -f "$iso_path" ]]; then
-    run_probe "qemu-seabios-usernet-e1000-en7-iso" "$timeout_smoke" \
+    run_probe "qemu-seabios-usernet-e1000-iso" "$timeout_smoke" \
       qemu-system-x86_64 \
       -machine q35,accel=tcg \
       -m 1024 \
@@ -258,7 +264,7 @@ if (( run_iso_smoke )); then
       -monitor none \
       -name q0-seabios-iso-smoke
 
-    run_probe "qemu-ovmf-e1000e-usernet-en7-iso" "$timeout_smoke" \
+    run_probe "qemu-ovmf-e1000e-usernet-iso" "$timeout_smoke" \
       qemu-system-x86_64 \
       -machine q35,accel=tcg \
       -m 1024 \
