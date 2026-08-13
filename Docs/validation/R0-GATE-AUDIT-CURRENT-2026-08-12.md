@@ -373,6 +373,21 @@ browsing, attended/unattended guest completion, or live PXE/client behavior.
 The guest SMB admission test passing here is a fail-closed negative contract,
 not a positive share qualification.
 
+## Q0 authorized bridge/iPXE transport subset — 2026-08-13
+
+The named Human Gate for host vmnet authorization was approved. A bounded native
+administrator-authorized QEMU probe on `en7` reached SeaBIOS/iPXE, reported link
+up, and obtained DHCP address `192.168.68.116/24`. The retained evidence is
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-vmnet-native-admin-en7-20260813T0940Z/`;
+QEMU PID `92987` was terminated within the bound and verified gone.
+
+The installed PXEase app was configured for `en7` / `192.168.68.107`, and its
+read-only network checks passed, but the server remained Offline because the
+catalog had no eligible publication profile. iPXE consequently reported
+`Nothing to boot`. This accepts only the host transport/iPXE/DHCP subset; it is
+not a PXEase menu, Q0/Q1 client, DHCP/ProxyDHCP service, TFTP, HTTP resource,
+Windows, or final-release result.
+
 ## Stage 6 authorized bridged-worker probe — 2026-08-13
 
 An authorized disposable-worker probe used the recorded QEMU disk and OVMF
