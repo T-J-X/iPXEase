@@ -31,6 +31,11 @@ struct ActionCapabilityTests {
             model.helperStatus = .notRegistered
         case .connection:
             model.snapshot.connectionState = .stale
+            service.refreshSnapshotHandler = {
+                var refreshed = initial
+                refreshed.connectionState = .stale
+                return refreshed
+            }
         case .owner:
             model.hasManagementOwner = false
         }
@@ -192,6 +197,46 @@ struct ActionCapabilityTests {
         #expect(model.snapshot.connectionState == .unavailable)
         #expect(!model.canImportImage)
         #expect(model.presentedError?.contains("privileged helper") == true)
+    }
+
+    @Test("import refreshes authority after picker delay before daemon mutation")
+    func importRefreshesAuthorityAfterPickerDelay() async {
+        let observedAt = Date(timeIntervalSince1970: 40_000)
+        let service = StudioServiceStub()
+        service.supportsProfileEditing = true
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.generatedAt = observedAt
+        initial.staleAfter = 15
+        service.initialSnapshot = initial
+        service.refreshSnapshotHandler = {
+            var refreshed = initial
+            refreshed.revision = 1
+            refreshed.generatedAt = observedAt.addingTimeInterval(20)
+            return refreshed
+        }
+        service.importImageHandler = { _ in
+            var imported = initial
+            imported.revision = 2
+            imported.generatedAt = observedAt.addingTimeInterval(21)
+            return imported
+        }
+
+        let model = StudioAppModel(
+            service: service,
+            currentDate: { observedAt.addingTimeInterval(20) }
+        )
+        model.helperStatus = .enabled
+        model.hasManagementOwner = true
+
+        // The picker returned after the original evidence lease expired. The
+        // mutation is allowed to proceed only after the fresh snapshot below.
+        model.importImage(at: URL(fileURLWithPath: "/tmp/picker-delayed.iso"))
+        await waitUntil { !model.isImporting }
+
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(service.importedURLs.count == 1)
+        #expect(model.presentedError == nil)
     }
 
     private func waitUntil(

@@ -1069,7 +1069,8 @@ final class StudioAppModel {
         }
         guard !uniqueURLs.isEmpty else { return }
         guard admitPrivilegedOperation("import an image"),
-              admitPrivilegedServiceAuthority("import an image"),
+              canBeginPrivilegedOperation,
+              admitPrivilegedMutationPrerequisites("import an image"),
               let operationID = beginOperation(.imageImport, label: "Importing image…") else { return }
         destination = .images
         importBatchTotal = uniqueURLs.count
@@ -1099,6 +1100,7 @@ final class StudioAppModel {
                         if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
                     }
                     do {
+                        try await refreshPrivilegedAuthorityBeforeMutation(action: "import an image")
                         if applySnapshot(try await service.importImage(from: url)) {
                             importedCount += 1
                             selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
@@ -1123,6 +1125,37 @@ final class StudioAppModel {
                 presentedError = mapServiceError(error, action: "import image")
             }
         }
+    }
+
+    /// Native file pickers can remain open longer than the short-lived helper
+    /// observation lease. Revalidate immediately before each daemon mutation
+    /// rather than trusting the pre-picker UI state. This remains fail-closed:
+    /// helper status, management ownership, connection state, and freshness
+    /// must all be proven by the new snapshot before the ISO is read or sent.
+    private func refreshPrivilegedAuthorityBeforeMutation(action: String) async throws {
+        guard usesPrivilegedService else { return }
+        let authoritative = try await service.refreshSnapshot()
+        _ = applySnapshot(authoritative)
+        guard helperStatus == .enabled,
+              hasManagementOwner,
+              snapshot.connectionState == .available,
+              hasCurrentConnectionEvidence else {
+            throw StudioServiceError.helperUnavailable
+        }
+        _ = action
+    }
+
+    private func admitPrivilegedMutationPrerequisites(_ action: String) -> Bool {
+        guard usesPrivilegedService else { return true }
+        guard helperStatus == .enabled else {
+            presentedError = "Register and approve the privileged helper before you \(action)."
+            return false
+        }
+        guard hasManagementOwner else {
+            presentedError = "Claim the management owner in Security settings before you \(action)."
+            return false
+        }
+        return true
     }
 
     func cancelImport() {
