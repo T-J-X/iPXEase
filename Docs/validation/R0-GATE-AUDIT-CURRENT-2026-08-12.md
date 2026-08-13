@@ -485,3 +485,17 @@ contained no eligible BIOS or UEFI profile and QEMU ended with “Nothing to
 boot”. Therefore this is `PASS (bounded transport/harness subset)` only;
 PXEase publication, TFTP/HTTP resource selection, Q0/Q1 Ubuntu terminal
 outcomes, Windows Q2, UI, final release, soak, and Section 19.1 remain open.
+
+## Image Library layout-stability checkpoint — 2026-08-13
+
+Source checkpoint `ca44b34` stabilizes Image Library refreshes that previously
+caused visible jumping: authoritative readiness updates no longer animate card
+reflows, the collection and empty states are explicitly top-aligned, and
+variable qualification detail reserves stable card height. The focused beta-5
+Image Library selection passed 12/12 with 0 failed/skipped at
+`/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-focused-v3/public-summary.json`.
+The full current beta-5 non-UI selection passed 734/734 with 0 failed/skipped
+at `/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-full-nonui/public-summary.json`.
+This is source/test evidence for bounded layout stability only; the installed
+binary was not replaced, so current-candidate visual confirmation, the 14/14
+UI campaign, accessibility, final release, soak, and Section 19.1 remain open.

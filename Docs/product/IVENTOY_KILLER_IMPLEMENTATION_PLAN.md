@@ -218,3 +218,21 @@ counts, and prior crosswalk rows remain provenance and are not rewritten.
 Last reconciled against `f51dc61`. This row must be updated with the next
 authoritative audit/ledger checkpoint when evidence changes; it must not be
 read as completion of the real Windows or PXE client gates.
+
+## Current R0 execution status — Image Library layout-stability checkpoint 2026-08-13T12:33:00+01:00
+
+This append-only traceability row binds the bounded UI correction to source
+checkpoint `ca44b34`. Historical crosswalk rows and the 14-method baseline are
+unchanged. The focused beta-5 Image Library result is
+`/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-focused-v3/public-summary.json`
+(12/12 passed); the full current non-UI result is
+`/Users/terry/PXE-Evidence/2026-08-13/image-library-jump-fix-full-nonui/public-summary.json`
+(734/734 passed, 0 failed/skipped).
+
+| iVentoy-killer deliverable | Current classification | Exact boundary |
+|---|---|---|
+| Image Library refresh/layout stability | `PASS (bounded source/test subset)` | `ca44b34` stabilizes top alignment, disables refresh-driven card reflow animation, and reserves variable qualification-detail height. This does not claim installed-binary visual proof. |
+| Current non-UI beta-5 regression | `PASS (source/test subset)` | Current public summary proves 734/734 passed with 0 failed/skipped. |
+| UI 14/14, accessibility, final package/install/fresh-clone/release, 24-hour soak, Section 19.1 | `OPEN` | The baseline and release boundaries remain unchanged; current-candidate visual confirmation and final matrix evidence are absent. |
+
+Last reconciled against source/evidence tip: `ca44b34`.
