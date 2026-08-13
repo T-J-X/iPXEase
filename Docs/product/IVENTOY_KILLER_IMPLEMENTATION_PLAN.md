@@ -571,3 +571,22 @@ three retained duplicate-instance boundaries and clean runtime revalidation;
 BIOS/UEFI Q0 and Ubuntu Q1; `BLOCKED/HUMAN GATE` is the named
 `HG-Q0-CAPTURE-START` user terminal action. R0 remains open; Section 19.1
 remains open.
+
+## Current R0 execution status — LaunchServices console-user capture correction — 2026-08-13T21:54:15Z
+
+This append-only checkpoint records the launcher correction after the prior
+direct-executable startup boundary. It does not claim a live Q0 result.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Q0 capture launcher identity and credentials | `PASS (bounded source/test correction)` | Commit `b1ddc85` launches the installed app through `launchctl asuser` + non-interactive console-user `sudo` + `/usr/bin/open -n -a ... --args`, preserving the live ruid/euid identity assertion and fail-closed cleanup. |
+| Current beta-5 local gate | `PASS (bounded local subset)` | Xcode beta 5 `27A5237l` / Apple Swift 6.4 focused `ReleaseToolingTests` passed 22/22 after the correction; the previously retained composite `Scripts/check.sh` gate also passed the current source checkpoint. |
+| Exact Ubuntu BIOS capture and live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / named Human Gate` | No post-`b1ddc85` evidence root exists. The latest capture root remains `q0-product-seabios-20260813T214158Z/` with empty health/capture logs and no menu, manifest, serial, resource, or client outcome. |
+| Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No dependent MUST gate advances from the absent post-correction Q0 result. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+committed LaunchServices correction and green beta-5 local subset;
+`CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is the exact attended capture,
+then BIOS/UEFI Q0 and Ubuntu Q1; `BLOCKED/HUMAN GATE` is the named
+`HG-Q0-CAPTURE-START` user terminal action. R0 remains open; Section 19.1
+remains open.
