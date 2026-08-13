@@ -108,7 +108,7 @@ if [[ -n "$capture_image_id" ]]; then
 fi
 command -v curl >/dev/null || fail "curl is required"
 command -v shasum >/dev/null || fail "shasum is required"
-command -v grep >/dev/null || fail "grep is required"
+command -v awk >/dev/null || fail "awk is required"
 command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu_bin"
 if (( EUID != 0 )); then
   fail "vmnet-bridged requires an attended root-authorized Terminal; rerun this launcher with sudo"
@@ -135,6 +135,11 @@ qemu_pid=""
 cleanup_done=0
 capture_app_pid=""
 capture_started=0
+
+menu_contains_boot_entry() {
+  awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
+       END { exit(found ? 0 : 1) }' "$menu_file"
+}
 
 cleanup() {
   (( cleanup_done )) && return
@@ -199,7 +204,7 @@ ready=0
 for attempt in {1..30}; do
   if curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
-    && grep -Eq '^item ' "$menu_file"; then
+    && menu_contains_boot_entry; then
     ready=1
     break
   fi
@@ -236,7 +241,7 @@ fi
   print "menu-url: $menu_url"
   print "menu-sha256: $(shasum -a 256 "$menu_file" | awk '{print $1}')"
   print "publication-generation: not exposed by the HTTP health/menu contract"
-  if grep -Eq '^item [^ ]+ "Boot ' "$menu_file"; then
+  if menu_contains_boot_entry; then
     print "menu-eligibility: at least one boot entry present"
   else
     print "menu-eligibility: no boot entry present"

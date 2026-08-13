@@ -367,3 +367,23 @@ retained offline gate result; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the online Q0/Q1 gate and all dependent gates;
 `BLOCKED/HUMAN GATE` is the exact HG-Q0-START precondition requiring the
 installed server to be online. R0 remains open.
+
+## Current R0 execution status — online HG-Q0-START fallback-only transaction and launcher correction — 2026-08-13T19:24:00Z
+
+This append-only checklist update records the first online HG-Q0-START
+transaction in this continuation. It preserves the vendor-neutral IPv4,
+reference-in-place, and fail-closed scope; transport reachability is not
+promoted to a client or publication PASS.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| HG-Q0-START SeaBIOS transaction | `INCONCLUSIVE (fallback-only)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191924Z/` retains health/menu, SeaBIOS/iPXE, DHCP `192.168.68.123/24`, `Nothing to boot`, `No bootable device`, and cleanup with no remaining owned process. The raw `menu.ipxe` says no BIOS-compatible profiles are enabled and contains only `Boot from local disk`. |
+| Q0 launcher menu eligibility guard | `PASS (fail-closed harness correction)` | `Scripts/run-q0-product-transaction.sh` now requires a non-`--gap`, non-`local` iPXE item before launching QEMU. `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-launcher-eligibility-fix-20260813T1925Z/public-summary.json` proves 21/21 focused ReleaseTooling tests passed, 0 failed/skipped, under Xcode beta 5. |
+| Live vendor-neutral IPv4 PXE/Q0/Q1/Q2 | `OPEN` | No eligible product publication, resource selection, Ubuntu terminal outcome, or Q0 acceptance exists. The corrected launcher must not be rerun until an authorized qualifying capture/publication boundary is retained. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, final release/fresh clone/install, frozen soak, Section 19.1 | `OPEN` | No dependent gate advances from fallback-only transport evidence. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+online transport/cleanup subset and the 21/21 launcher correction test;
+`CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is eligible publication then
+Q0/Q1; `BLOCKED/HUMAN GATE` is the `HG-Q0-START` fallback-only boundary and
+the bounded absent-publication blocker. R0 remains open.

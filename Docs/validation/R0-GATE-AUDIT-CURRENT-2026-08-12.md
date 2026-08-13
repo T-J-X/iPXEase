@@ -733,3 +733,52 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 - Exact-tip qualification: `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-0984846-20260813T190959Z/public-summary.json` — Passed, 741/741.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — online HG-Q0-START fallback-only transaction and launcher fail-closed correction — 2026-08-13T19:24:00Z
+
+### COMPLETE since the last update
+
+- The exact named `HG-Q0-START` command was run with the server online. The
+  retained transaction reached SeaBIOS/iPXE, link-up, router DHCP
+  `192.168.68.123/24`, and the PXEase HTTP menu; cleanup left no owned QEMU
+  process and no listener on port 9090.
+- The raw menu is authoritative: it says no BIOS-compatible profiles are
+  enabled and exposes only `Boot from local disk`. The client outcome is
+  `Nothing to boot` / `No bootable device`, so this is `INCONCLUSIVE`
+  transport/fallback evidence, not a Q0 PASS.
+- The Q0 launcher was corrected to require a real non-local menu item,
+  excluding `--gap` and `local`, before starting QEMU. Focused Xcode beta-5
+  ReleaseTooling evidence passes 21/21 with 0 failed and 0 skipped.
+
+### CURRENTLY RUNNING
+
+- None. QEMU is gone and port 9090 has no listener. The installed server is
+  not being treated as active after the transaction.
+
+### STILL OPEN/NEXT
+
+- S20/Q0 remains open: an eligible, exact-image publication must be produced
+  before another client run. The corrected launcher will now fail closed at
+  the menu preflight instead of launching a client against a fallback-only
+  menu.
+- S21 UEFI Q0, S22/S23 Ubuntu Q1, Windows Q2, physical S31/S32, UI, release,
+  soak, and Section 19.1 remain unchanged and open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-START` is `INCONCLUSIVE`, not blocked by credentials or transport.
+  The bounded blocker is the absent eligible product publication. Do not
+  repeat the exact command until a qualifying capture/publication boundary is
+  authorized and retained; no profile or source media was modified here.
+
+### Latest evidence path/result
+
+- Online fallback-only transaction:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191924Z/`
+  — health/menu reached, DHCP/iPXE reached, `Nothing to boot`, no owned
+  process/listener remained.
+- Launcher correction qualification:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-launcher-eligibility-fix-20260813T1925Z/public-summary.json`
+  — 21/21 passed, 0 failed, 0 skipped, Xcode beta 5 / macOS 27 My Mac arm64.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
