@@ -19,6 +19,7 @@ struct ReleaseToolingTests {
             "Scripts/Installer/preinstall",
             "Scripts/Installer/postinstall",
             "Scripts/LocalInstaller/postinstall",
+            "Scripts/run-phase0-evidence.sh",
         ]
 
         let result = try run(
@@ -28,6 +29,18 @@ struct ReleaseToolingTests {
         )
 
         #expect(result.status == 0, Comment(rawValue: result.output))
+    }
+
+    @Test("phase-0 capture lifecycle is fail-closed to owned tcpdump processes")
+    func phase0CaptureOwnershipContract() throws {
+        let source = try scriptSource("Scripts/run-phase0-evidence.sh")
+
+        #expect(source.contains("capture_process_matches"))
+        #expect(source.contains("capture-stop-refused-unowned-pid"))
+        #expect(source.contains("capture-start-refused-unowned-pid"))
+        #expect(source.contains("owned-process-verified: $process_was_owned"))
+        #expect(source.contains("-w $pcap_file"))
+        #expect(source.contains("-i $phase0_interface"))
     }
 
     @Test("latest local launcher includes direct Xcode products")

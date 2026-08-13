@@ -182,6 +182,17 @@ run_bounded_root_capture_command() {
   return "$run_exit_code"
 }
 
+capture_process_matches() {
+  local pid="$1"
+  local pcap_file="$2"
+  local command_line
+  command_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [[ -n "$command_line" ]] || return 1
+  [[ "$command_line" == *tcpdump* ]] || return 1
+  [[ "$command_line" == *"-i $phase0_interface"* ]] || return 1
+  [[ "$command_line" == *"-w $pcap_file"* ]] || return 1
+}
+
 as_root_if_needed() {
   local -a cmd=("$@")
   if [[ "$allow_without_sudo" == "1" ]]; then
@@ -251,9 +262,20 @@ start_capture() {
   if [[ -f "$pid_file" ]]; then
     local existing_pid
     existing_pid="$(cat "$pid_file")"
-    if ps -p "$existing_pid" >/dev/null 2>&1; then
-      echo "already-running-pid=$existing_pid"
+    local existing_pcap="$capture_dir/${capture_file_base}.pcap"
+    if capture_process_matches "$existing_pid" "$existing_pcap"; then
+      echo "already-running-owned-pid=$existing_pid"
       return 0
+    fi
+    local existing_child_pid=""
+    existing_child_pid="$(/usr/bin/pgrep -P "$existing_pid" -x tcpdump 2>/dev/null | /usr/bin/head -n 1 || true)"
+    if [[ -n "$existing_child_pid" ]] && capture_process_matches "$existing_child_pid" "$existing_pcap"; then
+      echo "already-running-owned-child-pid=$existing_child_pid parent=$existing_pid"
+      return 0
+    fi
+    if ps -p "$existing_pid" >/dev/null 2>&1; then
+      echo "capture-start-refused-unowned-pid: $existing_pid" >&2
+      return 64
     fi
     rm -f "$pid_file"
   fi
@@ -289,7 +311,10 @@ start_capture() {
   local capture_pid=$!
   sleep 0.25
 
-  if ps -p "$capture_pid" >/dev/null 2>&1; then
+  local capture_child_pid=""
+  capture_child_pid="$(/usr/bin/pgrep -P "$capture_pid" -x tcpdump 2>/dev/null | /usr/bin/head -n 1 || true)"
+  if capture_process_matches "$capture_pid" "$pcap_file" ||
+     [[ -n "$capture_child_pid" ]] && capture_process_matches "$capture_child_pid" "$pcap_file"; then
     capture_started=1
   fi
   echo "$capture_pid" > "$pid_file"
@@ -297,6 +322,7 @@ start_capture() {
   {
     if (( capture_started == 1 )); then
       echo "capture-started: $capture_pid"
+      [[ -n "$capture_child_pid" ]] && echo "capture-child-pid: $capture_child_pid"
       echo "pcap-file: $pcap_file"
       echo "pid-file: $pid_file"
       echo "capture-ready: true"
@@ -454,15 +480,45 @@ stop_capture() {
 
   local pid
   pid="$(cat "$pid_file")"
-  if ps -p "$pid" >/dev/null 2>&1; then
+  local pcap_file="$capture_dir/${capture_file_base}.pcap"
+  local child_pid=""
+  local process_was_owned=0
+  if capture_process_matches "$pid" "$pcap_file"; then
+    process_was_owned=1
     kill -INT "$pid" >/dev/null 2>&1 || true
+  else
+    child_pid="$(/usr/bin/pgrep -P "$pid" -x tcpdump 2>/dev/null | /usr/bin/head -n 1 || true)"
+    if [[ -n "$child_pid" ]] && capture_process_matches "$child_pid" "$pcap_file"; then
+      process_was_owned=1
+      kill -INT "$child_pid" >/dev/null 2>&1 || true
+      kill -INT "$pid" >/dev/null 2>&1 || true
+    fi
+  fi
+
+  if (( process_was_owned == 0 )); then
+    if ps -p "$pid" >/dev/null 2>&1; then
+      {
+        echo "capture-stop-refused: pid is not an owned PXEase tcpdump process"
+        echo "refused-pid: $pid"
+        echo "expected-interface: $phase0_interface"
+        echo "expected-pcap: $pcap_file"
+      } >> "$capture_log"
+      echo "capture-stop-refused-unowned-pid: $pid" >&2
+      return 64
+    fi
+  else
     sleep 1
-    kill -0 "$pid" >/dev/null 2>&1 && kill -KILL "$pid" >/dev/null 2>&1 || true
+    if kill -0 "$pid" >/dev/null 2>&1; then
+      if capture_process_matches "$pid" "$pcap_file"; then
+        kill -KILL "$pid" >/dev/null 2>&1 || true
+      fi
+    fi
   fi
   rm -f "$pid_file"
   {
     echo "capture-stop-utc: $(date -u)"
     echo "stopped-pid: $pid"
+    echo "owned-process-verified: $process_was_owned"
   } >> "$capture_log"
   echo "capture-stopped: $pid"
 }
