@@ -1152,3 +1152,42 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
   inconclusive and does not satisfy Q0.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — current-HEAD beta-5 composite revalidation while HG-Q0 remains open — 2026-08-13T20:44:10Z
+
+### COMPLETE since the last update
+
+- With source HEAD still clean at `3e9cd57c8bf7488f79ab2342a0b77c00e2169d1d`,
+  `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh`
+  exited 0 under Xcode beta 5 build `27A5237l`, Apple Swift 6.4, SDK 27.0,
+  and complete strict concurrency. The bounded local result passed 22
+  ReleaseTooling tests, 194 App tests, 434 Service tests, 91 Core tests,
+  deterministic XcodeGen, the arm64/x86_64 build, the production fixture
+  guard, and the Q2 compatibility workflow smoke.
+- The Q2 output remains explicitly scaffold-only; its new ephemeral `.build`
+  run directory was cleaned after the command and no new retained Q2 manifest
+  is claimed. This local PASS does not qualify a live PXE client, WinPE/Setup,
+  SMB, installation, or release outcome.
+
+### CURRENTLY RUNNING
+
+- None. The worktree is clean, PXEase is offline, no QEMU client is running,
+  and no TCP 9090 or UDP 67/69/4011 listener is active.
+
+### STILL OPEN/NEXT
+
+- No fresh exact-image root exists after
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T202820Z/`;
+  the retained startup-only result remains `INCONCLUSIVE`. The next
+  dependency is still `HG-Q0-CAPTURE-START`, followed only by eligible BIOS/
+  UEFI Q0 and Ubuntu Q1 evidence. Windows/physical/UI/release/install/
+  fresh-clone, S39 soak, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-CAPTURE-START` remains the active bounded Human Gate. The user must
+  run the exact-image command from the authenticated root shell; the assistant
+  cannot enter the sudo password. No Q0 acceptance or freeze claim follows
+  from this local composite PASS.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.

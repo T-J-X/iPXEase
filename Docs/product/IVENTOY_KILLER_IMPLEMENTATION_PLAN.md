@@ -525,3 +525,17 @@ correction and beta-5 local gate; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the corrected exact-image capture, then BIOS/UEFI Q0 and
 Q1; `BLOCKED/HUMAN GATE` is the named `HG-Q0-CAPTURE-START` user terminal
 action. R0 remains open; Section 19.1 remains open.
+
+## Current R0 execution status — current-HEAD beta-5 composite revalidation while HG-Q0 remains open — 2026-08-13T20:44:10Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Current-HEAD local software/scaffold gate | `PASS (bounded local subset)` | Clean HEAD `3e9cd57c8bf7488f79ab2342a0b77c00e2169d1d`; `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh` exited 0 under Xcode beta 5 `27A5237l` / Apple Swift 6.4 and passed 22 ReleaseTooling, 194 App, 434 Service, 91 Core, XcodeGen determinism, arm64/x86_64 build, fixture guard, and Q2 scaffold smoke. The new Q2 run directory was ephemeral and cleaned; no new retained Q2 manifest is claimed. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2 and exact Ubuntu capture | `OPEN / named Human Gate` | No fresh root exists after `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T202820Z/`; it remains startup-only/inconclusive with no eligible menu, manifest, resource requests, serial outcome, or client result. |
+| Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | These dependent MUST gates cannot advance from a local/scaffold PASS or the absent live Q0 boundary. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+current-HEAD beta-5 local composite PASS; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the exact-image capture, then BIOS/UEFI Q0 and Ubuntu Q1;
+`BLOCKED/HUMAN GATE` is the named `HG-Q0-CAPTURE-START` user terminal action.
+R0 remains open; Section 19.1 remains open.
