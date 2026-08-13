@@ -450,7 +450,6 @@
 		2511958CB23BBE42AF5C43C9 /* BundledComponentLocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundledComponentLocator.swift; sourceTree = "<group>"; };
 		26F0287624FC8D12BDA9C32A /* PXECore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = PXECore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		282CF5358411AB2FCAC1B017 /* SystemPowerEventTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemPowerEventTests.swift; sourceTree = "<group>"; };
-		28CD85CD94F97B6E07B0EAD3 /* PXEStudioApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PXEStudioApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2C02FBF05D0B94F17743ACAB /* WindowsInstallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsInstallTests.swift; sourceTree = "<group>"; };
 		2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPCPeerIdentity.swift; sourceTree = "<group>"; };
 		2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNetworkInterface.swift; sourceTree = "<group>"; };
@@ -543,6 +542,7 @@
 		954F26A97FAC2339A98347C5 /* DaemonServiceRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonServiceRuntime.swift; sourceTree = "<group>"; };
 		9700219F8F1003D22555770D /* BootScriptPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootScriptPublisher.swift; sourceTree = "<group>"; };
 		99B2502461DE5D4685B7F4BC /* ServiceTelemetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceTelemetryTests.swift; sourceTree = "<group>"; };
+		99FD61861B8D22A055277B7D /* PXE Studio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "PXE Studio.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		9AFC412700471F4FDC535953 /* InspectorPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorPresentationTests.swift; sourceTree = "<group>"; };
 		9B26420AC40A687B538AFA84 /* CapabilityClaimTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityClaimTests.swift; sourceTree = "<group>"; };
 		9BABC55608AC4B1F87026498 /* BootPublication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootPublication.swift; sourceTree = "<group>"; };
@@ -837,12 +837,12 @@
 		7288793855DEF9F45421268E /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				99FD61861B8D22A055277B7D /* PXE Studio.app */,
 				26F0287624FC8D12BDA9C32A /* PXECore.framework */,
 				A21E56443EC40D5FD58DF746 /* PXECoreTests.xctest */,
 				8FE2CDC7EAD1DFECF96F9F89 /* PXEHTTPServer */,
 				1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */,
 				60E1F22FAD958164BC351F1D /* PXEServiceKitTests.xctest */,
-				28CD85CD94F97B6E07B0EAD3 /* PXEStudioApp.app */,
 				341A906CAFB436730AF3D1D0 /* PXEStudioAppTests.xctest */,
 				E955AD9315256F83CC7A08AC /* PXEStudioDaemon */,
 				79539D20B57FE5496EEAAD7A /* PXEStudioIntegrationTests.xctest */,
@@ -1137,7 +1137,7 @@
 				CA69C9753E0993B0F64944CD /* Sparkle */,
 			);
 			productName = PXEStudioApp;
-			productReference = 28CD85CD94F97B6E07B0EAD3 /* PXEStudioApp.app */;
+			productReference = 99FD61861B8D22A055277B7D /* PXE Studio.app */;
 			productType = "com.apple.product-type.application";
 		};
 		415835ED08A81EE915B0DC89 /* PXECoreTests */ = {

@@ -103,6 +103,7 @@ targets:
   PXEStudioApp:
     type: application
     platform: macOS
+    productName: PXE Studio
     sources:
       - path: Sources/PXEStudioApp
       - path: Resources/App/Assets.xcassets
