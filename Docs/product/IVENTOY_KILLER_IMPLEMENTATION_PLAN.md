@@ -664,6 +664,27 @@ the named administrator-approved installed-candidate replacement followed by
 `HG-Q0-START` / `HG-Q0-CAPTURE-START`. R0 remains open; Section 19.1 remains
 open.
 
+## Current R0 execution status — current-tip administrator installation and identity binding — 2026-08-13T22:48:16Z
+
+This append-only checkpoint records the installed candidate. It does not claim
+that the server is online or that a live Q0 client boot has passed.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Administrator-installed current candidate | `PASS (identity/install subset)` | Package SHA-256 `83412b92934908e6b584b737f28c829a1e8fedcdb633a4779b6de4efbe5081ac`; receipt `dev.pxestudio.local-helper.component`; installed app CDHash `230c09e49ad49720b2d7a91bd871119c4d8f04d9`; helper CDHash `2b5c94d8b0528a1b07c97286d5c5c5fe8c96beb1`; peer-pair manifest binds the exact pair. |
+| `HG-Q0-START` attended server action | `OPEN / named Human Gate` | Launch the installed PXEase app and use the normal **Start PXE server** action. Confirm UI `Online`, `192.168.68.107`, `en7`, ProxyDHCP-only, and HTTP port `9090` before starting the transaction. |
+| `HG-Q0-CAPTURE-START` exact Ubuntu BIOS capture | `OPEN / named Human Gate` | After `HG-Q0-START`, run the exact handover command for image UUID `1C7E610D-0161-4A2C-B6C2-490F1F3FFD1F`; retain menu, health, manifest, serial, hashes, and cleanup evidence. |
+| Remaining BIOS/UEFI Q0, Ubuntu Q1, Windows/physical, UI/accessibility, release/install/fresh-clone, S39 soak, claims/cleanup audit, and Section 19.1 | `OPEN` | No dependent MUST gate advances from installation identity alone. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+administrator-installed, hash-bound app/helper pair; `CURRENTLY RUNNING` is
+none; `STILL OPEN/NEXT` is the attended `HG-Q0-START`, then the exact
+`HG-Q0-CAPTURE-START` transaction; `BLOCKED/HUMAN GATE` is the attended PXEase
+server start. `Latest evidence path/result` is
+`/Users/terry/PXE-Evidence/2026-08-13/current-tip-install-98703a1-20260813T224816Z/`
+(`PASS` for install/identity only). R0 remains open; Section 19.1 remains
+open.
+
 ## Current R0 execution status — corrected marker-launch source and rebuilt beta-5 package — 2026-08-13T22:41:58Z
 
 This append-only checkpoint supersedes the prior package-preparation row for
