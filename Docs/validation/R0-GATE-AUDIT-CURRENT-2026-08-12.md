@@ -406,3 +406,15 @@ evidence. No profile was force-enabled, no immutable entry was published, and
 no PXE/client result is claimed. Retained detail:
 `/Users/terry/Documents/PXE-Evidence/2026-08-13/local-helper-install-6e469b9-20260813T0900Z/installed-media-profile-checkpoint.md`.
 This corrects the prior pre-install boundary; it does not close Windows Q2.
+
+## Stage 6 current-tip Windows contract rerun — 2026-08-13
+
+At committed checkpoint `1472e8d`, Xcode beta 5 ran the explicit
+`WindowsDriverInventoryTests` plus `WindowsInstallTests` selection on My Mac
+arm64. The retained public summary
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-driver-contracts-1472e8d-20260813T0915Z/WindowsDriverCurrentTip-1472e8d-summary.json`
+reports 17 total, 17 passed, 0 failed, 0 skipped, result `Passed`; the XCResult
+and log are beside it. This accepts only the local DriverSource/DriverPackage,
+Windows metadata/orchestration, and fail-closed guest-SMB negative subset. It
+does not prove Windows-worker Authenticode/revocation, DISM/WIM servicing,
+credentialed SMB2/3 browsing, attended/unattended Setup, or a live PXE client.
