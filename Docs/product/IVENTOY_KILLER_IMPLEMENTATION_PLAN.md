@@ -177,3 +177,21 @@ The next dependency-critical work remains Stage 6 Windows qualification and
 then the live Linux/Windows IPv4 client lanes. Any later evidence change must
 update this crosswalk in the same meaningful checkpoint as the authoritative
 R0 audit and execution ledger.
+
+## Current R0 execution status — Q2 transaction checkpoint 2026-08-13
+
+This superseding traceability row is reconciled against implementation commit
+`f51dc61` and the current evidence tip. Earlier baseline prose, historical
+counts, and prior crosswalk rows remain provenance and are not rewritten.
+
+| Deliverable | Classification | Exact evidence / boundary |
+|---|---|---|
+| Client-bound Windows SMB admission and transaction safety contract | `PASS (bounded subset)` | Focused beta-5 `/Users/terry/PXE-Evidence/2026-08-13/q2-transaction-tests-20260813T-current-rerun/WindowsInstallTests.xcresult` — 21/21 passed, 0 failed/skipped. This proves only the local contract: inactive reservation before admission, bounded cancellation, typed client conflict, rollback ordering, retry, and durable non-secret reconciliation. |
+| Current non-UI/toolchain baseline | `PASS (bounded subset)` | Full beta-5 `/Users/terry/PXE-Evidence/2026-08-13/q2-full-nonui-20260813T-current/public-summary.json` — 733/733 passed, 0 failed/skipped; inventory `Docs/validation/TEST_INVENTORY_CURRENT_2026-08-13.md`. Source/test evidence only. |
+| Real SMB provider/ACL worker, live Setup browse/teardown, WinPE/DISM/driver trust | `OPEN` | No qualified provider, authenticated SMB2/3 browse, derived WIM servicing, Authenticode/catalog/revocation, or attended/unattended guest result exists. |
+| Live IPv4 PXE client/data plane | `OPEN` | The previous QEMU bridge/iPXE run proved only host transport and DHCP; the installed server had zero eligible entries. A new product-published Linux transaction is next. |
+| UI, final package/install/fresh-clone/release, uninterrupted S39, Section 19.1 | `OPEN` | Existing baseline and installed bounded evidence remain unchanged; no final candidate or 24-hour soak claim is made. |
+
+Last reconciled against `f51dc61`. This row must be updated with the next
+authoritative audit/ledger checkpoint when evidence changes; it must not be
+read as completion of the real Windows or PXE client gates.

@@ -443,3 +443,24 @@ and log are beside it. This accepts only the local DriverSource/DriverPackage,
 Windows metadata/orchestration, and fail-closed guest-SMB negative subset. It
 does not prove Windows-worker Authenticode/revocation, DISM/WIM servicing,
 credentialed SMB2/3 browsing, attended/unattended Setup, or a live PXE client.
+
+## Superseding Q2 transaction checkpoint — 2026-08-13T10:31:35Z
+
+This section supersedes stale current-count and current-tip statements above
+for source/test checkpoint `f51dc61` (`Harden Windows SMB session transaction
+boundary`). Historical rows remain unchanged. The code checkpoint was
+committed only after the focused and full beta-5 results below passed.
+
+| Gate / inventory | Current result | Evidence and boundary |
+|---|---|---|
+| Focused Windows SMB admission/transaction contract | `PASS (bounded subset)` | `/Users/terry/PXE-Evidence/2026-08-13/q2-transaction-tests-20260813T-current-rerun/WindowsInstallTests.xcresult` and `public-summary.txt`: 21/21 passed, 0 failed, 0 skipped on My Mac arm64. Covers policy/Codable revalidation, non-Windows startup, inactive reservation, admission ordering and timeout cancellation, rollback/retry, same-image concurrency, client conflict, and durable restart reconciliation. |
+| Full current non-UI Swift 6.4 qualification | `PASS (source/test subset)` | `/Users/terry/PXE-Evidence/2026-08-13/q2-full-nonui-20260813T-current/public-summary.json`: top-level 733/733 passed, 0 failed, 0 skipped. Dynamic inventory is 21 integration + 191 app + 430 service + 91 core; 14 UI methods and 20 ReleaseTooling tests are separately recorded. The run used Xcode 27 beta 5 `27A5237l`, Apple Swift 6.4 `swiftlang-6.4.0.30.4`, SDK 27.0, tools 6.4, `.v6`, `SWIFT_VERSION=6.0`, and complete strict concurrency. |
+| Real SMB provider, credential/ACL worker, live SMB browse/teardown | `OPEN` | Production capability remains false. The transaction contract creates no externally usable share before provider admission, but no real provider or Windows Setup browse proof exists. |
+| Live vendor-neutral IPv4 PXE client/data plane | `OPEN` | The earlier Q0 transport probe remains transport-only and published no menu. DHCP/ProxyDHCP, TFTP, HTTP, interface binding, admission/resource selection, and client outcome require a new eligible product-published transaction. |
+| Windows WinPE/wimboot, DISM/driver trust, attended/unattended completion | `OPEN` | Worker readiness and local contracts do not prove WinPE/Setup, SMB2/3 browsing, Authenticode/catalog/revocation, derived WIM servicing, or guest completion. |
+| UI 14/14, accessibility, final package/install/fresh-clone/release, S39, Section 19.1 | `OPEN` | The baseline remains 9 PASS/5 FAIL with interrupted complete-suite summary; current-tip 14/14 and final candidate/soak evidence are absent. |
+
+The current inventory record is
+`Docs/validation/TEST_INVENTORY_CURRENT_2026-08-13.md`. This checkpoint is
+source/test and contract evidence only; it does not qualify the installed
+candidate or any live client.
