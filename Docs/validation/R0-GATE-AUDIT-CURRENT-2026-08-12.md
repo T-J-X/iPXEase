@@ -294,6 +294,25 @@ rewrite those historical rows. The current clean candidate is `4660612`.
   `StudioPreferences.defaultHTTPPort = 8080`. R0 treats HTTP as configured,
   not hard-coded; no preference mutation was made during this check.
 
+## Current Stage 6 Windows worker/Q2 checkpoint — 2026-08-13
+
+The disposable QEMU Windows worker is owner-attested ready for the Windows
+qualification lane. The owner confirmed manual installation of Windows ADK
+`10.1.26100.2454`, the matching WinPE add-on, and the applicable
+`KB5101684` servicing patches. The three optional VAMT/App-V Sequencer MSPs
+shown failing in the worker are not required for PXEase's DISM/WinPE lane and
+are not a blocker. The worker record now reflects this classification in
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-windows-worker-20260813/worker-identity-v1.md`.
+
+The current Q2 workflow structural run is retained at
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/q2-compatibility-20260813T063511Z/`;
+its completion manifest has status `complete` and no missing scaffold paths.
+This is workflow/scaffold evidence only. It does not prove PXEase network boot,
+WinPE/Setup entry, authenticated SMB2/3 browsing, DISM servicing, driver trust,
+attended/unattended install, or cleanup. Machine-collected worker telemetry is
+optional hardening evidence, not a prerequisite to repeat the owner-confirmed
+installation.
+
 ## Stage 5 typed Boot/Install Customization Profiles checkpoint — 2026-08-12
 
 Stage 5 is complete at the software/editor boundary and is now ready to hand
