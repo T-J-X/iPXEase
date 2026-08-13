@@ -658,6 +658,45 @@ Section 19.1 remain OPEN.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 
+## Goal-mode status — installed catalog publication boundary revalidated — 2026-08-13T20:05:03Z
+
+### COMPLETE since the last update
+
+- Current local `HEAD` is `e77d17253096f0ef51f5c593d887489bbadc8f98`; the
+  worktree is clean and `git diff --check` is clean. The retained exact-tip
+  qualification remains authoritative at its recorded source HEAD `eef1ac2`
+  and reports 741 passed, 0 failed, 0 skipped under Xcode beta 5 and Apple
+  Swift 6.4.
+- The installed UI was revalidated at the publication boundary: Image Library
+  shows Ubuntu as Ready, while Boot Profiles reports `0 eligible · 1 enabled`;
+  the Ubuntu profile is disabled and explicitly says client publication remains
+  unavailable until the firmware-to-iPXE path and installer/live entrypoint
+  retain Q0/Q1 evidence. Active Client Menu reports zero immutable entries.
+  This is the required fail-closed state, not a Q0/Q1 pass.
+
+### CURRENTLY RUNNING
+
+- None. TCP 9090 and UDP 67/69/4011 have no listeners. The installed GUI and
+  root helper may remain resident, but no PXEase serving lifecycle is active.
+
+### STILL OPEN/NEXT
+
+- The exact Ubuntu catalog UUID and authoritative image/profile rows are still
+  needed from the root-owned installed catalog. After that read-only identity
+  check, the next executable boundary is the explicitly authorized exact-image
+  qualifying capture, followed by `HG-Q0-START` BIOS, UEFI, and Q1 sequences.
+- Windows/physical/UI/accessibility/release/install/fresh-clone/S39 soak and
+  Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- The bounded administrator Human Gate is the read-only root catalog query;
+  no catalog mutation, source copy, or profile enablement is authorized or
+  inferred. The named capture/start action remains an attended
+  administrator/network-lifecycle gate.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
 ## Goal-mode status — repeated HG-Q0-START offline preflight — 2026-08-13T19:15:06Z
 
 ### COMPLETE since the last update

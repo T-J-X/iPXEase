@@ -434,3 +434,18 @@ is an authorized qualifying publication followed by Q0/Q1; `BLOCKED/HUMAN
 GATE` is the bounded absent-publication condition and the administrator/
 network-lifecycle authorization required for the capture. R0 remains open;
 Section 19.1 remains open.
+
+## Current R0 execution status — installed catalog publication boundary revalidated — 2026-08-13T20:05:03Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Installed Ubuntu readiness/publication truth | `PASS (fail-closed boundary only)` | Installed PXEase UI shows Ubuntu `Ready`, but Boot Profiles reports `0 eligible · 1 enabled`, Ubuntu is disabled/`Not eligible`, and Active Client Menu reports zero immutable entries with an explicit retained-evidence reason. |
+| Exact Ubuntu identity and qualifying publication | `OPEN / administrator Human Gate` | Exact image UUID/profile rows are not exposed in the non-root UI view. The required next evidence is a read-only query of the root-owned installed catalog, followed by an attended exact-image qualifying capture; no source/profile mutation is inferred. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / HG-Q0-START` | Prior SeaBIOS evidence remains fallback-only (`No bootable device`); no client/resource outcome or eligible product publication exists. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, release/install/fresh-clone, S39, and Section 19.1 | `OPEN` | No dependent MUST gate advances from the fail-closed publication boundary. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+installed readiness/fail-closed boundary; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the root catalog identity read, exact-image capture, then
+Q0/Q1; `BLOCKED/HUMAN GATE` is the bounded administrator catalog/capture
+authorization. R0 remains open; Section 19.1 remains open.
