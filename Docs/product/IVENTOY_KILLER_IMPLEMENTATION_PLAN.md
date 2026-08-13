@@ -334,3 +334,22 @@ clean-tip gate and retained proof above; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the live/client, Windows, UI, release, soak, and Section
 19.1 matrix; `BLOCKED/HUMAN GATE` is the exact `HG-Q0-START` command in the
 current handover. R0 remains open.
+
+## Current R0 execution status — HG-Q0-START offline preflight and exact HEAD qualification — 2026-08-13T19:12:22Z
+
+This append-only checklist update records the human-authorized gate attempt and
+binds the software qualification to exact HEAD `0984846`. It preserves the
+vendor-neutral IPv4, reference-in-place, and fail-closed scope.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact current source/test/toolchain qualification | `PASS (741/741)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-0984846-20260813T190959Z/public-summary.json` proves 741/741 passed, 0 failed, 0 skipped under Xcode beta 5/Apple Swift 6.4; the qualification record binds exact HEAD and clean status. |
+| HG-Q0-START health and client transaction | `INCONCLUSIVE` | Fresh roots `q0-product-seabios-20260813T190843Z`, `...190917Z`, and `...191002Z` failed to connect to `192.168.68.107:9090`; QEMU did not start and cleanup retained no owned process. No PXE/client result is claimed. |
+| Live vendor-neutral IPv4 PXE/Q0/Q1/Q2 | `OPEN` | Requires an online installed server, retained health/menu, eligible product publication, QEMU/client serial evidence, and cleanup. The earlier fallback-only/`Nothing to boot` result remains non-acceptance evidence. |
+| Windows provider/guest, UI/accessibility, final release/fresh clone/install, S39, Section 19.1 | `OPEN` | No advancement is allowed from an offline or transport-only Q0 attempt. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+exact-tip 741/741 software proof; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the online Q0/Q1 gate and all dependent gates;
+`BLOCKED/HUMAN GATE` is the offline `HG-Q0-START` requiring a later online
+rerun. R0 remains open.

@@ -78,3 +78,31 @@ Authoritative retained qualification:
 This is authoritative clean-tip source/test/toolchain evidence only. It does
 not claim UI 14/14, accessibility, live PXE, Windows provider/guest,
 package/install, fresh-clone release, soak, or Section 19.1 completion.
+
+## Current TestInventoryRecord — exact HEAD `0984846` qualification — 2026-08-13T19:10:04Z
+
+The clean current HEAD is documentation-only beyond the previously qualified
+source tip, but this exact-tip rerun binds the retained proof to
+`09848462f2c53aad8cf8fd359bdd732401c844dc`.
+
+| Inventory | Count | Result |
+|---|---:|---|
+| Integration declarations | 22 | Passed |
+| App declarations | 194 | Passed |
+| Service declarations | 434 | Passed |
+| Core declarations | 91 | Passed |
+| Non-UI declarations | **741** | **741 passed, 0 failed, 0 skipped** |
+| ProductionLaunch UI methods | **14** | Inventory only; not run by this non-UI selection |
+| ReleaseTooling tests | **21** | Included in the 22 integration declarations |
+
+Authoritative exact-tip result:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-0984846-20260813T190959Z/public-summary.json`
+  reports `Passed`, 741 total, 741 passed, 0 failed, and 0 skipped.
+- The same root retains `nonui.xcresult`, build/test logs,
+  `qualification-record.txt`, `declaration-inventory.txt`, and
+  `file-sha256.txt`; the qualification record reports an empty worktree at
+  capture and the exact Xcode 27 beta 5 / Apple Swift 6.4 settings.
+
+This remains source/test/toolchain evidence only. It does not close the
+inconclusive live Q0 attempt or any later MUST gate.

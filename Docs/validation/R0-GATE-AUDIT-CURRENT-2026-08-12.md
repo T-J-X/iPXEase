@@ -657,3 +657,44 @@ Section 19.1 remain OPEN.
 `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-9e1d2ff-20260813T2005Z/public-summary.json` — Passed, 741/741, 0 failed, 0 skipped; source/test/toolchain only.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — HG-Q0-START offline preflight and exact HEAD qualification — 2026-08-13T19:12:22Z
+
+### COMPLETE since the last update
+
+- The human-authorized `HG-Q0-START` command was actually run with the exact
+  handover arguments. Its repeated health preflight failed to connect to
+  `192.168.68.107:9090`; no QEMU/client transaction began. Fresh immutable
+  roots are `q0-product-seabios-20260813T190843Z`,
+  `q0-product-seabios-20260813T190917Z`, and
+  `q0-product-seabios-20260813T191002Z`. Each cleanup record proves no owned
+  QEMU process remained. This is `INCONCLUSIVE`, not a PASS.
+- Exact current HEAD `09848462f2c53aad8cf8fd359bdd732401c844dc` is independently
+  qualified under the required toolchain: 741/741 passed, 0 failed, 0 skipped.
+
+### CURRENTLY RUNNING
+
+- None. The installed daemon is idle; the PXE server and QEMU are stopped.
+
+### STILL OPEN/NEXT
+
+- The Q0 gate itself remains unaccepted because the server-offline preflight
+  prevented a client transaction. Do not reinterpret the earlier fallback or
+  this offline attempt as PXE evidence.
+- Next dependency-ordered work remains: an online installed candidate for a
+  new Q0/Q1 attempt, then Windows provider/guest qualification, UI/accessibility,
+  final package/install/fresh-clone/release, frozen S39 soak, and Section 19.1.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-START` is now evidenced but `INCONCLUSIVE`. It must be rerun only
+  after the installed PXEase server is demonstrably online at the exact
+  configured address/port. The assistant must not start it with administrator
+  credentials or weaken the gate to a transport-only result.
+
+### Latest evidence path/result
+
+- Q0 offline roots: `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T190843Z/`, `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T190917Z/`, and `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191002Z/` — health preflight failed; QEMU not started.
+- Exact-tip qualification: `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-0984846-20260813T190959Z/public-summary.json` — Passed, 741/741.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
