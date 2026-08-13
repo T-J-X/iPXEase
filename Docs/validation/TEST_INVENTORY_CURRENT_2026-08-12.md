@@ -1,9 +1,9 @@
-# Current TestInventoryRecord — 2026-08-12
+# Current TestInventoryRecord — 2026-08-13 checkpoint
 
-Source/test tree measured for the Stage 6 driver-contract checkpoint at commit
-`d6566ef`; the beta-5 component results below are historical Stage 5 component
-results plus the current focused Stage 6 result. This is a declaration
-inventory and component-result reconciliation, not a package/install/release
+Source/test tree measured for the current Stage 6 checkpoint at clean commit
+`ee38e62`. The public beta-5 result below is a single current-tip non-UI
+campaign; the separate driver-focused result is also current-tip. This is a
+declaration inventory and test-result record, not a package/install/release
 qualification.
 
 | Inventory | Count | Basis |
@@ -18,15 +18,16 @@ qualification.
 
 The owner-supplied 695 floor is historical. The dynamic current tree is 714
 (20 integration + 185 app + 418 service + 91 core); this is authoritative for
-the active tree and is not silently rounded down. The retained Stage 5 beta-5
-component campaign has public non-zero results for Service 414/414, Core
-91/91, App 185/185, and Integration 20/20. The current Stage 6 focused
-selection adds the driver-contract declarations and proves 13/13 in the
-current worktree; it is not a claim that all 418 Service declarations have
-been rerun after the Stage 6 edits. The Integration result includes all 19
-ReleaseTooling declarations plus one other integration declaration.
+the active tree and is not silently rounded down. The current-tip beta-5
+campaign proves 714/714 passed, 0 failed, 0 skipped on My Mac arm64. Its 20
+Integration declarations include all 19 ReleaseTooling tests plus one other
+integration declaration. A separate current-tip selection proves 17/17
+Windows driver/install tests passed, 0 failed/skipped.
 
 The exact public results are retained at:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-ee38e62/CurrentTipNonUI-ee38e62.xcresult` — 714/714, 0 failed/skipped; public summary `CurrentTipNonUI-ee38e62-summary.json`.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-current-tip-driver-contracts/WindowsDriverCurrentTip-20260813T055102Z-ee38e62.xcresult` — 17/17, 0 failed/skipped; public summary `WindowsDriverCurrentTip-20260813T055102Z-ee38e62-summary.json`.
 
 - `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-service-all-20260812.xcresult` — 414/414.
 - `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage5-profile-action-required-20260812/Stage5CoreFull-v5.xcresult` — 91/91.
@@ -54,10 +55,8 @@ The prior 681/706/708/710 records remain historical. Every future acceptance inv
 must be regenerated at the final candidate and must reconcile selected test
 plans, zero-test filters, skips, and retained public XCResult summaries.
 
-The complete current non-UI tree is reconciled from four historical public
-non-zero component bundles plus the current focused Stage 6 result rather than
-claimed as one single-process run. The Stage 5 profile/editor evidence is
-retained separately: Core 91/91, PXEServiceKit 414/414, and PXEStudioApp
-185/185. The current Stage 6 focused result is 13/13. The 714-declaration
+The earlier component bundles and Stage 6 focused result remain historical
+records for their source checkpoints. The current 714-declaration inventory is
+backed by the single current-tip public result above. The 714-declaration
 inventory does not close installed,
 runtime lifecycle, package, or final-soak gates.

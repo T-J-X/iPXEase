@@ -1,13 +1,13 @@
-# R0 current gate audit — 2026-08-12
+# R0 current gate audit — 2026-08-13 checkpoint
 
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source commit is `d6566ef` (`Qualify
-vendor-neutral Windows driver contracts`) after the Stage 5 source commit
-`293eb39`. Stage 5 evidence is bound to `293eb39`; the Stage 6 focused result
-is bound to `d6566ef`. Neither is package, installed, fresh-clone,
-final-release, or soak qualified.
+**Repository state at audit:** current source/test tip is clean `ee38e62`
+(`Add fail-closed Windows DISM qualification workflow`) after the Stage 6
+driver-contract source commit `d6566ef`. The current-tip beta-5 results below
+are bound to `ee38e62`; this documentation checkpoint does not make the source
+tip package, installed, fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -22,11 +22,13 @@ final-release, or soak qualified.
   current Stage 4 work and do not prove current-tip 14/14.
 - The current dynamic inventory is 714 non-UI declarations (20 integration,
   185 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 19
-  ReleaseTooling tests. The exact current count is recorded in
-  `TEST_INVENTORY_CURRENT_2026-08-12.md`. Retained Stage 5 beta-5 component
-  results prove 414/414 Service, 91/91 Core, 185/185 App, and 20/20
-  Integration; the current Stage 6 focused result proves 13/13 driver-contract
-  tests. The Integration result contains all 19 ReleaseTooling tests.
+  ReleaseTooling tests. The current-tip public beta-5 result
+  `CurrentTipNonUI-ee38e62.xcresult` proves 714/714 non-UI tests passed with
+  0 failed/skipped; its 20 Integration declarations include all 19
+  ReleaseTooling tests. The current-tip driver/install selection
+  `WindowsDriverCurrentTip-20260813T055102Z-ee38e62.xcresult` proves 17/17
+  passed with 0 failed/skipped. Exact paths and summaries are recorded in
+  `TEST_INVENTORY_CURRENT_2026-08-12.md`.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and
@@ -171,8 +173,9 @@ v20 gate and cache-backed publication handoff is already present and covered
 package/install/fresh-clone/soak qualified.
 
 **NEXT:** Stage 6 vendor-neutral Rufus-WUE/driver catalog qualification is
-current. Its local contract subset is green, while the Windows worker,
-SMB2/3 Setup browsing, ADK/DISM/WinPE servicing, and attended/unattended guest
+current. Its local contract and current-tip non-UI subsets are green, while
+guest ADK/DISM/WinPE identity, Authenticode/catalog/revocation verification,
+SMB2/3 Setup browsing, derived-image servicing, and attended/unattended guest
 proof remain open. Then execute client/network qualification, deferred UI
 refinement, final regression/package/install/fresh-clone, freeze, and only then
 the uninterrupted 24-hour soak.
