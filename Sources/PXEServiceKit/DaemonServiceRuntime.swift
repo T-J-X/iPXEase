@@ -615,8 +615,7 @@ public actor DaemonServiceRuntime {
                 }
             )
             if publicationRequired {
-                try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
-                _ = try? await reconcileLibraryOperationsIfRequired(library)
+                _ = try await reconcileLibraryOperationsIfRequired(library)
             }
             let operation = await library.operationRecord(jobID)
             if var job = importJobs[jobID] {
@@ -739,7 +738,6 @@ public actor DaemonServiceRuntime {
             let catalog = try await library.catalogSnapshot()
             if publicationRequired,
                let image = catalog.images.first(where: { $0.id == result.imageID }) {
-                try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
                 if let projectedPublicationSource,
                    let currentPublicationContext = try await self.publicationContext(for: library) {
                     await currentPublicationContext.publisher.setPublicationSourceURLs([
@@ -750,7 +748,7 @@ public actor DaemonServiceRuntime {
                     activePublicationLeaseIDs.insert(publicationLeaseID)
                 }
                 publicationSessionHandedOff = true
-                _ = try? await reconcileLibraryOperationsIfRequired(library)
+                _ = try await reconcileLibraryOperationsIfRequired(library)
             }
             let operation = await library.operationRecord(jobID)
             if var job = importJobs[jobID] {
@@ -1126,6 +1124,7 @@ public actor DaemonServiceRuntime {
             stateRoot: stateRoot,
             smb: smb
         )
+        try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
         let windowsPublicationContexts = try await windowsSessions.prepare(
             images: catalog.images.filter {
@@ -2274,46 +2273,12 @@ public actor DaemonServiceRuntime {
             publicationRequired: publicationRequired
         )
         if publicationRequired {
-            try? await prepareWindowsPublicationSessionIfNeeded(for: image, library: library)
             _ = try await reconcileLibraryOperationsIfRequired(library)
         }
         await recordCatalogOperation(library: library, id: operationID)
         revision &+= 1
         await recordRevisionChange()
         return image
-    }
-
-    private func prepareWindowsPublicationSessionIfNeeded(
-        for image: ManagedBootImage,
-        library: ManagedLibrary
-    ) async throws {
-        guard image.state == .ready,
-              image.clientPublicationBlockReason == nil,
-              image.classification.family == .windows10 || image.classification.family == .windows11,
-              let manager = windowsInstallSessions,
-              let configuration = serviceConfiguration,
-              let currentPublisher = publisher else { return }
-        _ = try await manager.prepareAdditional(
-            image: image,
-            serverAddress: configuration.serverAddress.rawValue
-        )
-        let active = try await library.activeRecipePack()
-        let contexts = await manager.activeContexts()
-        let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
-        publisher = BootScriptPublisher(
-            libraryRoot: library.root,
-            trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
-            recipeManifest: PXECore.BootRecipeManifest(recipes: active.manifest.recipes),
-            recipePackID: active.manifest.packID,
-            recipePackVersion: active.manifest.version.description,
-            recipePackManifestSHA256: active.manifestSHA256,
-            requireRecipePackBinding: true,
-            windowsWimbootURL: URL(fileURLWithPath: configuration.tftpRootPath)
-                .appendingPathComponent("wimboot"),
-            windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) }),
-            qualificationRecords: qualificationRecords,
-            qualificationDimensionsForImage: qualificationDimensionsProvider()
-        )
     }
 
     @discardableResult
@@ -3875,6 +3840,15 @@ public actor DaemonServiceRuntime {
     private nonisolated static func transportError(_ error: Error) -> PXECore.ServiceErrorDTO {
         if error is CancellationError {
             return PXECore.ServiceErrorDTO(code: "cancelled", message: "The operation was cancelled.")
+        }
+        if let windows = error as? WindowsSMBSessionAdmissionFailure {
+            let code = switch windows {
+            case .providerUnavailable: "windowsSessionUnavailable"
+            case .clientConflict: "windowsSessionConflict"
+            case .requirementsRejected: "windowsSessionPolicyRejected"
+            case .cleanupIncomplete: "windowsSessionCleanupIncomplete"
+            }
+            return PXECore.ServiceErrorDTO(code: code, message: windows.localizedDescription)
         }
         if let contract = error as? DaemonXPCContractError {
             let code = switch contract {

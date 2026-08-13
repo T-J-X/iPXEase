@@ -5,11 +5,26 @@ public struct TemporarySMBShare: Codable, Sendable, Equatable, Identifiable {
     public let name: String
     public let directory: URL
     public let createdAt: Date
+    public let isActive: Bool
 
-    public init(name: String, directory: URL, createdAt: Date = Date()) {
+    public init(name: String, directory: URL, createdAt: Date = Date(), isActive: Bool = true) {
         self.name = name
         self.directory = directory
         self.createdAt = createdAt
+        self.isActive = isActive
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, directory, createdAt, isActive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        directory = try container.decode(URL.self, forKey: .directory)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        // A pre-transaction ledger entry represented an externally active share.
+        isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
     }
 }
 
@@ -37,21 +52,16 @@ public actor TemporarySMBShareManager {
     }
 
     public func activeShares() -> [TemporarySMBShare] {
-        shares.values.sorted { $0.createdAt < $1.createdAt }
+        shares.values.filter(\.isActive).sorted { $0.createdAt < $1.createdAt }
     }
 
-    /// Creates a guest-disabled, encrypted, read-only SMB share using
-    /// `/usr/sbin/sharing` directly. A session credential and scoped ACL are a
-    /// separate admission requirement; this manager must never silently widen
-    /// a Windows source to guest access.
-    public func createShare(directory: URL) async throws -> TemporarySMBShare {
+    /// Reserves an opaque identity without registering an external share.
+    /// Admission must complete before `activateShare` is called.
+    public func reserveShare(directory: URL) throws -> TemporarySMBShare {
         let canonical = directory.standardizedFileURL.resolvingSymlinksInPath()
         try validateContainedDirectory(canonical)
         let name = prefix + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let share = TemporarySMBShare(name: name, directory: canonical)
-        // Persist provisional ownership before changing the system registry. If
-        // the helper is SIGKILLed after `sharing -a`, startup cleanup can still
-        // identify and remove exactly this opaque record.
+        let share = TemporarySMBShare(name: name, directory: canonical, isActive: false)
         shares[name] = share
         do {
             try persistLedger()
@@ -59,11 +69,19 @@ public actor TemporarySMBShareManager {
             shares.removeValue(forKey: name)
             throw error
         }
+        return share
+    }
 
+    /// Registers a previously reserved share and verifies the platform record.
+    /// This is the only method in this actor that changes the external registry.
+    public func activateShare(named name: String) async throws -> TemporarySMBShare {
+        guard let reserved = shares[name], !reserved.isActive, isOwnedName(name) else {
+            throw ServiceError.invalidConfiguration("Refusing to activate an unknown or active PXEase SMB reservation.")
+        }
         do {
             let result = try await runner.run(
                 executable: sharingExecutable,
-                arguments: ["-a", canonical.path, "-n", name, "-S", name, "-s", "001", "-g", "000", "-E", "1", "-R", "1"],
+                arguments: ["-a", reserved.directory.path, "-n", name, "-S", name, "-s", "001", "-g", "000", "-E", "1", "-R", "1"],
                 timeout: .seconds(15)
             )
             guard result.status == 0 else {
@@ -74,34 +92,36 @@ public actor TemporarySMBShareManager {
                 )
             }
             guard let listed = try await listedShare(named: name),
-                  listed.directory == canonical,
+                  listed.directory == reserved.directory,
                   listed.smbName == name,
                   listed.isSMBShared,
                   listed.isReadOnly else {
                 throw ServiceError.invalidConfiguration("macOS did not create the requested read-only PXEase SMB share.")
             }
+            let active = TemporarySMBShare(
+                name: reserved.name,
+                directory: reserved.directory,
+                createdAt: reserved.createdAt,
+                isActive: true
+            )
+            shares[name] = active
+            try persistLedger()
+            return active
         } catch {
-            do {
-                try await removeExternalShare(named: name, expectedDirectory: canonical)
-                shares.removeValue(forKey: name)
-                do {
-                    try persistLedger()
-                } catch {
-                    // Restore the in-memory record; the durable provisional record
-                    // remains useful for a later cleanup retry.
-                    shares[name] = share
-                    throw error
-                }
-            } catch let rollbackError {
-                throw ServiceError.commandFailed(
-                    executable: sharingExecutable.path,
-                    status: -1,
-                    message: "Share verification failed: \(error.localizedDescription). Rollback failed: \(rollbackError.localizedDescription)"
-                )
-            }
+            // If registration happened before verification failed, remove only
+            // this exact PXEase-owned name. Keep the reservation if cleanup fails.
+            try? await removeExternalShare(named: name, expectedDirectory: reserved.directory)
             throw error
         }
-        return share
+    }
+
+    /// Creates a guest-disabled, encrypted, read-only SMB share using
+    /// `/usr/sbin/sharing` directly. A session credential and scoped ACL are a
+    /// separate admission requirement; this manager must never silently widen
+    /// a Windows source to guest access.
+    public func createShare(directory: URL) async throws -> TemporarySMBShare {
+        let reserved = try reserveShare(directory: directory)
+        return try await activateShare(named: reserved.name)
     }
 
     public func removeShare(named name: String) async throws {
@@ -144,7 +164,8 @@ public actor TemporarySMBShareManager {
             recoveredShares[share.name] = TemporarySMBShare(
                 name: share.name,
                 directory: canonical,
-                createdAt: share.createdAt
+                createdAt: share.createdAt,
+                isActive: share.isActive
             )
         }
         shares = recoveredShares
@@ -155,6 +176,9 @@ public actor TemporarySMBShareManager {
         guard let ownedShare = shares[name], isOwnedName(name) else {
                 throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXEase.")
         }
+        // Even an inactive reservation may have reached `sharing -a` before
+        // a crash or verification failure. `removeExternalShare` is exact and
+        // idempotent when the record is absent, so always probe/remove it.
         try await removeExternalShare(named: name, expectedDirectory: ownedShare.directory)
         shares.removeValue(forKey: name)
         do {

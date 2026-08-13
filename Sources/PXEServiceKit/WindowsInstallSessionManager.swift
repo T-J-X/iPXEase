@@ -60,8 +60,13 @@ public actor WindowsInstallSessionManager {
     private let timeToLive: TimeInterval
     private let now: @Sendable () -> Date
     private let qualifications: [WindowsMediaQualification]
+    private let admissionLedgerURL: URL
     private var sessions: [UUID: ActiveSession] = [:]
     private var expiryTasks: [UUID: Task<Void, Never>] = [:]
+    private var inFlightBindings: [UUID: String] = [:]
+    private var durableAdmissions: [UUID: WindowsSMBSessionAdmission] = [:]
+    private var batchPreparationInFlight = false
+    private let admissionTimeout: Duration
 
     public init(
         libraryRoot: URL,
@@ -70,6 +75,7 @@ public actor WindowsInstallSessionManager {
         mounter: (any DiskImageMounting)? = nil,
         admissionProvider: any WindowsSMBSessionAdmissionProviding = UnavailableWindowsSMBSessionAdmissionProvider(),
         timeToLive: TimeInterval = WindowsInstallSessionManager.defaultTimeToLive,
+        admissionTimeout: Duration = .seconds(15),
         now: @escaping @Sendable () -> Date = Date.init,
         qualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
     ) throws {
@@ -85,31 +91,54 @@ public actor WindowsInstallSessionManager {
         self.timeToLive = timeToLive
         self.now = now
         self.qualifications = qualifications
+        self.admissionTimeout = admissionTimeout
+        self.admissionLedgerURL = self.stateRoot.appendingPathComponent("windows-admissions.json")
         self.mounter = mounter ?? SystemDiskImageMounter(
             stagingRoot: self.libraryRoot.appendingPathComponent("WindowsSessions/Mounts", isDirectory: true)
         )
     }
 
-    public func prepare(
-        images: [ManagedBootImage],
-        serverAddress: String
-    ) async throws -> [UUID: WindowsBootPublicationContext] {
-        guard sessions.isEmpty else {
-            throw ServiceError.serviceAlreadyRunning
-        }
-        let address = try PXECore.IPv4Address(serverAddress)
-        let windows = images
+    public static func readyWindowsImagesRequiringClientBinding(
+        from images: [ManagedBootImage]
+    ) -> [ManagedBootImage] {
+        images
             .filter { image in
                 image.state == .ready &&
                     (image.classification.family == .windows10 || image.classification.family == .windows11)
             }
             .sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+
+    public func prepare(
+        images: [ManagedBootImage],
+        serverAddress _: String
+    ) async throws -> [UUID: WindowsBootPublicationContext] {
+        guard Self.readyWindowsImagesRequiringClientBinding(from: images).isEmpty else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        return [:]
+    }
+
+    /// Preparation is deliberately client-bound. Starting the daemon does not
+    /// guess a Windows client or publish a share that any LAN client could use.
+    public func prepare(
+        images: [ManagedBootImage],
+        serverAddress: String,
+        clientBinding: String
+    ) async throws -> [UUID: WindowsBootPublicationContext] {
+        guard sessions.isEmpty, !batchPreparationInFlight else {
+            throw ServiceError.serviceAlreadyRunning
+        }
+        batchPreparationInFlight = true
+        defer { batchPreparationInFlight = false }
+        let address = try PXECore.IPv4Address(serverAddress)
+        let windows = Self.readyWindowsImagesRequiringClientBinding(from: images)
         guard windows.count <= 16 else {
             throw ServiceError.invalidConfiguration("At most 16 Windows install sessions may be prepared at once.")
         }
         do {
             for image in windows {
-                try await prepare(image: image, serverAddress: address)
+                try await prepare(image: image, serverAddress: address, clientBinding: clientBinding)
             }
         } catch {
             let preparationError = error
@@ -133,14 +162,38 @@ public actor WindowsInstallSessionManager {
 
     public func prepareAdditional(
         image: ManagedBootImage,
-        serverAddress: String
+        serverAddress _: String
     ) async throws -> WindowsBootPublicationContext {
-        if let existing = sessions[image.id]?.context { return existing }
+        throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+    }
+
+    public func prepareAdditional(
+        image: ManagedBootImage,
+        serverAddress: String,
+        clientBinding: String
+    ) async throws -> WindowsBootPublicationContext {
+        if let existing = sessions[image.id]?.context {
+            guard existing.expiresAt > now() else {
+                do {
+                    try await stop(imageID: image.id)
+                } catch {
+                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+                }
+                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+            }
+            guard existing.admission.clientBinding == clientBinding else {
+                throw WindowsSMBSessionAdmissionFailure.clientConflict
+            }
+            return existing
+        }
+        if batchPreparationInFlight || inFlightBindings[image.id] != nil {
+            throw WindowsSMBSessionAdmissionFailure.clientConflict
+        }
         guard sessions.count < 16 else {
             throw ServiceError.invalidConfiguration("At most 16 Windows install sessions may be prepared at once.")
         }
         let address = try PXECore.IPv4Address(serverAddress)
-        try await prepare(image: image, serverAddress: address)
+        try await prepare(image: image, serverAddress: address, clientBinding: clientBinding)
         guard let context = sessions[image.id]?.context else {
             throw ServiceError.invalidConfiguration("The Windows install session was not retained after preparation.")
         }
@@ -157,11 +210,32 @@ public actor WindowsInstallSessionManager {
             }
         }
         guard failures.isEmpty else {
-            throw ServiceError.commandFailed(
-                executable: "Windows install-session cleanup",
-                status: -1,
-                message: failures.joined(separator: " ")
-            )
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+
+    /// Reconciles only non-secret admission proofs left by a previous daemon
+    /// instance. The provider owns durable credential expiry and makes this
+    /// operation idempotent; PXEase retains failures for the next retry.
+    public func reconcileOrphanedAdmissions() async throws {
+        guard FileManager.default.fileExists(atPath: admissionLedgerURL.path) else { return }
+        let data = try Data(contentsOf: admissionLedgerURL)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let records = try decoder.decode([WindowsSMBSessionAdmission].self, from: data)
+        durableAdmissions = Dictionary(uniqueKeysWithValues: records.map { ($0.sessionID, $0) })
+        var remaining: [UUID: WindowsSMBSessionAdmission] = [:]
+        for admission in records {
+            do {
+                try await admissionProvider.reconcileAndRevoke(admission)
+            } catch {
+                remaining[admission.sessionID] = admission
+            }
+        }
+        durableAdmissions = remaining
+        try persistAdmissions()
+        guard remaining.isEmpty else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
     }
 
@@ -192,8 +266,14 @@ public actor WindowsInstallSessionManager {
 
     private func prepare(
         image: ManagedBootImage,
-        serverAddress: PXECore.IPv4Address
+        serverAddress: PXECore.IPv4Address,
+        clientBinding: String
     ) async throws {
+        guard inFlightBindings[image.id] == nil else {
+            throw WindowsSMBSessionAdmissionFailure.clientConflict
+        }
+        inFlightBindings[image.id] = clientBinding
+        defer { inFlightBindings.removeValue(forKey: image.id) }
         guard image.classification.windowsMedia != nil,
               image.classification.recipeID == "org.pxestudio.windows11.ltsc2024",
               let qualification = qualifications.first(where: {
@@ -259,7 +339,9 @@ public actor WindowsInstallSessionManager {
 
         let share: TemporarySMBShare
         do {
-            share = try await smb.createShare(directory: mounted.mountPoint)
+            // Reserve ownership before admission. The external share remains
+            // absent until the client/ACL provider has accepted this request.
+            share = try await smb.reserveShare(directory: mounted.mountPoint)
         } catch {
             let shareError = error
             if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
@@ -277,53 +359,77 @@ public actor WindowsInstallSessionManager {
         let requestedExpiry = createdAt.addingTimeInterval(timeToLive)
         let sessionID = UUID()
         let admission: WindowsSMBSessionAdmission
+        var admittedCandidate: WindowsSMBSessionAdmission?
         do {
-            admission = try await admissionProvider.admit(
+            let request = try WindowsSMBSessionAdmissionRequest(
                 sessionID: sessionID,
                 shareName: share.name,
                 serverAddress: serverAddress,
-                clientBinding: nil,
+                clientBinding: clientBinding,
                 expiresAt: requestedExpiry
             )
+            admission = try await admitWithinBound(request)
+            admittedCandidate = admission
+            // Retain the non-secret candidate before checking its binding so a
+            // mismatched response can still be revoked/reconciled after a
+            // crash or provider failure.
+            durableAdmissions[admission.sessionID] = admission
+            try persistAdmissions()
             guard admission.sessionID == sessionID,
                   admission.shareName == share.name,
+                  admission.clientBinding == clientBinding,
+                  admission.requirements == request.requirements,
                   admission.expiresAt > createdAt,
                   admission.expiresAt <= requestedExpiry else {
-                throw ServiceError.invalidConfiguration(
-                    "The SMB admission provider returned an unbound or overlong session admission."
-                )
+                throw WindowsSMBSessionAdmissionFailure.requirementsRejected
             }
+            try admission.validate()
         } catch {
             let admissionError = error
-            var cleanupErrors: [String] = []
-            do { try await smb.removeShare(named: share.name) } catch { cleanupErrors.append(error.localizedDescription) }
-            if let cleanupFailure = await rollbackMountedPreparation(mounted, ledger: ledger) {
-                cleanupErrors.append(cleanupFailure)
-            }
-            if cleanupErrors.isEmpty { throw admissionError }
-            throw ServiceError.commandFailed(
-                executable: "Windows SMB session admission",
-                status: -1,
-                message: "Admission failed: \(admissionError.localizedDescription). Cleanup failed: \(cleanupErrors.joined(separator: " "))"
+            let cleanupErrors = await rollbackPreparation(
+                mounted: mounted,
+                ledger: ledger,
+                shareName: share.name,
+                admission: admittedCandidate
             )
+            if cleanupErrors.isEmpty { throw admissionError }
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
-        let context = try Self.publicationContext(
-            imageID: image.id,
-            shareName: share.name,
-            admission: admission,
-            serverAddress: serverAddress,
-            createdAt: createdAt,
-            expiresAt: admission.expiresAt
-        )
-        sessions[image.id] = ActiveSession(
-            context: context,
-            mountedImage: mounted,
-            ledger: ledger,
-            shareRemoved: false,
-            admissionRevoked: false,
-            mountDetached: false
-        )
-        scheduleExpiry(imageID: image.id, expiresAt: admission.expiresAt)
+        do {
+            // Persist the non-secret proof before external activation. A crash
+            // after activation can therefore be reconciled by a new manager.
+            durableAdmissions[admission.sessionID] = admission
+            try persistAdmissions()
+            _ = try await smb.activateShare(named: share.name)
+            let context = try Self.publicationContext(
+                imageID: image.id,
+                shareName: share.name,
+                admission: admission,
+                serverAddress: serverAddress,
+                createdAt: createdAt,
+                expiresAt: admission.expiresAt
+            )
+            sessions[image.id] = ActiveSession(
+                context: context,
+                mountedImage: mounted,
+                ledger: ledger,
+                shareRemoved: false,
+                admissionRevoked: false,
+                mountDetached: false
+            )
+            scheduleExpiry(imageID: image.id, expiresAt: admission.expiresAt)
+        } catch {
+            let cleanupErrors = await rollbackPreparation(
+                mounted: mounted,
+                ledger: ledger,
+                shareName: share.name,
+                admission: admission
+            )
+            if !cleanupErrors.isEmpty {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            throw error
+        }
     }
 
     private func rollbackMountedPreparation(
@@ -335,31 +441,146 @@ public actor WindowsInstallSessionManager {
             try ledger.clear()
             return nil
         } catch {
-            return error.localizedDescription
+            return "mount-cleanup"
         }
+    }
+
+    private func admitWithinBound(
+        _ request: WindowsSMBSessionAdmissionRequest
+    ) async throws -> WindowsSMBSessionAdmission {
+        let timeout = admissionTimeout
+        do {
+            return try await withThrowingTaskGroup(of: WindowsSMBSessionAdmission.self) { group in
+                group.addTask { [admissionProvider] in
+                    try await admissionProvider.admit(request)
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                }
+                guard let result = try await group.next() else {
+                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                }
+                group.cancelAll()
+                return result
+            }
+        } catch let failure as WindowsSMBSessionAdmissionFailure {
+            throw failure
+        } catch {
+            // Provider-specific diagnostics never cross the XPC boundary.
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+
+    private func rollbackPreparation(
+        mounted: MountedDiskImage,
+        ledger: DiskImageMountLedger,
+        shareName: String,
+        admission: WindowsSMBSessionAdmission?
+    ) async -> [String] {
+        var errors: [String] = []
+        if let admission {
+            do {
+                try await admissionProvider.revoke(admission)
+                let previousAdmission = durableAdmissions[admission.sessionID]
+                durableAdmissions.removeValue(forKey: admission.sessionID)
+                do {
+                    try persistAdmissions()
+                } catch {
+                    if let previousAdmission {
+                        durableAdmissions[admission.sessionID] = previousAdmission
+                    }
+                    errors.append("admission-ledger")
+                }
+            } catch {
+                errors.append("revoke")
+            }
+        }
+        var shareRemoved = false
+        do {
+            try await smb.removeShare(named: shareName)
+            shareRemoved = true
+        } catch {
+            errors.append("share")
+        }
+        // Never detach a mount while its externally registered share is still
+        // present. A failed share phase remains ledgered for retry.
+        guard shareRemoved else { return errors }
+        do { try await mounter.unmount(mounted) } catch { errors.append("unmount") }
+        if !errors.contains("unmount") {
+            do { try ledger.clear() } catch { errors.append("ledger") }
+        }
+        return errors
+    }
+
+    private func persistAdmissions() throws {
+        let directory = admissionLedgerURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(Array(durableAdmissions.values).sorted { $0.sessionID.uuidString < $1.sessionID.uuidString })
+            .write(to: admissionLedgerURL, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: admissionLedgerURL.path)
     }
 
     private func stop(imageID: UUID, cancelExpiryTask: Bool = true) async throws {
         guard var session = sessions[imageID] else { return }
         if cancelExpiryTask { expiryTasks.removeValue(forKey: imageID)?.cancel() }
+        var failures: [String] = []
         if !session.admissionRevoked {
-            try await admissionProvider.revoke(session.context.admission)
-            session.admissionRevoked = true
-            sessions[imageID] = session
+            do {
+                try await admissionProvider.revoke(session.context.admission)
+                let previousAdmission = durableAdmissions[session.context.admission.sessionID]
+                durableAdmissions.removeValue(forKey: session.context.admission.sessionID)
+                do {
+                    try persistAdmissions()
+                    session.admissionRevoked = true
+                } catch {
+                    if let previousAdmission {
+                        durableAdmissions[session.context.admission.sessionID] = previousAdmission
+                    }
+                    failures.append("admission-ledger")
+                }
+                sessions[imageID] = session
+            } catch {
+                failures.append("revoke")
+            }
         }
         if !session.shareRemoved {
-            try await smb.removeShare(named: session.context.shareName)
-            session.shareRemoved = true
-            sessions[imageID] = session
+            do {
+                try await smb.removeShare(named: session.context.shareName)
+                session.shareRemoved = true
+                sessions[imageID] = session
+            } catch {
+                failures.append("share")
+            }
         }
-        if !session.mountDetached {
-            try await mounter.unmount(session.mountedImage)
-            session.mountDetached = true
-            sessions[imageID] = session
+        if session.shareRemoved, !session.mountDetached {
+            do {
+                try await mounter.unmount(session.mountedImage)
+                session.mountDetached = true
+                sessions[imageID] = session
+            } catch {
+                failures.append("unmount")
+            }
+        } else if !session.shareRemoved {
+            failures.append("mount-preserved")
         }
-        try session.ledger.clear()
-        sessions.removeValue(forKey: imageID)
-        if !cancelExpiryTask { expiryTasks.removeValue(forKey: imageID) }
+        if session.admissionRevoked, session.shareRemoved, session.mountDetached {
+            do {
+                try session.ledger.clear()
+                sessions.removeValue(forKey: imageID)
+                if !cancelExpiryTask { expiryTasks.removeValue(forKey: imageID) }
+            } catch {
+                failures.append("ledger")
+            }
+        } else if !session.shareRemoved {
+            failures.append("ledger-preserved")
+        }
+        guard failures.isEmpty else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
     }
 
     private func scheduleExpiry(imageID: UUID, expiresAt: Date) {

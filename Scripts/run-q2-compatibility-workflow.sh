@@ -320,6 +320,7 @@ validate_run_root() {
 
   {
     echo "{"
+    echo "  \"qualification\": \"scaffold-only\","
     echo "  \"run_root\": \"$(json_escape "$run_root")\","
     echo "  \"status\": \"$(json_escape "$completion_status")\","
     echo "  \"required_paths\": ["
@@ -333,7 +334,7 @@ validate_run_root() {
 
   echo "completion-manifest: $manifest_path"
   echo "checked run_root: $run_root"
-  echo "status: $completion_status"
+  echo "status: $completion_status (scaffold-only; does not qualify a live PXE client, WinPE/Setup, SMB, or installation outcome)"
   if (( ok > 0 )); then
     return 2
   fi

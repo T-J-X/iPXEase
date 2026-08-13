@@ -46,7 +46,12 @@ The personal GitHub/Homebrew/manual distribution lane does not require an Apple 
 
 Imports use a security-scoped read-only ISO handle. The privileged helper validates that descriptor as a regular read-only file and never resolves a GUI-supplied source path.
 
-PXE, TFTP, HTTP installation assets, and guest SMB are visible to the selected LAN. The Windows workflow deliberately accepts guest-readable SMB for Terry's trusted home-LAN product scope instead of delivering reusable credentials into WinPE. Opaque names reduce accidental discovery but are not authentication. A client on that LAN can read an active installation source until its session expires or the server stops; do not use this mode on an untrusted network.
+PXE, TFTP, and HTTP installation assets are visible to the selected LAN. Windows
+installation sources remain fail-closed until a qualified SMB2/3 provider can
+deliver a read-only, per-session ACL and one-time credential to the intended
+client. Guest SMB is not an accepted fallback, and opaque names are not
+authentication. A provider conflict or unavailable worker must advise the user
+and publish no source.
 
 Secure Boot is a complete-chain and firmware-specific property, not a property of one signed file. The current official iPXE 2.0.0 first stage is signed through Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27. An isolated OVMF run with `SecureBoot=01` rejected that ISO before iPXE appeared. This result is consistent with a firmware trust-database incompatibility but does not by itself prove the exact rejection reason. PXEase therefore stages the audited bytes but keeps activation Action Required. For Ubuntu 24.04.4 the distribution shim and kernel have audited signatures; `casper/initrd` is not Authenticode signed and is protected only by exact server-side ISO/extracted-asset hashes on the trusted home LAN.
 

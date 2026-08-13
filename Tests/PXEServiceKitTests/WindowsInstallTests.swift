@@ -6,6 +6,249 @@ import Testing
 
 @Suite("Exact Windows install orchestration", .serialized)
 struct WindowsInstallTests {
+    @Test("Windows SMB requirements reject guest and writable fallbacks")
+    func windowsSMBRequirementsFailClosed() {
+        #expect(throws: ServiceError.self) {
+            _ = try WindowsSMBSessionRequirements(guestAccess: true)
+        }
+        #expect(throws: ServiceError.self) {
+            _ = try WindowsSMBSessionRequirements(readOnly: false)
+        }
+        #expect(throws: ServiceError.self) {
+            _ = try WindowsSMBSessionRequirements(signingRequired: false)
+        }
+        #expect(throws: ServiceError.self) {
+            _ = try WindowsSMBSessionRequirements(encryptionRequired: false)
+        }
+        #expect(WindowsSMBSessionAdmissionFailure.providerUnavailable.localizedDescription.contains("qualified SMB2/3"))
+        #expect(WindowsSMBSessionAdmissionFailure.clientConflict.localizedDescription.contains("conflicts"))
+    }
+
+    @Test("Windows SMB admission request requires a safe client binding")
+    func windowsSMBAdmissionRequestRejectsUnsafeBinding() throws {
+        #expect(throws: ServiceError.self) {
+            _ = try WindowsSMBSessionAdmissionRequest(
+                sessionID: UUID(),
+                shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+                serverAddress: IPv4Address("192.0.2.44"),
+                clientBinding: "client/with/path",
+                expiresAt: Date().addingTimeInterval(3_600)
+            )
+        }
+    }
+
+    @Test("admission metadata decoding re-applies policy invariants")
+    func admissionDecodingRevalidatesRequirements() throws {
+        let admission = try windowsAdmission(
+            sessionID: UUID(),
+            shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            expiresAt: Date().addingTimeInterval(3_600)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(admission)
+        var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var requirements = try #require(object["requirements"] as? [String: Any])
+        requirements["signingRequired"] = false
+        object["requirements"] = requirements
+        let tampered = try JSONSerialization.data(withJSONObject: object)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        #expect(throws: (any Error).self) {
+            _ = try decoder.decode(WindowsSMBSessionAdmission.self, from: tampered)
+        }
+    }
+
+    @Test("admission timeout cancels before external activation")
+    func admissionTimeoutRollsBackBeforeActivation() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(mode: .hang),
+            admissionTimeout: .milliseconds(50)
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
+            try await prepared.manager.prepareAdditional(
+                image: prepared.image,
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-01"
+            )
+        }
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+    }
+
+    @Test("durable admission proof is reconciled by a restarted manager")
+    func durableAdmissionReconcilesAfterRestart() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let provider = WindowsAdmissionProvider()
+        _ = try await makeWindowsManager(fixture: fixture, provider: provider)
+        let admission = try windowsAdmission(
+            sessionID: UUID(),
+            shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            expiresAt: Date().addingTimeInterval(3_600)
+        )
+        let stateRoot = fixture.root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: stateRoot, withIntermediateDirectories: true)
+        let ledgerURL = stateRoot.appendingPathComponent("windows-admissions.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode([admission]).write(to: ledgerURL, options: [.atomic])
+
+        let restarted = try await makeWindowsManager(fixture: fixture, provider: provider)
+        try await restarted.manager.reconcileOrphanedAdmissions()
+        #expect(await provider.revoked.count == 1)
+        let remaining = try JSONDecoder().decode([WindowsSMBSessionAdmission].self, from: Data(contentsOf: ledgerURL))
+        #expect(remaining.isEmpty)
+    }
+
+    @Test("unbound runtime preparation ignores non-Windows catalog images")
+    func unboundRuntimePreparationIgnoresLinuxImages() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var linux = fixture.image
+        linux.classification.family = .ubuntu
+        linux.classification.windowsMedia = nil
+        let library = fixture.root.appendingPathComponent("Library", isDirectory: true)
+        let state = fixture.root.appendingPathComponent("State", isDirectory: true)
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: state.appendingPathComponent("smb-shares.json"),
+            runner: WindowsSharingRunner()
+        )
+        let manager = try WindowsInstallSessionManager(
+            libraryRoot: library,
+            stateRoot: state,
+            smb: smb,
+            timeToLive: 60,
+            qualifications: [fixture.qualification]
+        )
+        let contexts = try await manager.prepare(images: [linux], serverAddress: "192.168.50.2")
+        #expect(contexts.isEmpty)
+        #expect(await manager.activeContexts().isEmpty)
+        #expect(await smb.activeShares().isEmpty)
+    }
+
+    @Test("reserved SMB identities are not externally listed before admission")
+    func reservedShareRemainsInactiveUntilActivation() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let source = library.appendingPathComponent("Images", isDirectory: true)
+        let state = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let runner = WindowsSharingRunner()
+        let manager = try TemporarySMBShareManager(
+            allowedRoot: library,
+            ledgerURL: state.appendingPathComponent("smb-shares.json"),
+            runner: runner
+        )
+        let reservation = try await manager.reserveShare(directory: source)
+        #expect(!reservation.isActive)
+        #expect(await manager.activeShares().isEmpty)
+        #expect(await runner.addedNames.isEmpty)
+        try await manager.removeShare(named: reservation.name)
+        #expect(await runner.addedNames.isEmpty)
+    }
+
+    @Test("mismatched admission is revoked before mount cleanup")
+    func mismatchedAdmissionRollsBackSafely() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(mode: .wrongClient)
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.requirementsRejected) {
+            try await prepared.manager.prepare(
+                images: [prepared.image],
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-01"
+            )
+        }
+        #expect(await prepared.provider.admitted.count == 1)
+        #expect(await prepared.provider.revoked.count == 1)
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+    }
+
+    @Test("same-image concurrent preparation admits at most one transaction")
+    func concurrentPreparationReservesImage() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+        let results = await withTaskGroup(of: Result<WindowsBootPublicationContext, Error>.self, returning: [Result<WindowsBootPublicationContext, Error>].self) { group in
+            for _ in 0..<2 {
+                group.addTask {
+                    do {
+                        return .success(try await prepared.manager.prepareAdditional(
+                            image: prepared.image,
+                            serverAddress: "192.168.50.2",
+                            clientBinding: "windows-client-01"
+                        ))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+            }
+            var results: [Result<WindowsBootPublicationContext, Error>] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+        let successes = results.filter { if case .success = $0 { return true }; return false }
+        #expect(successes.count == 1)
+        #expect(await prepared.provider.admitted.count == 1)
+        #expect(await prepared.smb.activeShares().count == 1)
+        try await prepared.manager.stopAll()
+    }
+
+    @Test("existing session rejects a different client binding")
+    func crossClientReuseIsRejected() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+        _ = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.clientConflict) {
+            try await prepared.manager.prepareAdditional(
+                image: prepared.image,
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-02"
+            )
+        }
+        try await prepared.manager.stopAll()
+    }
+
+    @Test("revoke failure does not prevent share and mount cleanup, then retries")
+    func revokeFailureStillTeardownAndRetry() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(revokeFailuresRemaining: 1)
+        )
+        _ = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.stopAll()
+        }
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+        try await prepared.manager.stopAll()
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+    }
+
     @Test("mounted Windows metadata wins over a misleading Windows 10 filename")
     func mountedBuildMetadataClassifiesWindows11() async throws {
         let root = try windowsTemporaryDirectory()
@@ -285,13 +528,13 @@ struct WindowsInstallTests {
             timeToLive: 60,
             qualifications: [qualification]
         )
-        await #expect(throws: ServiceError.self) {
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
             try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
         }
         #expect(await manager.activeContexts().isEmpty)
         #expect(await smb.activeShares().isEmpty)
-        #expect(await mounter.unmountedDevices.count == 1)
-        #expect(await sharingRunner.removedNames.count == 1)
+        #expect(await mounter.unmountedDevices.isEmpty)
+        #expect(await sharingRunner.removedNames.isEmpty)
     }
 
     @Test("session preparation rejects an incomplete qualified mount before creating its share")
@@ -341,7 +584,11 @@ struct WindowsInstallTests {
         )
 
         await #expect(throws: ServiceError.self) {
-            try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+            try await manager.prepare(
+                images: [image],
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-01"
+            )
         }
         #expect(await mounter.unmountedDevices.count == 1)
         #expect(await smb.activeShares().isEmpty)
@@ -393,7 +640,11 @@ struct WindowsInstallTests {
             qualifications: [qualification]
         )
 
-        let contexts = try await manager.prepare(images: [image], serverAddress: "192.168.50.2")
+        let contexts = try await manager.prepare(
+            images: [image],
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
         let context = try #require(contexts[image.id])
         #expect(context.admission.shareName == context.shareName)
         #expect(context.admission.sessionID != PXECoreContractIdentifiers.zeroUUID)
@@ -474,6 +725,7 @@ private actor WindowsFakeMounter: DiskImageMounting {
 
 private actor WindowsSharingRunner: CommandRunning {
     private var records: [String: (path: String, name: String)] = [:]
+    private(set) var addedNames: [String] = []
     private(set) var removedNames: [String] = []
     private var removalFailuresRemaining: Int
 
@@ -484,8 +736,9 @@ private actor WindowsSharingRunner: CommandRunning {
     func run(executable _: URL, arguments: [String], timeout _: Duration) async throws -> CommandResult {
         if arguments.first == "-a",
            let path = value(after: "-a", in: arguments),
-           let name = value(after: "-n", in: arguments) {
+            let name = value(after: "-n", in: arguments) {
             records[name] = (path, name)
+            addedNames.append(name)
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
         if arguments.first == "-r", let name = arguments.dropFirst().first {
@@ -527,31 +780,104 @@ private actor WindowsSharingRunner: CommandRunning {
 }
 
 private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
+    enum Mode: Sendable {
+        case normal
+        case wrongClient
+        case hang
+    }
     private(set) var admitted: [WindowsSMBSessionAdmission] = []
     private(set) var revoked: [WindowsSMBSessionAdmission] = []
+    private var revokeFailuresRemaining: Int
+    private let mode: Mode
 
-    func admit(
-        sessionID: UUID,
-        shareName: String,
-        serverAddress _: PXECore.IPv4Address,
-        clientBinding: String?,
-        expiresAt: Date
-    ) async throws -> WindowsSMBSessionAdmission {
+    init(mode: Mode = .normal, revokeFailuresRemaining: Int = 0) {
+        self.mode = mode
+        self.revokeFailuresRemaining = revokeFailuresRemaining
+    }
+
+    func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        if revokeFailuresRemaining > 0 {
+            revokeFailuresRemaining -= 1
+            throw ServiceError.commandFailed(executable: "test", status: 1, message: "injected")
+        }
+        revoked.append(admission)
+    }
+
+    func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        revoked.append(admission)
+    }
+
+    func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
+        if mode == .hang {
+            try await Task.sleep(for: .seconds(60))
+            try Task.checkCancellation()
+        }
         let admission = try WindowsSMBSessionAdmission(
-            sessionID: sessionID,
-            shareName: shareName,
+            sessionID: request.sessionID,
+            shareName: request.shareName,
             principal: "session-user",
-            clientBinding: clientBinding ?? "test-client",
+            clientBinding: mode == .wrongClient ? "other-client" : request.clientBinding,
             credentialReference: UUID(),
-            expiresAt: expiresAt
+            expiresAt: request.expiresAt
         )
         admitted.append(admission)
         return admission
     }
 
-    func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
-        revoked.append(admission)
-    }
+}
+
+private struct PreparedWindowsManager {
+    let manager: WindowsInstallSessionManager
+    let provider: WindowsAdmissionProvider
+    let smb: TemporarySMBShareManager
+    let mounter: WindowsFakeMounter
+    let image: ManagedBootImage
+}
+
+private func makeWindowsManager(
+    fixture: WindowsPublicationFixture,
+    provider: WindowsAdmissionProvider = WindowsAdmissionProvider(),
+    admissionTimeout: Duration = .seconds(15)
+) async throws -> PreparedWindowsManager {
+    let library = fixture.root.appendingPathComponent("Library", isDirectory: true)
+    let images = library.appendingPathComponent("Images", isDirectory: true)
+    try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+    let sourceData = Data("qualified-test-iso".utf8)
+    let source = images.appendingPathComponent("\(fixture.image.id.uuidString).iso")
+    try sourceData.write(to: source)
+    var image = fixture.image
+    image.storedFilename = source.lastPathComponent
+    image.byteCount = Int64(sourceData.count)
+    image.sha256 = windowsDigest(sourceData)
+    image.classification = fixture.qualification.classification()
+    let qualification = WindowsMediaQualification(
+        isoSHA256: image.sha256,
+        isoByteCount: image.byteCount,
+        displayName: "Test Windows",
+        metadata: testWindowsMetadata(),
+        requiredFiles: []
+    )
+    let mount = library.appendingPathComponent("WindowsSessions/Mounts/qualified/Volume", isDirectory: true)
+    try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+    try Data("setup".utf8).write(to: mount.appendingPathComponent("setup.exe"))
+    let state = fixture.root.appendingPathComponent("State", isDirectory: true)
+    let smb = try TemporarySMBShareManager(
+        allowedRoot: library,
+        ledgerURL: state.appendingPathComponent("smb-shares.json"),
+        runner: WindowsSharingRunner()
+    )
+    let mounter = WindowsFakeMounter(mountPoint: mount)
+    let manager = try WindowsInstallSessionManager(
+        libraryRoot: library,
+        stateRoot: state,
+        smb: smb,
+        mounter: mounter,
+        admissionProvider: provider,
+        timeToLive: 60,
+        admissionTimeout: admissionTimeout,
+        qualifications: [qualification]
+    )
+    return PreparedWindowsManager(manager: manager, provider: provider, smb: smb, mounter: mounter, image: image)
 }
 
 private func testWindowsMetadata() -> WindowsMediaMetadata {
