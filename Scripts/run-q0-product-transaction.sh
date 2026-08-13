@@ -242,9 +242,8 @@ if [[ -n "$capture_image_id" ]]; then
   existing_capture_pids="$(capture_process_pids)" || fail "could not inspect existing capture process identity"
   [[ -z "$existing_capture_pids" ]] || fail "capture app is already running; quit it through attended UI before retrying"
 
-  launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- /usr/bin/env \
-    HOME="$capture_home" USER="$capture_console_user" LOGNAME="$capture_console_user" \
-    "$capture_executable" \
+  launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
+    /usr/bin/open -n -a "$capture_app" --args \
     -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
     "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds" \
     > >(tee "$capture_app_log") 2>&1 &
