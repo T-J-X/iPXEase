@@ -1104,7 +1104,14 @@ final class StudioAppModel {
         guard let request = QualificationCaptureLaunchRequest.parse(
             arguments: ProcessInfo.processInfo.arguments
         ) else { return }
+        qualificationCaptureLog(
+            "request image=\(request.imageID.uuidString) firmware=\(request.firmware.rawValue) " +
+            "interface=\(request.configuration.interfaceName) address=\(request.configuration.address) " +
+            "port=\(request.configuration.httpPort) duration=\(request.durationSeconds)"
+        )
+        qualificationCaptureLog("initial-phase=\(String(describing: snapshot.phase))")
         guard snapshot.phase == .offline else {
+            qualificationCaptureLog("refused-existing-phase=\(String(describing: snapshot.phase))")
             presentedError = "Qualification capture requires the existing PXEase server to be stopped first."
             return
         }
@@ -1120,12 +1127,20 @@ final class StudioAppModel {
                     firmware: request.firmware,
                     durationSeconds: request.durationSeconds
                 ))
+                qualificationCaptureLog("service-started phase=\(String(describing: snapshot.phase))")
             } catch {
                 outcome = .failed(error.localizedDescription)
                 snapshot.markConnectionStale(at: Date())
+                qualificationCaptureLog("service-start-failed=\(error.localizedDescription)")
                 presentedError = error.localizedDescription
             }
         }
+    }
+
+    private func qualificationCaptureLog(_ message: String) {
+        FileHandle.standardError.write(
+            Data("qualification-capture: \(message)\n".utf8)
+        )
     }
 
     func handleImportResult(_ result: Result<[URL], any Error>) {

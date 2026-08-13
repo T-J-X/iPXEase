@@ -74,6 +74,9 @@ struct ReleaseToolingTests {
         #expect(source.contains("vmnet-bridged"))
         #expect(source.contains("kill -INT"))
         #expect(source.contains("kill -KILL"))
+        #expect(source.contains("launchctl asuser"))
+        #expect(source.contains("capture-console-user"))
+        #expect(source.contains("capture-launcher-pid"))
     }
 
     @Test("latest local launcher includes direct Xcode products")

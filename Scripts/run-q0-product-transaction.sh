@@ -134,11 +134,32 @@ capture_app_log="$evidence_root/capture-app.log"
 qemu_pid=""
 cleanup_done=0
 capture_app_pid=""
+capture_launcher_pid=""
+capture_console_user=""
+capture_console_uid=""
 capture_started=0
 
 menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
        END { exit(found ? 0 : 1) }' "$menu_file"
+}
+
+capture_process_pids() {
+  [[ -n "${capture_executable:-}" ]] || return 0
+  ps -axo pid=,command= | awk -v executable="$capture_executable" \
+    'index($0, executable) { print $1 }'
+}
+
+terminate_capture_pid() {
+  local pid="$1"
+  [[ "$pid" =~ '^[0-9]+$' ]] || return 0
+  if kill -0 "$pid" >/dev/null 2>&1; then
+    kill -TERM "$pid" >/dev/null 2>&1 || true
+    sleep 2
+    if kill -0 "$pid" >/dev/null 2>&1; then
+      kill -KILL "$pid" >/dev/null 2>&1 || true
+    fi
+  fi
 }
 
 cleanup() {
@@ -161,11 +182,10 @@ cleanup() {
   else
     cleanup_state="already-exited"
   fi
-  if [[ "$capture_started" == 1 && -n "$capture_app_pid" ]] && kill -0 "$capture_app_pid" >/dev/null 2>&1; then
-    kill -TERM "$capture_app_pid" >/dev/null 2>&1 || true
-    sleep 2
-    if kill -0 "$capture_app_pid" >/dev/null 2>&1; then
-      kill -KILL "$capture_app_pid" >/dev/null 2>&1 || true
+  if [[ "$capture_started" == 1 ]]; then
+    terminate_capture_pid "$capture_app_pid"
+    if [[ -n "$capture_launcher_pid" && "$capture_launcher_pid" != "$capture_app_pid" ]]; then
+      terminate_capture_pid "$capture_launcher_pid"
     fi
   fi
   {
@@ -175,7 +195,10 @@ cleanup() {
     print "owned-mac: $client_mac"
     print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
     print "capture-app-pid: ${capture_app_pid:-none}"
-    print "remaining-capture-app-processes: $(if [[ -n "$capture_app_pid" ]] && kill -0 "$capture_app_pid" >/dev/null 2>&1; then print "$capture_app_pid"; else print none; fi)"
+    print "capture-launcher-pid: ${capture_launcher_pid:-none}"
+    print "capture-console-user: ${capture_console_user:-none}"
+    print "capture-console-uid: ${capture_console_uid:-none}"
+    print "remaining-capture-app-processes: $(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; else print none; fi)"
   } > "$cleanup_log"
 }
 trap cleanup EXIT INT TERM
@@ -185,13 +208,28 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$firmware" == uefi ]] && capture_firmware="uefi"
   capture_executable="$capture_app/Contents/MacOS/PXE Studio"
   [[ -x "$capture_executable" ]] || fail "capture app executable not found: $capture_executable"
-  "$capture_executable" \
+
+  capture_console_user="$(stat -f '%Su' /dev/console)"
+  [[ -n "$capture_console_user" && "$capture_console_user" != root && "$capture_console_user" != loginwindow ]] || \
+    fail "capture requires an active non-root console user"
+  capture_console_uid="$(id -u "$capture_console_user" 2>/dev/null)" || \
+    fail "could not resolve console user UID: $capture_console_user"
+  capture_home="$(dscl . -read "/Users/$capture_console_user" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+  [[ -n "$capture_home" && -d "$capture_home" ]] || fail "could not resolve console user home: $capture_console_user"
+
+  existing_capture_pids="$(capture_process_pids || true)"
+  [[ -z "$existing_capture_pids" ]] || fail "capture app is already running; quit it through attended UI before retrying"
+
+  launchctl asuser "$capture_console_uid" /usr/bin/env \
+    HOME="$capture_home" USER="$capture_console_user" LOGNAME="$capture_console_user" \
+    "$capture_executable" \
     -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
     "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds" \
     > >(tee "$capture_app_log") 2>&1 &
-  capture_app_pid=$!
+  capture_launcher_pid=$!
   capture_started=1
   sleep 2
+  capture_app_pid="$(capture_process_pids | head -n 1 || true)"
 fi
 
 if [[ "$firmware" == uefi ]]; then
@@ -255,6 +293,9 @@ fi
   print "capture-image-id: ${capture_image_id:-none}"
   print "capture-duration-seconds: ${capture_duration_seconds:-none}"
   print "capture-app-pid: ${capture_app_pid:-none}"
+  print "capture-launcher-pid: ${capture_launcher_pid:-none}"
+  print "capture-console-user: ${capture_console_user:-none}"
+  print "capture-console-uid: ${capture_console_uid:-none}"
   print "capture-app-log: ${capture_app_log:-none}"
 } > "$manifest"
 
