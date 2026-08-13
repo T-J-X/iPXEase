@@ -353,3 +353,17 @@ exact-tip 741/741 software proof; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the online Q0/Q1 gate and all dependent gates;
 `BLOCKED/HUMAN GATE` is the offline `HG-Q0-START` requiring a later online
 rerun. R0 remains open.
+
+## Current R0 execution status — repeated HG-Q0-START offline preflight — 2026-08-13T19:15:06Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| HG-Q0-START execution | `INCONCLUSIVE` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191436Z/` records the exact authorized command failing health preflight at `192.168.68.107:9090`; QEMU did not start and cleanup proves no owned process remained. |
+| Live vendor-neutral IPv4 PXE/Q0/Q1/Q2 | `OPEN` | No eligible menu, client serial result, or PXE resource outcome exists. The command must not be retried until the installed server is online. |
+| Windows provider/guest, UI/accessibility, final release/fresh clone/install, S39, Section 19.1 | `OPEN` | These dependent gates remain unchanged and cannot advance from an offline preflight. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+retained offline gate result; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the online Q0/Q1 gate and all dependent gates;
+`BLOCKED/HUMAN GATE` is the exact HG-Q0-START precondition requiring the
+installed server to be online. R0 remains open.

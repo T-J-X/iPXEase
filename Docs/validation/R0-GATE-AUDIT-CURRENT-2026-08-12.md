@@ -658,6 +658,41 @@ Section 19.1 remain OPEN.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 
+## Goal-mode status — repeated HG-Q0-START offline preflight — 2026-08-13T19:15:06Z
+
+### COMPLETE since the last update
+
+- The exact named Human Gate was rerun with administrator authorization.
+- The new immutable evidence root
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191436Z/`
+  records failure before QEMU: health could not connect to
+  `192.168.68.107:9090`, the QEMU PID is `none`, and cleanup retained no
+  owned process. Classification is `INCONCLUSIVE`.
+
+### CURRENTLY RUNNING
+
+- None. The installed PXE server remains stopped and no transaction-owned
+  process or listener is active.
+
+### STILL OPEN/NEXT
+
+- Do not repeat the Q0 command while the health preflight is offline. First
+  bring the installed PXEase server online on `en7` at port 9090, then rerun
+  the exact gate. All dependent Q0/Q1/Q2, Windows, UI, release, soak, and
+  Section 19.1 gates remain open.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-START` remains `INCONCLUSIVE`; it is not a client PASS. This resumed
+  turn has made progress by retaining the fresh result, but no advancement is
+  authorized until the online precondition is met.
+
+### Latest evidence path/result
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191436Z/` — offline health preflight; no QEMU/client transaction.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
 ## Goal-mode status — HG-Q0-START offline preflight and exact HEAD qualification — 2026-08-13T19:12:22Z
 
 ### COMPLETE since the last update
