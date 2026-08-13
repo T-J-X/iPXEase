@@ -3,8 +3,8 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test tip is clean `ce56b0c`
-(`Harden phase zero capture ownership`). The corrected source-of-truth
+**Repository state at audit:** current source/test tip is clean `6e469b9`
+(`Refresh helper authority before image import`). The corrected source-of-truth
 `productName: PXE Studio` and regenerated shared scheme remain included in
 this tip. The current-tip beta-5 results below are bound to this clean commit.
 This documentation checkpoint does not make the source tip package, installed,
@@ -21,10 +21,10 @@ fresh-clone, final-release, or soak qualified.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 715 non-UI declarations (21 integration,
-  185 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 20
+- The current dynamic inventory is 716 non-UI declarations (21 integration,
+  186 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 20
   ReleaseTooling tests. The current-tip public beta-5 result
-  `CurrentTipNonUI-ce56b0c.xcresult` proves 715/715 non-UI tests passed with
+  `CurrentTipNonUI-6e469b9.xcresult` proves 716/716 non-UI tests passed with
   0 failed/skipped; its 21 Integration declarations include all 20
   ReleaseTooling tests. The corrected current-tip driver/install selection
   `WindowsDriverCurrentTip-20260813-productname.xcresult` proves 17/17
@@ -153,6 +153,16 @@ fresh-clone, final-release, or soak qualified.
   `C6F0EE6D-8BB0-4BD1-A571-8C804A127363` were unchanged; the post-reconnect
   hierarchy and screenshot are retained. This proves software eject/remount
   continuity, not a physical unplug/replug claim.
+- A bounded source correction was committed as `6e469b9`: image import now
+  refreshes privileged helper/connection evidence immediately before each
+  daemon mutation, so a long native picker cannot consume the short-lived
+  observation lease. The current-tip public result at
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-6e469b9-20260813T0835Z/CurrentTipNonUI-6e469b9-summary.json`
+  proves 716/716 passed. A matching local-helper package was built under
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/local-helper-6e469b9-20260813T0820Z/`
+  but was not installed because administrator authorization did not complete;
+  the prior installed app/helper pair remains the authoritative installed
+  baseline.
 - The installed sleep subgate is now `PASS` for the bounded lifecycle gate.
   macOS recorded two authoritative `Entering Sleep state` events at 10:55:02
   and 10:55:42, a subsequent `DarkWake to FullWake` at 10:56:18, and
