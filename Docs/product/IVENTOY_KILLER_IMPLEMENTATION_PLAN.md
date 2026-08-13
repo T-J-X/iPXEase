@@ -465,6 +465,22 @@ none; `STILL OPEN/NEXT` is fully quit the resident GUI, recapture, then Q0/Q1;
 `BLOCKED/HUMAN GATE` is the bounded installed single-instance startup boundary.
 R0 remains open; Section 19.1 remains open.
 
+## Current R0 execution status — current-tip installed pair verified; HG-Q0-START ready — 2026-08-13T22:20:17Z
+
+This append-only checkpoint records the administrator-approved installation and
+shell-authoritative identity verification. It does not claim live server,
+client, physical, release, or Section 19.1 completion, and it preserves the
+frozen vendor-neutral IPv4, reference-in-place, and fail-closed scope.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Current-tip app/helper installation | `PASS (bounded install identity)` | `/Users/terry/PXE-Evidence/2026-08-13/current-tip-install-fd06f9b-20260813T222017Z/installed-current-tip-record.md`; installed app/helper hashes and CDHashes match the retained package identities and `/Library/Application Support/PXEase/peer-pair.plist`. |
+| Idle runtime safety boundary | `PASS (bounded idle check)` | Protected helper PID `44160` is the exact root helper; no QEMU/dnsmasq process and no TCP 9090 listener were present. The helper is protected and must not be signalled. |
+| Exact Ubuntu BIOS capture and live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / named Human Gate` | `HG-Q0-START` is ready: attended UI must launch the installed candidate and visibly confirm `Online`, `192.168.68.107`, `en7`, and HTTP `9090` before the exact capture command is run. |
+| Windows/physical, UI/accessibility, release/update/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | No downstream MUST gate advances from install identity or the prior startup-only/inconclusive Q0 evidence. |
+
+Status headings: `COMPLETE since the last update` are current-tip package installation and exact app/helper identity verification; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is attended `HG-Q0-START`, then `HG-Q0-CAPTURE-START`; `BLOCKED/HUMAN GATE` is the required attended server start and visible online confirmation. R0 remains open; Section 19.1 remains open.
+
 ## Current R0 execution status — authoritative installed catalog identity captured — 2026-08-13T20:14:55Z
 
 | iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
