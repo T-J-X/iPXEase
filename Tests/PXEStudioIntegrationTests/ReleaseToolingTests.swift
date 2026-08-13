@@ -20,6 +20,7 @@ struct ReleaseToolingTests {
             "Scripts/Installer/postinstall",
             "Scripts/LocalInstaller/postinstall",
             "Scripts/run-phase0-evidence.sh",
+            "Scripts/run-q0-product-transaction.sh",
         ]
 
         let result = try run(
@@ -41,6 +42,22 @@ struct ReleaseToolingTests {
         #expect(source.contains("owned-process-verified: $process_was_owned"))
         #expect(source.contains("-w $pcap_file"))
         #expect(source.contains("-i $phase0_interface"))
+    }
+
+    @Test("Slice J product transaction launcher is parameterized and fail-closed")
+    func q0ProductTransactionContract() throws {
+        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+
+        #expect(source.contains("--interface"))
+        #expect(source.contains("--firmware <seabios|uefi>"))
+        #expect(source.contains("--mac"))
+        #expect(source.contains("--root"))
+        #expect(source.contains("qualification-authority: not invoked"))
+        #expect(source.contains("/boot/menu.ipxe"))
+        #expect(source.contains("cleanup-status:"))
+        #expect(source.contains("vmnet-bridged"))
+        #expect(source.contains("kill -INT"))
+        #expect(source.contains("kill -KILL"))
     }
 
     @Test("latest local launcher includes direct Xcode products")

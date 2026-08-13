@@ -1,0 +1,220 @@
+#!/bin/zsh
+set -euo pipefail
+
+# Slice J operator launcher. This script exercises only the already-running
+# PXEase data plane; it never enables a profile or creates qualification.
+project_root="${0:A:h:h}"
+evidence_base="${PXE_Q0_PRODUCT_EVIDENCE_BASE:-/Users/terry/Documents/PXE-Evidence}"
+interface_name="${PXE_Q0_PRODUCT_INTERFACE:-en7}"
+server_address="${PXE_Q0_PRODUCT_SERVER:-192.168.68.107}"
+http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9091}"
+client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
+firmware="seabios"
+timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
+evidence_root=""
+qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
+ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+ovmf_vars="${PXE_Q0_PRODUCT_OVMF_VARS:-/opt/homebrew/share/qemu/edk2-x86_64-vars.fd}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  run-q0-product-transaction.sh [options]
+
+Options:
+  --interface <name>       Bridged interface (default: en7)
+  --server <ipv4>          PXEase server address (default: 192.168.68.107)
+  --http-port <port>       PXEase HTTP port (default: 9091)
+  --mac <mac>              Unique QEMU client MAC address
+  --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
+  --timeout <seconds>      Bounded client runtime (default: 45)
+  --root <directory>       Explicit retained evidence root
+  --qemu <path>             QEMU executable
+  --ovmf-code <path>       UEFI code image
+  --ovmf-vars <path>       UEFI vars template; copied before use
+  --help                   Show this help
+
+The launcher requires an already-running PXEase server. It records the live
+menu, exact QEMU command, serial output, process identity, and cleanup result.
+It does not accept or create qualification records and does not enable media.
+Run it from an attended Terminal when vmnet authorization is required.
+EOF
+}
+
+fail() { print -u2 -- "q0-product-transaction: $*"; exit 64; }
+
+validate_token() {
+  local value="$1"
+  local label="$2"
+  [[ "$value" =~ '^[A-Za-z0-9._:-]+$' ]] || fail "$label contains unsafe characters"
+}
+
+validate_ipv4() {
+  local value="$1"
+  [[ "$value" =~ '^[0-9]+(\.[0-9]+){3}$' ]] || fail "invalid IPv4 address: $value"
+}
+
+validate_port() {
+  local value="$1"
+  [[ "$value" =~ '^[0-9]+$' ]] || fail "invalid port: $value"
+  (( value >= 1 && value <= 65535 )) || fail "port outside range: $value"
+}
+
+validate_mac() {
+  [[ "$1" =~ '^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$' ]] || fail "invalid client MAC: $1"
+}
+
+while (($#)); do
+  case "$1" in
+    --interface) interface_name="${2:?missing interface}"; shift 2 ;;
+    --server) server_address="${2:?missing server}"; shift 2 ;;
+    --http-port) http_port="${2:?missing port}"; shift 2 ;;
+    --mac) client_mac="${2:?missing MAC}"; shift 2 ;;
+    --firmware) firmware="${2:?missing firmware}"; shift 2 ;;
+    --timeout) timeout_seconds="${2:?missing timeout}"; shift 2 ;;
+    --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
+    --qemu) qemu_bin="${2:?missing QEMU path}"; shift 2 ;;
+    --ovmf-code) ovmf_code="${2:?missing OVMF code path}"; shift 2 ;;
+    --ovmf-vars) ovmf_vars="${2:?missing OVMF vars path}"; shift 2 ;;
+    --help|-h) usage; exit 0 ;;
+    *) usage; fail "unknown option: $1" ;;
+  esac
+done
+
+validate_token "$interface_name" interface
+validate_ipv4 "$server_address"
+validate_port "$http_port"
+validate_mac "$client_mac"
+[[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
+[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 900 )) || fail "timeout must be 5..900 seconds"
+command -v curl >/dev/null || fail "curl is required"
+command -v shasum >/dev/null || fail "shasum is required"
+command -v grep >/dev/null || fail "grep is required"
+command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu_bin"
+if (( EUID != 0 )); then
+  fail "vmnet-bridged requires an attended root-authorized Terminal; rerun this launcher with sudo"
+fi
+if [[ "$firmware" == uefi ]]; then
+  [[ -f "$ovmf_code" ]] || fail "UEFI code image not found: $ovmf_code"
+  [[ -f "$ovmf_vars" ]] || fail "UEFI vars template not found: $ovmf_vars"
+fi
+
+if [[ -z "$evidence_root" ]]; then
+  evidence_root="$evidence_base/$(date -u +%Y-%m-%d)/q0-product-${firmware}-$(date -u +%Y%m%dT%H%M%SZ)"
+fi
+mkdir -p "$evidence_root"
+evidence_root="${evidence_root:A}"
+menu_file="$evidence_root/menu.ipxe"
+health_file="$evidence_root/healthz.json"
+serial_log="$evidence_root/serial.log"
+manifest="$evidence_root/manifest.txt"
+cleanup_log="$evidence_root/cleanup.txt"
+vars_copy="$evidence_root/OVMF_VARS.fd"
+
+if [[ "$firmware" == uefi ]]; then
+  cp -p "$ovmf_vars" "$vars_copy"
+fi
+
+menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
+health_url="http://${server_address}:${http_port}/healthz"
+curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || fail "PXEase health endpoint is unavailable at $health_url"
+curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || fail "PXEase menu is unavailable at $menu_url"
+
+qemu_args=(
+  "$qemu_bin" -machine q35,accel=tcg -m 1024 -smp 2 -boot n
+  -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
+  -device "e1000,netdev=net0,mac=$client_mac"
+  -display none -nographic -serial mon:stdio -monitor none
+)
+if [[ "$firmware" == uefi ]]; then
+  qemu_args+=(
+    -drive "if=pflash,format=raw,file=$ovmf_code,readonly=on"
+    -drive "if=pflash,format=raw,file=$vars_copy"
+  )
+fi
+
+{
+  print "PXEase Slice J product transaction"
+  print "started-utc: $(date -u)"
+  print "project-root: $project_root"
+  print "git-head: $(git -C "$project_root" rev-parse HEAD)"
+  print "interface: $interface_name"
+  print "server: $server_address"
+  print "http-port: $http_port"
+  print "firmware: $firmware"
+  print "client-mac: $client_mac"
+  print "timeout-seconds: $timeout_seconds"
+  print "helper-state: external PXEase server reported healthy via $health_url"
+  print "healthz-sha256: $(shasum -a 256 "$health_file" | awk '{print $1}')"
+  print "menu-url: $menu_url"
+  print "menu-sha256: $(shasum -a 256 "$menu_file" | awk '{print $1}')"
+  print "publication-generation: not exposed by the HTTP health/menu contract"
+  if grep -Eq '^item [^ ]+ "Boot ' "$menu_file"; then
+    print "menu-eligibility: at least one boot entry present"
+  else
+    print "menu-eligibility: no boot entry present"
+  fi
+  print "qemu-version: $("$qemu_bin" --version | head -n 1)"
+  print -n "command:"
+  printf ' %q' "${qemu_args[@]}"
+  print
+  print "qualification-authority: not invoked"
+} > "$manifest"
+
+qemu_pid=""
+cleanup_done=0
+cleanup() {
+  (( cleanup_done )) && return
+  cleanup_done=1
+  local status="not-running"
+  if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" >/dev/null 2>&1; then
+    kill -INT "$qemu_pid" >/dev/null 2>&1 || true
+    sleep 2
+    if kill -0 "$qemu_pid" >/dev/null 2>&1; then
+      kill -TERM "$qemu_pid" >/dev/null 2>&1 || true
+      sleep 1
+    fi
+    if kill -0 "$qemu_pid" >/dev/null 2>&1; then
+      kill -KILL "$qemu_pid" >/dev/null 2>&1 || true
+      status="forced"
+    else
+      status="interrupted"
+    fi
+  else
+    status="already-exited"
+  fi
+  {
+    print "ended-utc: $(date -u)"
+    print "qemu-pid: ${qemu_pid:-none}"
+    print "cleanup-status: $status"
+    print "owned-mac: $client_mac"
+    print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
+  } > "$cleanup_log"
+}
+trap cleanup EXIT INT TERM
+
+print "PXEase Slice J transaction: $firmware"
+print "Live menu: $menu_url"
+print "Evidence: $evidence_root"
+print "Starting bounded QEMU client; serial output is retained in $serial_log"
+"${qemu_args[@]}" > >(tee "$serial_log") 2>&1 &
+qemu_pid=$!
+print "qemu-pid: $qemu_pid"
+
+sleep "$timeout_seconds"
+if kill -0 "$qemu_pid" >/dev/null 2>&1; then
+  print "timeout-reached: stopping owned QEMU client"
+  cleanup
+else
+  print "qemu-exited-before-timeout"
+fi
+
+qemu_status=0
+wait "$qemu_pid" || qemu_status=$?
+print "qemu-exit-status: $qemu_status"
+if [[ ! -s "$serial_log" ]]; then
+  print -u2 -- "q0-product-transaction: serial log was not retained"
+  exit 65
+fi
+print "qemu-exit-status: $qemu_status" >> "$manifest"
+print "transaction-finished: $(date -u)"
