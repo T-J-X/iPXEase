@@ -3,12 +3,12 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test tip is clean `644f144`
-(`Align generated app product with PXE Studio scheme`). The corrected
-source-of-truth `productName: PXE Studio` and regenerated shared scheme are
-included in this tip. The current-tip beta-5 results below are bound to this
-clean commit. This documentation checkpoint does not make the source tip
-package, installed, fresh-clone, final-release, or soak qualified.
+**Repository state at audit:** current source/test tip is clean `ce56b0c`
+(`Harden phase zero capture ownership`). The corrected source-of-truth
+`productName: PXE Studio` and regenerated shared scheme remain included in
+this tip. The current-tip beta-5 results below are bound to this clean commit.
+This documentation checkpoint does not make the source tip package, installed,
+fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -21,11 +21,11 @@ package, installed, fresh-clone, final-release, or soak qualified.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 714 non-UI declarations (20 integration,
-  185 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 19
-  ReleaseTooling tests. The corrected current-tip public beta-5 result
-  `CurrentTipNonUI-644f144.xcresult` proves 714/714 non-UI tests passed with
-  0 failed/skipped; its 20 Integration declarations include all 19
+- The current dynamic inventory is 715 non-UI declarations (21 integration,
+  185 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 20
+  ReleaseTooling tests. The current-tip public beta-5 result
+  `CurrentTipNonUI-ce56b0c.xcresult` proves 715/715 non-UI tests passed with
+  0 failed/skipped; its 21 Integration declarations include all 20
   ReleaseTooling tests. The corrected current-tip driver/install selection
   `WindowsDriverCurrentTip-20260813-productname.xcresult` proves 17/17
   passed with 0 failed/skipped. Exact paths and summaries are recorded in
@@ -37,6 +37,12 @@ package, installed, fresh-clone, final-release, or soak qualified.
   `6acdca5c999421c1c1ce31176e792702e58b65a5e97c27ce8c539a28920215b3`.
   Both pass-1/pass-2 hashes match. Launch, profile, and test macro expansion
   bind to `PXEStudioApp`, with buildable product `PXE Studio.app`.
+- The phase-0 capture lifecycle repair is included in `ce56b0c`: both start
+  and stop verify that the recorded PID (or owned tcpdump child) matches the
+  expected interface and output path before treating it as PXEase-owned or
+  sending a signal. The current beta-5 public ReleaseTooling result
+  `ReleaseTooling-c444aba.xcresult` proves 21/21, 0 failed/skipped; the
+  additional integration declaration is the ownership contract test.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and

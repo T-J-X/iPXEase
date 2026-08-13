@@ -1,32 +1,33 @@
 # Current TestInventoryRecord — 2026-08-13 checkpoint
 
 Source/test tree measured for the current Stage 6 checkpoint at clean commit
-`644f144`. The public beta-5 result below is a single current-tip non-UI
+`ce56b0c`. The public beta-5 result below is a single current-tip non-UI
 campaign; the separate driver-focused result is also current-tip. This is a
 declaration inventory and test-result record, not a package/install/release
 qualification.
 
 | Inventory | Count | Basis |
 |---|---:|---|
-| Integration declarations | 20 | `Tests/PXEStudioIntegrationTests` |
+| Integration declarations | 21 | `Tests/PXEStudioIntegrationTests` |
 | App declarations | 185 | `Tests/PXEStudioAppTests` |
 | Service declarations | 418 | `Tests/PXEServiceKitTests` |
 | Core declarations | 91 | `Tests/PXECoreTests` |
-| Non-UI declarations | **714** | Sum of the four rows above |
+| Non-UI declarations | **715** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
-| ReleaseTooling tests | **19** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
+| ReleaseTooling tests | **20** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
-The owner-supplied 695 floor is historical. The dynamic current tree is 714
-(20 integration + 185 app + 418 service + 91 core); this is authoritative for
+The owner-supplied 695 floor is historical. The dynamic current tree is 715
+(21 integration + 185 app + 418 service + 91 core); this is authoritative for
 the active tree and is not silently rounded down. The current-tip beta-5
-campaign proves 714/714 passed, 0 failed, 0 skipped on My Mac arm64. Its 20
-Integration declarations include all 19 ReleaseTooling tests plus one other
+campaign proves 715/715 passed, 0 failed, 0 skipped on My Mac arm64. Its 21
+Integration declarations include all 20 ReleaseTooling tests plus one other
 integration declaration. A separate current-tip selection proves 17/17
 Windows driver/install tests passed, 0 failed/skipped.
 
 The exact public results are retained at:
 
-- `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-644f144/CurrentTipNonUI-644f144.xcresult` — 714/714, 0 failed/skipped; public summary `CurrentTipNonUI-644f144-summary.json`.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-ce56b0c/CurrentTipNonUI-ce56b0c.xcresult` — 715/715, 0 failed/skipped; public summary `CurrentTipNonUI-ce56b0c-summary.json`.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/phase0-capture-ownership-c444aba/ReleaseTooling-c444aba.xcresult` — 21/21, 0 failed/skipped; public summary `ReleaseTooling-c444aba-summary.json`.
 - `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-current-tip-driver-contracts/WindowsDriverCurrentTip-20260813-productname.xcresult` — 17/17, 0 failed/skipped; public summary `WindowsDriverCurrentTip-20260813-productname-summary.json`.
 
 - `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-service-all-20260812.xcresult` — 414/414.
@@ -56,8 +57,8 @@ must be regenerated at the final candidate and must reconcile selected test
 plans, zero-test filters, skips, and retained public XCResult summaries.
 
 The earlier component bundles and Stage 6 focused result remain historical
-records for their source checkpoints. The current 714-declaration inventory is
-backed by the single current-tip public result above, bound to `644f144` after
-the source-of-truth XcodeGen product-name correction. The 714-declaration
+records for their source checkpoints. The current 715-declaration inventory is
+backed by the single current-tip public result above, bound to `ce56b0c` after
+the phase-0 capture ownership repair. The 715-declaration
 inventory does not close installed,
 runtime lifecycle, package, or final-soak gates.
