@@ -3,19 +3,12 @@ import PXECore
 import SwiftUI
 
 struct StudioOnboardingView: View {
-    private enum NavigationDirection {
-        case forward
-        case backward
-    }
-
     @Environment(StudioAppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let completion: () -> Void
     let postpone: () -> Void
 
     @State private var step: Int
     @State private var isShowingImageImporter = false
-    @State private var navigationDirection: NavigationDirection = .forward
     private let scrollTopID = "onboarding.scrollTop"
     private let steps = [
         "Welcome",
@@ -56,16 +49,13 @@ struct StudioOnboardingView: View {
                                     .frame(height: 0)
                                     .id(scrollTopID)
 
-                                ZStack {
-                                    currentStep
-                                        .frame(
-                                            maxWidth: .infinity,
-                                            minHeight: viewport.size.height,
-                                            alignment: .center
-                                        )
-                                        .transition(stepTransition)
-                                        .id(step)
-                                }
+                                currentStep
+                                    .frame(
+                                        maxWidth: .infinity,
+                                        minHeight: viewport.size.height,
+                                        alignment: .center
+                                    )
+                                    .id(step)
                             }
                         }
                         .scrollBounceBehavior(.basedOnSize)
@@ -117,16 +107,6 @@ struct StudioOnboardingView: View {
         case 7: diagnosticsStep
         default: readyStep
         }
-    }
-
-    private var stepTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        let insertionEdge: Edge = navigationDirection == .forward ? .trailing : .leading
-        let removalEdge: Edge = navigationDirection == .forward ? .leading : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity),
-            removal: .move(edge: removalEdge).combined(with: .opacity)
-        )
     }
 
     private var onboardingFooter: some View {
@@ -723,11 +703,7 @@ struct StudioOnboardingView: View {
     }
 
     private func changeStep(to newStep: Int) {
-        navigationDirection = newStep >= step ? .forward : .backward
-        if reduceMotion { persistStep(newStep) }
-        else {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { persistStep(newStep) }
-        }
+        persistStep(newStep)
     }
 
     private func persistStep(_ newStep: Int) {

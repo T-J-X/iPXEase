@@ -66,6 +66,7 @@ struct StudioRootView: View {
     @AppStorage(PXEasePreferenceKeys.sidebarVisible) private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var workspaceWidth: CGFloat = 0
+    @State private var hasPresentedOnboardingThisLaunch = false
 
     var body: some View {
         @Bindable var model = model
@@ -153,7 +154,8 @@ struct StudioRootView: View {
             model.reconcileServiceState()
             model.refreshLibrarySources()
             model.startQualificationCaptureIfRequested()
-            if !hasCompletedOnboarding {
+            if !hasCompletedOnboarding && !hasPresentedOnboardingThisLaunch {
+                hasPresentedOnboardingThisLaunch = true
                 model.isShowingOnboarding = true
             }
         }

@@ -40,6 +40,13 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertTrue(element("onboarding.step.1", in: app).waitForExistence(timeout: 5))
         element("onboarding.postpone", in: app).click()
         XCTAssertFalse(element("onboarding.step.1", in: app).waitForExistence(timeout: 2))
+
+        let images = element("sidebar.images", in: app)
+        XCTAssertTrue(images.waitForExistence(timeout: 5))
+        images.click()
+        XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(element("onboarding.step.1", in: app).exists)
+
         app.terminate()
 
         let relaunched = productionApplication(
