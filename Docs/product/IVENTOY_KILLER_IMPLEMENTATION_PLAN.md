@@ -315,3 +315,22 @@ implementation presence.
 Last reconciled against source/evidence tip `6a9326b`. Historical rows remain
 append-only; future evidence changes must update this table with the
 authoritative audit at the next meaningful checkpoint.
+
+## Current R0 execution status — clean-tip Swift 6.4 gate and HG-Q0-START — 2026-08-13T19:04:36Z
+
+This append-only checklist update binds source commit `9e1d2ff` and the
+retained clean-tip qualification. It does not promote any live, installed, or
+release boundary.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| SwiftPM fixture isolation and local gate execution | `PASS` | Clean-tip `9e1d2ff` resolves SwiftPM fixture roots explicitly and stages the exact built Sparkle framework at the test product's declared package-framework rpath. `Scripts/check.sh` passes the complete local manifest, SwiftPM, XcodeGen, arm64 build, fixture-guard, and Q2 scaffold gate. |
+| Current non-UI source/test baseline and exact Swift toolchain | `PASS (source/test/toolchain)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-9e1d2ff-20260813T2005Z/public-summary.json` proves 741/741 passed, 0 failed, 0 skipped; the retained record binds Xcode beta 5 `27A5237l`, Apple Swift 6.4, SDK 27.0, tools 6.4, `.v6`, `SWIFT_VERSION=6.0`, and complete strict concurrency. |
+| Live vendor-neutral IPv4 PXE/Q0/Q1/Q2 and Windows provider/guest path | `OPEN / HG-Q0-START` | No live client result, real SMB provider/ACL, Setup browse, WinPE/DISM, driver trust, or attended/unattended guest result is inferred. Proceed only after the exact handover command at `HG-Q0-START`. |
+| UI 14/14/accessibility, final package/install/fresh-clone/release, S39 soak, Section 19.1 | `OPEN` | No installed candidate was replaced by `9e1d2ff`; current installed identity remains separate and historical. Final freeze is prohibited until every applicable MUST gate and Section 19.1 have retained authoritative proof. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+clean-tip gate and retained proof above; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the live/client, Windows, UI, release, soak, and Section
+19.1 matrix; `BLOCKED/HUMAN GATE` is the exact `HG-Q0-START` command in the
+current handover. R0 remains open.

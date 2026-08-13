@@ -608,3 +608,52 @@ The current source/test tip is `6a9326b`; the installed candidate remains the
 earlier `b47e389` build and does not qualify this checkpoint. No XcodeGen
 regeneration was required because project inputs were unchanged. R0 and
 Section 19.1 remain OPEN.
+
+## Goal-mode status — clean-tip Swift 6.4 gate and HG-Q0-START — 2026-08-13T19:04:36Z
+
+### COMPLETE since the last update
+
+- Revalidated the requested local toolchain: Xcode 27 beta 5 `27A5237l`, Apple
+  Swift 6.4 `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools 6.4, Swift mode
+  `.v6`, `SWIFT_VERSION=6.0`, and complete strict concurrency.
+- Committed the narrow clean-tip SwiftPM fixture/framework gate repair as
+  `9e1d2ff`. The retained qualification was captured from that clean HEAD.
+- The authoritative clean-tip result at
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-9e1d2ff-20260813T2005Z/`
+  reports 741/741 passed, 0 failed, 0 skipped, with inventory 22 integration,
+  194 app, 434 service, 91 core, 14 UI methods, and 21 ReleaseTooling tests.
+- The complete local `Scripts/check.sh` gate passed its manifest/plist,
+  SwiftPM, generated-project, arm64 Xcode, production fixture, and Q2
+  scaffold checks. This remains source/build evidence, not live qualification.
+
+### CURRENTLY RUNNING
+
+- No PXEase-owned server, dnsmasq, QEMU, or soak process is running. The next
+  dependency-ordered action is the first live client transaction, gated by the
+  exact named Human Gate below.
+
+### STILL OPEN/NEXT
+
+- Physical/vendor-neutral wired IPv4 Q0/Q1/Q2; real SMB provider/credential
+  ACL and live Setup browsing; WinPE/DISM/driver trust; attended/unattended
+  Windows guest completion; UI 14/14 and accessibility; final package,
+  install, fresh-clone, release, and clean freeze; S39 soak; and Section 19.1.
+- Preserve the frozen vendor-neutral IPv4, reference-in-place SourceLease, and
+  fail-closed scope. No production Windows SMB capability is advertised.
+
+### BLOCKED/HUMAN GATE
+
+- `HG-Q0-START`: Human must run, with administrator authorization, exactly:
+
+  `sudo /Users/terry/Documents/PXE/Scripts/run-q0-product-transaction.sh --interface en7 --server 192.168.68.107 --http-port 9090 --firmware seabios --timeout 45`
+
+  The assistant will not enter the password. If the result is offline,
+  fallback-only, `Nothing to boot`, or otherwise fails the handover's
+  acceptance boundary, retain the evidence, mark the transaction
+  `INCONCLUSIVE`/`FAIL`, stop the server, and remain open.
+
+### Latest evidence path/result
+
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-9e1d2ff-20260813T2005Z/public-summary.json` — Passed, 741/741, 0 failed, 0 skipped; source/test/toolchain only.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.

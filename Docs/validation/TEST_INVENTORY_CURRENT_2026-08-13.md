@@ -47,3 +47,34 @@ this record does not claim UI 14/14.
 Future acceptance inventories must be regenerated at the final candidate and
 must reconcile selected tests, skips, zero-test filters, and public XCResult
 summaries.
+
+## Current TestInventoryRecord — 2026-08-13 clean-tip qualification
+
+This append-only record supersedes the preceding source/test counts for clean
+source tip `9e1d2ff1ee11756f24689c1acbb89149d9047dd9`.
+
+| Inventory | Count | Basis |
+|---|---:|---|
+| Integration declarations | 22 | `Tests/PXEStudioIntegrationTests` |
+| App declarations | 194 | `Tests/PXEStudioAppTests` |
+| Service declarations | 434 | `Tests/PXEServiceKitTests` |
+| Core declarations | 91 | `Tests/PXECoreTests` |
+| Non-UI declarations | **741** | Sum of the four rows above |
+| ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
+| ReleaseTooling tests | **21** | Included within the 22 integration declarations |
+
+Authoritative retained qualification:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-9e1d2ff-20260813T2005Z/public-summary.json`
+  reports `Passed`, 741 total, 741 passed, 0 failed, and 0 skipped.
+- The same directory retains `nonui.xcresult`, build/test logs,
+  `declaration-inventory.txt`, `qualification-record.txt`, and
+  `file-sha256.txt`.
+- The qualification record binds Xcode 27 beta 5 `27A5237l`, Apple Swift 6.4
+  `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools 6.4, `.v6`,
+  `SWIFT_VERSION=6.0`, and complete strict concurrency at the clean source
+  tip above.
+
+This is authoritative clean-tip source/test/toolchain evidence only. It does
+not claim UI 14/14, accessibility, live PXE, Windows provider/guest,
+package/install, fresh-clone release, soak, or Section 19.1 completion.
