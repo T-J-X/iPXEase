@@ -3,10 +3,11 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test tip is clean `6e469b9`
-(`Refresh helper authority before image import`). The corrected source-of-truth
-`productName: PXE Studio` and regenerated shared scheme remain included in
-this tip. The current-tip beta-5 results below are bound to this clean commit.
+**Repository state at audit:** current source/test tip is clean `5837420`
+(`Qualify Windows session admission with Swift 6.4`). The corrected
+source-of-truth `productName: PXE Studio`, typed session-scoped SMB admission
+boundary, and regenerated shared scheme are included in this tip. The latest
+current-tip beta-5 result is bound to this clean commit.
 This documentation checkpoint does not make the source tip package, installed,
 fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
@@ -21,15 +22,17 @@ fresh-clone, final-release, or soak qualified.
   9 PASS and 5 retained failures. The complete UI suite has no valid summary
   because it was interrupted. S06/S37 remain OPEN; the bundles predate the
   current Stage 4 work and do not prove current-tip 14/14.
-- The current dynamic inventory is 716 non-UI declarations (21 integration,
-  186 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 20
+- The current dynamic inventory is 717 non-UI declarations (21 integration,
+  186 app, 419 service, 91 core), 14 ProductionLaunch UI methods, and 20
   ReleaseTooling tests. The current-tip public beta-5 result
-  `CurrentTipNonUI-6e469b9.xcresult` proves 716/716 non-UI tests passed with
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/swift64-5837420-20260813T1230Z/nonui.xcresult`
+  proves 717/717 non-UI tests passed with
   0 failed/skipped; its 21 Integration declarations include all 20
-  ReleaseTooling tests. The corrected current-tip driver/install selection
-  `WindowsDriverCurrentTip-20260813-productname.xcresult` proves 17/17
-  passed with 0 failed/skipped. Exact paths and summaries are recorded in
-  `TEST_INVENTORY_CURRENT_2026-08-12.md`.
+  ReleaseTooling tests. The retained qualification record binds this result to
+  Xcode 27 beta 5 build `27A5237l`, Apple Swift 6.4
+  `swiftlang-6.4.0.30.4`, SDK 27.0, Package tools 6.4, language mode `.v6` /
+  `SWIFT_VERSION=6.0`, and complete strict concurrency. Exact paths and
+  summaries are recorded in `TEST_INVENTORY_CURRENT_2026-08-12.md`.
 - XcodeGen was regenerated twice after the product-name correction; the
   corrected PBX hash is
   `dc02f2ab4037c8492ee3b1f6a13e605ad95e2ee917bcf8b65ea5e5f9b65a2c32` and
@@ -43,6 +46,13 @@ fresh-clone, final-release, or soak qualified.
   sending a signal. The current beta-5 public ReleaseTooling result
   `ReleaseTooling-c444aba.xcresult` proves 21/21, 0 failed/skipped; the
   additional integration declaration is the ownership contract test.
+- The current Swift 6.4 qualification harness and commit-bound result are
+  retained in `/Users/terry/Documents/PXE-Evidence/2026-08-13/swift64-5837420-20260813T1230Z/`.
+  It captured effective settings for all ten project targets and completed
+  build-for-testing followed by test-without-building with a public non-zero
+  result. This is a local toolchain/source gate only; it does not close UI,
+  Windows guest, client/network, package, fresh-clone, release, soak, or
+  Section 19.1 gates.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and

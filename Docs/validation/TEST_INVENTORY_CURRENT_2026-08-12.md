@@ -1,8 +1,9 @@
 # Current TestInventoryRecord — 2026-08-13 checkpoint
 
 Source/test tree measured for the current Stage 6 checkpoint at clean commit
-`6e469b9`. The public beta-5 result below is a single current-tip non-UI
-campaign; the separate driver-focused result is also current-tip. This is a
+`5837420`. The public beta-5 result below is a single current-tip non-UI
+campaign under the exact Apple Swift 6.4/Xcode 27 beta-5 toolchain; the
+separate driver-focused result is supporting evidence only. This is a
 declaration inventory and test-result record, not a package/install/release
 qualification.
 
@@ -10,23 +11,23 @@ qualification.
 |---|---:|---|
 | Integration declarations | 21 | `Tests/PXEStudioIntegrationTests` |
 | App declarations | 186 | `Tests/PXEStudioAppTests` |
-| Service declarations | 418 | `Tests/PXEServiceKitTests` |
+| Service declarations | 419 | `Tests/PXEServiceKitTests` |
 | Core declarations | 91 | `Tests/PXECoreTests` |
-| Non-UI declarations | **716** | Sum of the four rows above |
+| Non-UI declarations | **717** | Sum of the four rows above |
 | ProductionLaunch UI methods | **14** | `Tests/PXEStudioUITests/ProductionLaunchUITests.swift` |
 | ReleaseTooling tests | **20** | `Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift` |
 
-The owner-supplied 695 floor is historical. The dynamic current tree is 716
-(21 integration + 186 app + 418 service + 91 core); this is authoritative for
+The owner-supplied 695 floor is historical. The dynamic current tree is 717
+(21 integration + 186 app + 419 service + 91 core); this is authoritative for
 the active tree and is not silently rounded down. The current-tip beta-5
-campaign proves 716/716 passed, 0 failed, 0 skipped on My Mac arm64. Its 21
+campaign proves 717/717 passed, 0 failed, 0 skipped on My Mac arm64. Its 21
 Integration declarations include all 20 ReleaseTooling tests plus one other
 integration declaration. A separate current-tip selection proves 17/17
 Windows driver/install tests passed, 0 failed/skipped.
 
 The exact public results are retained at:
 
-- `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-6e469b9-20260813T0835Z/CurrentTipNonUI-6e469b9.xcresult` — 716/716, 0 failed/skipped; public summary `CurrentTipNonUI-6e469b9-summary.json`.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/swift64-5837420-20260813T1230Z/nonui.xcresult` — 717/717, 0 failed/skipped; public summary `public-summary.json`. The retained qualification record binds the result to commit `5837420`, Xcode build `27A5237l`, Apple Swift `6.4 (swiftlang-6.4.0.30.4)`, SDK 27.0, Package tools 6.4, language mode `.v6`/`SWIFT_VERSION=6.0`, and `SWIFT_STRICT_CONCURRENCY=complete`.
 - `/Users/terry/Documents/PXE-Evidence/2026-08-13/phase0-capture-ownership-c444aba/ReleaseTooling-c444aba.xcresult` — 21/21, 0 failed/skipped; public summary `ReleaseTooling-c444aba-summary.json`.
 - `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-current-tip-driver-contracts/WindowsDriverCurrentTip-20260813-productname.xcresult` — 17/17, 0 failed/skipped; public summary `WindowsDriverCurrentTip-20260813-productname-summary.json`.
 
@@ -52,13 +53,13 @@ rg -n '^[[:space:]]*@Test\b' \
   Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift | wc -l
 ```
 
-The prior 681/706/708/710 records remain historical. Every future acceptance inventory
+The prior 681/706/708/710/716 records remain historical. Every future acceptance inventory
 must be regenerated at the final candidate and must reconcile selected test
 plans, zero-test filters, skips, and retained public XCResult summaries.
 
 The earlier component bundles and Stage 6 focused result remain historical
-records for their source checkpoints. The current 716-declaration inventory is
-backed by the single current-tip public result above, bound to `6e469b9` after
-the phase-0 capture ownership repair. The 716-declaration inventory does not
+records for their source checkpoints. The current 717-declaration inventory is
+backed by the single current-tip public result above, bound to `5837420` after
+the typed Windows SMB-admission and manual-profile slice. The 717-declaration inventory does not
 close installed,
 runtime lifecycle, package, or final-soak gates.

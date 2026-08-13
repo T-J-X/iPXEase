@@ -72,7 +72,7 @@ capture() {
   if [[ -e "$output_path" || -L "$output_path" ]]; then
     fail "Refusing to overwrite evidence: $output_path"
   fi
-  "$@" > >(tee "$output_path") 2>&1
+  "$@" > "$output_path" 2>&1
   local command_exit=$?
   if [[ $command_exit -ne 0 ]]; then
     print -u2 -- "Command failed with exit $command_exit: $*"
@@ -80,6 +80,10 @@ capture() {
   fi
   if [[ ! -s "$output_path" ]]; then
     print -u2 -- "Evidence retention failed or produced an empty file: $output_path"
+    return 74
+  fi
+  if ! /bin/cat "$output_path" >/dev/null; then
+    print -u2 -- "Evidence log readback failed: $output_path"
     return 74
   fi
 }
