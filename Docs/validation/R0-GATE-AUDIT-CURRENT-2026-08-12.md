@@ -658,6 +658,41 @@ Section 19.1 remain OPEN.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 
+## Goal-mode status — current-HEAD composite gate revalidated — 2026-08-13T20:13:47Z
+
+### COMPLETE since the last update
+
+- Current `HEAD` is `f95a1105e13ab2ce9c05278c3a0b4ed71bde9792`; the worktree is
+  clean. `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+  ./Scripts/check.sh` completed successfully under Xcode beta 5: manifests and
+  entitlements, SwiftPM build/tests, ReleaseTooling, XcodeGen determinism,
+  arm64/x86_64 build, production fixture guard, and Q2 scaffold smoke.
+- A retained scaffold-only Q2 matrix run is at
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/q2-compatibility-f95a110-20260813T2112Z/`.
+  Its completion manifest is `status: complete`; it is not live PXE, WinPE,
+  SMB, installation, or client qualification evidence.
+
+### CURRENTLY RUNNING
+
+- None. TCP 9090 and UDP 67/69/4011 have no listeners. No service lifecycle,
+  catalog mutation, source copy, or profile enablement was performed.
+
+### STILL OPEN/NEXT
+
+- Exact Ubuntu catalog identity and qualifying publication remain the next
+  dependency, followed by `HG-Q0-START` BIOS/UEFI and Q1. The prior exact-tip
+  741/741 proof remains retained, but does not substitute for live Q0/Q1.
+- Windows/physical/UI/accessibility/release/install/fresh-clone/S39 soak and
+  Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- The bounded administrator Human Gate remains the read-only root catalog
+  query. The exact-image capture/start action remains an attended
+  administrator/network-lifecycle gate.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
 ## Goal-mode status — installed catalog publication boundary revalidated — 2026-08-13T20:05:03Z
 
 ### COMPLETE since the last update

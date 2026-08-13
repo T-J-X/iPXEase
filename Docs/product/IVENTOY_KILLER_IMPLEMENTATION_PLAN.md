@@ -449,3 +449,18 @@ installed readiness/fail-closed boundary; `CURRENTLY RUNNING` is none;
 `STILL OPEN/NEXT` is the root catalog identity read, exact-image capture, then
 Q0/Q1; `BLOCKED/HUMAN GATE` is the bounded administrator catalog/capture
 authorization. R0 remains open; Section 19.1 remains open.
+
+## Current R0 execution status — current-HEAD composite gate revalidated — 2026-08-13T20:13:47Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Current-HEAD local software/scaffold gate | `PASS (bounded local subset)` | At `f95a1105e13ab2ce9c05278c3a0b4ed71bde9792`, `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer ./Scripts/check.sh` passed manifests/entitlements, SwiftPM, ReleaseTooling, XcodeGen, arm64/x86_64 build, fixture guard, and Q2 scaffold smoke. Retained Q2 scaffold evidence: `/Users/terry/Documents/PXE-Evidence/2026-08-13/q2-compatibility-f95a110-20260813T2112Z/q2-completion-manifest.json`. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / HG-Q0-START` | Q2 output is explicitly scaffold-only; the retained online Q0 transaction remains fallback-only and no eligible product publication or client/resource outcome exists. |
+| Exact Ubuntu identity/publication | `OPEN / administrator Human Gate` | Root-owned catalog identity rows are still required before an exact-image capture; no source/profile mutation is inferred. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, release/install/fresh-clone, S39, and Section 19.1 | `OPEN` | No dependent MUST gate advances from this bounded local result. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+current-HEAD local gate and retained scaffold; `CURRENTLY RUNNING` is none;
+`STILL OPEN/NEXT` is the root catalog identity, exact publication, then Q0/Q1;
+`BLOCKED/HUMAN GATE` is the bounded administrator catalog/capture gate. R0
+remains open; Section 19.1 remains open.
