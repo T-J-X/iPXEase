@@ -357,3 +357,18 @@ network, package, installed, fresh-clone, or final-soak evidence. Stage 6 is
 now current: research and qualify the owner-required Rufus Windows User
 Experience parity matrix and the vendor-neutral attended/unattended driver
 catalog/workflow without importing or mutating referenced source trees.
+
+## Stage 6 current-tip driver-contract requalification — 2026-08-13
+
+After the iVentoy traceability checkpoint `49b4a96`, the explicit beta-5
+selection `WindowsDriverInventoryTests` plus `WindowsInstallTests` was rerun
+against the unchanged source/test tip `6e469b9` with the `PXE Studio` scheme on
+My Mac arm64. The retained public result
+`/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-driver-contracts-49b4a96-20260813T0845Z/WindowsDriverCurrentTip-49b4a96-summary.json`
+reports 17 total, 17 passed, 0 failed, 0 skipped, result `Passed`, with the
+XCResult and log beside it. This is a local DriverSource/DriverPackage and
+Windows orchestration contract subset only. It does not prove Authenticode or
+revocation on the Windows worker, derived DISM/WIM servicing, SMB2/3 Setup
+browsing, attended/unattended guest completion, or live PXE/client behavior.
+The guest SMB admission test passing here is a fail-closed negative contract,
+not a positive share qualification.
