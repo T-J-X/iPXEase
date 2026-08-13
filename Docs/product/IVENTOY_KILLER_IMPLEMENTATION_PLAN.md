@@ -481,6 +481,22 @@ frozen vendor-neutral IPv4, reference-in-place, and fail-closed scope.
 
 Status headings: `COMPLETE since the last update` are current-tip package installation and exact app/helper identity verification; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is attended `HG-Q0-START`, then `HG-Q0-CAPTURE-START`; `BLOCKED/HUMAN GATE` is the required attended server start and visible online confirmation. R0 remains open; Section 19.1 remains open.
 
+## Current R0 execution status — HG-Q0-START passed; exact Q0 transaction ready — 2026-08-13T22:26:34Z
+
+This append-only checkpoint records the attended server-start gate and an
+end-to-end HTTP health response. It does not claim Q0 capture success or any
+dependent MUST gate, and it preserves the frozen vendor-neutral IPv4,
+reference-in-place, router-DHCP, and fail-closed scope.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| `HG-Q0-START` attended server start | `PASS` | `/Users/terry/PXE-Evidence/2026-08-13/current-tip-install-fd06f9b-20260813T222017Z/hg-q0-start-record.md`; PXEase visibly reported `Online`, `192.168.68.107`, `en7`, and `ProxyDHCP only`. |
+| HTTP service reachability | `PASS (bounded preflight)` | `curl http://192.168.68.107:9090/healthz` returned `HTTP/1.1 200 OK` with `{"status":"ok"}`. The UI TCP diagnostic text and standalone `lsof` output did not show a listener row; this discrepancy is retained without weakening the end-to-end result. |
+| Exact Ubuntu BIOS Q0 capture and live vendor-neutral IPv4 Q1/Q2 | `OPEN / next named gate` | Ready for the exact `HG-Q0-CAPTURE-START` transaction using the installed current-tip candidate. No boot-menu, client, serial, resource, or capture result has yet been retained. |
+| Windows/physical, UI/accessibility, release/update/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | These dependent MUST gates remain blocked behind Q0/Q1/Q2 evidence. |
+
+Status headings: `COMPLETE since the last update` are `HG-Q0-START` and bounded HTTP reachability; `CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is the exact `HG-Q0-CAPTURE-START` transaction; `BLOCKED/HUMAN GATE` is none at this checkpoint. R0 remains open; Section 19.1 remains open.
+
 ## Current R0 execution status — authoritative installed catalog identity captured — 2026-08-13T20:14:55Z
 
 | iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
