@@ -368,6 +368,22 @@ retained offline gate result; `CURRENTLY RUNNING` is none;
 `BLOCKED/HUMAN GATE` is the exact HG-Q0-START precondition requiring the
 installed server to be online. R0 remains open.
 
+## Current R0 execution status — attended PXEase Stop and exact-tip 741/741 requalification — 2026-08-13T20:42:00Z
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Exact current-tip Swift 6.4/source-test qualification | `PASS (741/741 source/test/toolchain)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T1945Z/public-summary.json` reports 741 passed, 0 failed, 0 skipped; `qualification-record.txt` binds source HEAD `eef1ac298da25d5bd1a215c76940201efae0c36f`, Xcode beta 5 `27A5237l`, Apple Swift 6.4, SDK 27.0, Package tools 6.4, `.v6`, `SWIFT_VERSION=6.0`, and complete strict concurrency. |
+| Installed PXEase Stop/cleanup | `PASS (bounded runtime state)` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T1945Z/runtime-stop-verification.txt` records attended Stop and Quit, Offline state, no listeners on 9090/67/69/4011, and absence of the app/HTTP/dnsmasq processes; the installed root helper remains intentionally and is not an uninstall proof. |
+| Live vendor-neutral IPv4 Q0/Q1/Q2 | `OPEN / HG-Q0-START` | `/Users/terry/Documents/PXE-Evidence/2026-08-13/q0-product-seabios-20260813T191924Z/` remains fallback-only (`No bootable device`); no eligible BIOS publication/resource/client outcome exists. |
+| Windows provider/guest, physical S31/S32, UI/accessibility, release/install/fresh-clone, S39, and Section 19.1 | `OPEN` | No dependent gate advances from the fallback-only transaction or software-only qualification. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the
+attended Stop proof and exact-tip 741/741 source/test/toolchain result;
+`CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is authorized eligible
+publication followed by Q0/Q1 and the remaining dependency-ordered matrix;
+`BLOCKED/HUMAN GATE` is the bounded absent-publication condition under
+`HG-Q0-START`. R0 remains open; Section 19.1 remains open.
+
 ## Current R0 execution status — online HG-Q0-START fallback-only transaction and launcher correction — 2026-08-13T19:24:00Z
 
 This append-only checklist update records the first online HG-Q0-START

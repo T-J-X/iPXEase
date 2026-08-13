@@ -822,3 +822,52 @@ R0 remains `OPEN`; Section 19.1 remains `OPEN`.
 `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T2025Z/nonui.xcresult` — overall failed hosted-app qualification; retained log records Core 91/91, Service 434/434, App 194/194 passed before Integration bootstrap failure.
 
 R0 remains `OPEN`; Section 19.1 remains `OPEN`.
+
+## Goal-mode status — attended PXEase Stop and exact-tip 741/741 requalification — 2026-08-13T20:42:00Z
+
+### COMPLETE since the last update
+
+- The installed PXEase server was stopped through the attended UI confirmation
+  and the PXEase GUI was then quit. The retained runtime proof records
+  `Offline, 192.168.68.107 · en7`, no listeners on 9090/67/69/4011, and only
+  the installed root helper remaining.
+- Exact current source HEAD `eef1ac298da25d5bd1a215c76940201efae0c36f` was
+  requalified after that Stop state. The authoritative top-level XCResult
+  summary reports 741 passed, 0 failed, 0 skipped on My Mac arm64; component
+  runs are Core 91, Service 434, App 194, Integration 22.
+- The qualification record binds Xcode beta 5 `27A5237l`, Apple Swift
+  `6.4.0.30.4`, SDK 27.0, Package tools 6.4, language `.v6`,
+  `SWIFT_VERSION=6.0`, and complete strict concurrency.
+
+### CURRENTLY RUNNING
+
+- None. The installed app is quit, PXEase serving processes are stopped, the
+  root helper is still running, and no PXEase listener is present.
+
+### STILL OPEN/NEXT
+
+- S20/S21 Q0 and S22/S23 Ubuntu Q1 remain open. The online SeaBIOS attempt is
+  still fallback-only because no BIOS-compatible product profile was enabled;
+  no client/resource outcome or publication qualification is inferred.
+- The next dependency boundary is an authorized, exact-image qualifying
+  publication/capture, followed by the BIOS and UEFI Q0/Q1 sequences. Windows,
+  physical S31/S32, UI, release, soak, cleanup, and Section 19.1 remain open.
+
+### BLOCKED/HUMAN GATE
+
+- No credential gate is active. The bounded publication blocker remains the
+  fail-closed Ubuntu Q0/Q1 evidence requirement. The exact named
+  `HG-Q0-START` command must only be rerun after an eligible capture/publication
+  boundary exists; fallback-only menus remain non-acceptance evidence.
+
+### Latest evidence path/result
+
+- Exact-tip qualification:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T1945Z/public-summary.json`
+  — 741/741 passed, 0 failed, 0 skipped; qualification record source HEAD is
+  `eef1ac2`.
+- Stop/runtime proof:
+  `/Users/terry/Documents/PXE-Evidence/2026-08-13/canonical-completion-20260813T185532Z/swift64-eba2e08-20260813T1945Z/runtime-stop-verification.txt`
+  — hashed `3c60c2405f035ead27301e5d8eff598e9894309886552659b24098561be51580`.
+
+R0 remains `OPEN`; Section 19.1 remains `OPEN`.
