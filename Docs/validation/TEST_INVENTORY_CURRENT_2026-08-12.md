@@ -1,7 +1,7 @@
 # Current TestInventoryRecord — 2026-08-13 checkpoint
 
 Source/test tree measured for the current Stage 6 checkpoint at clean commit
-`ee38e62`. The public beta-5 result below is a single current-tip non-UI
+`644f144`. The public beta-5 result below is a single current-tip non-UI
 campaign; the separate driver-focused result is also current-tip. This is a
 declaration inventory and test-result record, not a package/install/release
 qualification.
@@ -26,8 +26,8 @@ Windows driver/install tests passed, 0 failed/skipped.
 
 The exact public results are retained at:
 
-- `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-ee38e62/CurrentTipNonUI-ee38e62.xcresult` — 714/714, 0 failed/skipped; public summary `CurrentTipNonUI-ee38e62-summary.json`.
-- `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-current-tip-driver-contracts/WindowsDriverCurrentTip-20260813T055102Z-ee38e62.xcresult` — 17/17, 0 failed/skipped; public summary `WindowsDriverCurrentTip-20260813T055102Z-ee38e62-summary.json`.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/current-tip-nonui-644f144/CurrentTipNonUI-644f144.xcresult` — 714/714, 0 failed/skipped; public summary `CurrentTipNonUI-644f144-summary.json`.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-13/stage6-current-tip-driver-contracts/WindowsDriverCurrentTip-20260813-productname.xcresult` — 17/17, 0 failed/skipped; public summary `WindowsDriverCurrentTip-20260813-productname-summary.json`.
 
 - `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage4-sourcelease-leasecache-20260812/Stage4-current-tip-xctestrun-service-all-20260812.xcresult` — 414/414.
 - `/Users/terry/Documents/PXE-Evidence/2026-08-12/stage5-profile-action-required-20260812/Stage5CoreFull-v5.xcresult` — 91/91.
@@ -57,6 +57,7 @@ plans, zero-test filters, skips, and retained public XCResult summaries.
 
 The earlier component bundles and Stage 6 focused result remain historical
 records for their source checkpoints. The current 714-declaration inventory is
-backed by the single current-tip public result above. The 714-declaration
+backed by the single current-tip public result above, bound to `644f144` after
+the source-of-truth XcodeGen product-name correction. The 714-declaration
 inventory does not close installed,
 runtime lifecycle, package, or final-soak gates.

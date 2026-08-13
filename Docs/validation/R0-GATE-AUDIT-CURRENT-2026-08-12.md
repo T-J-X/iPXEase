@@ -3,13 +3,12 @@
 **Current authority:** `R0-ESR-2026-08-12-v4` in
 `R0_EXECUTION_SCOPE_2026-08-12-v4.md`
 
-**Repository state at audit:** current source/test tip is clean `38badec`
-(`Parameterize Q0 interface and clarify user-net probes`) after the Stage 6
-driver-contract source commit `d6566ef`. The current-tip beta-5 results below
-are bound to clean parent `ee38e62`; the Q0-only harness correction did not
-change product/test declarations. This documentation checkpoint does not make
-the source tip package, installed, fresh-clone, final-release, or soak
-qualified.
+**Repository state at audit:** current source/test tip is clean `644f144`
+(`Align generated app product with PXE Studio scheme`). The corrected
+source-of-truth `productName: PXE Studio` and regenerated shared scheme are
+included in this tip. The current-tip beta-5 results below are bound to this
+clean commit. This documentation checkpoint does not make the source tip
+package, installed, fresh-clone, final-release, or soak qualified.
 **Status:** R0 OPEN; Section 19.1 OPEN
 
 ## Current truth
@@ -24,18 +23,20 @@ qualified.
   current Stage 4 work and do not prove current-tip 14/14.
 - The current dynamic inventory is 714 non-UI declarations (20 integration,
   185 app, 418 service, 91 core), 14 ProductionLaunch UI methods, and 19
-  ReleaseTooling tests. The current-tip public beta-5 result
-  `CurrentTipNonUI-ee38e62.xcresult` proves 714/714 non-UI tests passed with
+  ReleaseTooling tests. The corrected current-tip public beta-5 result
+  `CurrentTipNonUI-644f144.xcresult` proves 714/714 non-UI tests passed with
   0 failed/skipped; its 20 Integration declarations include all 19
-  ReleaseTooling tests. The current-tip driver/install selection
-  `WindowsDriverCurrentTip-20260813T055102Z-ee38e62.xcresult` proves 17/17
+  ReleaseTooling tests. The corrected current-tip driver/install selection
+  `WindowsDriverCurrentTip-20260813-productname.xcresult` proves 17/17
   passed with 0 failed/skipped. Exact paths and summaries are recorded in
   `TEST_INVENTORY_CURRENT_2026-08-12.md`.
-- XcodeGen was regenerated twice after the Q0 harness correction; the retained
-  PBX hash is `db0b3097b6b561061fdf5f035a99db44f1074c62e32f1a9c27a71f7c04e7e566`
-  and the shared-scheme hash is
-  `b31cdfb46a24ac82332935aee6fc75649bbe941a1a4f1aea9c728315985114f9`.
-  Launch, profile, and test macro expansion remain bound to `PXEStudioApp`.
+- XcodeGen was regenerated twice after the product-name correction; the
+  corrected PBX hash is
+  `dc02f2ab4037c8492ee3b1f6a13e605ad95e2ee917bcf8b65ea5e5f9b65a2c32` and
+  the shared-scheme hash is
+  `6acdca5c999421c1c1ce31176e792702e58b65a5e97c27ce8c539a28920215b3`.
+  Both pass-1/pass-2 hashes match. Launch, profile, and test macro expansion
+  bind to `PXEStudioApp`, with buildable product `PXE Studio.app`.
 - The current source-only Stage 4 follow-up is also green on the rebuilt v5
   beta-5 manifest: source-health/heartbeat/sleep presentation 21/21,
   SourceRefresh plus SourceObservationRuntime 34/34, and
