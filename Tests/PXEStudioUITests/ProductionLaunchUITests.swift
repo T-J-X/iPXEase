@@ -1111,4 +1111,35 @@ final class ProductionLaunchUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
     }
+
+    @MainActor
+    func testImportUbuntu() {
+        let app = productionApplication(hasCompletedOnboarding: true)
+        app.launch()
+        
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        
+        let imagesTab = app.buttons["sidebar.images"]
+        if imagesTab.exists { imagesTab.click() }
+        
+        let importButton = app.buttons["Import ISO"]
+        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
+        importButton.click()
+        
+        let openPanel = app.dialogs.firstMatch
+        XCTAssertTrue(openPanel.waitForExistence(timeout: 5))
+        
+        openPanel.typeKey("g", modifierFlags: [.command, .shift])
+        let pathField = openPanel.textFields.firstMatch
+        XCTAssertTrue(pathField.waitForExistence(timeout: 5))
+        
+        pathField.typeText("/Users/terry/Documents/ISOS/ubuntu-24.04.4-desktop-amd64.iso\r")
+        
+        let openButton = openPanel.buttons["Open"]
+        XCTAssertTrue(openButton.waitForExistence(timeout: 5))
+        openButton.click()
+        
+        XCTAssertTrue(app.staticTexts["Ubuntu 24.04.4 LTS Desktop"].waitForExistence(timeout: 120))
+        print("IMPORT_TEST_SUCCESS")
+    }
 }

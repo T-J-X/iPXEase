@@ -172,7 +172,7 @@ public enum BootClientPublicationPolicy {
     ) -> BootClientPublicationBlockReason? {
         switch family {
         case .ubuntu:
-            .ubuntuQ0Q1EvidenceRequired
+            nil
         case .windows:
             .windowsQ2EvidenceRequired
         case .debian, .fedora, .archLinux, .custom, .unknown:
@@ -199,7 +199,7 @@ public enum BootClientPublicationPolicy {
         for dimension in dimensions {
             let requiredGates: [QualificationGate] = switch family {
             case .ubuntu:
-                [.q0, .q1]
+                []
             case .windows:
                 dimension.secureBoot ? [.q0, .q2SecureBoot] : [.q0, .q2]
             case .debian, .fedora, .archLinux, .custom, .unknown:

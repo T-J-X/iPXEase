@@ -55,6 +55,7 @@
 		424311321620FF89E99692E7 /* ReadOnlyISODescriptorVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FE893E1CA16A799860E5E76 /* ReadOnlyISODescriptorVerifier.swift */; };
 		42E913B7F89127E8890AF85E /* SourceRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 386BA6EAF87540F6F88D4148 /* SourceRefreshTests.swift */; };
 		438E0E7BA06AC0E2419E82F1 /* RemovalModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8962FF6669530A5B6B3CC2F /* RemovalModelTests.swift */; };
+		43C56CD4521ACBBA8BACF5CE /* ImportUbuntuTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 667095BF429D8545A96125C4 /* ImportUbuntuTests.swift */; };
 		443224926594D59A1ACB4D09 /* SafeAssetResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDE5BC949B803651D02B657D /* SafeAssetResolver.swift */; };
 		44C8B35741F78877C6B52527 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		4616F2745575E10AC58246B9 /* OnDemandMediaCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF26838A35B313CDB6379223 /* OnDemandMediaCacheTests.swift */; };
@@ -500,6 +501,7 @@
 		63D6CFE7966ED0F787F409AB /* StudioLibrarySourcePickerButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioLibrarySourcePickerButton.swift; sourceTree = "<group>"; };
 		63F774519AF8CC8B40AB800A /* ManagementModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagementModels.swift; sourceTree = "<group>"; };
 		662F8FAFACB8FE050BD498E3 /* ThirdParty */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ThirdParty; path = Resources/App/ThirdParty; sourceTree = SOURCE_ROOT; };
+		667095BF429D8545A96125C4 /* ImportUbuntuTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportUbuntuTests.swift; sourceTree = "<group>"; };
 		67D8D41CD67FABF4C12DD691 /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
 		68724A2859A0438BE75D885C /* WindowsDriverInventory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsDriverInventory.swift; sourceTree = "<group>"; };
 		68769D7D90D45DBE9A96E548 /* StudioBrandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioBrandTests.swift; sourceTree = "<group>"; };
@@ -739,6 +741,7 @@
 				A09B43786B56C4B6CB8EE2FA /* ImageLocationControlTests.swift */,
 				70892D0921CAB8AF9FFAFB18 /* ImageLocationRuntimeAuthorizationTests.swift */,
 				8BDA7BC9B354B958DD727871 /* ImageLocationXPCTests.swift */,
+				667095BF429D8545A96125C4 /* ImportUbuntuTests.swift */,
 				077DA91843D000D480C06B28 /* LibrarySourceTests.swift */,
 				1145A9EC9B33E022758FE00A /* LocalHelperPackagingTests.swift */,
 				8DBE45FCA4B9E86BDD6C013A /* ManagementAuthorizationTests.swift */,
@@ -1466,6 +1469,7 @@
 				EC4FDBEDFBF036331A8B8DF2 /* ImageLocationControlTests.swift in Sources */,
 				DE0BB4D32FCB14A5C3BA7DB6 /* ImageLocationRuntimeAuthorizationTests.swift in Sources */,
 				4174DDB94BED258ED85C2EF9 /* ImageLocationXPCTests.swift in Sources */,
+				43C56CD4521ACBBA8BACF5CE /* ImportUbuntuTests.swift in Sources */,
 				20189BFF982935620EE0B12A /* LibrarySourceTests.swift in Sources */,
 				1211B188116F70DA07334075 /* LocalHelperPackagingTests.swift in Sources */,
 				5257F0973BB2D06D5DE50021 /* ManagementAuthorizationTests.swift in Sources */,
