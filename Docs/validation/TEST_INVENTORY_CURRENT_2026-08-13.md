@@ -106,3 +106,30 @@ Authoritative exact-tip result:
 
 This remains source/test/toolchain evidence only. It does not close the
 inconclusive live Q0 attempt or any later MUST gate.
+
+## Current TestInventoryRecord — exact HEAD `ca8a828` qualification — 2026-08-14T09:15:00Z
+
+This record captures the dynamic declaration inventory and clean-tip qualification
+at `ca8a8288597379ee0790ce792376e1a49f85c345` with Xcode 27 beta 5 `27A5237l`, Apple
+Swift 6.4 (`swiftlang-6.4.0.30.4`), SDK 27.0, Package tools 6.4, `.v6` language mode,
+and complete strict concurrency.
+
+| Inventory | Count | Result |
+|---|---:|---|
+| Integration declarations | 23 | Passed (1 composition + 22 ReleaseTooling) |
+| App declarations | 195 | Passed |
+| Service declarations | 436 | Passed |
+| Core declarations | 91 | Passed |
+| Non-UI declarations | **745** | **745 passed, 0 failed, 0 skipped** (748 device aggregate with dynamic parameters; 743 top-level runner entries) |
+| ProductionLaunch UI methods | **14** | Inventory only; separate UI lane |
+| ReleaseTooling tests | **22** | **22 passed, 0 failed, 0 skipped** (tested both unsandboxed and sandboxed) |
+
+Authoritative exact-tip result:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-14/swift64-42d64ae-20260814T0840Z/public-summary.json`
+  reports `Passed`, 743 total, 743 passed, 0 failed, and 0 skipped.
+- `/Users/terry/Documents/PXE-Evidence/2026-08-14/swift64-42d64ae-20260814T0840Z/ReleaseTooling-summary.json`
+  reports `Passed`, 22 total, 22 passed, 0 failed, and 0 skipped.
+- The same root retains `nonui.xcresult`, `ReleaseTooling.xcresult`,
+  `qualification-record.txt`, `declaration-inventory.txt`, and `file-sha256.txt`.
+
