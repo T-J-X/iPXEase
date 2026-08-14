@@ -244,7 +244,7 @@ if [[ -n "$capture_image_id" ]]; then
   sleep 1
 
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
-    /usr/bin/open -n -a "$capture_app" --args \
+    "$capture_executable" \
     -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
     "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds" \
     > >(tee "$capture_app_log") 2>&1 &
@@ -307,6 +307,7 @@ if [[ "$firmware" == uefi ]]; then
   qemu_args+=(
     -drive "if=pflash,format=raw,file=$ovmf_code,readonly=on"
     -drive "if=pflash,format=raw,file=$vars_copy"
+    -kernel "$project_root/Resources/App/ThirdParty/ipxeboot/x86_64/ipxe.efi"
   )
 fi
 
