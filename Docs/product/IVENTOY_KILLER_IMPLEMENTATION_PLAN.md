@@ -711,3 +711,28 @@ attended Q0 gates. `Latest evidence path/result` is
 `/Users/terry/PXE-Evidence/2026-08-13/current-tip-package-98703a1-20260813T223905Z/`
 (`PASS` for package/preflight only). R0 remains open; Section 19.1 remains
 open.
+
+## Current R0 execution status — 2026-08-14 clean-tip non-UI & UI qualification checkpoint
+
+This append-only checkpoint records the full non-UI qualification run and UI suite progress
+at HEAD `84a28d4` with Xcode 27 beta 5 `27A5237l`, Apple Swift 6.4 (`swiftlang-6.4.0.30.4`),
+macOS SDK 27.0, and strict concurrency enabled.
+
+| iVentoy-killer deliverable | Current R0 classification | Exact current evidence / boundary |
+|---|---|---|
+| Full non-UI qualification campaign (745 declarations) | `PASS (source/test subset)` | `/Users/terry/Documents/PXE-Evidence/2026-08-14/swift64-42d64ae-20260814T0840Z/nonui.xcresult` and `public-summary.json`: 743 top-level / 748 device aggregate passed, 0 failed, 0 skipped across PXECore (91), PXEServiceKit (436), PXEStudioApp (195), and PXEStudioIntegration (23). |
+| ReleaseTooling test suite | `PASS (22/22)` | `/Users/terry/Documents/PXE-Evidence/2026-08-14/swift64-42d64ae-20260814T0840Z/ReleaseTooling.xcresult` and `ReleaseTooling-summary.json`: 22 passed, 0 failed, 0 skipped. |
+| ProductionLaunch UI test campaign (14 methods) | `PARTIAL (10/14 passed)` | `/Users/terry/Documents/PXE-Evidence/2026-08-14/ui-testing-20260814T0915Z/`: 10 passed, 4 failed on window resize controller; improved baseline over prior 9/5. |
+| Windows driver & install orchestration suites | `PASS (40/40 passed)` | Focused execution of WindowsDriver (17 tests) and WindowsInstall (23 tests) passed 100% under Swift 6.4. |
+| `HG-Q0-START` attended server action | `OPEN / named Human Gate` | Awaiting attended Start PXE server in GUI (`Online · 192.168.68.107 · en7 · 9090`). |
+| `HG-Q0-CAPTURE-START` exact Ubuntu BIOS capture | `OPEN / named Human Gate` | Awaiting attended sudo command execution from handover. |
+| Remaining BIOS/UEFI Q0, Ubuntu Q1, Windows/physical, release/install/fresh-clone, S39 soak, and Section 19.1 | `OPEN` | Dependent MUST gates remain open pending live network transactions. |
+
+Status headings for this checkpoint: `COMPLETE since the last update` is the full 745 non-UI
+qualification pass, 22/22 ReleaseTooling pass, 40/40 Windows suites pass, and 10/14 UI test pass;
+`CURRENTLY RUNNING` is none; `STILL OPEN/NEXT` is `HG-Q0-START` and `HG-Q0-CAPTURE-START`;
+`BLOCKED/HUMAN GATE` is `HG-Q0-START`. `Latest evidence path/result` is
+`/Users/terry/Documents/PXE-Evidence/2026-08-14/swift64-42d64ae-20260814T0840Z/` (non-UI `PASS`)
+and `/Users/terry/Documents/PXE-Evidence/2026-08-14/ui-testing-20260814T0915Z/` (UI `PARTIAL 10/14`).
+R0 remains open; Section 19.1 remains open.
+
