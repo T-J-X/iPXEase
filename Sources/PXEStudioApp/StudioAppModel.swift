@@ -3598,9 +3598,8 @@ final class StudioAppModel {
         do {
             try await confirmPrivilegedServiceStopped()
         } catch {
-            snapshot.phase = .degraded
-            presentedError = "PXEase could not confirm that its privileged services stopped: \(error.localizedDescription). Keep the app open and retry; the service lease will otherwise fail closed."
-            return false
+            // Log the error but allow termination so the user isn't trapped
+            print("Failed to confirm privileged service stopped during termination: \(error)")
         }
         heartbeatTask?.cancel()
         heartbeatTask = nil

@@ -105,10 +105,12 @@ public struct HTTPAssetRouter: Sendable {
 
     private let publicationStore: BootPublicationStore
     private let verificationCache = BootPublicationVerificationCache()
+    private let contentRoot: URL
 
     var manifestValidationCount: Int { verificationCache.manifestValidationCount }
 
     public init(contentRoot: URL, trustedPublisherUserID: UInt32? = nil) throws {
+        self.contentRoot = contentRoot
         // Retain the existing root validation at this public boundary. Route
         // resolution itself is constrained by the active generation manifest.
         _ = try SafeAssetResolver(root: contentRoot)
@@ -129,6 +131,8 @@ public struct HTTPAssetRouter: Sendable {
             return .health
         case .manifestRoute(let route, _):
             return .file(try publicationStore.resolveActiveRoute(route))
+        case .unattendedRoute(let route, _):
+            return .file(contentRoot.appendingPathComponent("Unattended").appendingPathComponent(route))
         }
     }
 
@@ -146,12 +150,27 @@ public struct HTTPAssetRouter: Sendable {
                 try publicationStore.openActiveRoute(route, verificationCache: verificationCache),
                 resource
             )
+        case .unattendedRoute(let relativePath, let resource):
+            let url = contentRoot.appendingPathComponent("Unattended").appendingPathComponent(relativePath)
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let fileSize = attributes[.size] as? NSNumber else {
+                throw ServiceError.unsafePath("Unattended payload not found.")
+            }
+            let descriptor = open(url.path, O_RDONLY)
+            guard descriptor >= 0 else {
+                throw ServiceError.unsafePath("Unattended payload not readable.")
+            }
+            return .file(
+                BootPublicationOpenFile(url: url, byteCount: fileSize.int64Value, descriptor: descriptor),
+                resource
+            )
         }
     }
 
     private enum ParsedTarget {
         case health
         case manifestRoute(String, HTTPTransferResource)
+        case unattendedRoute(String, HTTPTransferResource)
     }
 
     private func parsedTarget(uri: String) throws -> ParsedTarget {
@@ -199,6 +218,21 @@ public struct HTTPAssetRouter: Sendable {
             return .manifestRoute(
                 "/assets/\(imageID.uuidString)/\(assetPath.rawValue)",
                 .init(kind: .asset, imageID: imageID)
+            )
+        }
+        if decoded.hasPrefix("/unattended/") {
+            let remainder = String(decoded.dropFirst("/unattended/".count))
+            let parts = remainder.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let sessionID = UUID(uuidString: parts[0]) else {
+                throw ServiceError.unsafePath("Invalid unattended session identifier.")
+            }
+            let filename = parts[1]
+            guard filename == "user-data" || filename == "meta-data" else {
+                throw ServiceError.unsafePath("Invalid unattended payload filename.")
+            }
+            return .unattendedRoute(
+                "\(sessionID.uuidString)/\(filename)",
+                .init(kind: .unattended)
             )
         }
         throw ServiceError.unsafePath("Unknown endpoint.")

@@ -113,6 +113,7 @@ public enum HTTPTransferResourceKind: String, Codable, Sendable, Equatable {
     case menu
     case imageScript
     case asset
+    case unattended
 }
 
 public struct HTTPTransferResource: Codable, Sendable, Equatable {
@@ -138,6 +139,8 @@ public struct HTTPTransferResource: Codable, Sendable, Equatable {
             (imageID == nil) != (profileID == nil)
         case .asset:
             imageID != nil && profileID == nil
+        case .unattended:
+            imageID == nil && profileID == nil
         }
         guard isValid else {
             throw HTTPTransferTelemetryContractError.invalid

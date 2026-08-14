@@ -172,7 +172,7 @@ public enum BootClientPublicationPolicy {
     ) -> BootClientPublicationBlockReason? {
         switch family {
         case .ubuntu:
-            nil
+            .ubuntuQ0Q1EvidenceRequired
         case .windows:
             .windowsQ2EvidenceRequired
         case .debian, .fedora, .archLinux, .custom, .unknown:
@@ -199,7 +199,7 @@ public enum BootClientPublicationPolicy {
         for dimension in dimensions {
             let requiredGates: [QualificationGate] = switch family {
             case .ubuntu:
-                []
+                [.q0, .q1]
             case .windows:
                 dimension.secureBoot ? [.q0, .q2SecureBoot] : [.q0, .q2]
             case .debian, .fedora, .archLinux, .custom, .unknown:
@@ -648,6 +648,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     public var customScript: String?
     public var installMode: BootInstallMode
     public var automatedInstall: AutomatedInstallConfigurationReference?
+    public var unattendedPayload: UnattendedInstallPayload?
     public var customization: BootInstallCustomizationProfile?
     public var revision: UInt64
     public var createdAt: Date
@@ -666,6 +667,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         customScript: String? = nil,
         installMode: BootInstallMode = .manual,
         automatedInstall: AutomatedInstallConfigurationReference? = nil,
+        unattendedPayload: UnattendedInstallPayload? = nil,
         customization: BootInstallCustomizationProfile? = nil,
         revision: UInt64 = 1,
         createdAt: Date = Date(),
@@ -683,6 +685,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         self.customScript = customScript
         self.installMode = installMode
         self.automatedInstall = automatedInstall
+        self.unattendedPayload = unattendedPayload
         self.customization = customization
         self.revision = revision
         self.createdAt = createdAt
@@ -692,7 +695,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, imageID, isEnabled, isDefault, sortOrder, timeoutSeconds
         case allowedFirmware, kernelArguments, customScript, installMode, automatedInstall
-        case customization
+        case unattendedPayload, customization
         case revision, createdAt, updatedAt
     }
 
@@ -712,6 +715,10 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         automatedInstall = try values.decodeIfPresent(
             AutomatedInstallConfigurationReference.self,
             forKey: .automatedInstall
+        )
+        unattendedPayload = try values.decodeIfPresent(
+            UnattendedInstallPayload.self,
+            forKey: .unattendedPayload
         )
         customization = try values.decodeIfPresent(
             BootInstallCustomizationProfile.self,
@@ -736,6 +743,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         try values.encodeIfPresent(customScript, forKey: .customScript)
         try values.encode(installMode, forKey: .installMode)
         try values.encodeIfPresent(automatedInstall, forKey: .automatedInstall)
+        try values.encodeIfPresent(unattendedPayload, forKey: .unattendedPayload)
         try values.encodeIfPresent(customization, forKey: .customization)
         try values.encode(revision, forKey: .revision)
         try values.encode(createdAt, forKey: .createdAt)

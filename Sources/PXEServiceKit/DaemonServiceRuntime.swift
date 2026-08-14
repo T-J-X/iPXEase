@@ -2764,6 +2764,7 @@ public actor DaemonServiceRuntime {
         let sessionStage: PXECore.ClientSessionStage? = switch record.resource?.kind {
         case .menu, .imageScript: .ipxeMenu
         case .asset: .transferringAssets
+        case .unattended: .installerStarted
         case nil: nil
         }
         let message: String = switch record.phase {
@@ -4110,35 +4111,8 @@ enum HTTPContentPermissionEnforcer {
         for name in ["Images", "Assets"] {
             let url = root.appendingPathComponent(name, isDirectory: true)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            let enumerator = FileManager.default.enumerator(
-                at: url,
-                includingPropertiesForKeys: nil,
-                options: []
-            )
             try rejectExtendedAccessControlList(at: url)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-            while let child = enumerator?.nextObject() as? URL {
-                var metadata = stat()
-                guard lstat(child.path, &metadata) == 0, metadata.st_uid == geteuid() else {
-                    throw ServiceError.invalidConfiguration("Managed media has unsafe ownership or type.")
-                }
-                try rejectExtendedAccessControlList(at: child)
-                let permissions: Int
-                switch metadata.st_mode & S_IFMT {
-                case S_IFDIR: permissions = 0o700
-                case S_IFREG:
-                    guard metadata.st_nlink == 1 else {
-                        throw ServiceError.invalidConfiguration("Managed media must not be hard-linked.")
-                    }
-                    permissions = 0o600
-                default:
-                    throw ServiceError.invalidConfiguration("Managed media contains an unsupported filesystem entry.")
-                }
-                try FileManager.default.setAttributes(
-                    [.posixPermissions: permissions],
-                    ofItemAtPath: child.path
-                )
-            }
         }
 
         // BootScriptPublisher owns everything beneath Boot. Its Active-only

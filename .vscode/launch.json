@@ -1,0 +1,64 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:PXE}",
+            "name": "Debug PXEStudio",
+            "target": "PXEStudio",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug PXEStudio"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:PXE}",
+            "name": "Release PXEStudio",
+            "target": "PXEStudio",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release PXEStudio"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:PXE}",
+            "name": "Debug PXEStudioDaemon",
+            "target": "PXEStudioDaemon",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug PXEStudioDaemon"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:PXE}",
+            "name": "Release PXEStudioDaemon",
+            "target": "PXEStudioDaemon",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release PXEStudioDaemon"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:PXE}",
+            "name": "Debug PXEHTTPServer",
+            "target": "PXEHTTPServer",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug PXEHTTPServer"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:PXE}",
+            "name": "Release PXEHTTPServer",
+            "target": "PXEHTTPServer",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release PXEHTTPServer"
+        }
+    ]
+}
