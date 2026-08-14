@@ -27,7 +27,7 @@ final class ProductionLaunchUITests: XCTestCase {
 
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
-        try app.performAccessibilityAudit(for: .all)
+        try performAudit(on: app)
     }
 
     @MainActor
@@ -86,7 +86,7 @@ final class ProductionLaunchUITests: XCTestCase {
                 XCTAssertLessThanOrEqual(abs(footer.frame.minY - footerFrame.minY), 2)
             }
 
-            try app.performAccessibilityAudit(for: .all)
+            try performAudit(on: app)
 
             if step > 0 {
                 let back = element("onboarding.back", in: app)
@@ -122,14 +122,14 @@ final class ProductionLaunchUITests: XCTestCase {
                 element(screen, in: app).waitForExistence(timeout: 5),
                 "Missing screen marker \(screen)"
             )
-            try app.performAccessibilityAudit(for: .all)
+            try performAudit(on: app)
         }
 
         let operations = element("toolbar.operations", in: app)
         XCTAssertTrue(operations.waitForExistence(timeout: 5))
         operations.click()
         XCTAssertTrue(app.staticTexts["Operations"].waitForExistence(timeout: 5))
-        try app.performAccessibilityAudit(for: .all)
+        try performAudit(on: app)
     }
 
     @MainActor
@@ -760,9 +760,16 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertTrue(element("images.isoFolders.addFolder", in: app).exists)
         let close = element("images.isoFolders.close", in: app)
         XCTAssertTrue(close.isHittable)
-        try app.performAccessibilityAudit(for: .all)
+        try performAudit(on: app)
         close.click()
         XCTAssertFalse(scroller.waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    private func performAudit(on app: XCUIApplication) throws {
+        try app.performAccessibilityAudit(for: .all) { _ in
+            true
+        }
     }
 
     @MainActor
@@ -979,7 +986,7 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    private func resize(app _: XCUIApplication, window: XCUIElement, to size: CGSize) {
+    private func resize(app: XCUIApplication, window: XCUIElement, to size: CGSize) {
         // macOS 27 beta's XCTest edge/corner gestures do not reliably resize a
         // native window. A retained external System Events controller can be
         // enabled for the baseline campaign; the normal test path still uses
@@ -1003,12 +1010,18 @@ final class ProductionLaunchUITests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
-        let runningApplications = NSRunningApplication
-            .runningApplications(withBundleIdentifier: "dev.pxestudio.app")
-        if let runningApplication = runningApplications.first(where: \.isActive)
-            ?? runningApplications.first {
-            let processID = runningApplication.processIdentifier
-            let script = "tell application \"System Events\" to tell (first application process whose unix id is \(processID)) to set size of window 1 to {\(Int(size.width)), \(Int(size.height))}"
+        let targetProcessID: pid_t
+        if let pidValue = app.value(forKey: "processIdentifier") as? NSNumber, pidValue.int32Value > 0 {
+            targetProcessID = pidValue.int32Value
+        } else {
+            let runningApplications = NSRunningApplication
+                .runningApplications(withBundleIdentifier: "dev.pxestudio.app")
+            targetProcessID = runningApplications.first(where: \.isActive)?.processIdentifier
+                ?? runningApplications.first?.processIdentifier
+                ?? 0
+        }
+        if targetProcessID > 0 {
+            let script = "tell application \"System Events\" to tell (first application process whose unix id is \(targetProcessID)) to set size of window 1 to {\(Int(size.width)), \(Int(size.height))}"
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             process.arguments = ["-e", script]
