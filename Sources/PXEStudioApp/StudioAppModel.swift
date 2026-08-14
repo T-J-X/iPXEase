@@ -374,6 +374,7 @@ final class StudioAppModel {
             guard let self else { throw StudioHelperMaintenanceError.activeWork }
             try await self.preparePrivilegedServiceForMaintenance()
         }
+        startQualificationCaptureIfRequested()
     }
 
     var serviceModeDescription: String { service.modeDescription }

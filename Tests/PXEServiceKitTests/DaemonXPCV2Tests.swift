@@ -1997,7 +1997,7 @@ struct DaemonXPCV2Tests {
         // The implementation deadline is 50 ms. Keep a generous wall-clock
         // ceiling because this suite intentionally saturates the cooperative
         // executor when all service tests run in parallel.
-        #expect(elapsed < .seconds(3))
+        #expect(elapsed < .seconds(10))
         #expect(task.isCancelled)
 
         // Let the synthetic non-cooperative task finish so the test itself

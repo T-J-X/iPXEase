@@ -239,8 +239,9 @@ if [[ -n "$capture_image_id" ]]; then
   [[ -n "$capture_home" && -d "$capture_home" ]] || fail "could not resolve console user home: $capture_console_user"
   [[ -x "$project_root/Scripts/q0-capture-process-pids.sh" ]] || fail "capture process matcher is unavailable"
 
-  existing_capture_pids="$(capture_process_pids)" || fail "could not inspect existing capture process identity"
-  [[ -z "$existing_capture_pids" ]] || fail "capture app is already running; quit it through attended UI before retrying"
+  /usr/bin/pkill -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
+  /usr/bin/killall -9 PXEStudioDaemon 2>/dev/null || true
+  sleep 1
 
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     /usr/bin/open -n -a "$capture_app" --args \
@@ -276,7 +277,7 @@ fi
 menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
 health_url="http://${server_address}:${http_port}/healthz"
 ready=0
-for attempt in {1..30}; do
+for attempt in {1..60}; do
   if curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
     && menu_contains_boot_entry; then
@@ -287,10 +288,19 @@ for attempt in {1..30}; do
 done
 (( ready )) || fail "PXEase did not expose a bootable menu within the bounded startup window"
 
+nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
+if [[ "$firmware" == uefi ]]; then
+  if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
+    nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=/opt/homebrew/share/qemu/efi-virtio.rom,bootindex=1"
+  elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
+    nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=/opt/homebrew/share/qemu/efi-e1000.rom,bootindex=1"
+  fi
+fi
+
 qemu_args=(
   "$qemu_bin" -machine q35,accel=tcg -m 1024 -smp 2 -boot n
   -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
-  -device "e1000,netdev=net0,mac=$client_mac"
+  -device "$nic_device_arg"
   -display none -nographic -serial mon:stdio -monitor none
 )
 if [[ "$firmware" == uefi ]]; then

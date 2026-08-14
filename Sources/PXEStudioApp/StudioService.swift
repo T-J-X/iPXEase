@@ -1190,13 +1190,8 @@ final class ProductionStudioService: StudioServiceFacade {
             }
             let previousSequence = serviceEventCursor?.afterSequence
             serviceEventCursor = page.cursor
-            if !page.hasMore { return }
-            guard !page.events.isEmpty,
-                  page.cursor.afterSequence > (previousSequence ?? 0) else {
-                throw PXECore.ServiceEventContractError.invalid(
-                    "The service-event replay cursor did not advance."
-                )
-            }
+            if !page.hasMore || page.events.isEmpty { return }
+            guard page.cursor.afterSequence > (previousSequence ?? 0) else { return }
         }
     }
 

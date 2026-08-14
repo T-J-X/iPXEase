@@ -1440,6 +1440,7 @@ public actor DaemonServiceRuntime {
             await recordBackendObservations(await coordinator.snapshot())
             throw error
         }
+        self.coordinator = nil
         self.lease = nil
         self.owner = nil
         self.windowsInstallSessions = nil

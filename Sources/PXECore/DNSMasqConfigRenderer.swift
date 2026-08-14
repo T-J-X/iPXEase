@@ -151,9 +151,11 @@ public enum DNSMasqConfigRenderer {
             "enable-tftp",
             "tftp-no-blocksize",
             "tftp-root=\(configuration.tftpRootPath)",
-            "dhcp-boot=tag:ipxe,\(configuration.httpEndpoint.url(for: configuration.menuScript))",
+            "dhcp-boot=tag:ipxe,\(configuration.httpEndpoint.url(for: configuration.menuScript)),,\(configuration.serverAddress.rawValue)",
             "dhcp-boot=tag:!ipxe,tag:bios,\(configuration.biosBootstrap.rawValue),,\(configuration.serverAddress.rawValue)",
             "dhcp-boot=tag:!ipxe,tag:efi64,\(configuration.uefiBootstrap.rawValue),,\(configuration.serverAddress.rawValue)",
+            "pxe-service=tag:ipxe,x86PC,\"\(configuration.pxeServiceName)\",\(configuration.httpEndpoint.url(for: configuration.menuScript))",
+            "pxe-service=tag:ipxe,X86-64_EFI,\"\(configuration.pxeServiceName)\",\(configuration.httpEndpoint.url(for: configuration.menuScript))",
             "pxe-service=tag:!ipxe,tag:bios,x86PC,\"\(configuration.pxeServiceName)\",\(configuration.biosBootstrap.rawValue)",
             "pxe-service=tag:!ipxe,tag:efi64,X86-64_EFI,\"\(configuration.pxeServiceName)\",\(configuration.uefiBootstrap.rawValue)",
         ]

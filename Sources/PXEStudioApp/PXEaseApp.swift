@@ -121,7 +121,6 @@ struct PXEaseApp: App {
 
 private struct StudioQualificationCaptureWindowOpener: View {
     let model: StudioAppModel
-    @Environment(\.openWindow) private var openWindow
     @State private var didRequestMainWindow = false
 
     var body: some View {
@@ -133,16 +132,7 @@ private struct StudioQualificationCaptureWindowOpener: View {
                           arguments: ProcessInfo.processInfo.arguments
                       ) else { return }
                 didRequestMainWindow = true
-                // MenuBarExtra's label is the earliest reliable appearance
-                // path for marker launches. Start the owner-authorized
-                // qualification session here so the daemon publishes the
-                // capture generation before the main window finishes
-                // appearing. StudioRootView repeats this call defensively;
-                // StudioAppModel de-duplicates it by launch.
                 model.startQualificationCaptureIfRequested()
-                DispatchQueue.main.async {
-                    openWindow(id: "main")
-                }
             }
     }
 }
