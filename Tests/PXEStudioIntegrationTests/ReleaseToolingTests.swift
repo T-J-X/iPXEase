@@ -90,6 +90,20 @@ struct ReleaseToolingTests {
         let fixtureRoot = try temporaryDirectory(named: "q0-capture-matcher")
         defer { try? FileManager.default.removeItem(at: fixtureRoot) }
 
+        // Process enumeration via /bin/ps requires an unsandboxed execution context
+        // (such as SwiftPM testing). The Xcode-hosted test runner runs inside the
+        // app sandbox where /bin/ps is blocked by macOS sandbox policy.
+        do {
+            let probe = try run(
+                executable: URL(fileURLWithPath: "/bin/ps"),
+                arguments: ["-p", String(ProcessInfo.processInfo.processIdentifier), "-o", "pid="],
+                environment: [:]
+            )
+            guard probe.status == 0 else { return }
+        } catch {
+            return
+        }
+
         let consoleExecutable = URL(fileURLWithPath: "/usr/bin/yes")
 
         let currentUID = try run(
