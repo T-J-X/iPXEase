@@ -298,9 +298,10 @@ if [[ "$firmware" == uefi ]]; then
 fi
 
 qemu_args=(
-  "$qemu_bin" -machine q35,accel=tcg -m 1024 -smp 2 -boot n
+  "$qemu_bin" -machine q35,accel=tcg -m 1024 -smp 2
   -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
   -device "$nic_device_arg"
+  -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
   -display none -nographic -serial mon:stdio -monitor none
 )
 if [[ "$firmware" == uefi ]]; then
@@ -358,6 +359,115 @@ print "Starting bounded QEMU client; serial output is retained in $serial_log"
 "${qemu_args[@]}" > >(tee "$serial_log") 2>&1 &
 qemu_pid=$!
 print "qemu-pid: $qemu_pid"
+transaction_id="q0-${firmware}-$(/bin/date -u +%Y%m%dT%H%M%SZ)-$$"
+
+# Spawn-boundary effective argv record, bound to the spawned child PID.
+/usr/bin/python3 - "$evidence_root/qemu-effective-argv.json" "$qemu_pid" "$transaction_id" "${qemu_args[@]}" <<'PYEOF'
+import json
+import sys
+
+path, pid, transaction_id = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+argv = sys.argv[4:]
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(
+        {
+            "schema_version": "1.0",
+            "capture_point": "QEMU_SPAWN_BOUNDARY",
+            "transaction_id": transaction_id,
+            "pid": pid,
+            "executable": argv[0],
+            "argv": argv,
+        },
+        handle,
+        indent=2,
+    )
+PYEOF
+
+# Live QMP runtime-state capture from the same transaction ID/PID while the
+# client runs. The query-option-roms list is populated by the firmware, so it
+# is retried briefly instead of racing the guest's option-ROM scan.
+(
+  /usr/bin/python3 - "$evidence_root/qmp.sock" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" <<'PYEOF'
+import json
+import socket
+import sys
+import time
+
+sock_path, out_path, pid, transaction_id = (
+    sys.argv[1],
+    sys.argv[2],
+    int(sys.argv[3]),
+    sys.argv[4],
+)
+
+
+def read_response(stream):
+    while True:
+        line = stream.readline()
+        if not line:
+            raise RuntimeError("QMP stream closed before a response arrived")
+        payload = json.loads(line)
+        if "return" in payload or "error" in payload:
+            return payload
+
+
+sock = None
+for _ in range(200):
+    try:
+        candidate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        candidate.settimeout(3.0)
+        candidate.connect(sock_path)
+        sock = candidate
+        break
+    except OSError:
+        if candidate is not None:
+            candidate.close()
+        time.sleep(0.1)
+if sock is None:
+    raise SystemExit("QMP socket never appeared")
+
+stream = sock.makefile("rwb")
+stream.readline()  # QMP greeting
+stream.write(b'{"execute":"qmp_capabilities"}\n')
+stream.flush()
+read_response(stream)
+
+queries = {}
+for command in ("query-version", "query-block", "query-pci"):
+    stream.write(json.dumps({"execute": command}).encode("utf-8") + b"\n")
+    stream.flush()
+    queries[command] = read_response(stream)
+
+rom_command = "query-option-roms"
+rom_response = None
+for attempt in range(8):
+    stream.write(json.dumps({"execute": rom_command}).encode("utf-8") + b"\n")
+    stream.flush()
+    candidate = read_response(stream)
+    returned = candidate.get("return")
+    if isinstance(returned, list) and returned:
+        rom_response = candidate
+        break
+    if "error" in candidate:
+        rom_command = "x-query-roms"
+    time.sleep(2.0)
+queries[rom_command] = rom_response if rom_response is not None else candidate
+
+with open(out_path, "w", encoding="utf-8") as handle:
+    json.dump(
+        {
+            "schema_version": "1.0",
+            "capture_point": "QEMU_RUNNING_QMP",
+            "transaction_id": transaction_id,
+            "pid": pid,
+            "queries": queries,
+        },
+        handle,
+        indent=2,
+    )
+PYEOF
+) &
+qmp_pid=$!
 
 sleep "$timeout_seconds"
 if kill -0 "$qemu_pid" >/dev/null 2>&1; then
@@ -369,9 +479,14 @@ fi
 
 qemu_status=0
 wait "$qemu_pid" || qemu_status=$?
+wait "$qmp_pid" 2>/dev/null || true
 print "qemu-exit-status: $qemu_status"
 if [[ ! -s "$serial_log" ]]; then
   print -u2 -- "q0-product-transaction: serial log was not retained"
+  exit 65
+fi
+if [[ ! -s "$evidence_root/qemu-runtime-qmp.json" ]]; then
+  print -u2 -- "q0-product-transaction: QMP runtime-state capture was not retained"
   exit 65
 fi
 print "qemu-exit-status: $qemu_status" >> "$manifest"
