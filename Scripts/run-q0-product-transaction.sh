@@ -231,7 +231,7 @@ cleanup() {
       > "$evidence_root/dnsmasq.log.tail" 2>/dev/null || true
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT INT TERM HUP
 
 if [[ -n "$capture_image_id" ]]; then
   capture_firmware="bios"
@@ -296,6 +296,13 @@ for attempt in {1..60}; do
   sleep 1
 done
 (( ready )) || fail "PXEase did not expose a bootable menu within the bounded startup window"
+
+# Fail closed when another transaction already owns this client MAC on the
+# bridge: concurrent same-MAC guests corrupt each other's DHCP/ARP state and
+# two capture sessions churn the service. Serial reruns use distinct MACs.
+if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
+  fail "another qemu-system-x86_64 process already owns client MAC $client_mac"
+fi
 
 nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
 nic_rom_path=""
