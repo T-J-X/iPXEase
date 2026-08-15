@@ -2312,8 +2312,13 @@ public actor DaemonServiceRuntime {
     private func ensureManagedLibrary() throws -> ManagedLibrary {
         if let library { return library }
         let libraryRoot = baseRoot.appendingPathComponent("Library", isDirectory: true)
-        try createManagedDirectory(baseRoot)
-        try createManagedDirectory(libraryRoot)
+        // The base root and Library are the shared traversal boundary for
+        // privilege-dropped data-plane children (HTTP server, dnsmasq). They
+        // must keep the group-execute mode established by prepareRoots();
+        // downgrading them to daemon-private 0700 makes the asset root
+        // invisible to those children.
+        try createManagedDirectory(baseRoot, mode: 0o710)
+        try createManagedDirectory(libraryRoot, mode: 0o710)
         let library = try ManagedLibrary(root: libraryRoot)
         self.library = library
         return library
@@ -3506,9 +3511,9 @@ public actor DaemonServiceRuntime {
         }
     }
 
-    private func createManagedDirectory(_ url: URL) throws {
+    private func createManagedDirectory(_ url: URL, mode: mode_t = 0o700) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: mode)], ofItemAtPath: url.path)
     }
 
     private func enforceReadOnlyHTTPContent(at root: URL) throws {

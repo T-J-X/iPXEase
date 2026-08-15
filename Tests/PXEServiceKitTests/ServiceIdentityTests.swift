@@ -67,6 +67,29 @@ struct ServiceIdentityTests {
         #expect(try owner(of: bootstrap).gid == identity.groupID)
     }
 
+    @Test("managed library bootstrap preserves the group-traversable boundary modes")
+    func managedLibraryBootstrapPreservesBoundaryModes() async throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ServiceFilesystemPolicy(baseRoot: root, identity: try currentTestIdentity())
+        try policy.prepareRoots()
+        #expect(try mode(of: policy.layout.baseRoot) == 0o710)
+        #expect(try mode(of: policy.layout.libraryRoot) == 0o710)
+        let catalogStore = CatalogStore(
+            catalogURL: policy.layout.libraryRoot.appendingPathComponent("catalog.sqlite3")
+        )
+        try await catalogStore.save(ImageCatalog(revision: 1, images: []))
+
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(
+            tftpRoot: policy.layout.tftpRoot
+        )
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+
+        #expect(try mode(of: policy.layout.baseRoot) == 0o710)
+        #expect(try mode(of: policy.layout.libraryRoot) == 0o710)
+    }
+
     @Test("TFTP sealing rejects unknown and hard-linked payloads")
     func tftpAllowlist() throws {
         let root = try temporaryIdentityDirectory()
