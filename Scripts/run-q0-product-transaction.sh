@@ -10,6 +10,7 @@ server_address="${PXE_Q0_PRODUCT_SERVER:-192.168.68.107}"
 http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9091}"
 client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
 firmware="seabios"
+display_mode="none"
 timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
 guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
@@ -35,6 +36,8 @@ Options:
   --http-port <port>       PXEase HTTP port (default: 9091)
   --mac <mac>              Unique QEMU client MAC address
   --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
+  --display <none|cocoa>  Guest presentation (default: none; cocoa opens the
+                          interactive QEMU window for attended installs)
   --timeout <seconds>      Bounded client runtime (default: 45)
   --memory <megabytes>     Guest RAM (512..16384 MB; default: 1024)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
@@ -86,6 +89,7 @@ while (($#)); do
     --http-port) http_port="${2:?missing port}"; shift 2 ;;
     --mac) client_mac="${2:?missing MAC}"; shift 2 ;;
     --firmware) firmware="${2:?missing firmware}"; shift 2 ;;
+    --display) display_mode="${2:?missing display mode}"; shift 2 ;;
     --timeout) timeout_seconds="${2:?missing timeout}"; shift 2 ;;
     --memory) guest_memory_mb="${2:?missing guest memory}"; shift 2 ;;
     --smp) guest_smp_count="${2:?missing guest smp count}"; shift 2 ;;
@@ -106,6 +110,7 @@ validate_ipv4 "$server_address"
 validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
+[[ "$display_mode" == none || "$display_mode" == cocoa ]] || fail "display must be none or cocoa"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 2700 )) || fail "timeout must be 5..2700 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 16384 )) || fail "memory must be 512..16384 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
@@ -345,8 +350,13 @@ qemu_args=(
   -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
   -device "$nic_device_arg"
   -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
-  -display none -nographic -serial mon:stdio -monitor none
 )
+if [[ "$display_mode" == cocoa ]]; then
+  # Attended lane: the guest's VGA opens in an interactive QEMU window.
+  qemu_args+=(-display cocoa -serial mon:stdio -monitor none)
+else
+  qemu_args+=(-display none -nographic -serial mon:stdio -monitor none)
+fi
 # Canonical S21: OVMF must acquire the first-stage NBP over the network.
 # No -kernel/-cdrom/loader shortcut is allowed here; the only firmware inputs
 # are the OVMF pflash CODE image and a writable per-run VARS copy.
