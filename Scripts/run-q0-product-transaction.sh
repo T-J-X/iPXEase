@@ -230,6 +230,17 @@ cleanup() {
     tail -n 400 "/Library/Application Support/PXE Studio/Logs/dnsmasq.log" \
       > "$evidence_root/dnsmasq.log.tail" 2>/dev/null || true
   fi
+  # Daemon service-event ledger: authoritative state transitions for the
+  # transaction window (root-only SQLite; bounded read-only tail).
+  local events_db="/Library/Application Support/PXE Studio/State/service-events.sqlite3"
+  if [[ -r "$events_db" ]] && command -v sqlite3 >/dev/null 2>&1; then
+    sqlite3 -readonly "$events_db" ".tables" > "$evidence_root/service-events.tables" 2>/dev/null || true
+    for table_name in $(sqlite3 -readonly "$events_db" ".tables" 2>/dev/null); do
+      sqlite3 -readonly "$events_db" \
+        "SELECT * FROM \"$table_name\" ORDER BY rowid DESC LIMIT 60;" \
+        > "$evidence_root/service-events-${table_name}.tail" 2>/dev/null || true
+    done
+  fi
 }
 trap cleanup EXIT INT TERM HUP
 
