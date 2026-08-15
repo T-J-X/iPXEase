@@ -15,6 +15,7 @@ timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
 guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
+guest_disk_file="${PXE_Q0_PRODUCT_DISK_FILE:-}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
@@ -44,6 +45,8 @@ Options:
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --disk <megabytes>       Virtual install disk (sparse raw, retained with the
                           evidence; 0 = diskless PXE client; default: 0)
+  --disk-file <path>       Reuse an existing install disk instead of creating
+                          one (resume an interrupted attended install)
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..2700 seconds; default: 120)
   --capture-app <path>     Paired PXEase app to launch for capture mode
@@ -97,6 +100,7 @@ while (($#)); do
     --memory) guest_memory_mb="${2:?missing guest memory}"; shift 2 ;;
     --smp) guest_smp_count="${2:?missing guest smp count}"; shift 2 ;;
     --disk) guest_disk_mb="${2:?missing guest disk size}"; shift 2 ;;
+    --disk-file) guest_disk_file="${2:?missing guest disk file}"; shift 2 ;;
     --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
@@ -115,13 +119,13 @@ validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$display_mode" == none || "$display_mode" == cocoa ]] || fail "display must be none or cocoa"
-[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 2700 )) || fail "timeout must be 5..2700 seconds"
+[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 7200 )) || fail "timeout must be 5..7200 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 16384 )) || fail "memory must be 512..16384 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
-  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 2700 )) || fail "capture duration must be 5..2700 seconds"
+  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 7200 )) || fail "capture duration must be 5..7200 seconds"
   [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
 fi
 command -v curl >/dev/null || fail "curl is required"
@@ -362,12 +366,18 @@ if [[ "$display_mode" == cocoa ]]; then
 else
   qemu_args+=(-display none -nographic -serial mon:stdio -monitor none)
 fi
-if (( guest_disk_mb > 0 )); then
+if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
   # Attended installs need a target disk: a sparse raw image retained with
-  # the evidence. The guest sees it as a plain virtio disk.
-  install_disk="$evidence_root/install-disk.img"
-  /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
-    || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
+  # the evidence. The guest sees it as a plain virtio disk. --disk-file
+  # reuses an existing image so an interrupted install can be resumed.
+  if [[ -n "$guest_disk_file" ]]; then
+    install_disk="$guest_disk_file"
+    [[ -r "$install_disk" ]] || fail "reused install disk not readable: $install_disk"
+  else
+    install_disk="$evidence_root/install-disk.img"
+    /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
+      || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
+  fi
   qemu_args+=(
     -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
     -device "virtio-blk-pci,drive=install"

@@ -177,10 +177,10 @@ public struct DaemonTestClientLaunchPayload: Codable, Sendable, Equatable {
         interfaceName: String,
         firmware: PXECore.FirmwareMode,
         captureImageID: UUID?,
-        captureDurationSeconds: Int = 2700,
+        captureDurationSeconds: Int = 7200,
         diskMegabytes: Int = 0,
         displayCocoa: Bool = true,
-        timeoutSeconds: Int = 2700
+        timeoutSeconds: Int = 7200
     ) {
         self.interfaceName = interfaceName
         self.firmware = firmware
@@ -670,8 +670,8 @@ private extension DaemonStartPayload {
             guard qualificationCapture.imageID != PXECoreContractIdentifiers.zeroUUID else {
                 throw ServiceError.invalidConfiguration("The qualification capture image is invalid.")
             }
-            guard (5...2700).contains(qualificationCapture.durationSeconds) else {
-                throw ServiceError.invalidConfiguration("The qualification capture duration must be 5 to 2700 seconds.")
+            guard (5...7200).contains(qualificationCapture.durationSeconds) else {
+                throw ServiceError.invalidConfiguration("The qualification capture duration must be 5 to 7200 seconds.")
             }
             guard qualificationCapture.firmware == .legacyBIOS || qualificationCapture.firmware == .uefiX64 else {
                 throw ServiceError.invalidConfiguration("Secure Boot qualification capture requires its separate gate.")

@@ -70,7 +70,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
               let firmware = parseFirmware(arguments[marker + 2]),
               let httpPort = Int(arguments[marker + 5]),
               let durationSeconds = Int(arguments[marker + 6]),
-              (5...2700).contains(durationSeconds),
+              (5...7200).contains(durationSeconds),
               (1...65_535).contains(httpPort) else {
             return nil
         }
@@ -3597,7 +3597,7 @@ final class StudioAppModel {
                     configuration: currentConfiguration,
                     imageID: image.id,
                     firmware: firmware,
-                    durationSeconds: 2700
+                    durationSeconds: 7200
                 )
                 applySnapshot(startSnapshot)
             }

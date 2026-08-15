@@ -3833,8 +3833,8 @@ public actor DaemonServiceRuntime {
         guard payload.firmware == .legacyBIOS || payload.firmware == .uefiX64 else {
             throw ServiceError.invalidConfiguration("The test-client firmware must be BIOS or UEFI.")
         }
-        guard (5...2700).contains(payload.captureDurationSeconds),
-              (5...2700).contains(payload.timeoutSeconds),
+        guard (5...7200).contains(payload.captureDurationSeconds),
+              (5...7200).contains(payload.timeoutSeconds),
               (0...262_144).contains(payload.diskMegabytes) else {
             throw ServiceError.invalidConfiguration("The test-client bounds are invalid.")
         }
