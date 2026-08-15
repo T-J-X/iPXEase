@@ -8,7 +8,7 @@ private actor AsyncRequestGate {
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     func run<Result: Sendable>(
-        _ body: @Sendable () async throws -> Result
+        _ body: @MainActor () async throws -> Result
     ) async throws -> Result {
         while isRunning {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -1484,7 +1484,7 @@ final class ProductionStudioService: StudioServiceFacade {
     private let requestGate = AsyncRequestGate()
 
     private func performWithReconnectRetry<Result: Sendable>(
-        shouldRetry: (Error) -> Bool,
+        shouldRetry: @escaping @Sendable (Error) -> Bool,
         operation: @MainActor () async throws -> Result
     ) async throws -> Result {
         try await requestGate.run {
