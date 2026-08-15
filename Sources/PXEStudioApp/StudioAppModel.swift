@@ -224,6 +224,15 @@ final class StudioAppModel {
     }
     var isShowingImporter = false
     var isShowingOnboarding = false
+
+    /// The local ad-hoc development lane has no Developer ID team. Onboarding
+    /// and its permission gates are suppressed there and for qualification
+    /// capture launches; signed distribution builds keep the full flow.
+    static let isLocalAdHocLane: Bool = ServiceXPCClient.usesLocalPairLane
+
+    var suppressesOnboarding: Bool {
+        qualificationCaptureActive || Self.isLocalAdHocLane
+    }
     var isShowingOperations = false
     var isScanningLibrarySource: Bool {
         operations.hasActiveOperation(in: .librarySource)

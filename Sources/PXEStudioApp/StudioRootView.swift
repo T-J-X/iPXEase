@@ -160,7 +160,11 @@ struct StudioRootView: View {
             model.reconcileServiceState()
             model.refreshLibrarySources()
             model.startQualificationCaptureIfRequested()
-            if !hasCompletedOnboarding && !hasPresentedOnboardingThisLaunch {
+            if model.suppressesOnboarding {
+                // Local dev lane / capture launch: onboarding and its
+                // permission gates are bypassed for now.
+                hasCompletedOnboarding = true
+            } else if !hasCompletedOnboarding && !hasPresentedOnboardingThisLaunch {
                 hasPresentedOnboardingThisLaunch = true
                 model.isShowingOnboarding = true
             }

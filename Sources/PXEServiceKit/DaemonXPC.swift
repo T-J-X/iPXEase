@@ -1535,6 +1535,13 @@ public final class ServiceXPCClient: @unchecked Sendable {
         case invalidated
     }
 
+    /// True when the running app resolves against the local ad-hoc peer pair
+    /// instead of a Developer ID team identity. The local development lane
+    /// suppresses onboarding and permission gates.
+    public static let usesLocalPairLane: Bool = {
+        (try? XPCStaticCodeInspector.currentIdentity().teamIdentifier) == nil
+    }()
+
     public let machServiceName: String
     public let identityResolutionError: String?
     private let connection: NSXPCConnection
