@@ -3,6 +3,29 @@ import Foundation
 import PXECore
 import PXEServiceKit
 
+private actor AsyncRequestGate {
+    private var isRunning = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<Result: Sendable>(
+        _ body: @Sendable () async throws -> Result
+    ) async throws -> Result {
+        while isRunning {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                waiters.append(continuation)
+            }
+        }
+        isRunning = true
+        defer {
+            isRunning = false
+            if !waiters.isEmpty {
+                waiters.removeFirst().resume()
+            }
+        }
+        return try await body()
+    }
+}
+
 @MainActor
 protocol StudioServiceFacade: AnyObject {
     var modeDescription: String { get }
@@ -1454,19 +1477,27 @@ final class ProductionStudioService: StudioServiceFacade {
         }
     }
 
+    /// Serializes every client request so overlapping heartbeat, reconcile,
+    /// refresh, and command traffic can never race the reconnect path (two
+    /// concurrent retryable failures would each reset the connection and
+    /// cancel the other's in-flight request, churning the session forever).
+    private let requestGate = AsyncRequestGate()
+
     private func performWithReconnectRetry<Result: Sendable>(
         shouldRetry: (Error) -> Bool,
         operation: @MainActor () async throws -> Result
     ) async throws -> Result {
-        do {
-            return try await operation()
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            guard shouldRetry(error) else { throw error }
-            resetConnection()
-            try await connect()
-            return try await operation()
+        try await requestGate.run {
+            do {
+                return try await operation()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard shouldRetry(error) else { throw error }
+                resetConnection()
+                try await connect()
+                return try await operation()
+            }
         }
     }
 
