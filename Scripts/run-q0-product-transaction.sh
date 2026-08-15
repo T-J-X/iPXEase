@@ -11,6 +11,8 @@ http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9091}"
 client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
 firmware="seabios"
 timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
+guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
+guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
@@ -34,6 +36,8 @@ Options:
   --mac <mac>              Unique QEMU client MAC address
   --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
   --timeout <seconds>      Bounded client runtime (default: 45)
+  --memory <megabytes>     Guest RAM (512..4096 MB; default: 1024)
+  --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..900 seconds; default: 120)
   --capture-app <path>     Paired PXEase app to launch for capture mode
@@ -83,6 +87,8 @@ while (($#)); do
     --mac) client_mac="${2:?missing MAC}"; shift 2 ;;
     --firmware) firmware="${2:?missing firmware}"; shift 2 ;;
     --timeout) timeout_seconds="${2:?missing timeout}"; shift 2 ;;
+    --memory) guest_memory_mb="${2:?missing guest memory}"; shift 2 ;;
+    --smp) guest_smp_count="${2:?missing guest smp count}"; shift 2 ;;
     --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
@@ -100,7 +106,9 @@ validate_ipv4 "$server_address"
 validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
-[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 900 )) || fail "timeout must be 5..900 seconds"
+[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 2700 )) || fail "timeout must be 5..2700 seconds"
+[[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 4096 )) || fail "memory must be 512..4096 MB"
+[[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
   [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 900 )) || fail "capture duration must be 5..900 seconds"
@@ -341,7 +349,7 @@ if [[ "$firmware" == uefi ]]; then
 fi
 
 qemu_args=(
-  "$qemu_bin" -machine q35,accel=tcg -m 1024 -smp 2
+  "$qemu_bin" -machine q35,accel=tcg -m "$guest_memory_mb" -smp "$guest_smp_count"
   -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
   -device "$nic_device_arg"
   -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
