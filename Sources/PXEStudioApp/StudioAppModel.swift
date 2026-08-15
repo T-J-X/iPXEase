@@ -70,7 +70,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
               let firmware = parseFirmware(arguments[marker + 2]),
               let httpPort = Int(arguments[marker + 5]),
               let durationSeconds = Int(arguments[marker + 6]),
-              (5...900).contains(durationSeconds),
+              (5...2700).contains(durationSeconds),
               (1...65_535).contains(httpPort) else {
             return nil
         }

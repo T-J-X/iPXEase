@@ -42,7 +42,7 @@ Options:
   --memory <megabytes>     Guest RAM (512..16384 MB; default: 1024)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
-  --capture-duration <s>   Capture lifetime (5..900 seconds; default: 120)
+  --capture-duration <s>   Capture lifetime (5..2700 seconds; default: 120)
   --capture-app <path>     Paired PXEase app to launch for capture mode
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
@@ -116,7 +116,7 @@ validate_mac "$client_mac"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
-  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 900 )) || fail "capture duration must be 5..900 seconds"
+  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 2700 )) || fail "capture duration must be 5..2700 seconds"
   [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
 fi
 command -v curl >/dev/null || fail "curl is required"
