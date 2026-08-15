@@ -1134,7 +1134,10 @@ final class StudioAppModel {
                     firmware: request.firmware,
                     durationSeconds: request.durationSeconds
                 ))
-                qualificationCaptureLog("service-started phase=\(String(describing: snapshot.phase))")
+                qualificationCaptureLog(
+                    "service-started phase=\(String(describing: snapshot.phase)) " +
+                    "status=\(snapshot.statusMessage ?? "none")"
+                )
             } catch {
                 outcome = .failed(error.localizedDescription)
                 snapshot.markConnectionStale(at: Date())

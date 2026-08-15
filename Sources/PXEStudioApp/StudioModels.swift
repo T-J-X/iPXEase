@@ -655,6 +655,7 @@ struct StudioSnapshot: Sendable {
     var connectionState: StudioObservationAvailability = .available
     var serviceInstanceID: UUID? = nil
     var phase: StudioServerPhase
+    var statusMessage: String? = nil
     var serverAddress: String
     var selectedInterface: String
     var interfaceLabel: String

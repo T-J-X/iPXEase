@@ -1626,6 +1626,7 @@ final class ProductionStudioService: StudioServiceFacade {
             connectionState: .available,
             serviceInstanceID: backend.instanceID,
             phase: adaptPhase(backend.state),
+            statusMessage: backend.statusMessage,
             serverAddress: presentation.serverAddress,
             selectedInterface: presentation.selectedInterface,
             interfaceLabel: presentation.interfaceLabel,
