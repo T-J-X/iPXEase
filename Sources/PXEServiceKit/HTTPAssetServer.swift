@@ -287,9 +287,14 @@ public final class PXEHTTPServer: @unchecked Sendable {
                 ).flatMap {
                     channel.pipeline.addHandler(HTTPConnectionQuotaHandler(token: quotaToken))
                 }.flatMap {
+                    // A slow client draining the kernel socket buffer keeps
+                    // the channel non-writable for longer than any fixed stall
+                    // window while a large body is still progressing, so a
+                    // write-stall close would truncate legitimate transfers
+                    // (a 6.6 GB live-root download died at the final
+                    // gigabytes with "connection closed prematurely"). The
+                    // idle handler bounds genuinely dead connections instead.
                     channel.pipeline.addHandler(HTTPConnectionIdleHandler(timeout: .seconds(30)))
-                }.flatMap {
-                    channel.pipeline.addHandler(HTTPWriteStallHandler(timeout: .seconds(15)))
                 }.flatMap {
                     channel.pipeline.addHandler(HTTPAssetRequestHandler(router: router, telemetry: telemetry))
                 }.flatMapError { error in
@@ -427,75 +432,6 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
 
     private func scheduleClose(context: ChannelHandlerContext) {
         scheduledClose?.cancel()
-        let channel = context.channel
-        scheduledClose = context.eventLoop.scheduleTask(in: timeout) {
-            channel.close(promise: nil)
-        }
-    }
-}
-
-/// Closes peers that stop reading a streamed file after NIO's outbound buffer
-/// becomes non-writable. This bounds retained FileRegions and connection quota.
-private final class HTTPWriteStallHandler: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
-    typealias InboundIn = HTTPServerRequestPart
-    typealias InboundOut = HTTPServerRequestPart
-    typealias OutboundIn = HTTPServerResponsePart
-    typealias OutboundOut = HTTPServerResponsePart
-
-    private let timeout: TimeAmount
-    private var scheduledClose: Scheduled<Void>?
-
-    init(timeout: TimeAmount) { self.timeout = timeout }
-
-    func handlerAdded(context: ChannelHandlerContext) {
-        if !context.channel.isWritable { scheduleClose(context: context) }
-    }
-
-    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        context.fireChannelRead(data)
-    }
-
-    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
-        // A backed-up socket must not count as a stalled transfer: a slow
-        // client draining the kernel buffer can keep the channel
-        // non-writable for longer than the stall window while the body is
-        // still progressing. Restart the stall timer on every completed
-        // write so a live large-file transfer is never closed mid-body;
-        // a connection that stops making write progress still times out.
-        let progress = context.eventLoop.makePromise(of: Void.self)
-        progress.futureResult.whenComplete { [weak self, weak context] _ in
-            guard let self, let context else { return }
-            self.scheduledClose?.cancel()
-            self.scheduledClose = nil
-            if !context.channel.isWritable {
-                self.scheduleClose(context: context)
-            }
-        }
-        context.write(data, promise: progress)
-        if let promise { promise.completeWith(progress.futureResult) }
-    }
-
-    func channelWritabilityChanged(context: ChannelHandlerContext) {
-        scheduledClose?.cancel()
-        scheduledClose = nil
-        if !context.channel.isWritable {
-            scheduleClose(context: context)
-        }
-        context.fireChannelWritabilityChanged()
-    }
-
-    func handlerRemoved(context: ChannelHandlerContext) {
-        scheduledClose?.cancel()
-        scheduledClose = nil
-    }
-
-    func channelInactive(context: ChannelHandlerContext) {
-        scheduledClose?.cancel()
-        scheduledClose = nil
-        context.fireChannelInactive()
-    }
-
-    private func scheduleClose(context: ChannelHandlerContext) {
         let channel = context.channel
         scheduledClose = context.eventLoop.scheduleTask(in: timeout) {
             channel.close(promise: nil)
