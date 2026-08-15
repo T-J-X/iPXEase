@@ -36,7 +36,7 @@ Options:
   --mac <mac>              Unique QEMU client MAC address
   --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
   --timeout <seconds>      Bounded client runtime (default: 45)
-  --memory <megabytes>     Guest RAM (512..4096 MB; default: 1024)
+  --memory <megabytes>     Guest RAM (512..8192 MB; default: 1024)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..900 seconds; default: 120)
@@ -107,7 +107,7 @@ validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 2700 )) || fail "timeout must be 5..2700 seconds"
-[[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 4096 )) || fail "memory must be 512..4096 MB"
+[[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 8192 )) || fail "memory must be 512..8192 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
