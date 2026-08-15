@@ -79,8 +79,8 @@ struct ReleaseToolingTests {
         #expect(source.contains("capture-console-user"))
         #expect(source.contains("capture-launcher-pid"))
         #expect(source.contains("/usr/bin/sudo -n -u"))
-        #expect(source.contains("/usr/bin/open -n -a"))
-        #expect(source.contains("--args"))
+        #expect(source.contains("-PXEaseQualificationCapture"))
+        #expect(source.contains("$capture_executable"))
         #expect(source.contains("capture-app-uid"))
     }
 
