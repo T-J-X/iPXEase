@@ -1,4 +1,19 @@
 {
+  "general": {
+    "enableAutoUpdate": false
+  },
+
+  "memory": {
+    "enableManagedAutoMemory": false,
+    "enableManagedAutoDream": false,
+    "enableAutoSkill": false,
+    "enableTeamMemorySync": false
+  },
+
+  "experimental": {
+    "agentTeam": false
+  },
+
   "tools": {
     "sandbox": true,
 
@@ -15,5 +30,6 @@
     "truncateToolOutputThreshold": 20000,
     "truncateToolOutputLines": 500
   },
+
   "$version": 4
 }
