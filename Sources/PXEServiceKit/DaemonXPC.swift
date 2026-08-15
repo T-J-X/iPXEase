@@ -1027,7 +1027,11 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         guard lifecycleLock.withLock({ !isInvalidated }) else { return false }
-        guard validator.validate(connection) else { return false }
+        guard validator.validate(connection) else {
+            print("[pxedaemon] xpc reject connection pid=\(connection.processIdentifier)")
+            return false
+        }
+        print("[pxedaemon] xpc accept connection pid=\(connection.processIdentifier) uid=\(connection.effectiveUserIdentifier)")
         connection.exportedInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
         let identity = DaemonXPCClientIdentity(
             processIdentifier: connection.processIdentifier,

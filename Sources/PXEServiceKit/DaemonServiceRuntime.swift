@@ -1077,12 +1077,14 @@ public actor DaemonServiceRuntime {
         guard payload.proxyModeOnly else {
             throw ServiceError.invalidConfiguration("Full DHCP mode is not supported; proxy mode is mandatory.")
         }
+        print("[pxedaemon] startServer begin capture=\(payload.qualificationCapture != nil ? payload.qualificationCapture!.durationSeconds : 0)s uid=\(client.effectiveUserIdentifier) pid=\(client.processIdentifier)")
         let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .startServer,
             target: "server:\(payload.interfaceName)",
             client: client
         )
+        print("[pxedaemon] startServer authorize ok uid=\(client.effectiveUserIdentifier)")
         guard !(payload.qualificationCapture != nil && coordinator != nil) else {
             throw ServiceError.serviceAlreadyRunning
         }
@@ -1284,7 +1286,9 @@ public actor DaemonServiceRuntime {
             ),
             smb: smb,
             windowsSessions: windowsSessions,
-            leaseTimeToLive: coreConfiguration.leaseTimeoutSeconds
+            leaseTimeToLive: payload.qualificationCapture.map {
+                Double($0.durationSeconds) + 60
+            } ?? coreConfiguration.leaseTimeoutSeconds
         )
         guard stopGeneration == admittedStopGeneration else {
             throw CancellationError()
@@ -1307,7 +1311,9 @@ public actor DaemonServiceRuntime {
             activeGeneration: initialPublication.generationID.uuidString.lowercased()
         )
         await recordStateTransition(.starting)
+        print("[pxedaemon] coordinator.start begin")
         let lease = try await coordinator.start(startConfiguration)
+        print("[pxedaemon] coordinator.start ok lease=\(lease.id.uuidString)")
         guard stopGeneration == admittedStopGeneration else {
             try? await coordinator.stop(force: true)
             throw CancellationError()
@@ -1333,6 +1339,7 @@ public actor DaemonServiceRuntime {
         await recordRevisionChange()
         } catch {
             let startupError = error
+            print("[pxedaemon] startServer failed: \(startupError)")
             await recordStateTransition(.failed)
             if lease == nil {
                 if let failedCoordinator = coordinator {

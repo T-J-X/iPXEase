@@ -3475,6 +3475,11 @@ final class StudioAppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: heartbeatInterval)
                 guard !Task.isCancelled else { return }
+                // A qualification-capture session owns a bounded transaction:
+                // the daemon grants it a capture-scoped lease (no renewal
+                // needed) and concurrent heartbeat traffic on the shared XPC
+                // connection would only disturb the in-flight start request.
+                if self.qualificationCaptureActive { continue }
                 if self.usesPrivilegedService,
                    self.helperStatus == .enabled,
                    !self.isOnline,
