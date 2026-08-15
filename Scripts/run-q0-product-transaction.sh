@@ -14,6 +14,7 @@ display_mode="none"
 timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
 guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
+guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
@@ -41,6 +42,8 @@ Options:
   --timeout <seconds>      Bounded client runtime (default: 45)
   --memory <megabytes>     Guest RAM (512..16384 MB; default: 1024)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
+  --disk <megabytes>       Virtual install disk (sparse raw, retained with the
+                          evidence; 0 = diskless PXE client; default: 0)
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..2700 seconds; default: 120)
   --capture-app <path>     Paired PXEase app to launch for capture mode
@@ -93,6 +96,7 @@ while (($#)); do
     --timeout) timeout_seconds="${2:?missing timeout}"; shift 2 ;;
     --memory) guest_memory_mb="${2:?missing guest memory}"; shift 2 ;;
     --smp) guest_smp_count="${2:?missing guest smp count}"; shift 2 ;;
+    --disk) guest_disk_mb="${2:?missing guest disk size}"; shift 2 ;;
     --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
@@ -114,6 +118,7 @@ validate_mac "$client_mac"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 2700 )) || fail "timeout must be 5..2700 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 16384 )) || fail "memory must be 512..16384 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
+[[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
   [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 2700 )) || fail "capture duration must be 5..2700 seconds"
@@ -356,6 +361,17 @@ if [[ "$display_mode" == cocoa ]]; then
   qemu_args+=(-display cocoa -serial mon:stdio -monitor none)
 else
   qemu_args+=(-display none -nographic -serial mon:stdio -monitor none)
+fi
+if (( guest_disk_mb > 0 )); then
+  # Attended installs need a target disk: a sparse raw image retained with
+  # the evidence. The guest sees it as a plain virtio disk.
+  install_disk="$evidence_root/install-disk.img"
+  /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
+    || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
+  qemu_args+=(
+    -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
+    -device "virtio-blk-pci,drive=install"
+  )
 fi
 # Canonical S21: OVMF must acquire the first-stage NBP over the network.
 # No -kernel/-cdrom/loader shortcut is allowed here; the only firmware inputs
