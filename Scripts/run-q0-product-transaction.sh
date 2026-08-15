@@ -261,7 +261,18 @@ if [[ -n "$capture_image_id" ]]; then
 
   /usr/bin/pkill -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
   /usr/bin/killall -9 PXEStudioDaemon 2>/dev/null || true
-  sleep 1
+  # Wait for launchd to respawn the freshly-killed daemon so the capture app
+  # never races the mach-service registration window.
+  daemon_ready=0
+  for _ in {1..30}; do
+    if /usr/bin/pgrep -f "Contents/Library/LaunchServices/PXEStudioDaemon" >/dev/null 2>&1; then
+      daemon_ready=1
+      break
+    fi
+    sleep 0.5
+  done
+  (( daemon_ready )) || fail "daemon did not respawn within the bounded window"
+  sleep 2
 
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" \
