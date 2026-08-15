@@ -1,0 +1,49 @@
+{
+  "_comment": "Template only. Review and merge deliberately; do not install blindly. Human Gates still apply.",
+  "tools": {
+    "approvalMode": "default"
+  },
+  "permissions": {
+    "ask": [
+      "Bash(sudo *)",
+      "Bash(git fetch *)",
+      "Bash(git push *)",
+      "Bash(git merge *)",
+      "Bash(git tag *)",
+      "Bash(installer *)",
+      "Bash(pkgutil *)",
+      "Bash(launchctl *)",
+      "Bash(networksetup *)",
+      "Bash(ifconfig *)",
+      "Bash(pfctl *)",
+      "Bash(diskutil *)",
+      "Bash(qemu-system-*)",
+      "Bash(tcpdump *)",
+      "Bash(kill *)",
+      "Bash(pkill *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(security *)"
+    ],
+    "deny": [
+      "Bash(git push --force *)",
+      "Bash(git push --force-with-lease *)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean -fd*)",
+      "Bash(rm -rf / *)",
+      "Bash(mkfs*)",
+      "Bash(fdisk *)",
+      "Read(//Users/terry/.ssh/**)",
+      "Read(//Users/terry/.aws/**)",
+      "Read(//Users/terry/.config/gcloud/**)",
+      "Read(.env)",
+      "Read(.env.*)",
+      "Bash(rm -rf /)",
+      "Bash(rm -rf ~*)",
+      "Bash(security find-generic-password * -w*)",
+      "Bash(security find-internet-password * -w*)"
+    ]
+  }
+}

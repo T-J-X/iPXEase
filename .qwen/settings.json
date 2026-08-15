@@ -1,12 +1,19 @@
 {
-    "tools": {
-        "sandbox": true,
-        "computerUse": {
-            "enabled": true,
-            "maxImageDimension": 1280
-        },
-        "toolSearch": {
-            "enabled": false
-        }
-    }
+  "tools": {
+    "sandbox": true,
+
+    "computerUse": {
+      "enabled": true,
+      "maxImageDimension": 1280,
+      "idleTimeoutMs": 300000
+    },
+
+    "toolSearch": {
+      "enabled": false
+    },
+
+    "truncateToolOutputThreshold": 20000,
+    "truncateToolOutputLines": 500
+  },
+  "$version": 4
 }
