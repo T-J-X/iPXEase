@@ -456,7 +456,23 @@ private final class HTTPWriteStallHandler: ChannelDuplexHandler, RemovableChanne
     }
 
     func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
-        context.write(data, promise: promise)
+        // A backed-up socket must not count as a stalled transfer: a slow
+        // client draining the kernel buffer can keep the channel
+        // non-writable for longer than the stall window while the body is
+        // still progressing. Restart the stall timer on every completed
+        // write so a live large-file transfer is never closed mid-body;
+        // a connection that stops making write progress still times out.
+        let progress = context.eventLoop.makePromise(of: Void.self)
+        progress.futureResult.whenComplete { [weak self, weak context] _ in
+            guard let self, let context else { return }
+            self.scheduledClose?.cancel()
+            self.scheduledClose = nil
+            if !context.channel.isWritable {
+                self.scheduleClose(context: context)
+            }
+        }
+        context.write(data, promise: progress)
+        if let promise { promise.completeWith(progress.futureResult) }
     }
 
     func channelWritabilityChanged(context: ChannelHandlerContext) {
