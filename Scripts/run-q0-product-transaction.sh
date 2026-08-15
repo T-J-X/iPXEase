@@ -219,8 +219,17 @@ cleanup() {
     print "capture-launcher-pid: ${capture_launcher_pid:-none}"
     print "capture-console-user: ${capture_console_user:-none}"
     print "capture-console-uid: ${capture_console_uid:-none}"
+    if [[ "$firmware" == uefi ]]; then
+      print "ovmf-vars-runtime-sha256-after: $(shasum -a 256 "$vars_copy" 2>/dev/null | awk '{print $1}')"
+    fi
     print "remaining-capture-app-processes: $(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; else print none; fi)"
   } > "$cleanup_log"
+  # Service-side request evidence for the firmware acquisition leg. The daemon
+  # log is root-only; the launcher is already root here.
+  if [[ -r "/Library/Application Support/PXE Studio/Logs/dnsmasq.log" ]]; then
+    tail -n 400 "/Library/Application Support/PXE Studio/Logs/dnsmasq.log" \
+      > "$evidence_root/dnsmasq.log.tail" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT INT TERM
 
@@ -289,12 +298,17 @@ done
 (( ready )) || fail "PXEase did not expose a bootable menu within the bounded startup window"
 
 nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
+nic_rom_path=""
+nic_rom_sha256=""
 if [[ "$firmware" == uefi ]]; then
   if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
-    nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=/opt/homebrew/share/qemu/efi-virtio.rom,bootindex=1"
+    nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
+    nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
   elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
-    nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=/opt/homebrew/share/qemu/efi-e1000.rom,bootindex=1"
+    nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
+    nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
   fi
+  [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
 fi
 
 qemu_args=(
@@ -304,11 +318,13 @@ qemu_args=(
   -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
   -display none -nographic -serial mon:stdio -monitor none
 )
+# Canonical S21: OVMF must acquire the first-stage NBP over the network.
+# No -kernel/-cdrom/loader shortcut is allowed here; the only firmware inputs
+# are the OVMF pflash CODE image and a writable per-run VARS copy.
 if [[ "$firmware" == uefi ]]; then
   qemu_args+=(
     -drive "if=pflash,format=raw,file=$ovmf_code,readonly=on"
     -drive "if=pflash,format=raw,file=$vars_copy"
-    -kernel "$project_root/Resources/App/ThirdParty/ipxeboot/x86_64/ipxe.efi"
   )
 fi
 
@@ -334,6 +350,19 @@ fi
     print "menu-eligibility: no boot entry present"
   fi
   print "qemu-version: $("$qemu_bin" --version | head -n 1)"
+  print "qemu-path: $(command -v "$qemu_bin")"
+  print "qemu-sha256: $(shasum -a 256 "$(command -v "$qemu_bin")" | awk '{print $1}')"
+  if [[ "$firmware" == uefi ]]; then
+    print "ovmf-code-path: $ovmf_code"
+    print "ovmf-code-sha256: $(shasum -a 256 "$ovmf_code" | awk '{print $1}')"
+    print "ovmf-vars-template-path: $ovmf_vars"
+    print "ovmf-vars-template-sha256: $(shasum -a 256 "$ovmf_vars" | awk '{print $1}')"
+    print "ovmf-vars-runtime-path: $vars_copy"
+    print "ovmf-vars-runtime-sha256-before: $(shasum -a 256 "$vars_copy" | awk '{print $1}')"
+    print "nic-rom-path: ${nic_rom_path:-none}"
+    print "nic-rom-sha256: ${nic_rom_sha256:-none}"
+    print "nic-rom-role: ${nic_rom_path:+NIC_BOOT_FIRMWARE}"
+  fi
   print -n "command:"
   printf ' %q' "${qemu_args[@]}"
   print
@@ -465,6 +494,31 @@ with open(out_path, "w", encoding="utf-8") as handle:
         handle,
         indent=2,
     )
+
+# Bounded periodic screendumps for terminal-outcome evidence while the guest
+# runs. The VGA console is present even with -display none. The loop ends when
+# the socket closes (QEMU exited) or after 60 captures (15s x 15min bound).
+import os
+screenshot_dir = os.path.join(os.path.dirname(out_path), "screenshots")
+os.makedirs(screenshot_dir, exist_ok=True)
+try:
+    for _ in range(60):
+        time.sleep(15.0)
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        shot_path = os.path.join(screenshot_dir, "qemu-" + stamp + ".png")
+        stream.write(
+            json.dumps(
+                {
+                    "execute": "screendump",
+                    "arguments": {"filename": shot_path, "format": "png"},
+                }
+            ).encode("utf-8")
+            + b"\n"
+        )
+        stream.flush()
+        read_response(stream)
+except (RuntimeError, OSError):
+    pass
 PYEOF
 ) &
 qmp_pid=$!
