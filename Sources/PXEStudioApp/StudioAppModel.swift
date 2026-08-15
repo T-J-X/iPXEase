@@ -238,6 +238,8 @@ final class StudioAppModel {
         operations.hasActiveOperation(in: .librarySource)
     }
     var presentedError: String?
+    var testClientStatus: PXECore.TestClientStatus?
+    @ObservationIgnored private var testClientPollTask: Task<Void, Never>?
     var librarySourceCacheNotice: String?
     var lastCommandLabel: String? { operations.mostRecentActiveLabel }
     var helperStatus: HelperRegistrationStatus = .notFound
@@ -3575,6 +3577,66 @@ final class StudioAppModel {
                 reason: "The system entered sleep; helper connectivity is stale until wake."
             )
             presentedError = "Helper observation was marked unavailable while the system was sleeping."
+        }
+    }
+
+    /// App-native test boot: publish the recipe-driven menu for a ready image
+    /// and ask the daemon to launch the QEMU client - no terminal commands.
+    func launchTestBoot(
+        firmware: PXECore.FirmwareMode,
+        diskMegabytes: Int = 0,
+        displayCocoa: Bool = true
+    ) async {
+        guard let image = snapshot.images.first(where: { $0.readiness == .ready }) else {
+            presentedError = "Import and verify an image before launching a test boot."
+            return
+        }
+        do {
+            if snapshot.phase != .online {
+                let startSnapshot = try await service.startQualificationCapture(
+                    configuration: currentConfiguration,
+                    imageID: image.id,
+                    firmware: firmware,
+                    durationSeconds: 2700
+                )
+                applySnapshot(startSnapshot)
+            }
+            let status = try await service.launchTestClient(
+                interfaceName: interfaceName,
+                firmware: firmware,
+                diskMegabytes: diskMegabytes,
+                displayCocoa: displayCocoa
+            )
+            testClientStatus = status
+            presentedError = nil
+            startTestClientPolling()
+        } catch {
+            presentedError = "The test boot could not start: \(error.localizedDescription)"
+        }
+    }
+
+    func stopTestBoot() async {
+        testClientPollTask?.cancel()
+        testClientPollTask = nil
+        do {
+            testClientStatus = try await service.stopTestClient()
+        } catch {
+            presentedError = "The test boot could not be stopped: \(error.localizedDescription)"
+        }
+    }
+
+    private func startTestClientPolling() {
+        testClientPollTask?.cancel()
+        testClientPollTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                if let status = try? await self.service.testClientStatus() {
+                    self.testClientStatus = status
+                    if !status.running { return }
+                }
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 import Charts
 import Foundation
 import SwiftUI
+import PXECore
 
 struct StudioOverviewView: View {
     static let offlineStatusDetail = "Review preflight, then advertise only boot entries backed by current readiness evidence without replacing router DHCP."
@@ -24,6 +25,8 @@ struct StudioOverviewView: View {
                 )
 
                 operationalStatus
+
+                testBootPanel
 
                 if let blocker = blockers.first {
                     StudioNotice(
@@ -158,6 +161,84 @@ struct StudioOverviewView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// App-native PXE test client: one click boots a QEMU client against the
+    /// published menu - no terminal commands. The window opens on screen and
+    /// the serial stream is shown live.
+    @State private var testBootFirmware: PXECore.FirmwareMode = .uefiX64
+    @State private var testBootDiskMB: Int = 65_536
+    @State private var testBootSheetPresented = false
+
+    private var testBootPanel: some View {
+        StudioCard(padding: StudioSpacing.xLarge) {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack {
+                    Label("Test boot", systemImage: "laptopcomputer.and.arrow.down")
+                        .font(StudioTypography.groupTitle)
+                    Spacer()
+                    if let status = model.testClientStatus, status.running {
+                        Button("Stop") {
+                            Task { await model.stopTestBoot() }
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        Button("Test Boot…") {
+                            testBootSheetPresented = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.readyImageCount == 0)
+                    }
+                }
+                if let status = model.testClientStatus, status.running {
+                    Label("QEMU client running\(status.evidenceRoot.map { " - \($0)" } ?? "")", systemImage: "play.circle.fill")
+                        .font(StudioTypography.caption)
+                    if !status.serialTail.isEmpty {
+                        ScrollView {
+                            Text(status.serialTail)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxHeight: 220)
+                        .background(StudioPalette.workspacePanel.opacity(0.6))
+                        .clipShape(RoundedRectangle(cornerRadius: StudioSpacing.medium))
+                    }
+                } else {
+                    Text("Boot a QEMU PXE client against the published menu. The client window opens on screen; firmware, disk, and presentation are configurable.")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .sheet(isPresented: $testBootSheetPresented) {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                Text("Test boot").font(.title2.bold())
+                Picker("Firmware", selection: $testBootFirmware) {
+                    Text("UEFI (OVMF)").tag(PXECore.FirmwareMode.uefiX64)
+                    Text("Legacy BIOS (SeaBIOS)").tag(PXECore.FirmwareMode.legacyBIOS)
+                }
+                .pickerStyle(.segmented)
+                Toggle("64 GB install disk", isOn: Binding(
+                    get: { testBootDiskMB > 0 },
+                    set: { testBootDiskMB = $0 ? 65_536 : 0 }
+                ))
+                HStack {
+                    Button("Cancel") { testBootSheetPresented = false }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                    Button("Launch") {
+                        testBootSheetPresented = false
+                        let firmware = testBootFirmware
+                        let disk = testBootDiskMB
+                        Task { await model.launchTestBoot(firmware: firmware, diskMegabytes: disk, displayCocoa: true) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(StudioSpacing.xLarge)
+            .frame(minWidth: 420)
         }
     }
 

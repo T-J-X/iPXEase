@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import CommonCrypto
 import PXECore
 
 public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
@@ -551,6 +552,27 @@ public actor DaemonServiceRuntime {
                 response = .success(
                     for: request,
                     payload: .qualificationEvidenceRevoked(revoked)
+                )
+            case .launchTestClient(let payload):
+                let status = try await launchTestClient(
+                    payload,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(
+                    for: request,
+                    payload: .testClientLaunched(status)
+                )
+            case .stopTestClient(let payload):
+                let status = try await stopTestClient(payload)
+                response = .success(
+                    for: request,
+                    payload: .testClientStopped(status)
+                )
+            case .testClientStatus(let payload):
+                response = .success(
+                    for: request,
+                    payload: .testClientStatus(testClientStatus(payload))
                 )
             case .diagnostics(let payload):
                 try await authorizeSensitiveRead(client: client)
@@ -3779,6 +3801,159 @@ public actor DaemonServiceRuntime {
         revision &+= 1
         await recordRevisionChange()
         return revoked
+    }
+
+    // MARK: - App-driven test client
+
+    /// The dev-lane launcher whitelist: the only executable the daemon may
+    /// spawn for app-driven test boots, plus the hash-bound OVMF pair the
+    /// launcher may be pointed at.
+    private static let testClientLauncherPath = "/Users/terry/Documents/PXE/Scripts/run-q0-product-transaction.sh"
+    private static let adoptedOVMFCodeSHA256 = "b44425a582c7ca4f92662942c63d4ed94cbb365d04f62b7428e048cc88cfc22d"
+    private static let adoptedOVMFVarsSHA256 = "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+    private static let testClientEvidenceBase = "/Users/terry/Documents/PXE-Evidence"
+    private var testClientPID: Int32?
+    private var testClientEvidenceRoot: String?
+    private var testClientMAC: String?
+
+    private func launchTestClient(
+        _ payload: DaemonTestClientLaunchPayload,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.TestClientStatus {
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .startServer,
+            target: "test-client:\(payload.firmware.rawValue)",
+            client: client
+        )
+        if let pid = testClientPID, Self.processIsAlive(pid) {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        guard payload.firmware == .legacyBIOS || payload.firmware == .uefiX64 else {
+            throw ServiceError.invalidConfiguration("The test-client firmware must be BIOS or UEFI.")
+        }
+        guard (5...2700).contains(payload.captureDurationSeconds),
+              (5...2700).contains(payload.timeoutSeconds),
+              (0...262_144).contains(payload.diskMegabytes) else {
+            throw ServiceError.invalidConfiguration("The test-client bounds are invalid.")
+        }
+        guard FileManager.default.isExecutableFile(atPath: Self.testClientLauncherPath) else {
+            throw ServiceError.invalidConfiguration("The test-client launcher is unavailable.")
+        }
+        let ovmf = try await Self.stageAdoptedOVMF()
+        let mac = String(format: "52:54:00:12:34:%02x", Int.random(in: 0...255))
+        let server = serviceConfiguration?.serverAddress.rawValue ?? "192.168.68.107"
+        let port = serviceConfiguration?.httpPort ?? 9090
+        var arguments = [
+            Self.testClientLauncherPath,
+            "--interface", payload.interfaceName,
+            "--server", server,
+            "--http-port", "\(port)",
+            "--firmware", payload.firmware == .uefiX64 ? "uefi" : "seabios",
+            "--mac", mac,
+            "--timeout", "\(payload.timeoutSeconds)",
+            "--memory", "16384",
+            "--smp", "4",
+            "--disk", "\(payload.diskMegabytes)",
+            "--display", payload.displayCocoa ? "cocoa" : "none",
+        ]
+        if let ovmf {
+            arguments += ["--ovmf-code", ovmf.code, "--ovmf-vars", ovmf.vars]
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        testClientPID = process.processIdentifier
+        testClientMAC = mac
+        testClientEvidenceRoot = nil
+        print("[pxedaemon] test client launched pid=\(process.processIdentifier) mac=\(mac) fw=\(payload.firmware.rawValue)")
+        return testClientStatus(DaemonTestClientStatusRequest())
+    }
+
+    private func stopTestClient(_ payload: DaemonTestClientStopPayload) async -> PXECore.TestClientStatus {
+        if let pid = testClientPID {
+            kill(pid, SIGINT)
+            try? await Task.sleep(for: .seconds(2))
+            if Self.processIsAlive(pid) { kill(pid, SIGTERM) }
+            try? await Task.sleep(for: .seconds(1))
+            if Self.processIsAlive(pid) { kill(pid, SIGKILL) }
+        }
+        testClientPID = nil
+        print("[pxedaemon] test client stopped")
+        return testClientStatus(DaemonTestClientStatusRequest(evidenceRoot: payload.evidenceRoot))
+    }
+
+    private func testClientStatus(_ payload: DaemonTestClientStatusRequest) -> PXECore.TestClientStatus {
+        let pid = testClientPID
+        let running = pid.map(Self.processIsAlive) ?? false
+        var root = payload.evidenceRoot ?? testClientEvidenceRoot
+        if root == nil {
+            // Resolve the newest launcher root under the evidence base.
+            let base = URL(fileURLWithPath: Self.testClientEvidenceBase)
+            let day = Calendar.current.component(.day, from: Date())
+            let candidates = (try? FileManager.default.contentsOfDirectory(
+                at: base.appendingPathComponent("\(Calendar.current.component(.year, from: Date()))-08-\(String(format: "%02d", day))"),
+                includingPropertiesForKeys: [.contentModificationDateKey]
+            )) ?? []
+            root = candidates
+                .filter { $0.lastPathComponent.hasPrefix("q0-product-") }
+                .sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+                           > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+                .first?.path
+            testClientEvidenceRoot = root
+        }
+        var serialTail = ""
+        if let root {
+            let serial = URL(fileURLWithPath: root).appendingPathComponent("serial.log")
+            if let data = try? Data(contentsOf: serial, options: .mappedIfSafe),
+               data.count > 32_768 {
+                serialTail = String(decoding: data.suffix(32_768), as: UTF8.self)
+            } else if let data = try? Data(contentsOf: serial) {
+                serialTail = String(decoding: data, as: UTF8.self)
+            }
+        }
+        let startedAt = root.flatMap { rootPath -> Date? in
+            (try? URL(fileURLWithPath: rootPath).resourceValues(forKeys: [.creationDateKey]))?.creationDate
+        }
+        return PXECore.TestClientStatus(
+            evidenceRoot: root,
+            running: running,
+            qemuPID: pid,
+            serialTail: serialTail,
+            startedAt: startedAt
+        )
+    }
+
+    private static func processIsAlive(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    private static func stageAdoptedOVMF() async throws -> (code: String, vars: String)? {
+        let stateFirmware = URL(fileURLWithPath: "/Library/Application Support/PXE Studio/State/firmware")
+        try? FileManager.default.createDirectory(at: stateFirmware, withIntermediateDirectories: true)
+        let codePath = stateFirmware.appendingPathComponent("OVMF_CODE_4M.fd")
+        let varsPath = stateFirmware.appendingPathComponent("OVMF_VARS_4M.fd")
+        if let data = try? Data(contentsOf: codePath),
+           Self.sha256Hex(data) == Self.adoptedOVMFCodeSHA256,
+           let varsData = try? Data(contentsOf: varsPath),
+           Self.sha256Hex(varsData) == Self.adoptedOVMFVarsSHA256 {
+            return (codePath.path, varsPath.path)
+        }
+        return nil
+    }
+
+    private static func sha256Hex(_ data: Data) -> String {
+        data.withUnsafeBytes { bytes in
+            var hash = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+            CC_SHA256(bytes.baseAddress, CC_LONG(data.count), &hash)
+            return hash.map { String(format: "%02x", $0) }.joined()
+        }
     }
 
     private func serviceEventPage(

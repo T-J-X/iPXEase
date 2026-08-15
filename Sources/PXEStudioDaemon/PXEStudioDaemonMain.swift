@@ -100,7 +100,8 @@ struct PXEStudioDaemonMain {
                              .listDownloads, .installUserTrustedDownloadSource,
                              .removeUserTrustedDownloadSource, .createDownloadJob,
                              .controlDownloadJob, .acceptQualificationEvidence,
-                             .revokeQualificationEvidence, .listServiceEvents:
+                             .revokeQualificationEvidence, .launchTestClient,
+                             .stopTestClient, .testClientStatus, .listServiceEvents:
                             .failure(
                                 for: request,
                                 error: PXECore.ServiceErrorDTO(

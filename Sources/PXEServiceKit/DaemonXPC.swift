@@ -38,6 +38,9 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case controlDownloadJob
     case acceptQualificationEvidence
     case revokeQualificationEvidence
+    case launchTestClient
+    case stopTestClient
+    case testClientStatus
     case diagnostics
 }
 
@@ -161,6 +164,44 @@ public struct DaemonHeartbeatPayload: Codable, Sendable, Equatable {
     public init(processIdentifier: Int32) { self.processIdentifier = processIdentifier }
 }
 
+public struct DaemonTestClientLaunchPayload: Codable, Sendable, Equatable {
+    public var interfaceName: String
+    public var firmware: PXECore.FirmwareMode
+    public var captureImageID: UUID?
+    public var captureDurationSeconds: Int
+    public var diskMegabytes: Int
+    public var displayCocoa: Bool
+    public var timeoutSeconds: Int
+
+    public init(
+        interfaceName: String,
+        firmware: PXECore.FirmwareMode,
+        captureImageID: UUID?,
+        captureDurationSeconds: Int = 2700,
+        diskMegabytes: Int = 0,
+        displayCocoa: Bool = true,
+        timeoutSeconds: Int = 2700
+    ) {
+        self.interfaceName = interfaceName
+        self.firmware = firmware
+        self.captureImageID = captureImageID
+        self.captureDurationSeconds = captureDurationSeconds
+        self.diskMegabytes = diskMegabytes
+        self.displayCocoa = displayCocoa
+        self.timeoutSeconds = timeoutSeconds
+    }
+}
+
+public struct DaemonTestClientStopPayload: Codable, Sendable, Equatable {
+    public var evidenceRoot: String?
+    public init(evidenceRoot: String? = nil) { self.evidenceRoot = evidenceRoot }
+}
+
+public struct DaemonTestClientStatusRequest: Codable, Sendable, Equatable {
+    public var evidenceRoot: String?
+    public init(evidenceRoot: String? = nil) { self.evidenceRoot = evidenceRoot }
+}
+
 public struct DaemonQualificationEvidenceAcceptPayload: Codable, Sendable, Equatable {
     public var record: PXECore.QualificationEvidenceRecord
 
@@ -215,6 +256,9 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case controlDownloadJob(PXECore.DownloadJobControlRequest)
     case acceptQualificationEvidence(DaemonQualificationEvidenceAcceptPayload)
     case revokeQualificationEvidence(DaemonQualificationEvidenceRevokePayload)
+    case launchTestClient(DaemonTestClientLaunchPayload)
+    case stopTestClient(DaemonTestClientStopPayload)
+    case testClientStatus(DaemonTestClientStatusRequest)
     case diagnostics(DaemonDiagnosticPayload)
 
     public var kind: DaemonXPCRequestKind {
@@ -254,6 +298,9 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .controlDownloadJob: .controlDownloadJob
         case .acceptQualificationEvidence: .acceptQualificationEvidence
         case .revokeQualificationEvidence: .revokeQualificationEvidence
+        case .launchTestClient: .launchTestClient
+        case .stopTestClient: .stopTestClient
+        case .testClientStatus: .testClientStatus
         case .diagnostics: .diagnostics
         }
     }
@@ -263,6 +310,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .importImage, .attachImageLocation, .reconcileLibrarySourceObservation,
              .prepareReferencedImage: 7_200
         case .start, .stop: 300
+        case .launchTestClient: 300
         case .installRecipePack: 120
         case .diagnostics: 120
         default: 30
@@ -306,6 +354,9 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case downloadJobControlled(PXECore.DownloadJobMutationResult)
     case qualificationEvidenceAccepted(PXECore.QualificationEvidenceRecord)
     case qualificationEvidenceRevoked(PXECore.QualificationEvidenceRecord)
+    case testClientLaunched(PXECore.TestClientStatus)
+    case testClientStopped(PXECore.TestClientStatus)
+    case testClientStatus(PXECore.TestClientStatus)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
 
     public var kind: DaemonXPCRequestKind {
@@ -345,6 +396,9 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .downloadJobControlled: .controlDownloadJob
         case .qualificationEvidenceAccepted: .acceptQualificationEvidence
         case .qualificationEvidenceRevoked: .revokeQualificationEvidence
+        case .testClientLaunched: .launchTestClient
+        case .testClientStopped: .stopTestClient
+        case .testClientStatus: .testClientStatus
         case .diagnosticsCompleted: .diagnostics
         }
     }
@@ -1422,7 +1476,9 @@ extension DaemonXPCRequestKind {
              .installRecipePack, .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
              .createDownloadJob, .controlDownloadJob,
-             .acceptQualificationEvidence, .revokeQualificationEvidence: .mutation
+             .acceptQualificationEvidence, .revokeQualificationEvidence,
+             .launchTestClient, .stopTestClient: .mutation
+        case .testClientStatus: .control
         }
     }
 }

@@ -44,6 +44,14 @@ protocol StudioServiceFacade: AnyObject {
     func refreshSnapshot() async throws -> StudioSnapshot
     func importImage(from url: URL) async throws -> StudioSnapshot
     func removeImage(id: UUID) async throws -> StudioSnapshot
+    func launchTestClient(
+        interfaceName: String,
+        firmware: PXECore.FirmwareMode,
+        diskMegabytes: Int,
+        displayCocoa: Bool
+    ) async throws -> PXECore.TestClientStatus
+    func stopTestClient() async throws -> PXECore.TestClientStatus
+    func testClientStatus() async throws -> PXECore.TestClientStatus
     func claimManagementOwner(proof: Data) async throws
     func listLibrarySources() async throws -> StudioLibrarySourceListing
     func listRecipePacks() async throws -> PXECore.RecipePackListing
@@ -309,6 +317,46 @@ final class ProductionStudioService: StudioServiceFacade {
                 requestsInteractiveAuthorization: proof.isEmpty
             )
         ))
+    }
+
+    func launchTestClient(
+        interfaceName: String,
+        firmware: PXECore.FirmwareMode,
+        diskMegabytes: Int,
+        displayCocoa: Bool
+    ) async throws -> PXECore.TestClientStatus {
+        try await connect()
+        let response = try await client.send(payload: .launchTestClient(
+            DaemonTestClientLaunchPayload(
+                interfaceName: interfaceName,
+                firmware: firmware,
+                captureImageID: nil,
+                diskMegabytes: diskMegabytes,
+                displayCocoa: displayCocoa
+            )
+        ))
+        guard case .testClientLaunched(let status) = response else {
+            throw ServiceError.invalidConfiguration("The helper returned an unexpected test-client response.")
+        }
+        return status
+    }
+
+    func stopTestClient() async throws -> PXECore.TestClientStatus {
+        try await connect()
+        let response = try await client.send(payload: .stopTestClient(DaemonTestClientStopPayload()))
+        guard case .testClientStopped(let status) = response else {
+            throw ServiceError.invalidConfiguration("The helper returned an unexpected test-client stop response.")
+        }
+        return status
+    }
+
+    func testClientStatus() async throws -> PXECore.TestClientStatus {
+        try await connect()
+        let response = try await client.send(payload: .testClientStatus(DaemonTestClientStatusRequest()))
+        guard case .testClientStatus(let status) = response else {
+            throw ServiceError.invalidConfiguration("The helper returned an unexpected test-client status response.")
+        }
+        return status
     }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {

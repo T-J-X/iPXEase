@@ -54,6 +54,28 @@ public enum FirmwareMode: String, Codable, CaseIterable, Hashable, Sendable {
     case uefiX64
 }
 
+public struct TestClientStatus: Codable, Sendable, Equatable {
+    public var evidenceRoot: String?
+    public var running: Bool
+    public var qemuPID: Int32?
+    public var serialTail: String
+    public var startedAt: Date?
+
+    public init(
+        evidenceRoot: String? = nil,
+        running: Bool = false,
+        qemuPID: Int32? = nil,
+        serialTail: String = "",
+        startedAt: Date? = nil
+    ) {
+        self.evidenceRoot = evidenceRoot
+        self.running = running
+        self.qemuPID = qemuPID
+        self.serialTail = serialTail
+        self.startedAt = startedAt
+    }
+}
+
 public enum SecureBootPolicy: String, Codable, CaseIterable, Hashable, Sendable {
     case required
     case supported

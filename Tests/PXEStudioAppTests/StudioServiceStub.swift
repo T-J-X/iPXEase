@@ -88,6 +88,10 @@ final class StudioServiceStub: StudioServiceFacade {
     var refreshSnapshotHandler: (() async throws -> StudioSnapshot)?
     var stopResults: [Result<StudioSnapshot, any Error>] = []
     var stopCalls = 0
+    var testClientLaunchCalls = 0
+    var testClientStopCalls = 0
+    var testClientStatusCalls = 0
+    var testClientStatusResult = PXECore.TestClientStatus(running: false)
     var helperMaintenanceResults: [Result<StudioSnapshot, any Error>] = []
     var helperMaintenanceCalls = 0
     var diagnosticResults: [Result<StudioSnapshot, any Error>] = []
@@ -105,6 +109,23 @@ final class StudioServiceStub: StudioServiceFacade {
         firmware _: PXECore.FirmwareMode,
         durationSeconds _: Int
     ) async throws -> StudioSnapshot { initialSnapshot }
+    func launchTestClient(
+        interfaceName _: String,
+        firmware _: PXECore.FirmwareMode,
+        diskMegabytes _: Int,
+        displayCocoa _: Bool
+    ) async throws -> PXECore.TestClientStatus {
+        testClientLaunchCalls += 1
+        return testClientStatusResult
+    }
+    func stopTestClient() async throws -> PXECore.TestClientStatus {
+        testClientStopCalls += 1
+        return PXECore.TestClientStatus(running: false)
+    }
+    func testClientStatus() async throws -> PXECore.TestClientStatus {
+        testClientStatusCalls += 1
+        return testClientStatusResult
+    }
     func stop() async throws -> StudioSnapshot {
         stopCalls += 1
         guard !stopResults.isEmpty else { return initialSnapshot }
