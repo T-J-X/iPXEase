@@ -527,27 +527,32 @@ with open(out_path, "w", encoding="utf-8") as handle:
 # Bounded periodic screendumps for terminal-outcome evidence while the guest
 # runs. The VGA console is present even with -display none. The loop ends when
 # the socket closes (QEMU exited) or after 60 captures (15s x 15min bound).
+# A slow QMP response under TCG load skips that interval instead of ending the
+# whole capture loop.
 import os
 screenshot_dir = os.path.join(os.path.dirname(out_path), "screenshots")
 os.makedirs(screenshot_dir, exist_ok=True)
-try:
-    for _ in range(60):
-        time.sleep(15.0)
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        shot_path = os.path.join(screenshot_dir, "qemu-" + stamp + ".png")
-        stream.write(
-            json.dumps(
-                {
-                    "execute": "screendump",
-                    "arguments": {"filename": shot_path, "format": "png"},
-                }
-            ).encode("utf-8")
-            + b"\n"
-        )
+sock.settimeout(10.0)
+for _ in range(60):
+    time.sleep(15.0)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    shot_path = os.path.join(screenshot_dir, "qemu-" + stamp + ".png")
+    stream.write(
+        json.dumps(
+            {
+                "execute": "screendump",
+                "arguments": {"filename": shot_path, "format": "png"},
+            }
+        ).encode("utf-8")
+        + b"\n"
+    )
+    try:
         stream.flush()
         read_response(stream)
-except (RuntimeError, OSError):
-    pass
+    except OSError:
+        continue
+    except RuntimeError:
+        break
 PYEOF
 ) &
 qmp_pid=$!
