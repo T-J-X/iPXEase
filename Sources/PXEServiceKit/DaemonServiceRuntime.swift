@@ -1288,7 +1288,7 @@ public actor DaemonServiceRuntime {
             windowsSessions: windowsSessions,
             leaseTimeToLive: payload.qualificationCapture.map {
                 Double($0.durationSeconds) + 60
-            } ?? coreConfiguration.leaseTimeoutSeconds
+            } ?? 86_400
         )
         guard stopGeneration == admittedStopGeneration else {
             throw CancellationError()
@@ -1497,6 +1497,27 @@ public actor DaemonServiceRuntime {
         } catch {
             // The existing cleanup/stop retry paths remain authoritative. The
             // capture must never extend its bounded lifetime on this error.
+        }
+    }
+
+    /// The owning app's XPC connection is the service lifetime authority. When
+    /// that connection dies, the daemon fails closed and stops the data plane
+    /// instead of leaving a healthy service orphaned or waiting for a lease.
+    public func stopServiceIfOwnerDisconnected(client: DaemonXPCClientIdentity) async {
+        guard let owner, owner.processIdentifier == client.processIdentifier,
+              coordinator != nil else { return }
+        print("[pxedaemon] owner connection died pid=\(client.processIdentifier); stopping service")
+        qualificationCaptureTask?.cancel()
+        qualificationCaptureOwner = nil
+        do {
+            try await stop(
+                operationID: UUID(),
+                gracePeriod: 10,
+                holdForMaintenance: false,
+                client: client
+            )
+        } catch {
+            // The cleanup-retry monitor remains authoritative for partial stops.
         }
     }
 

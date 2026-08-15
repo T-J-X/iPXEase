@@ -132,7 +132,10 @@ public actor PXEServiceCoordinator {
             let lease = await leases.acquire(ownerPID: configuration.ownerPID)
             state = .running
             startedAt = Date()
-            beginExpiryMonitor()
+            // The service lifetime is bound to the owning app's XPC connection
+            // (the runtime stops it when that connection dies) and to explicit
+            // stop commands and bounded capture timers. A lease expiry must
+            // never silently kill a healthy data plane mid-transaction.
             return lease
         } catch {
             let startupError = error
@@ -238,25 +241,6 @@ public actor PXEServiceCoordinator {
         for kind in ServiceComponentKind.allCases {
             components[kind]?.activeGeneration = activeGeneration
         }
-    }
-
-    private func beginExpiryMonitor() {
-        expiryTask?.cancel()
-        expiryTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                await self?.expireIfNeeded()
-            }
-        }
-    }
-
-    private func expireIfNeeded() async {
-        await reconcileChildHealth()
-        guard state == .running, await leases.isExpired() else { return }
-        // Expiry is asynchronous, so a cleanup failure is exposed through the failed
-        // state and lastError rather than being silently reported as idle.
-        try? await stopInternal()
     }
 
     private func stopInternal(

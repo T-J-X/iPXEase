@@ -49,6 +49,15 @@ struct PXEStudioDaemonMain {
                 let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
                 let listener = PXEDaemonXPCListener(
                     clientRequirement: requirement,
+                    onConnectionInvalidated: { identity in
+                        // Service ownership is connection-bound: when the
+                        // owning app's XPC connection dies, the daemon fails
+                        // closed and stops the data plane instead of waiting
+                        // for a lease to expire.
+                        Task {
+                            await runtime.stopServiceIfOwnerDisconnected(client: identity)
+                        }
+                    },
                     handler: { request, client in
                         await runtime.handle(request, client: client)
                     },

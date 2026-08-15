@@ -957,6 +957,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
     private struct ActiveConnection {
         let connection: NSXPCConnection
         let service: DaemonXPCExportedService
+        let identity: DaemonXPCClientIdentity
     }
 
     public static let defaultMachServiceName = "dev.pxestudio.daemon"
@@ -965,6 +966,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
     private let handler: DaemonXPCRequestHandler
     private let importHandler: DaemonXPCImportHandler
     private let admissionController: XPCWorkAdmissionController
+    private let onConnectionInvalidated: (@Sendable (DaemonXPCClientIdentity) -> Void)?
     private let lifecycleLock = NSLock()
     private var activeConnections: [UUID: ActiveConnection] = [:]
     private var isInvalidated = false
@@ -973,6 +975,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         machServiceName: String = defaultMachServiceName,
         clientRequirement: String,
         admissionController: XPCWorkAdmissionController = XPCWorkAdmissionController(),
+        onConnectionInvalidated: (@Sendable (DaemonXPCClientIdentity) -> Void)? = nil,
         handler: @escaping DaemonXPCRequestHandler,
         importHandler: @escaping DaemonXPCImportHandler
     ) {
@@ -981,6 +984,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         self.handler = handler
         self.importHandler = importHandler
         self.admissionController = admissionController
+        self.onConnectionInvalidated = onConnectionInvalidated
         super.init()
         listener.setConnectionCodeSigningRequirement(clientRequirement)
         listener.delegate = self
@@ -1049,13 +1053,17 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         connection.interruptionHandler = { [weak exportedService] in exportedService?.invalidate() }
         connection.invalidationHandler = { [weak self, weak exportedService] in
             exportedService?.invalidate()
+            if let identity = self?.takeIdentity(for: connectionID) {
+                self?.onConnectionInvalidated?(identity)
+            }
             self?.removeConnection(connectionID)
         }
         let registered = lifecycleLock.withLock { () -> Bool in
             guard !isInvalidated else { return false }
             activeConnections[connectionID] = ActiveConnection(
                 connection: connection,
-                service: exportedService
+                service: exportedService,
+                identity: identity
             )
             return true
         }
@@ -1082,6 +1090,10 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
 
     private func removeConnection(_ id: UUID) {
         _ = lifecycleLock.withLock { activeConnections.removeValue(forKey: id) }
+    }
+
+    private func takeIdentity(for connectionID: UUID) -> DaemonXPCClientIdentity? {
+        lifecycleLock.withLock { activeConnections[connectionID]?.identity }
     }
 }
 
@@ -1537,9 +1549,25 @@ public final class ServiceXPCClient: @unchecked Sendable {
 
     /// True when the running app resolves against the local ad-hoc peer pair
     /// instead of a Developer ID team identity. The local development lane
-    /// suppresses onboarding and permission gates.
+    /// suppresses onboarding and permission gates. Detection is anchored on
+    /// the local pairing manifest (signed distributions do not provision one)
+    /// so it cannot be misled by signing metadata changes across OS releases.
     public static let usesLocalPairLane: Bool = {
-        (try? XPCStaticCodeInspector.currentIdentity().teamIdentifier) == nil
+        var hasLocalPair = false
+        if let data = try? Data(contentsOf: XPCPeerIdentityContract.localPairURL),
+           let pair = try? PropertyListDecoder().decode(XPCPeerPairManifest.self, from: data) {
+            hasLocalPair = (try? pair.validate()) != nil
+        }
+        guard hasLocalPair else { return false }
+        // A genuine Developer ID team on the running app wins over the pair
+        // file; an empty or synthetic team value does not.
+        if let team = try? XPCStaticCodeInspector.currentIdentity().teamIdentifier,
+           !team.isEmpty,
+           team.count == 10,
+           team.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) {
+            return false
+        }
+        return true
     }()
 
     public let machServiceName: String

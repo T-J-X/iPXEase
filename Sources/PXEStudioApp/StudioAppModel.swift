@@ -344,6 +344,13 @@ final class StudioAppModel {
         currentDate: @escaping @Sendable () -> Date = Date.init
     ) {
         let preferences = preferencesStore.load()
+        // The local development lane completes onboarding and enables its
+        // permission gates at model construction, before any view can present
+        // the setup assistant.
+        if Self.isLocalAdHocLane {
+            UserDefaults.standard.set(true, forKey: PXEasePreferenceKeys.hasCompletedOnboarding)
+            UserDefaults.standard.set(true, forKey: PXEaseLegacyIdentity.hasCompletedOnboarding)
+        }
         self.interfaceDiscovery = interfaceDiscovery
         self.heartbeatInterval = heartbeatInterval
         self.currentDate = currentDate
