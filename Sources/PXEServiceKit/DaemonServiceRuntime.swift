@@ -225,6 +225,7 @@ public actor DaemonServiceRuntime {
     private var responseOrder: [CommandKey] = []
     private var pendingCommands: [CommandKey: PendingCommand] = [:]
     private var mutationPhase: MutationPhase?
+    private var pendingDisconnectedOwnerIdentity: DaemonXPCClientIdentity?
     private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
     /// A bounded daemon-side barrier used while the app unregisters or replaces
     /// the helper. It is established by the same authoritative Stop request
@@ -1521,9 +1522,16 @@ public actor DaemonServiceRuntime {
     /// The owning app's XPC connection is the service lifetime authority. When
     /// that connection dies, the daemon fails closed and stops the data plane
     /// instead of leaving a healthy service orphaned or waiting for a lease.
+    /// A stop must never interleave an admitted start mutation (the stop
+    /// generation guard would cancel it), so it defers until the mutation
+    /// drains.
     public func stopServiceIfOwnerDisconnected(client: DaemonXPCClientIdentity) async {
         guard let owner, owner.processIdentifier == client.processIdentifier,
               coordinator != nil else { return }
+        guard mutationPhase == nil else {
+            pendingDisconnectedOwnerIdentity = client
+            return
+        }
         print("[pxedaemon] owner connection died pid=\(client.processIdentifier); stopping service")
         qualificationCaptureTask?.cancel()
         qualificationCaptureOwner = nil
@@ -4090,6 +4098,10 @@ public actor DaemonServiceRuntime {
         let waiters = mutationWaiters
         mutationWaiters.removeAll(keepingCapacity: true)
         for waiter in waiters { waiter.resume() }
+        if let pending = pendingDisconnectedOwnerIdentity {
+            pendingDisconnectedOwnerIdentity = nil
+            Task { await self.stopServiceIfOwnerDisconnected(client: pending) }
+        }
     }
 
     private func updateImportJob(_ id: UUID, progress: ImportProgress) async {
