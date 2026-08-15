@@ -267,20 +267,12 @@ if [[ -n "$capture_image_id" ]]; then
   [[ -n "$capture_home" && -d "$capture_home" ]] || fail "could not resolve console user home: $capture_console_user"
   [[ -x "$project_root/Scripts/q0-capture-process-pids.sh" ]] || fail "capture process matcher is unavailable"
 
+  # Close any prior user-facing app instance; the launchd-managed root helper
+  # is never killed here (PASS 10 discipline). The capture app stops any
+  # leftover service through its authenticated XPC path, and the daemon takes
+  # over a dead-owner service for the new capture.
   /usr/bin/pkill -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
-  /usr/bin/killall -9 PXEStudioDaemon 2>/dev/null || true
-  # Wait for launchd to respawn the freshly-killed daemon so the capture app
-  # never races the mach-service registration window.
-  daemon_ready=0
-  for _ in {1..30}; do
-    if /usr/bin/pgrep -f "Contents/Library/LaunchServices/PXEStudioDaemon" >/dev/null 2>&1; then
-      daemon_ready=1
-      break
-    fi
-    sleep 0.5
-  done
-  (( daemon_ready )) || fail "daemon did not respawn within the bounded window"
-  sleep 2
+  sleep 1
 
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" \

@@ -1085,7 +1085,25 @@ public actor DaemonServiceRuntime {
             client: client
         )
         print("[pxedaemon] startServer authorize ok uid=\(client.effectiveUserIdentifier)")
-        guard !(payload.qualificationCapture != nil && coordinator != nil) else {
+        if payload.qualificationCapture != nil, owner != nil, let coordinator {
+            // A capture may take over a service whose owner is already gone
+            // (the launcher closes prior app instances; their connection-bound
+            // lifetime stop may still be in flight). A live owner always fails
+            // closed with serviceAlreadyRunning.
+            let snapshot = await coordinator.snapshot()
+            if snapshot.state == .running {
+                let ownerProcessAlive = owner!.processIdentifier > 0
+                    && (kill(owner!.processIdentifier, 0) == 0 || errno == EPERM)
+                guard ownerProcessAlive else {
+                    print("[pxedaemon] capture takeover: previous owner pid=\(owner!.processIdentifier) is gone")
+                    try? await coordinator.stop(force: true)
+                    await recordStateTransition(.stopped)
+                    self.owner = nil
+                    self.lease = nil
+                    qualificationCaptureOwner = nil
+                    return try await start(payload, operationID: operationID, client: client)
+                }
+            }
             throw ServiceError.serviceAlreadyRunning
         }
         if owner != nil, let coordinator {
