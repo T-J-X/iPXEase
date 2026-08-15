@@ -3488,71 +3488,79 @@ final class StudioAppModel {
         guard heartbeatTask == nil else { return }
         heartbeatTask = Task { [weak self] in
             guard let self else { return }
+            // Single supervision state machine: warm the connection on the
+            // first tick (the first paint uses the embedded snapshot and the
+            // first refresh lands as soon as the helper answers), then keep
+            // the lease renewed and the snapshot fresh with bounded backoff.
+            // No separate reconcile branch: stopping and restarting the data
+            // plane from the observation loop is what produced the perpetual
+            // stale/restart churn; recovery is reconnect-and-refresh only.
+            // Retry cadence scales with the supervision interval so tests and
+            // the real 10-second cadence both converge quickly on transient
+            // failures and back off only when the helper stays unreachable.
+            var backoff: Duration = heartbeatInterval
+            var lastAttemptFailed = false
             while !Task.isCancelled {
-                try? await Task.sleep(for: heartbeatInterval)
-                guard !Task.isCancelled else { return }
-                // A qualification-capture session owns a bounded transaction:
-                // the daemon grants it a capture-scoped lease (no renewal
-                // needed) and concurrent heartbeat traffic on the shared XPC
-                // connection would only disturb the in-flight start request.
-                if self.qualificationCaptureActive { continue }
-                if self.usesPrivilegedService,
-                   self.helperStatus == .enabled,
-                   !self.isOnline,
-                   !self.isReconcilingSnapshot,
-                   !self.hasCurrentConnectionEvidence,
-                   !self.qualificationCaptureActive {
-                    self.reconcileServiceState()
+                if self.qualificationCaptureActive {
+                    // A capture owns a bounded transaction with its own
+                    // capture-scoped lease; supervision would only disturb it.
+                    try? await Task.sleep(for: self.heartbeatInterval)
                     continue
                 }
-                // A qualification-capture session owns a bounded service lease
-                // for the whole transaction. Renew the lease in every owned
-                // service phase, not only Online: a degraded or starting
-                // presentation must never let the daemon's 30-second lease
-                // expire and fail the data plane mid-transaction.
-                if self.isOnline
-                    || self.snapshot.phase == .starting
-                    || self.snapshot.phase == .degraded {
-                    let interfaces = self.interfaceDiscovery()
-                    self.availableInterfaces = interfaces
-                    if self.isOnline {
-                        guard let selected = interfaces.first(where: { $0.name == self.interfaceName }),
-                              selected.address == self.serverAddress else {
-                            do {
-                                self.applySnapshot(try await self.service.stop())
-                                self.presentedError = "The selected Ethernet link or IPv4 address changed. PXE services were stopped so they cannot advertise a stale boot server address."
-                            } catch {
-                                self.snapshot.phase = .degraded
-                                self.presentedError = "The Ethernet link or IPv4 address changed, but the helper did not confirm shutdown: \(error.localizedDescription). Its lease is no longer being renewed and it must fail closed within 30 seconds."
-                            }
-                            continue
-                        }
-                    }
+                let phase = self.snapshot.phase
+                if self.isOnline || phase == .starting || phase == .degraded
+                    || !self.hasCurrentConnectionEvidence {
                     do {
                         self.applySnapshot(try await self.service.heartbeat())
                         self.heartbeatFailureCount = 0
                         self.presentedError = nil
+                        lastAttemptFailed = false
+                        backoff = heartbeatInterval
                     } catch {
+                        lastAttemptFailed = true
                         self.heartbeatFailureCount += 1
-                        if let latest = try? await self.service.refreshSnapshot(), latest.phase == .offline {
+                        if let latest = try? await self.service.refreshSnapshot() {
                             self.applySnapshot(latest)
-                            self.heartbeatFailureCount = 0
-                            self.presentedError = nil
+                            if latest.phase == .offline {
+                                self.heartbeatFailureCount = 0
+                                self.presentedError = nil
+                            }
+                        }
+                        if self.heartbeatFailureCount >= 3 {
+                            self.snapshot.markConnectionUnavailable(
+                                at: Date(),
+                                reason: "The privileged helper could not be reached after three consecutive observations."
+                            )
+                            self.presentedError = "The privileged helper could not be reached after three consecutive observations."
                         } else {
-                            if self.heartbeatFailureCount >= 3 {
-                                self.snapshot.markConnectionUnavailable(
-                                    at: Date(),
-                                    reason: "The privileged helper could not be reached after three consecutive observations."
-                                )
-                                self.presentedError = "The privileged helper could not be reached after three consecutive observations."
-                            } else {
-                                self.snapshot.markConnectionStale(at: Date())
-                                if self.heartbeatFailureCount == 1 {
-                                    self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its 30-second lease cannot be renewed."
-                                }
+                            self.snapshot.markConnectionStale(at: Date())
+                            if self.heartbeatFailureCount == 1 {
+                                self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
                             }
                         }
                     }
+                }
+                if self.isOnline {
+                    let interfaces = self.interfaceDiscovery()
+                    self.availableInterfaces = interfaces
+                    if let selected = interfaces.first(where: { $0.name == self.interfaceName }),
+                       selected.address == self.serverAddress {
+                        // Link and address still match the running service.
+                    } else {
+                        do {
+                            self.applySnapshot(try await self.service.stop())
+                            self.presentedError = "The selected Ethernet link or IPv4 address changed. PXE services were stopped so they cannot advertise a stale boot server address."
+                        } catch {
+                            self.snapshot.phase = .degraded
+                            self.presentedError = "The Ethernet link or IPv4 address changed, but the helper did not confirm shutdown: \(error.localizedDescription). Its lease is no longer being renewed and it must fail closed."
+                        }
+                    }
+                }
+                if lastAttemptFailed {
+                    try? await Task.sleep(for: backoff)
+                    backoff = min(backoff * 2, heartbeatInterval * 6)
+                } else {
+                    try? await Task.sleep(for: self.heartbeatInterval)
                 }
             }
         }

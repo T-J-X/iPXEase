@@ -974,7 +974,7 @@ struct DaemonXPCV2Tests {
                 ))
             ).validate()
         }
-        for duration in [4, 901] {
+        for duration in [4, 2701] {
             #expect(throws: ServiceError.self) {
                 try DaemonXPCRequest(
                     issuedAt: now,
