@@ -170,6 +170,7 @@ final class StudioAppModel {
     @ObservationIgnored private var legacyOperationID: UUID?
     @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
     @ObservationIgnored private var didProcessQualificationCaptureArguments = false
+    @ObservationIgnored private var qualificationCaptureActive = false
     private static let updateAdmissionLifetime: TimeInterval = 30
     private static let maximumRetiredServiceInstances = 16
     private static let helperDiagnosticID = "helper"
@@ -1111,6 +1112,7 @@ final class StudioAppModel {
         guard let request = QualificationCaptureLaunchRequest.parse(
             arguments: ProcessInfo.processInfo.arguments
         ) else { return }
+        qualificationCaptureActive = true
         qualificationCaptureLog(
             "request image=\(request.imageID.uuidString) firmware=\(request.firmware.rawValue) " +
             "interface=\(request.configuration.interfaceName) address=\(request.configuration.address) " +
@@ -3477,11 +3479,19 @@ final class StudioAppModel {
                    self.helperStatus == .enabled,
                    !self.isOnline,
                    !self.isReconcilingSnapshot,
-                   !self.hasCurrentConnectionEvidence {
+                   !self.hasCurrentConnectionEvidence,
+                   !self.qualificationCaptureActive {
                     self.reconcileServiceState()
                     continue
                 }
-                if self.isOnline || (self.snapshot.phase == .degraded && self.heartbeatFailureCount > 0) {
+                // A qualification-capture session owns a bounded service lease
+                // for the whole transaction. Renew the lease in every owned
+                // service phase, not only Online: a degraded or starting
+                // presentation must never let the daemon's 30-second lease
+                // expire and fail the data plane mid-transaction.
+                if self.isOnline
+                    || self.snapshot.phase == .starting
+                    || self.snapshot.phase == .degraded {
                     let interfaces = self.interfaceDiscovery()
                     self.availableInterfaces = interfaces
                     if self.isOnline {
