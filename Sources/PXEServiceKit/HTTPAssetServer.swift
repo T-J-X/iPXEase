@@ -415,19 +415,28 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
 
     func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
         let part = unwrapOutboundIn(data)
-        guard case .end = part else {
-            context.write(data, promise: promise)
+        switch part {
+        case .head:
+            // The response is now in flight: the request-phase read window no
+            // longer applies. A long body must never be closed by it (a
+            // 6.6 GB live-root transfer takes longer than the window and was
+            // being truncated at the final gigabytes).
+            scheduledClose?.cancel()
+        case .body:
+            break
+        case .end:
+            scheduledClose?.cancel()
+            let completionPromise = promise ?? context.eventLoop.makePromise(of: Void.self)
+            let channel = context.channel
+            let timeout = self.timeout
+            completionPromise.futureResult.whenComplete { [weak self] _ in
+                guard let self, self.isActive else { return }
+                self.scheduledClose = channel.eventLoop.scheduleTask(in: timeout) { channel.close(promise: nil) }
+            }
+            context.write(data, promise: completionPromise)
             return
         }
-        scheduledClose?.cancel()
-        let completionPromise = promise ?? context.eventLoop.makePromise(of: Void.self)
-        let channel = context.channel
-        let timeout = self.timeout
-        completionPromise.futureResult.whenComplete { [weak self] _ in
-            guard let self, self.isActive else { return }
-            self.scheduledClose = channel.eventLoop.scheduleTask(in: timeout) { channel.close(promise: nil) }
-        }
-        context.write(data, promise: completionPromise)
+        context.write(data, promise: promise)
     }
 
     private func scheduleClose(context: ChannelHandlerContext) {
