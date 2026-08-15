@@ -1,0 +1,12 @@
+{
+    "tools": {
+        "sandbox": true,
+        "computerUse": {
+            "enabled": true,
+            "maxImageDimension": 1280
+        },
+        "toolSearch": {
+            "enabled": false
+        }
+    }
+}
