@@ -147,7 +147,15 @@ enum StudioServiceError: LocalizedError {
 
 @MainActor
 enum StudioServiceEnvironment {
-    static func makeDefault(environment _: [String: String] = ProcessInfo.processInfo.environment) -> any StudioServiceFacade {
+    /// Phase A transition flag: `PXEASE_IN_PROCESS=1` selects the in-process
+    /// control plane (in-app architecture); the default stays on the XPC lane
+    /// until the data root migration completes (Phase B).
+    static let inProcessEnvironmentKey = "PXEASE_IN_PROCESS"
+
+    static func makeDefault(environment: [String: String] = ProcessInfo.processInfo.environment) -> any StudioServiceFacade {
+        if environment[inProcessEnvironmentKey] == "1" {
+            return InProcessStudioService()
+        }
         return ProductionStudioService()
     }
 }

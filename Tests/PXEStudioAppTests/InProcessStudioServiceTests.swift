@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+@testable import PXEStudioApp
+@testable import PXEServiceKit
+import PXECore
+
+@MainActor
+@Suite("In-process service facade", .serialized)
+struct InProcessStudioServiceTests {
+    private func makeService() throws -> (InProcessStudioService, URL) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-inprocess-facade-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return (InProcessStudioService(baseRoot: root), root)
+    }
+
+    @Test("snapshot round-trips through the in-process facade")
+    func snapshotRoundTrips() async throws {
+        let (service, _) = try makeService()
+        let snapshot = try await service.refreshSnapshot()
+        #expect(snapshot.phase == .offline)
+        #expect(snapshot.images.isEmpty)
+        #expect(snapshot.connectionState == .available)
+    }
+
+    @Test("the app seeds itself as the management owner of its root")
+    func ownerIsSeeded() async throws {
+        let (service, root) = try makeService()
+        _ = try await service.refreshSnapshot()
+        let store = ManagementPolicyStore(
+            databaseURL: root.appendingPathComponent("State/management.sqlite3")
+        )
+        let owner = try await store.loadOwner()
+        #expect(owner != nil)
+        #expect(owner?.authorizationKind == "in-process-local-owner")
+        #expect(owner?.userIdentifier == geteuid())
+    }
+
+    @Test("catalog mutation round-trips through the in-process facade")
+    func catalogMutationRoundTrips() async throws {
+        let (service, _) = try makeService()
+        let category = PXECore.ImageCategory(
+            id: UUID(),
+            name: "Test category",
+            sortOrder: 1,
+            createdAt: Date(),
+            updatedAt: Date()
+        )
+        let taxonomy = try await service.upsertImageCategory(category)
+        #expect(taxonomy.categories.contains { $0.id == category.id })
+    }
+
+    @Test("source-observation paths fail closed on the in-process lane")
+    func sourceObservationPathsFailClosed() async throws {
+        let (service, _) = try makeService()
+        let source = StudioLibrarySource(
+            name: "Test source",
+            isEnabled: true,
+            bookmarkData: Data(),
+            bookmarkSHA256: "empty",
+            folderDisplayHint: "/tmp",
+            createdAt: Date(),
+            updatedAt: Date(),
+            availability: .available,
+            errorCode: nil,
+            errorMessage: nil,
+            volumeIdentifierHint: nil,
+            bookmarkIsStale: false,
+            accessPolicy: .persistedBookmark,
+            isAccessReleased: false,
+            sortOrder: nil,
+            revision: 1
+        )
+        let coreObservation = PXECore.DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: source.id,
+            relativePath: "image.iso",
+            filename: "image.iso",
+            byteCount: 0,
+            modificationDate: Date()
+        )
+        let observation = StudioDiscoveredLibraryImage(
+            core: coreObservation,
+            sourceName: source.name
+        )
+        await #expect(throws: InProcessStudioServiceError.self) {
+            try await service.reconcileLibrarySourceObservation(
+                source: source,
+                observation: observation
+            )
+        }
+    }
+}

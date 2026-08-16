@@ -94,11 +94,26 @@ mini-runner package; app writes a new payload only under the runner's install ga
 ## 9. Third-party / open-source model (operator-published)
 
 - Every adapted component is its **own package/folder**, crediting the original author,
-  customized under the operator's GitHub identity:
-  - `dnsmasq` (GPL-2) — existing in-repo build, configured in-app (already in
-    THIRD_PARTY_NOTICES).
-  - `iPXE` / `wimboot` / `shim` / `OVMF` — pinned fetches (`Scripts/fetch-boot-assets.sh`),
-    licenses preserved.
+  customized under the operator's GitHub identity. `THIRD_PARTY_NOTICES.md` +
+  `ThirdParty/manifest.json` (runtime hashes) + `Scripts/fetch-source-offer.sh`
+  (corresponding-source bundle) are the authoritative attribution record and stay so
+  for the in-app design:
+  - `dnsmasq` 2.93 — Simon Kelley and contributors; GPL-2-or-3;
+    upstream `https://thekelleys.org.uk/dnsmasq/` (git.thekelleys.org.uk);
+    built in-repo by `Scripts/build-dnsmasq.sh` (universal arm64/x86_64, integrations
+    disabled, no source patch). Proxy-DHCP mode (UDP 4011, "co-operates with another
+    DHCP server") and its read-only TFTP server are the exact capabilities the
+    in-app data plane uses; legacy TFTP is delegated to the mini-runner.
+  - `iPXE` 2.0.0 signed boot bundle — iPXE project contributors; GPL-2-or-later with
+    the project's documented licensing clarifications (https://ipxe.org/licensing);
+    official BIOS/UEFI/Secure-Boot artifacts redistributed unmodified. HTTP boot and
+    scripted boot (`menu.ipxe` over HTTP) are the in-app chain's core.
+  - `wimboot` 2.9.0 — iPXE project contributors; GPL-2-or-later; official x86 hybrid
+    binary unmodified.
+  - `shim` / `OVMF` (edk2) — where shipped for Secure Boot qualification, record their
+    upstream repos (github.com/rhboot/shim — BSD-3-Clause; github.com/tianocore/edk2 —
+    BSD-2-Clause-Patent) with pinned releases in the notices.
+  - SwiftNIO (Apache-2.0) and Sparkle (MIT) remain as shipped.
   - DHCP server — first-party Swift (no third-party attribution needed; approach notes
     may credit dnsmasq's option semantics).
 - All commits to main are authored/merged by the operator; the agent prepares work in

@@ -1,0 +1,797 @@
+import Foundation
+import PXECore
+import PXEServiceKit
+
+/// Fail-closed error for in-process control-plane paths that still depend on
+/// the privileged source-observation lease machinery (Phase A transition;
+/// ported in Phase B with the data root).
+enum InProcessStudioServiceError: LocalizedError {
+    case sourceObservationUnavailable
+
+    var errorDescription: String? {
+        "Source-observation reconciliation is not yet available on the in-process lane (Phase A)."
+    }
+}
+
+/// Phase A in-process control plane (in-app architecture). Hosts the daemon's
+/// control-plane runtime directly in the app process over the transport-agnostic
+/// `executeInProcess` entry; the privileged data-plane lifecycle (start/stop/
+/// heartbeat/QEMU test client) still delegates to the XPC runner until Phase B/C.
+///
+/// The data root defaults to the user-owned `~/Library/Application Support/PXEase`
+/// (override with `PXEASE_IN_PROCESS_ROOT` for testing). The app seeds itself as
+/// the management owner of that root: with no privileged boundary, the app's own
+/// local account is the authority by construction.
+@MainActor
+final class InProcessStudioService: StudioServiceFacade {
+    private static let environmentKey = "PXEASE_IN_PROCESS_ROOT"
+
+    private let baseRoot: URL
+    private let runtime: DaemonServiceRuntime
+    private let runner: ProductionStudioService
+    private var snapshot = StudioSnapshot.empty
+    private var throughputHistory: [StudioThroughputPoint] = []
+    private var ownerSeeded = false
+
+    init(
+        baseRoot: URL? = nil,
+        runner: ProductionStudioService = ProductionStudioService()
+    ) {
+        self.baseRoot = baseRoot ?? Self.defaultBaseRoot()
+        self.runner = runner
+        self.runtime = DaemonServiceRuntime(baseRoot: self.baseRoot)
+    }
+
+    static func defaultBaseRoot() -> URL {
+        if let override = ProcessInfo.processInfo.environment[environmentKey],
+           !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/PXEase", isDirectory: true)
+    }
+
+    var modeDescription: String { "In-process control plane (Phase A)" }
+    var initialSnapshot: StudioSnapshot { snapshot }
+    var requiresEnabledHelper: Bool { false }
+    var supportsProfileEditing: Bool { true }
+
+    // MARK: - In-process transport
+
+    private func ensureOwnerSeeded() async throws {
+        guard !ownerSeeded else { return }
+        ownerSeeded = true
+        let store = ManagementPolicyStore(
+            databaseURL: baseRoot.appendingPathComponent("State/management.sqlite3")
+        )
+        guard try await store.loadOwner() == nil else { return }
+        let uid = geteuid()
+        let accountID = try SystemLocalAccountIdentityResolver().accountIdentifier(for: uid)
+        try await store.insertInitialOwner(ManagementOwner(
+            userIdentifier: uid,
+            accountIdentifier: accountID,
+            establishedAt: Date(),
+            establishedByProcessIdentifier: ProcessInfo.processInfo.processIdentifier,
+            authorizationKind: "in-process-local-owner"
+        ))
+    }
+
+    private func execute(
+        _ payload: DaemonXPCRequestPayload
+    ) async throws -> DaemonXPCResponsePayload {
+        try await ensureOwnerSeeded()
+        let request = DaemonXPCRequest(
+            commandID: UUID(),
+            correlationID: UUID(),
+            issuedAt: Date(),
+            deadline: Date().addingTimeInterval(60),
+            payload: payload
+        )
+        let response = try await runtime.executeInProcess(request)
+        return try response.successPayload(for: request)
+    }
+
+    private func snapshotPayload(
+        _ payload: DaemonXPCResponsePayload
+    ) throws -> PXECore.ServiceSnapshot {
+        switch payload {
+        case .snapshot(let snapshot),
+             .serverStarted(let snapshot),
+             .serverStopped(let snapshot),
+             .imageImported(let snapshot),
+             .diagnosticsCompleted(let snapshot):
+            return snapshot
+        default:
+            throw DaemonXPCContractError.kindMismatch
+        }
+    }
+
+    // MARK: - Presentation
+
+    private func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
+        let images = backend.images.map(StudioSnapshotPresentation.adaptImage)
+        let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
+        let sessions = (backend.sessions.value ?? []).map {
+            StudioSnapshotPresentation.adaptSession($0, imageNames: imageNames, now: now)
+        }
+        let throughput: [StudioThroughputPoint]
+        switch backend.throughput {
+        case .available(let value, let observedAt):
+            var points = throughputHistory.suffix(29).map { $0 }
+            points.append(StudioThroughputPoint(
+                date: observedAt,
+                megabytesPerSecond: Double(value.bytesPerSecond) / 1_000_000
+            ))
+            throughput = points
+        case .stale(let value, let observedAt):
+            if throughputHistory.isEmpty {
+                throughput = [StudioThroughputPoint(
+                    date: observedAt,
+                    megabytesPerSecond: Double(value.bytesPerSecond) / 1_000_000
+                )]
+            } else {
+                throughput = throughputHistory
+            }
+        case .unavailable:
+            throughput = []
+        }
+        let componentByKind = Dictionary(uniqueKeysWithValues: backend.services.map { ($0.kind, $0) })
+        let presentation: (serverAddress: String, selectedInterface: String, interfaceLabel: String)
+        if let configuration = backend.configuration {
+            presentation = (
+                configuration.serverAddress.rawValue,
+                configuration.interfaceName,
+                configuration.interfaceName
+            )
+        } else {
+            presentation = ("Not configured", "—", "—")
+        }
+        var adapted = StudioSnapshot(
+            connectionState: .available,
+            serviceInstanceID: backend.instanceID,
+            phase: StudioSnapshotPresentation.adaptPhase(backend.state),
+            statusMessage: backend.statusMessage,
+            serverAddress: presentation.serverAddress,
+            selectedInterface: presentation.selectedInterface,
+            interfaceLabel: presentation.interfaceLabel,
+            images: images,
+            profiles: backend.profiles.map {
+                StudioSnapshotPresentation.adaptProfile($0, imageNames: imageNames)
+            },
+            activeBootMenu: backend.activeBootMenu,
+            sessions: sessions,
+            services: StudioServiceKind.allCases.map { kind in
+                guard let component = componentByKind[StudioSnapshotPresentation.coreKind(kind)] else {
+                    return StudioSnapshotPresentation.unavailableService(
+                        kind: kind,
+                        observedAt: backend.updatedAt
+                    )
+                }
+                return StudioSnapshotPresentation.adaptService(component, kind: kind)
+            },
+            throughput: throughput,
+            sessionTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.sessions.availability),
+            throughputTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.throughput.availability),
+            activeTransferTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.activeTransferCount.availability),
+            sessionTelemetryMessage: backend.sessions.unavailableReason,
+            throughputTelemetryMessage: backend.throughput.unavailableReason,
+            activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
+            activity: [],
+            diagnostics: StudioSnapshotPresentation.adaptDiagnostics(backend.diagnostics),
+            importJobs: backend.importJobs,
+            authoritativeActiveWorkCount: backend.activeTransferCount.value,
+            libraryBytes: images.reduce(0) { $0 + $1.sizeBytes },
+            revision: Int(clamping: backend.revision),
+            generatedAt: backend.updatedAt,
+            staleAfter: backend.staleAfter,
+            connectionChangedAt: now
+        )
+        if now.timeIntervalSince(backend.updatedAt) > backend.staleAfter {
+            adapted.markConnectionStale(at: now)
+        }
+        throughputHistory = throughput
+        snapshot = adapted
+        return adapted
+    }
+
+    private func refresh() async throws -> StudioSnapshot {
+        let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
+        return adapt(try snapshotPayload(payload))
+    }
+
+    // MARK: - StudioServiceFacade
+
+    func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
+        let result = try await runner.start(configuration: configuration)
+        snapshot = result
+        return result
+    }
+
+    func startQualificationCapture(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        firmware: PXECore.FirmwareMode,
+        durationSeconds: Int
+    ) async throws -> StudioSnapshot {
+        let result = try await runner.startQualificationCapture(
+            configuration: configuration,
+            imageID: imageID,
+            firmware: firmware,
+            durationSeconds: durationSeconds
+        )
+        snapshot = result
+        return result
+    }
+
+    func stop() async throws -> StudioSnapshot {
+        let result = try await runner.stop()
+        snapshot = result
+        return result
+    }
+
+    func prepareForHelperMaintenance() async throws -> StudioSnapshot {
+        try await runner.prepareForHelperMaintenance()
+    }
+
+    func refreshSnapshot() async throws -> StudioSnapshot {
+        try await refresh()
+    }
+
+    func importImage(from url: URL) async throws -> StudioSnapshot {
+        guard url.pathExtension.lowercased() == "iso" else {
+            throw StudioServiceError.invalidImage
+        }
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw StudioServiceError.invalidImage
+        }
+        defer { try? handle.close() }
+        let request = DaemonXPCRequest(
+            commandID: UUID(),
+            correlationID: UUID(),
+            issuedAt: Date(),
+            deadline: Date().addingTimeInterval(60),
+            payload: .importImage(DaemonImportPayload(originalFilename: url.lastPathComponent))
+        )
+        let response = await runtime.importImage(
+            request,
+            readOnlyFileHandle: handle,
+            client: inProcessIdentity
+        )
+        _ = try response.successPayload(for: request)
+        return try await refresh()
+    }
+
+    func removeImage(id: UUID) async throws -> StudioSnapshot {
+        let preflight = try await preflightImageRemoval(imageID: id)
+        return try await executeImageRemoval(preflight)
+    }
+
+    func launchTestClient(
+        interfaceName: String,
+        firmware: PXECore.FirmwareMode,
+        diskMegabytes: Int,
+        displayCocoa: Bool
+    ) async throws -> PXECore.TestClientStatus {
+        try await runner.launchTestClient(
+            interfaceName: interfaceName,
+            firmware: firmware,
+            diskMegabytes: diskMegabytes,
+            displayCocoa: displayCocoa
+        )
+    }
+
+    func stopTestClient() async throws -> PXECore.TestClientStatus {
+        try await runner.stopTestClient()
+    }
+
+    func testClientStatus() async throws -> PXECore.TestClientStatus {
+        try await runner.testClientStatus()
+    }
+
+    func claimManagementOwner(proof: Data) async throws {
+        try await runner.claimManagementOwner(proof: proof)
+    }
+
+    func listLibrarySources() async throws -> StudioLibrarySourceListing {
+        let payload = try await execute(.listLibrarySources(PXECore.LibrarySourceListingRequest()))
+        guard case .librarySourcesListed(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return StudioSnapshotPresentation.adaptLibrarySourceListing(listing)
+    }
+
+    func listRecipePacks() async throws -> PXECore.RecipePackListing {
+        let payload = try await execute(.listRecipePacks(.init()))
+        guard case .recipePacksListed(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try listing.validate()
+        return listing
+    }
+
+    func listDownloads() async throws -> PXECore.DownloadListing {
+        let payload = try await execute(.listDownloads(.init()))
+        guard case .downloadsListed(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try listing.validate()
+        return listing
+    }
+
+    func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord] {
+        try await collectCatalogPages(kind: .windowsDriverSources) { page in
+            guard case .windowsDriverSources(let records) = page.values else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return records
+        }.flatMap { $0 }
+    }
+
+    func upsertWindowsDriverSource(_ record: PXECore.WindowsDriverSourceRecord) async throws {
+        _ = try await mutateCatalogMetadata(.upsertWindowsDriverSource(record))
+    }
+
+    func listImageLocations(
+        for imageID: UUID
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let payload = try await execute(.listImageLocations(
+            PXECore.ImageLocationListingRequest(imageID: imageID)
+        ))
+        guard case .imageLocationsListed(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try listing.validate()
+        guard listing.canonicalImageID == imageID else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return listing
+    }
+
+    func attachReferencedImageLocation(
+        from url: URL,
+        to imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        guard url.pathExtension.lowercased() == "iso" else {
+            throw StudioServiceError.invalidImage
+        }
+        let bookmark: Data
+        let handle: FileHandle
+        do {
+            bookmark = try url.bookmarkData(
+                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                includingResourceValuesForKeys: [.volumeNameKey],
+                relativeTo: nil
+            )
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw StudioServiceError.invalidImage
+        }
+        defer { try? handle.close() }
+        let attachment = PXECore.ImageLocationAttachmentRequest(
+            imageID: imageID,
+            expectedRevision: expectedRevision,
+            originalFilename: url.lastPathComponent,
+            bookmarkData: bookmark,
+            volumeIdentifierHint: url.lastPathComponent
+        )
+        try attachment.validate()
+        let request = DaemonXPCRequest(
+            commandID: UUID(),
+            correlationID: UUID(),
+            issuedAt: Date(),
+            deadline: Date().addingTimeInterval(60),
+            payload: .attachImageLocation(attachment)
+        )
+        let response = await runtime.attachImageLocation(
+            request,
+            readOnlyFileHandle: handle,
+            client: inProcessIdentity
+        )
+        let payload = try response.successPayload(for: request)
+        guard case .imageLocationAttached(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result.listing
+    }
+
+    func detachImageLocation(
+        id locationID: UUID,
+        from imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let request = PXECore.ImageLocationDetachmentRequest(
+            imageID: imageID,
+            locationID: locationID,
+            expectedRevision: expectedRevision
+        )
+        try request.validate()
+        let payload = try await execute(.detachImageLocation(request))
+        guard case .imageLocationDetached(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result.listing
+    }
+
+    func setPrimaryImageLocation(
+        id locationID: UUID,
+        for imageID: UUID,
+        expectedRevision: UInt64
+    ) async throws -> PXECore.ImageLocationDisclosureListing {
+        let request = PXECore.ImageLocationPrimarySelectionRequest(
+            imageID: imageID,
+            locationID: locationID,
+            expectedRevision: expectedRevision
+        )
+        try request.validate()
+        let payload = try await execute(.setPrimaryImageLocation(request))
+        guard case .primaryImageLocationSet(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result.listing
+    }
+
+    func preflightManagedCopyRemoval(
+        imageID: UUID,
+        locationID: UUID
+    ) async throws -> StudioImageRemovalPreflight {
+        let payload = try await execute(.preflightImageRemoval(
+            PXECore.ImageRemovalPreflightRequest(
+                imageID: imageID,
+                targets: [.managedImageLocation(locationID)]
+            )
+        ))
+        guard case .imageRemovalPrepared(let response) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return StudioImageRemovalPreflight(core: response.preflight)
+    }
+
+    func installUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceInstallRequest
+    ) async throws -> PXECore.DownloadSourceMutationResult {
+        let payload = try await execute(.installUserTrustedDownloadSource(request))
+        guard case .userTrustedDownloadSourceInstalled(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func removeUserTrustedDownloadSource(
+        _ request: PXECore.UserTrustedDownloadSourceRemovalRequest
+    ) async throws -> PXECore.DownloadSourceMutationResult {
+        let payload = try await execute(.removeUserTrustedDownloadSource(request))
+        guard case .userTrustedDownloadSourceRemoved(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func createDownloadJob(_ request: PXECore.DownloadJobCreationRequest) async throws -> PXECore.DownloadJobMutationResult {
+        let payload = try await execute(.createDownloadJob(request))
+        guard case .downloadJobCreated(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func controlDownloadJob(_ request: PXECore.DownloadJobControlRequest) async throws -> PXECore.DownloadJobMutationResult {
+        let payload = try await execute(.controlDownloadJob(request))
+        guard case .downloadJobControlled(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func installRecipePack(_ request: PXECore.RecipePackInstallRequest) async throws -> PXECore.RecipePackMutationResult {
+        let payload = try await execute(.installRecipePack(request))
+        guard case .recipePackInstalled(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func activateRecipePack(_ request: PXECore.RecipePackActivationRequest) async throws -> PXECore.RecipePackMutationResult {
+        let payload = try await execute(.activateRecipePack(request))
+        guard case .recipePackActivated(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func rollbackRecipePack(_ request: PXECore.RecipePackRollbackRequest) async throws -> PXECore.RecipePackMutationResult {
+        let payload = try await execute(.rollbackRecipePack(request))
+        guard case .recipePackRolledBack(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func removeRecipePack(_ request: PXECore.RecipePackRemovalRequest) async throws -> PXECore.RecipePackMutationResult {
+        let payload = try await execute(.removeRecipePack(request))
+        guard case .recipePackRemoved(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
+    }
+
+    func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {
+        var taxonomy = StudioLibraryTaxonomy.empty
+        for kind in [
+            PXECore.CatalogMetadataKind.operations,
+            PXECore.CatalogMetadataKind.categories,
+            .tags,
+            .categoryMemberships,
+            .tagMemberships,
+        ] {
+            var cursor: PXECore.CatalogMetadataCursor?
+            var pageCount = 0
+            repeat {
+                guard pageCount < 4_096 else {
+                    throw PXECore.CatalogMetadataContractError.invalid(
+                        "The bounded library taxonomy listing did not terminate."
+                    )
+                }
+                pageCount += 1
+                let request = PXECore.CatalogMetadataListingRequest(kind: kind, cursor: cursor)
+                let payload = try await execute(.listCatalogMetadata(request))
+                guard case .catalogMetadataListed(let page) = payload else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                try page.validate(for: request)
+                switch page.values {
+                case .operations(let values): taxonomy.operations.append(contentsOf: values)
+                case .categories(let values): taxonomy.categories.append(contentsOf: values)
+                case .tags(let values): taxonomy.tags.append(contentsOf: values)
+                case .categoryMemberships(let values): taxonomy.categoryMemberships.append(contentsOf: values)
+                case .tagMemberships(let values): taxonomy.tagMemberships.append(contentsOf: values)
+                default: throw DaemonXPCContractError.kindMismatch
+                }
+                cursor = page.nextCursor
+            } while cursor != nil
+        }
+        return taxonomy
+    }
+
+    func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
+        let payload = try await execute(.preflightImageRemoval(
+            PXECore.ImageRemovalPreflightRequest(
+                imageID: imageID,
+                targets: [.catalogRecord, .managedISOCopy, .extractedAssets]
+            )
+        ))
+        guard case .imageRemovalPrepared(let response) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return StudioImageRemovalPreflight(core: response.preflight)
+    }
+
+    func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
+        guard let confirmationToken = preflight.confirmationToken else {
+            throw StudioServiceError.invalidImage
+        }
+        _ = try await execute(.removeImage(preflight.asCore()))
+        return try await refresh()
+    }
+
+    func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
+        let request = PXECore.LibrarySourceUpsertRequest(source: source.asCore())
+        let payload = try await execute(.upsertLibrarySource(request))
+        guard case .librarySourceUpserted(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return StudioSnapshotPresentation.adaptLibrarySourceListing(listing)
+    }
+
+    func removeLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
+        let request = PXECore.LibrarySourceRemovalRequest(
+            sourceID: source.id,
+            expectedRevision: source.revision
+        )
+        let payload = try await execute(.removeLibrarySource(request))
+        guard case .librarySourceRemoved(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return StudioSnapshotPresentation.adaptLibrarySourceListing(listing)
+    }
+
+    func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) async throws -> StudioLibrarySourceListing {
+        let request = PXECore.LibrarySourceScanCommitRequest(result: result)
+        let payload = try await execute(.commitLibrarySourceScan(request))
+        guard case .librarySourceScanCommitted(let listing) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return StudioSnapshotPresentation.adaptLibrarySourceListing(listing)
+    }
+
+    func pruneLibrarySourceDerivedCache(
+        _ source: StudioLibrarySource
+    ) async throws -> PXECore.LibrarySourceDerivedCachePruneResult {
+        let request = PXECore.LibrarySourceDerivedCachePruneRequest(
+            sourceID: source.id,
+            expectedSourceRevision: source.revision
+        )
+        try request.validate()
+        let payload = try await execute(.pruneLibrarySourceDerivedCache(request))
+        guard case .librarySourceDerivedCachePruned(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(for: request)
+        return result
+    }
+
+    func reconcileLibrarySourceObservation(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        throw InProcessStudioServiceError.sourceObservationUnavailable
+    }
+
+    func addLibrarySourceObservationAsReference(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        throw InProcessStudioServiceError.sourceObservationUnavailable
+    }
+
+    func prepareReferencedImage(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        imageID: UUID,
+        referencedLocationID: UUID,
+        expectedCatalogRevision: UInt64
+    ) async throws -> PXECore.ReferencedImagePreparationResult {
+        throw InProcessStudioServiceError.sourceObservationUnavailable
+    }
+
+    func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.upsertCategory(category))
+        return try await listLibraryTaxonomy()
+    }
+
+    func removeImageCategory(_ id: UUID) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.removeCategory(id))
+        return try await listLibraryTaxonomy()
+    }
+
+    func upsertImageTag(_ tag: PXECore.ImageTag) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.upsertTag(tag))
+        return try await listLibraryTaxonomy()
+    }
+
+    func removeImageTag(_ id: UUID) async throws -> StudioLibraryTaxonomy {
+        _ = try await mutateCatalogMetadata(.removeTag(id))
+        return try await listLibraryTaxonomy()
+    }
+
+    func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) async throws -> PXECore.ImageMetadataBulkResult {
+        try request.validate()
+        let payload = try await execute(.bulkMutateImageMetadata(request))
+        guard case .imageMetadataBulkMutated(let result) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try result.validate(for: request)
+        return result
+    }
+
+    func setProfileEnabled(_ id: UUID, enabled: Bool) async throws -> StudioSnapshot {
+        var profile = try await catalogProfile(id: id)
+        profile.isEnabled = enabled
+        if !enabled { profile.isDefault = false }
+        profile.updatedAt = Date()
+        _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refresh()
+    }
+
+    func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot {
+        var profile = try await catalogProfile(id: id)
+        profile.isEnabled = true
+        profile.isDefault = true
+        profile.updatedAt = Date()
+        _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refresh()
+    }
+
+    func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot {
+        _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        return try await refresh()
+    }
+
+    func removeProfile(id: UUID, expectedRevision: UInt64) async throws -> StudioSnapshot {
+        _ = try await mutateCatalogMetadata(.removeProfile(.init(
+            id: id,
+            expectedRevision: expectedRevision
+        )))
+        return try await refresh()
+    }
+
+    func reorderProfiles(_ order: PXECore.BootProfileOrder) async throws -> StudioSnapshot {
+        _ = try await mutateCatalogMetadata(.reorderProfiles(order))
+        return try await refresh()
+    }
+
+    func runDiagnostics(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
+        let payload = try await execute(.diagnostics(DaemonDiagnosticPayload(
+            selectedInterface: configuration.interfaceName,
+            address: configuration.address,
+            httpPort: configuration.httpPort
+        )))
+        return adapt(try snapshotPayload(payload))
+    }
+
+    func heartbeat() async throws -> StudioSnapshot {
+        try await runner.heartbeat()
+    }
+
+    func prepareForApplicationTermination() {
+        runner.prepareForApplicationTermination()
+    }
+
+    // MARK: - Helpers
+
+    private var inProcessIdentity: DaemonXPCClientIdentity {
+        DaemonXPCClientIdentity(
+            processIdentifier: ProcessInfo.processInfo.processIdentifier,
+            effectiveUserIdentifier: geteuid()
+        )
+    }
+
+    private func mutateCatalogMetadata(
+        _ mutation: PXECore.CatalogMetadataMutation
+    ) async throws -> PXECore.CatalogMetadataMutationReceipt {
+        try mutation.validateForPersistence()
+        let payload = try await execute(.mutateCatalogMetadata(
+            .init(mutation: mutation)
+        ))
+        guard case .catalogMetadataMutated(let receipt) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return receipt
+    }
+
+    private func catalogProfile(id: UUID) async throws -> PXECore.BootProfile {
+        if let profile = try await catalogProfiles().first(where: { $0.id == id }) {
+            return profile
+        }
+        throw StudioServiceError.profileUnavailable
+    }
+
+    private func catalogProfiles() async throws -> [PXECore.BootProfile] {
+        try await collectCatalogPages(kind: .profiles) { page in
+            guard case .profiles(let profiles) = page.values else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return profiles
+        }.flatMap { $0 }
+    }
+
+    private func collectCatalogPages<Value>(
+        kind: PXECore.CatalogMetadataKind,
+        extract: (PXECore.CatalogMetadataPage) throws -> Value
+    ) async throws -> [Value] {
+        var cursor: PXECore.CatalogMetadataCursor?
+        var result: [Value] = []
+        repeat {
+            let request = PXECore.CatalogMetadataListingRequest(kind: kind, cursor: cursor)
+            let payload = try await execute(.listCatalogMetadata(request))
+            guard case .catalogMetadataListed(let page) = payload else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            try page.validate(for: request)
+            result.append(try extract(page))
+            cursor = page.nextCursor
+        } while cursor != nil
+        return result
+    }
+}
