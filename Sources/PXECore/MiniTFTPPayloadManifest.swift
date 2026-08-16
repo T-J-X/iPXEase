@@ -62,6 +62,19 @@ public enum MiniTFTPPayloadError: Error, Equatable, Sendable {
     case payloadByteCountMismatch(String)
 }
 
+/// The runner's receipt for a sealed payload installation.
+public struct MiniTFTPPayloadInstallResult: Codable, Hashable, Sendable {
+    public var boundPort: UInt16
+    public var entryCount: Int
+    public var totalPayloadBytes: Int64
+
+    public init(boundPort: UInt16, entryCount: Int, totalPayloadBytes: Int64) {
+        self.boundPort = boundPort
+        self.entryCount = entryCount
+        self.totalPayloadBytes = totalPayloadBytes
+    }
+}
+
 /// Verifies a staged payload directory against the manifest: every entry must
 /// exist with the exact digest and byte count. Extra files in the directory
 /// are ignored at this layer (the serve boundary is the manifest, not the

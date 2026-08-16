@@ -111,7 +111,8 @@ struct PXEStudioDaemonMain {
                              .controlDownloadJob, .acceptQualificationEvidence,
                              .revokeQualificationEvidence, .launchTestClient,
                              .stopTestClient, .testClientStatus, .listServiceEvents,
-                             .migrateDataRoot:
+                             .migrateDataRoot, .installMiniTFTPPayload,
+                             .clearMiniTFTPPayload:
                             .failure(
                                 for: request,
                                 error: PXECore.ServiceErrorDTO(

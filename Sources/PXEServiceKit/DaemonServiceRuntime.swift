@@ -81,6 +81,33 @@ public struct DaemonDataRootMigrationPayload: Codable, Sendable, Equatable {
     }
 }
 
+/// Sealed mini-TFTP payload installation (design Phase C): the app stages the
+/// hash-bound payload directory and the runner (privileged) verifies it and
+/// serves it read-only on UDP 69. The manifest is the complete serve
+/// boundary; the payload directory must already exist with the exact bytes.
+public struct DaemonMiniTFTPPayloadInstall: Codable, Sendable, Equatable {
+    public var manifest: MiniTFTPPayloadManifest
+    public var payloadRoot: URL
+
+    public init(manifest: MiniTFTPPayloadManifest, payloadRoot: URL) {
+        self.manifest = manifest
+        self.payloadRoot = payloadRoot.standardizedFileURL
+    }
+
+    public func validateForPersistence() throws {
+        guard payloadRoot.isFileURL, payloadRoot.path.hasPrefix("/") else {
+            throw ServiceError.invalidConfiguration(
+                "The mini-TFTP payload root must be an absolute local path."
+            )
+        }
+        guard manifest.schemaVersion == 1, manifest.totalPayloadBytes <= 64 * 1_048_576 else {
+            throw ServiceError.invalidConfiguration(
+                "The mini-TFTP payload manifest exceeds the sealed-payload safety limit."
+            )
+        }
+    }
+}
+
 private enum DaemonInterfaceConstraints {
     static let maximumDiagnosticInterfaceLength = 32
 
@@ -256,6 +283,10 @@ public actor DaemonServiceRuntime {
     /// Invalidates an in-flight start without making stop wait behind the
     /// ordinary mutation queue.
     private var stopGeneration: UInt64 = 0
+    /// The sealed mini-TFTP payload server (design Phase C). Owned by the
+    /// privileged runner; the app installs the hash-bound payload.
+    private var miniTFTP: MiniTFTPServer?
+    private let miniTFTPPort: UInt16
 
     public init(
         baseRoot: URL = URL(fileURLWithPath: "/Library/Application Support/PXE Studio", isDirectory: true),
@@ -266,7 +297,8 @@ public actor DaemonServiceRuntime {
         serviceIdentityResolver: any ServiceIdentityResolving = SystemServiceIdentityResolver(),
         downloadTransport: any DownloadTransport = URLSessionDownloadTransport(),
         managementPolicy: ManagementOwnerPolicy? = nil,
-        qualificationPublicationContext: QualificationPublicationContext? = nil
+        qualificationPublicationContext: QualificationPublicationContext? = nil,
+        miniTFTPPort: UInt16 = 69
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
@@ -277,6 +309,7 @@ public actor DaemonServiceRuntime {
         self.downloadTransport = downloadTransport
         self.qualificationPublicationContext = qualificationPublicationContext
         self.managementPolicy = managementPolicy
+        self.miniTFTPPort = miniTFTPPort
         self.initializedAt = Date()
     }
 
@@ -410,10 +443,21 @@ public actor DaemonServiceRuntime {
                     holdForMaintenance: payload.holdForMaintenance,
                     client: client
                 )
+                await miniTFTP?.stop()
+                miniTFTP = nil
                 response = .success(for: request, payload: .serverStopped(try await snapshot()))
             case .heartbeat(let payload):
                 try await heartbeat(claimedPID: payload.processIdentifier, client: client)
                 response = .success(for: request, payload: .heartbeatAccepted(try await snapshot()))
+            case .installMiniTFTPPayload(let payload):
+                response = .success(
+                    for: request,
+                    payload: .miniTFTPPayloadInstalled(try await installMiniTFTPPayload(payload))
+                )
+            case .clearMiniTFTPPayload:
+                await miniTFTP?.stop()
+                miniTFTP = nil
+                response = .success(for: request, payload: .miniTFTPPayloadCleared)
             case .preflightImageRemoval(let payload):
                 let result = try await preflightImageRemoval(
                     payload,
@@ -739,6 +783,40 @@ public actor DaemonServiceRuntime {
         guard chown(url.path, uid, gid) == 0 else {
             throw ServiceError.invalidConfiguration("The data-root migration could not adopt ownership of \(url.lastPathComponent).")
         }
+    }
+
+    /// Installs (or replaces) the sealed mini-TFTP payload on the privileged
+    /// runner (design Phase C). The staged payload directory is verified
+    /// against the manifest before the server binds; a repeated install
+    /// replaces the serving payload atomically-enough (old server stops
+    /// before the new one binds).
+    public func installMiniTFTPPayload(
+        _ payload: DaemonMiniTFTPPayloadInstall
+    ) async throws -> PXECore.MiniTFTPPayloadInstallResult {
+        try payload.validateForPersistence()
+        try MiniTFTPPayloadVerifier.verify(
+            payloadRoot: payload.payloadRoot,
+            manifest: payload.manifest
+        )
+        await miniTFTP?.stop()
+        miniTFTP = nil
+        let server = MiniTFTPServer(configuration: .init(
+            port: miniTFTPPort,
+            payloadRoot: payload.payloadRoot,
+            manifest: payload.manifest
+        ))
+        try await server.start()
+        miniTFTP = server
+        return PXECore.MiniTFTPPayloadInstallResult(
+            boundPort: await server.boundPort ?? miniTFTPPort,
+            entryCount: payload.manifest.entries.count,
+            totalPayloadBytes: payload.manifest.totalPayloadBytes
+        )
+    }
+
+    /// Diagnostics seam: the last mini-TFTP dispatch failure, if any.
+    public func consumeMiniTFTPServeError() async -> String? {
+        await miniTFTP?.consumeLastServeError()
     }
 
     private nonisolated static func sha256Digest(of url: URL) -> String? {

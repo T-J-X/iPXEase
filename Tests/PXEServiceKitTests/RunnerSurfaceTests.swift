@@ -11,6 +11,7 @@ struct RunnerSurfaceTests {
             .start, .stop, .heartbeat,
             .launchTestClient, .stopTestClient, .testClientStatus,
             .migrateDataRoot,
+            .installMiniTFTPPayload, .clearMiniTFTPPayload,
         ]
         for kind in supported {
             #expect(RunnerSurface.supports(kind), "expected \(kind) to be runner-owned")
@@ -35,6 +36,7 @@ struct RunnerSurfaceTests {
             .createDownloadJob, .controlDownloadJob, .acceptQualificationEvidence,
             .revokeQualificationEvidence, .launchTestClient, .stopTestClient,
             .testClientStatus, .diagnostics, .migrateDataRoot,
+            .installMiniTFTPPayload, .clearMiniTFTPPayload,
         ]
         for kind in allKinds where !supported.contains(kind) {
             let request = DaemonXPCRequest(

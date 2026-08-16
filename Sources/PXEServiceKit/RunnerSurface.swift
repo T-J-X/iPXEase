@@ -16,6 +16,8 @@ public enum RunnerSurface {
         .stopTestClient,
         .testClientStatus,
         .migrateDataRoot,
+        .installMiniTFTPPayload,
+        .clearMiniTFTPPayload,
     ]
 
     public static func supports(_ kind: DaemonXPCRequestKind) -> Bool {

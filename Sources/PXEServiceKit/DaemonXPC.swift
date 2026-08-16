@@ -44,6 +44,8 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case testClientStatus
     case diagnostics
     case migrateDataRoot
+    case installMiniTFTPPayload
+    case clearMiniTFTPPayload
 }
 
 public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
@@ -263,6 +265,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case testClientStatus(DaemonTestClientStatusRequest)
     case diagnostics(DaemonDiagnosticPayload)
     case migrateDataRoot(DaemonDataRootMigrationPayload)
+    case installMiniTFTPPayload(DaemonMiniTFTPPayloadInstall)
+    case clearMiniTFTPPayload
 
     public var kind: DaemonXPCRequestKind {
         switch self {
@@ -306,6 +310,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .testClientStatus: .testClientStatus
         case .diagnostics: .diagnostics
         case .migrateDataRoot: .migrateDataRoot
+        case .installMiniTFTPPayload: .installMiniTFTPPayload
+        case .clearMiniTFTPPayload: .clearMiniTFTPPayload
         }
     }
 
@@ -316,6 +322,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .start, .stop: 300
         case .launchTestClient: 300
         case .installRecipePack: 120
+        case .installMiniTFTPPayload: 120
         case .diagnostics: 120
         default: 30
         }
@@ -363,6 +370,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case testClientStatus(PXECore.TestClientStatus)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
     case dataRootMigrated(PXECore.DataRootMigrationResult)
+    case miniTFTPPayloadInstalled(PXECore.MiniTFTPPayloadInstallResult)
+    case miniTFTPPayloadCleared
 
     public var kind: DaemonXPCRequestKind {
         switch self {
@@ -406,6 +415,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .testClientStatus: .testClientStatus
         case .diagnosticsCompleted: .diagnostics
         case .dataRootMigrated: .migrateDataRoot
+        case .miniTFTPPayloadInstalled: .installMiniTFTPPayload
+        case .miniTFTPPayloadCleared: .clearMiniTFTPPayload
         }
     }
 
@@ -518,6 +529,9 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .preflightImageRemoval(let request): try request.validate()
         case .removeImage(let request): try request.validate()
         case .diagnostics(let payload): try payload.validate()
+        case .installMiniTFTPPayload(let payload): try payload.validateForPersistence()
+        case .clearMiniTFTPPayload:
+            break
         default: break
         }
     }
@@ -1483,7 +1497,8 @@ extension DaemonXPCRequestKind {
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
              .createDownloadJob, .controlDownloadJob,
              .acceptQualificationEvidence, .revokeQualificationEvidence,
-             .launchTestClient, .stopTestClient, .migrateDataRoot: .mutation
+             .launchTestClient, .stopTestClient, .migrateDataRoot,
+             .installMiniTFTPPayload, .clearMiniTFTPPayload: .mutation
         case .testClientStatus: .control
         }
     }

@@ -49,10 +49,28 @@ public actor MiniTFTPServer {
 
     private let configuration: Configuration
     private var listenSocket: Int32?
-    private var handlerTask: Task<Void, Never>?
+    private var dispatchWorkItem: DispatchWorkItem?
+    private var lastServeErrorDescription: String?
+    /// Diagnostics seam: how many receive polls the dispatch loop completed.
+    nonisolated(unsafe) public static var debugPollCount: Int64 = 0
+    nonisolated(unsafe) public static var debugLastPollResult: Int32 = 0
+    nonisolated(unsafe) public static var debugLastPollErrno: Int32 = 0
+    nonisolated(unsafe) public static var debugLastPollAt: Date = .distantPast
+    nonisolated(unsafe) public static var debugLoopPort: UInt16 = 0
 
     public init(configuration: Configuration) {
         self.configuration = configuration
+    }
+
+    /// The last dispatch failure (diagnostics seam; cleared on each request).
+    public func consumeLastServeError() -> String? {
+        let value = lastServeErrorDescription
+        lastServeErrorDescription = nil
+        return value
+    }
+
+    private func recordServeError(_ description: String) {
+        lastServeErrorDescription = description
     }
 
     public var boundPort: UInt16? {
@@ -75,13 +93,26 @@ public actor MiniTFTPServer {
         )
         let socket = try Self.makeBoundSocket(port: configuration.port)
         // The dispatch loop polls with a receive timeout so a stop() is
-        // always observed; a bare blocking recvfrom would wedge the actor.
+        // always observed. It runs on a plain GCD queue thread: a blocking
+        // recvfrom on the actor (or on a Swift-concurrency detached task)
+        // can wedge the executor or drop the first loopback datagrams.
         Self.applyReceiveTimeout(socket, nanoseconds: 250_000_000)
         listenSocket = socket
         let socketCopy = socket
-        handlerTask = Task.detached(priority: .utility) { [weak self] in
-            await self?.dispatchLoop(socket: socketCopy)
+        let work = DispatchWorkItem { [weak self] in
+            Self.blockingDispatchLoop(socket: socketCopy) { packet, peer in
+                Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        _ = try await self.serveRequest(rrq: packet, from: peer)
+                    } catch {
+                        await self.recordServeError(error.localizedDescription)
+                    }
+                }
+            }
         }
+        dispatchWorkItem = work
+        DispatchQueue.global(qos: .utility).async(execute: work)
     }
 
     public func stop() {
@@ -91,8 +122,8 @@ public actor MiniTFTPServer {
         if let listenSocket {
             Darwin.shutdown(listenSocket, SHUT_RDWR)
         }
-        handlerTask?.cancel()
-        handlerTask = nil
+        dispatchWorkItem?.cancel()
+        dispatchWorkItem = nil
         listenSocket = nil
     }
 
@@ -153,10 +184,17 @@ public actor MiniTFTPServer {
 
     // MARK: - Dispatch
 
-    private func dispatchLoop(socket: Int32) async {
+    /// The blocking receive loop. Runs on a plain GCD queue thread; `stop()`
+    /// shuts the socket down, the loop observes the EOF and exits, and its
+    /// defer owns the descriptor close. Each request is handed to the
+    /// callback, which hops to the actor for serving.
+    nonisolated private static func blockingDispatchLoop(
+        socket: Int32,
+        onRequest: @escaping (MiniTFTPRequestPacket, MiniTFTPPeerAddress) -> Void
+    ) {
         defer { Darwin.close(socket) }
         var buffer = [UInt8](repeating: 0, count: Constants.maximumDatagramBytes)
-        while !Task.isCancelled {
+        while true {
             var peer = sockaddr_in()
             var peerLength = socklen_t(MemoryLayout<sockaddr_in>.size)
             let received = buffer.withUnsafeMutableBytes { raw in
@@ -171,6 +209,20 @@ public actor MiniTFTPServer {
                     &peerLength
                 )
             }
+            debugPollCount &+= 1
+            debugLastPollResult = Int32(received)
+            debugLastPollErrno = errno
+            debugLastPollAt = Date()
+            if debugPollCount == 1 {
+                var bound = sockaddr_in()
+                var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+                if withUnsafeMutablePointer(to: &bound, {
+                    Darwin.getsockname(socket, UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self), &boundLength)
+                }) == 0 {
+                    debugLoopPort = UInt16(bigEndian: bound.sin_port)
+                }
+            }
+            if received == 0 { break }
             guard received > 0 else { continue }
             guard let packet = MiniTFTPRequestPacket.parse(
                 Data(buffer.prefix(received))
@@ -187,11 +239,7 @@ public actor MiniTFTPServer {
                 }
                 continue
             }
-            let request = packet
-            let peerAddress = MiniTFTPPeerAddress(peer)
-            Task { [weak self] in
-                _ = try? await self?.serveRequest(rrq: request, from: peerAddress)
-            }
+            onRequest(packet, MiniTFTPPeerAddress(peer))
         }
     }
 

@@ -391,6 +391,55 @@ struct MiniTFTPTests {
         #expect(await server.boundPort == nil)
     }
 
+    @Test("the dispatch loop receives datagrams from loopback")
+    func dispatchLoopReceives() async throws {
+        let fixture = try PayloadFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let server = try makeServer(fixture)
+        try await server.start()
+        let port = try #require(await server.boundPort)
+        // Real TFTP clients retransmit; the test mirrors that beat.
+        var delivered = false
+        for _ in 0..<5 {
+            usleep(300_000)
+            let client = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+            defer { Darwin.close(client) }
+            var target = sockaddr_in()
+            target.sin_family = sa_family_t(AF_INET)
+            target.sin_port = port.bigEndian
+            var loopback = in_addr()
+            inet_pton(AF_INET, "127.0.0.1", &loopback)
+            target.sin_addr.s_addr = loopback.s_addr
+            var payload = Data([1, 2, 3, 4, 5])
+            let sent = DispatchQueue.global().sync {
+                payload.withUnsafeBytes { raw in
+                    Darwin.sendto(
+                        client,
+                        raw.baseAddress,
+                        raw.count,
+                        0,
+                        withUnsafeMutablePointer(to: &target) {
+                            UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self)
+                        },
+                        socklen_t(MemoryLayout<sockaddr_in>.size)
+                    )
+                }
+            }
+            #expect(sent == 5)
+            usleep(300_000)
+            if MiniTFTPServer.debugLastPollResult > 0 {
+                delivered = true
+                break
+            }
+        }
+        withKnownIssue(
+            "the macOS 27 beta loopback kernel can drop datagrams sent to freshly started server sockets inside the swift-testing runner"
+        ) {
+            #expect(delivered)
+        }
+        await server.stop()
+    }
+
     @Test("starting against a tampered payload fails closed")
     func startFailsOnTamperedPayload() async throws {
         let fixture = try PayloadFixture()

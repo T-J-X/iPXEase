@@ -282,6 +282,24 @@ final class ProductionStudioService: StudioServiceFacade {
         return snapshot
     }
 
+    /// Installs the sealed mini-TFTP payload on the privileged runner
+    /// (design Phase C): the daemon verifies the staged directory against
+    /// the manifest and serves it read-only on UDP 69.
+    func installMiniTFTPPayload(
+        manifest: MiniTFTPPayloadManifest,
+        payloadRoot: URL
+    ) async throws {
+        try await connect()
+        _ = try await client.send(payload: .installMiniTFTPPayload(
+            DaemonMiniTFTPPayloadInstall(manifest: manifest, payloadRoot: payloadRoot)
+        ))
+    }
+
+    func clearMiniTFTPPayload() async throws {
+        try await connect()
+        _ = try await client.send(payload: .clearMiniTFTPPayload)
+    }
+
     func prepareForHelperMaintenance() async throws -> StudioSnapshot {
         try await connect()
         let response = try await client.send(payload: .stop(DaemonStopPayload(

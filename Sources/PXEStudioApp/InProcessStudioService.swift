@@ -1,11 +1,14 @@
 import Foundation
+import CryptoKit
 import PXECore
 import PXEServiceKit
 
 /// Phase A in-process control plane (in-app architecture). Hosts the daemon's
 /// control-plane runtime directly in the app process over the transport-agnostic
-/// `executeInProcess` entry; the privileged data-plane lifecycle (start/stop/
-/// heartbeat/QEMU test client) still delegates to the XPC runner until Phase B/C.
+/// `executeInProcess` entry. The user-level data plane (start/stop/heartbeat)
+/// runs in-process too (Phase B/C); only the privileged runner surface
+/// (QEMU test client, the sealed mini-TFTP payload on UDP 69) still delegates
+/// to the XPC runner.
 ///
 /// The data root defaults to the user-owned `~/Library/Application Support/PXEase`
 /// (override with `PXEASE_IN_PROCESS_ROOT` for testing). The app seeds itself as
@@ -215,9 +218,27 @@ final class InProcessStudioService: StudioServiceFacade {
     // MARK: - StudioServiceFacade
 
     func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
-        let result = try await runner.start(configuration: configuration)
-        snapshot = result
-        return result
+        // The hosted runtime owns the user-level data plane (design Phase
+        // B/C): dnsmasq proxyDHCP + HTTP run in-process as the current user.
+        _ = try await runtime.executeInProcess(DaemonXPCRequest(
+            payload: .start(DaemonStartPayload(
+                interfaceName: configuration.interfaceName,
+                address: configuration.address,
+                httpPort: configuration.httpPort,
+                proxyModeOnly: configuration.proxyModeOnly
+            ))
+        ))
+        // The privileged runner serves the sealed TFTP payload on UDP 69.
+        do {
+            try await installMiniTFTPPayload()
+        } catch {
+            _ = try? await runtime.executeInProcess(DaemonXPCRequest(
+                payload: .stop(DaemonStopPayload(reason: "tftpPayloadRejected", gracePeriod: 0))
+            ))
+            throw error
+        }
+        snapshot = try await refresh()
+        return snapshot
     }
 
     func startQualificationCapture(
@@ -237,9 +258,47 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func stop() async throws -> StudioSnapshot {
-        let result = try await runner.stop()
-        snapshot = result
-        return result
+        _ = try await runtime.executeInProcess(DaemonXPCRequest(
+            payload: .stop(DaemonStopPayload(reason: "applicationRequest", gracePeriod: 10))
+        ))
+        try? await runner.clearMiniTFTPPayload()
+        snapshot = try await refresh()
+        return snapshot
+    }
+
+    /// Stages the bootstraps the runtime already placed in the TFTP root
+    /// into a hash-bound manifest and hands it to the privileged runner.
+    private func installMiniTFTPPayload() async throws {
+        let tftpRoot = baseRoot.appendingPathComponent("TFTP", isDirectory: true)
+        var entries: [MiniTFTPPayloadManifest.Entry] = []
+        for name in BundledComponentLocator.stagedBootstrapNames {
+            let fileURL = tftpRoot.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
+            let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
+            let byteCount = Int64(values.fileSize ?? 0)
+            guard byteCount > 0, byteCount <= 16 * 1_048_576 else { continue }
+            let digest = try Self.sha256Hex(of: fileURL)
+            entries.append(try .init(
+                relativePath: name,
+                sha256: digest,
+                byteCount: byteCount
+            ))
+        }
+        guard !entries.isEmpty else { return }
+        try await runner.installMiniTFTPPayload(
+            manifest: MiniTFTPPayloadManifest(entries: entries),
+            payloadRoot: tftpRoot
+        )
+    }
+
+    private static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = CryptoKit.SHA256()
+        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     func prepareForHelperMaintenance() async throws -> StudioSnapshot {
