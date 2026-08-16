@@ -30,7 +30,11 @@ Rules (unchanged, read them carefully):
 | `ca714d9`, `edc04ae`, `780e8bc` | D2 docs/build facts + **live-fix: idempotent bootstrap staging** (never rename over sealed TFTP files — the first live Start's EACCES). |
 | `8159af1` | **Live-fix: sandbox entitlements** — `com.apple.security.network.server` + `network.client` added to both app entitlement files (the in-process data plane could not bind; PXEHTTPServer died with NIOCore.IOError 1 / EPERM). |
 | `aa264c4` | **Live-fix: `no-ping` in the sandboxed dnsmasq lane** (dnsmasq's ICMP raw socket is denied under the app sandbox; proxyDHCP doesn't need it). |
-| `d883ec7` | **Live-fix: two-lane data plane** — dnsmasq ALSO needs a **BPF socket** (denied under the sandbox, no entitlement exists), so the split is now: HTTP in-app (`proxyDHCPHostedByRunner: true` skips the dnsmasq supervisor in the hosted runtime) + proxyDHCP on the privileged runner (`hostsProxyDHCPForUserAccount` — dnsmasq runs as root and drops to the operator's account via `user=`/`group=`, no TFTP, no-ping). The user-level data-plane semantic (children run as the user, no `_pxestudio`) is preserved; only the spawn site moved. Candidate rebuilding at handover time. |
+| `d883ec7` | **Live-fix: two-lane data plane** — dnsmasq ALSO needs a **BPF socket** (denied under the sandbox, no entitlement exists), so the split is now: HTTP in-app (`proxyDHCPHostedByRunner: true` skips the dnsmasq supervisor in the hosted runtime) + proxyDHCP on the privileged runner (`hostsProxyDHCPForUserAccount` — dnsmasq runs as root and drops to the operator's account via `user=`/`group=`, no TFTP, no-ping). The user-level data-plane semantic (children run as the user, no `_pxestudio`) is preserved; only the spawn site moved. |
+| `991ef0a` | test(dataplane): cover the privileged-spawn drop lane; restore the app test target compile. |
+| `85e526d` | **Live-fix: seal mini-TFTP manifest at 16 MiB** (ipxe-unsigned.efi is 1.15 MiB; 1 MiB cap rolled Start back) + runnerOnly snapshot enrichment tolerance. |
+| `19ee616` | **Live-fix: stream boot assets with pread chunks** (the sandboxed lane denies sendfile(2)). |
+| `3a87df4` | **Live-fix: eliminate MiniTFTP stop-rebind race** (loop cancellation/error exit + await stop completion) + rollback runner on failed Start. |
 
 Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 `changes/2026-08-16_B_AdmissionWiring.md` (incl. hotfix), `changes/2026-08-16_C_UserLevelDataPlane.md`,
