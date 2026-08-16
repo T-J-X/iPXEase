@@ -86,6 +86,21 @@ struct GemmaVerdictEnrichmentTests {
         #expect(enriched.supportedFirmware == [.uefiX64])
         #expect(enriched.requiredRelativePaths == ["casper/vmlinuz"])
         #expect(enriched.displayName == "Deterministic display name")
+        // The applied verdict is projected onto the record for the UI.
+        let assessment = enriched.gemmaAssessment
+        #expect(assessment != nil)
+        #expect(assessment?.confidence == 0.95)
+        #expect(assessment?.suggestedFamily == .ubuntu)
+        #expect(assessment?.suggestedArchitecture == .x86_64)
+        #expect(assessment?.bootFramework == .casper)
+        #expect(assessment?.deploymentStyle == .serverInstaller)
+        // The fixture verdict carries no profile-compatibility fact, so the
+        // host still flags the suggestion for review.
+        #expect(assessment?.requiresUserReview == true)
+        let filled = Set(assessment?.filledFields ?? [])
+        #expect(filled.isSuperset(of: [
+            "family", "architecture", "kernelArguments", "recommendation", "observedFirmware"
+        ]))
     }
 
     @Test("the deterministic family is never overridden by the model")
@@ -127,6 +142,32 @@ struct GemmaVerdictEnrichmentTests {
             bundle: bundle()
         )
         #expect(enriched == original)
+        #expect(enriched.gemmaAssessment == nil)
+    }
+
+    @Test("the summary records only the fields the model actually filled")
+    func assessmentTracksFilledFieldsHonestly() {
+        // Everything except family is already resolved deterministically,
+        // and the verdict carries no boot modes: only "family" may be filled.
+        let enriched = GemmaVerdictEnrichment.apply(
+            verdict: verdict(bootModes: []),
+            to: classification(
+                family: .unknown,
+                architecture: .x86_64,
+                kernelArguments: ["autoinstall"],
+                recommendation: "Deterministic recommendation",
+                observedFirmware: [.uefiX64]
+            ),
+            bundle: bundle(),
+            modelIdentity: "abcdef0123456789"
+        )
+        let assessment = enriched.gemmaAssessment
+        #expect(assessment != nil)
+        #expect(assessment?.filledFields == ["family"])
+        #expect(assessment?.suggestedFamily == .ubuntu)
+        #expect(assessment?.suggestedArchitecture == nil)
+        #expect(assessment?.modelIdentity == "abcdef0123456789")
+        #expect(assessment?.confidence == 0.95)
     }
 
     @Test("boot modes unsupported by parser facts are dropped before the merge")
@@ -428,6 +469,12 @@ struct GemmaVerdictEnrichmentTests {
         #expect(verified.classification.kernelArguments == ["autoinstall", "quiet"])
         #expect(verified.classification.recommendation?.contains("ubuntu-casper") == true)
         #expect(verified.classification.observedFirmware == [.uefiX64])
+        // The projection survives the full admission seam for the UI.
+        let assessment = verified.classification.gemmaAssessment
+        #expect(assessment != nil)
+        #expect(assessment?.suggestedFamily == .ubuntu)
+        #expect(assessment?.bootFramework == .casper)
+        #expect(assessment?.confidence == 0.95)
     }
 
     @Test("an absent or failing Gemma tier leaves the deterministic classification untouched")

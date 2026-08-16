@@ -537,3 +537,48 @@ public struct GemmaBootFeedbackRecord: Codable, Hashable, Sendable, Identifiable
         self.userFeedbackNotes = userFeedbackNotes
     }
 }
+
+/// Bounded, presentation-only projection of the on-device assessment,
+/// stored with the image record so the app can surface where the
+/// deterministic tier abstained. Built exclusively by the host merge engine
+/// (`GemmaVerdictEnrichment`) — never decoded from model output — and never
+/// affecting readiness, recipe binding, or client-publication policy.
+public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
+    /// The verdict's family when the deterministic tier left it unresolved.
+    public var suggestedFamily: OperatingSystemFamily?
+    /// The verdict's architecture when the deterministic tier left it unresolved.
+    public var suggestedArchitecture: MachineArchitecture?
+    public var bootFramework: GemmaBootFramework
+    public var deploymentStyle: GemmaDeploymentStyle
+    /// Post-validation confidence of the applied verdict.
+    public var confidence: Double
+    /// Host-computed flag (capability threshold + compatibility + family
+    /// coverage) surfaced for operator awareness, never auto-actioned.
+    public var requiresUserReview: Bool
+    /// Which classification fields the merge actually filled, for honest
+    /// "AI-suggested" labelling in the UI.
+    public var filledFields: [String]
+    /// Short payload identity (tree-manifest prefix) for traceability when
+    /// the model is swapped. Nil on legacy or non-Gemma records.
+    public var modelIdentity: String?
+
+    public init(
+        suggestedFamily: OperatingSystemFamily? = nil,
+        suggestedArchitecture: MachineArchitecture? = nil,
+        bootFramework: GemmaBootFramework = .unknown,
+        deploymentStyle: GemmaDeploymentStyle = .unknown,
+        confidence: Double = 0,
+        requiresUserReview: Bool = true,
+        filledFields: [String] = [],
+        modelIdentity: String? = nil
+    ) {
+        self.suggestedFamily = suggestedFamily
+        self.suggestedArchitecture = suggestedArchitecture
+        self.bootFramework = bootFramework
+        self.deploymentStyle = deploymentStyle
+        self.confidence = confidence
+        self.requiresUserReview = requiresUserReview
+        self.filledFields = filledFields
+        self.modelIdentity = modelIdentity
+    }
+}

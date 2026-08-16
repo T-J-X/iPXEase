@@ -190,6 +190,10 @@ public struct ISOClassification: Codable, Sendable, Equatable {
     /// explicit derivative filename hint. This is presentation metadata only;
     /// it never supplies a recipe, firmware evidence, or client qualification.
     public var detectedBaseFamily: OperatingSystemFamily?
+    /// Present only when the on-device tier produced an applied verdict at or
+    /// above the merge floor. Built by the host merge engine; presentation
+    /// only, and never policy. Older catalog records decode this as nil.
+    public var gemmaAssessment: GemmaAssessmentSummary?
 
     public init(
         family: OperatingSystemFamily,
@@ -207,7 +211,8 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         recipePackManifestSHA256: String? = nil,
         windowsMedia: WindowsMediaMetadata? = nil,
         partitionLayout: ISOPartitionLayout? = nil,
-        detectedBaseFamily: OperatingSystemFamily? = nil
+        detectedBaseFamily: OperatingSystemFamily? = nil,
+        gemmaAssessment: GemmaAssessmentSummary? = nil
     ) {
         self.family = family
         self.displayName = displayName
@@ -225,6 +230,7 @@ public struct ISOClassification: Codable, Sendable, Equatable {
         self.windowsMedia = windowsMedia
         self.partitionLayout = partitionLayout
         self.detectedBaseFamily = detectedBaseFamily
+        self.gemmaAssessment = gemmaAssessment
     }
 
     public static let unknown = ISOClassification(

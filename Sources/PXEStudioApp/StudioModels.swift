@@ -194,6 +194,9 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var edition: String?
     var metadata: [String: String] = [:]
     var isReferencedOnly = false
+    /// Presentation-only projection of the on-device assessment when the
+    /// admission lane produced one. Rendered as AI-suggested, never policy.
+    var assessment: PXECore.GemmaAssessmentSummary? = nil
 
     var presentationTitle: String {
         let genericTitles = ["unverified iso", "unrecognised iso", "unknown iso"]

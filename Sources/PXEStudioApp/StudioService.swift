@@ -1944,7 +1944,8 @@ final class ProductionStudioService: StudioServiceFacade {
             sourceFilename: image.sourceFilename,
             edition: image.operatingSystem.edition,
             metadata: image.metadata,
-            isReferencedOnly: image.relativeISOPath == nil
+            isReferencedOnly: image.relativeISOPath == nil,
+            assessment: image.assessment
         )
     }
 

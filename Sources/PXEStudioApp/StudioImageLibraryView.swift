@@ -1068,6 +1068,68 @@ struct StudioImageInspector: View {
                     )
                 }
 
+                if let assessment = image.assessment {
+                    Divider()
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        HStack(spacing: StudioSpacing.small) {
+                            Image(systemName: "brain.head.profile")
+                                .foregroundStyle(StudioPalette.interactiveTiffany)
+                                .accessibilityHidden(true)
+                            Text("On-device assessment")
+                                .font(StudioTypography.groupTitle)
+                            Spacer()
+                            Text("AI-suggested")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(StudioPalette.interactiveTiffany)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(StudioPalette.interactiveTiffany.opacity(0.12), in: Capsule())
+                        }
+                        Text("The on-device Gemma tier suggested these fields where the deterministic scanner abstained. They never change readiness or publication policy.")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let family = assessment.suggestedFamily {
+                            StudioPropertyRow(title: "Suggested family", value: suggestedFamilyTitle(family))
+                        }
+                        if let architecture = assessment.suggestedArchitecture {
+                            StudioPropertyRow(
+                                title: "Suggested architecture",
+                                value: architecture.rawValue.replacingOccurrences(of: "_", with: "-")
+                            )
+                        }
+                        if assessment.bootFramework != .unknown {
+                            StudioPropertyRow(title: "Boot framework", value: assessment.bootFramework.rawValue)
+                        }
+                        if assessment.deploymentStyle != .unknown {
+                            StudioPropertyRow(title: "Deployment style", value: assessment.deploymentStyle.rawValue)
+                        }
+                        StudioPropertyRow(
+                            title: "Confidence",
+                            value: assessment.confidence.formatted(.percent.precision(.fractionLength(0)))
+                        )
+                        if assessment.requiresUserReview {
+                            StudioNotice(
+                                title: "Suggested fields need review",
+                                detail: "Confidence or compatibility is below the apply threshold for this capability. Treat the suggestion as a hint and confirm it before publishing.",
+                                symbol: "exclamationmark.triangle",
+                                tint: StudioPalette.amber
+                            )
+                        }
+                        if let modelIdentity = assessment.modelIdentity, !modelIdentity.isEmpty {
+                            StudioPropertyRow(
+                                title: "Model payload",
+                                value: "\(modelIdentity.prefix(12))…"
+                            )
+                        }
+                    }
+                    .padding(StudioSpacing.medium)
+                    .background(
+                        StudioPalette.interactiveTiffany.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                    )
+                }
+
                 if let preparationDetail = StudioImagePreparationPresentation.detail(for: image) {
                     StudioNotice(
                         title: "Metadata pending preparation",
@@ -1244,5 +1306,17 @@ private func familyTint(_ family: StudioImageFamily) -> Color {
     case .arch: StudioPalette.cyan
     case .windows: Color(red: 0.17, green: 0.56, blue: 0.96)
     case .custom: StudioPalette.indigo
+    }
+}
+
+private func suggestedFamilyTitle(_ family: PXECore.OperatingSystemFamily) -> String {
+    switch family {
+    case .ubuntu: "Ubuntu"
+    case .debian: "Debian"
+    case .fedora: "Fedora"
+    case .archLinux: "Arch Linux"
+    case .windows: "Windows"
+    case .custom: "Custom"
+    case .unknown: "Unknown"
     }
 }

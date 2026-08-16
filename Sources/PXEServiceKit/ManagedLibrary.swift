@@ -605,7 +605,8 @@ public actor ManagedLibrary {
                 return GemmaVerdictEnrichment.apply(
                     verdict: cached,
                     to: classification,
-                    bundle: bundle
+                    bundle: bundle,
+                    modelIdentity: await gemmaClassifier.modelIdentity
                 )
             }
             guard let verdict = try await gemmaClassifier.classify(bundle) else {
@@ -617,7 +618,8 @@ public actor ManagedLibrary {
             return GemmaVerdictEnrichment.apply(
                 verdict: verdict,
                 to: classification,
-                bundle: bundle
+                bundle: bundle,
+                modelIdentity: await gemmaClassifier.modelIdentity
             )
         } catch {
             return classification

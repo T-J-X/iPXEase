@@ -14,7 +14,8 @@ public enum GemmaVerdictEnrichment {
     public static func apply(
         verdict: GemmaEvidenceVerdict,
         to classification: ISOClassification,
-        bundle: ISOEvidenceBundle
+        bundle: ISOEvidenceBundle,
+        modelIdentity: String? = nil
     ) -> ISOClassification {
         // The classifier pipeline validates, but the seam accepts any
         // GemmaEvidenceClassifying; re-validate so the merge never consumes
@@ -25,23 +26,42 @@ public enum GemmaVerdictEnrichment {
             return classification
         }
         var result = classification
+        var filled: [String] = []
         if result.family == .unknown, validated.family != .unknown,
            let family = serviceFamily(from: validated.family, edition: validated.edition) {
             result.family = family
+            filled.append("family")
         }
         if result.architecture == .unknown {
             result.architecture = imageArchitecture(from: validated.architecture)
+            if result.architecture != .unknown { filled.append("architecture") }
         }
         if result.kernelArguments == nil, !validated.kernelArguments.isEmpty {
             result.kernelArguments = validated.kernelArguments
+            filled.append("kernelArguments")
         }
         if result.recommendation == nil {
             result.recommendation = recommendation(from: validated)
+            if result.recommendation != nil { filled.append("recommendation") }
         }
         let observed = Set(validated.bootModes.compactMap(firmwareKind))
         if !observed.isEmpty {
             result.observedFirmware = (result.observedFirmware ?? []).union(observed)
+            filled.append("observedFirmware")
         }
+        // Bounded projection so the verdict survives with the image record.
+        // Presentation only: it never changes readiness or publication policy,
+        // and the UI labels every field as AI-suggested.
+        result.gemmaAssessment = GemmaAssessmentSummary(
+            suggestedFamily: filled.contains("family") ? validated.family : nil,
+            suggestedArchitecture: filled.contains("architecture") ? validated.architecture : nil,
+            bootFramework: validated.bootFramework,
+            deploymentStyle: validated.deploymentStyle,
+            confidence: validated.confidence,
+            requiresUserReview: validated.requiresUserReview,
+            filledFields: filled,
+            modelIdentity: modelIdentity
+        )
         return result
     }
 

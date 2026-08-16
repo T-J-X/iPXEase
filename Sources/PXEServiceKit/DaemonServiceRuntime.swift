@@ -3790,7 +3790,8 @@ public actor DaemonServiceRuntime {
             supportedFirmware: firmware,
             kernelArguments: image.classification.kernelArguments,
             secureBootPolicy: .unsupported,
-            metadata: metadata
+            metadata: metadata,
+            assessment: image.classification.gemmaAssessment
         )
     }
 

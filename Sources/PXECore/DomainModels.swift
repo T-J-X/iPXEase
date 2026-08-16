@@ -403,6 +403,9 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
     /// This is presentation metadata only; readiness and publication policy
     /// remain represented by `status` and `statusMessage`.
     public var metadata: [String: String]
+    /// Presentation-only projection of the on-device assessment, when the
+    /// admission lane produced one. Never policy; legacy records decode nil.
+    public var assessment: GemmaAssessmentSummary?
 
     public init(
         id: UUID = UUID(),
@@ -421,7 +424,8 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         supportedFirmware: [FirmwareMode] = [],
         kernelArguments: [String]? = nil,
         secureBootPolicy: SecureBootPolicy = .unsupported,
-        metadata: [String: String] = [:]
+        metadata: [String: String] = [:],
+        assessment: GemmaAssessmentSummary? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -440,12 +444,13 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         self.kernelArguments = kernelArguments
         self.secureBootPolicy = secureBootPolicy
         self.metadata = metadata
+        self.assessment = assessment
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, displayName, sourceFilename, sha256, byteCount, importedAt, updatedAt
         case operatingSystem, recipeID, status, statusMessage, relativeISOPath, assets
-        case supportedFirmware, kernelArguments, secureBootPolicy, metadata
+        case supportedFirmware, kernelArguments, secureBootPolicy, metadata, assessment
     }
 
     public init(from decoder: any Decoder) throws {
@@ -467,6 +472,7 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         kernelArguments = try values.decodeIfPresent([String].self, forKey: .kernelArguments)
         secureBootPolicy = try values.decodeIfPresent(SecureBootPolicy.self, forKey: .secureBootPolicy) ?? .unsupported
         metadata = try values.decodeIfPresent([String: String].self, forKey: .metadata) ?? [:]
+        assessment = try values.decodeIfPresent(GemmaAssessmentSummary.self, forKey: .assessment)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -488,6 +494,7 @@ public struct BootImage: Codable, Hashable, Sendable, Identifiable {
         try values.encodeIfPresent(kernelArguments, forKey: .kernelArguments)
         try values.encode(secureBootPolicy, forKey: .secureBootPolicy)
         try values.encode(metadata, forKey: .metadata)
+        try values.encodeIfPresent(assessment, forKey: .assessment)
     }
 }
 
