@@ -140,7 +140,34 @@ mini-runner package; app writes a new payload only under the runner's install ga
   crashes. App-level UI defect; fix within Phase A before UI-dependent work.
 - 2h-install-lane crash residue (parked harness chains) — operator-owned, recorded.
 
-## 12. Constraints / risks
+## 13. Folder-source fast path (refactor contract, operator-directed)
+
+The folder-source model must make "import" metadata-fast: the ISO is read in
+place from the source folder (never copied), so the card and its boot profile
+must appear immediately from the folder reference. The full multi-gigabyte
+SHA-256 becomes a background/optional upgrade, not a gate.
+
+- **Fast add** — `LibrarySourceObservationReconciliationRequest` gains
+  `preferMetadataVerification`; when set with no prior content hash,
+  `prepareLibrarySourceObservationReconciliation` skips the full-file hash and
+  verifies the read-only descriptor's authority seal + byte count only
+  (`verifySourceObservationAuthority` + fstat). The observation commits with
+  state `pendingVerification` (content_sha256 NULL) and the referenced image
+  reaches Ready from the attached location.
+- **Profile at admission** — `ensureInitialProfile` runs for the admitted
+  reference: family-aware defaults from the image classification (display
+  name, supported firmware modes, kernel arguments; first profile becomes
+  default). Examples: CachyOS -> Arch-class firmware evidence; Ubuntu ->
+  ubuntu; Windows builds -> UEFI/BIOS per evidence.
+- **Background upgrade** — "Verify Identity" hashes the exact ISO and
+  upgrades the observation (verifiedUnmatched -> attached) without touching
+  the card; the readiness note changes from "verification pending" to
+  "verified".
+- **App flow** — discovered items expose a fast "Add to library" action
+  (no verify gate); the cards show immediately; verify remains available as
+  the assurance upgrade.
+
+## 14. Constraints / risks (original)
 
 - macOS app sandbox: needs `com.apple.security.network.server` (bind 4011/8080) +
   `network.client`; audit with the Xcode security-settings skill when reworking
