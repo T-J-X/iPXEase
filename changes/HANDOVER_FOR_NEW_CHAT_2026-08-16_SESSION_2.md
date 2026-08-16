@@ -94,9 +94,11 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 
 ## 4. What remains (in order)
 
-1. **Live gate (in progress)**: the split-lanes candidate `145253Z` is installed
-   (app CDHash `26d9081e…`, helper `99e233f7…`). Live Start found TWO more issues,
-   both fixed in-tree (next candidate = install gate):
+1. **Live gate (in progress)**: the manifest-fix candidate is ready for install:
+   `dist/local-helper/PXEStudio-local-helper-0.1.0-1-20260816T151942Z.pkg`
+   (app CDHash `00807e10…`, helper `99e233f7…`). Install → relaunch → Start must
+   reach Online: HTTP 8080 in-app, dnsmasq 67/4011 on the runner (root→drop),
+   sealed TFTP 69. Live Start found THREE more issues, all fixed in-tree:
    - **Start rolled back ~1s after reaching running**: `MiniTFTPPayloadManifest.Entry`
      capped `byteCount` at 1 MiB but the staged `ipxe-unsigned.efi` is 1,148,416 B;
      the manifest build threw → `installMiniTFTPPayload` failed → the in-process lane
