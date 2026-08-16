@@ -159,7 +159,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 19
+    static let databaseSchemaVersion: Int32 = 20
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -5288,6 +5288,10 @@ public actor CatalogStore {
             try migrateFromVersionEighteen(database, operation: operation)
             migratedVersion = 19
         }
+        if migratedVersion == 19 {
+            try migrateFromVersionNineteen(database, operation: operation)
+            migratedVersion = 20
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -6968,6 +6972,32 @@ public actor CatalogStore {
         try execute("PRAGMA foreign_keys = ON", on: database, operation: operation)
     }
 
+    /// Schema 20: `client_session.failure_insight` — the structured
+    /// on-device boot-failure diagnosis (JSON-encoded `GemmaFailureVerdict`)
+    /// produced by the daemon's session lifecycle for failed sessions.
+    private func migrateFromVersionNineteen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute(
+            "ALTER TABLE client_session ADD COLUMN failure_insight TEXT",
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 20 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 20", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+        try execute("PRAGMA foreign_keys = ON", on: database, operation: operation)
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -8392,6 +8422,7 @@ public actor CatalogStore {
             "client_session": [
                 "id", "mac_address", "ip_address", "host_name", "architecture", "firmware", "vendor", "started_at",
                 "ended_at", "stage", "canonical_image_id", "profile_id", "bytes_transferred", "error_description",
+                "failure_insight",
             ],
             "client_session_event": ["id", "session_id", "sequence", "timestamp", "stage", "message"],
             "boot_recipe": [

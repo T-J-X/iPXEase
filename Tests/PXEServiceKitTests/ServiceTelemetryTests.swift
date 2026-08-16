@@ -380,6 +380,209 @@ struct ServiceTelemetryTests {
         #expect(!sessions.contains(where: { $0.id == inserted[0].id }))
         #expect(Set(sessions.map(\.id)) == Set(inserted.dropFirst().map(\.id)))
     }
+
+    @Test("a transfer abort produces a structured failure insight with the failure code and message")
+    func transferAbortProducesFailureInsight() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-failure-insight-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bootstrap = tftpRoot.appendingPathComponent("snponly-unsigned.efi")
+        try Data(repeating: 0xA5, count: 512).write(to: bootstrap)
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: libraryRoot, withIntermediateDirectories: true)
+        let store = CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        try await store.save(ImageCatalog(revision: 1, images: [telemetryReadyImage()]))
+
+        let captured = LockedBox<(stageReached: String?, errorDescriptions: [String], profileDisplayName: String?)>(nil)
+        let verdict = GemmaFailureVerdict(
+            stage: .http,
+            failureClass: "transferFailed",
+            probableCause: "HTTP boot-resource transfer aborted.",
+            suggestion: "Retry the boot; the asset may have been unavailable.",
+            confidence: 0.6
+        )
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            failureInsightSource: StubFailureInsightSource(verdict: verdict, capturedInput: captured)
+        )
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let macAddress = try MACAddress("02:00:00:00:00:61")
+        let ipAddress = try IPv4Address("192.168.50.61")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.offered(
+            macAddress: macAddress,
+            ipAddress: ipAddress
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.http(.init(
+            phase: .failed,
+            remoteAddress: ipAddress.rawValue,
+            resource: .init(kind: .menu),
+            bytesTransferred: 0,
+            elapsedNanoseconds: 5_000_000,
+            activeTransferCount: 0
+        )))
+
+        let snapshot = try await runtime.telemetrySnapshotForTesting()
+        let session = try #require(snapshot.sessions.value?.first)
+        #expect(session.failureInsight == verdict)
+        #expect(session.errorDescription == "HTTP boot-resource transfer failed.")
+        #expect(session.stage != .failed)
+        #expect(captured.value?.stageReached == "ipxeMenu")
+        #expect(captured.value?.errorDescriptions == ["HTTP boot-resource transfer failed."])
+
+        // The diagnosis event (failure code + message) lands in the service
+        // event history with the structured verdict text.
+        let client = DaemonXPCClientIdentity(processIdentifier: 91, effectiveUserIdentifier: 501)
+        let eventRequest = DaemonXPCRequest(payload: .listServiceEvents(.init()))
+        await runtime.disableSensitiveReadAuthorizationForTesting()
+        let eventResponse = await runtime.handle(eventRequest, client: client)
+        guard case .success(.serviceEventsListed(let events)) = eventResponse.result else {
+            Issue.record("Expected the durable service-event page")
+            return
+        }
+        #expect(events.events.contains { event in
+            guard case .sessionEvent(_, let recorded) = event.payload else { return false }
+            return recorded.stage == .failed
+                && recorded.message.contains("transferFailed")
+                && recorded.message.contains("HTTP boot-resource transfer aborted.")
+        })
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+    }
+
+    @Test("an ended boot attempt records the failure insight at the session end")
+    func endedBootAttemptProducesFailureInsight() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-failure-insight-end-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bootstrap = tftpRoot.appendingPathComponent("snponly-unsigned.efi")
+        try Data(repeating: 0xA5, count: 512).write(to: bootstrap)
+
+        let captured = LockedBox<(stageReached: String?, errorDescriptions: [String], profileDisplayName: String?)>(nil)
+        let verdict = GemmaFailureVerdict(
+            stage: .tftp,
+            failureClass: "noBoot",
+            probableCause: "The client never requested a boot script.",
+            suggestion: "Confirm the boot firmware falls back to PXE.",
+            confidence: 0.4
+        )
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            failureInsightSource: StubFailureInsightSource(verdict: verdict, capturedInput: captured)
+        )
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let macAddress = try MACAddress("02:00:00:00:00:62")
+        let ipAddress = try IPv4Address("192.168.50.62")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.offered(
+            macAddress: macAddress,
+            ipAddress: ipAddress
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.tftpCompleted(
+            ipAddress: ipAddress,
+            absolutePath: bootstrap.path
+        )))
+
+        // The session ends without completion: the insight source produces
+        // for the session end and the stage flips to failed.
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+        let snapshot = try await runtime.telemetrySnapshotForTesting()
+        let session = try #require(snapshot.sessions.value?.first)
+        #expect(session.endedAt != nil)
+        #expect(session.stage == .failed)
+        #expect(session.failureInsight == verdict)
+        #expect(captured.value?.stageReached == "tftpBootstrap")
+        #expect(captured.value?.errorDescriptions.contains(
+            "PXE service observation stopped in a deterministic test."
+        ) == true)
+    }
+
+    @Test("a nil insight source leaves failed sessions untouched")
+    func nilInsightSourceLeavesFailedSessionsUntouched() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-no-insight-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let macAddress = try MACAddress("02:00:00:00:00:63")
+        let ipAddress = try IPv4Address("192.168.50.63")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.offered(
+            macAddress: macAddress,
+            ipAddress: ipAddress
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.http(.init(
+            phase: .failed,
+            remoteAddress: ipAddress.rawValue,
+            resource: .init(kind: .menu),
+            bytesTransferred: 0,
+            elapsedNanoseconds: 5_000_000,
+            activeTransferCount: 0
+        )))
+
+        let snapshot = try await runtime.telemetrySnapshotForTesting()
+        let session = try #require(snapshot.sessions.value?.first)
+        #expect(session.failureInsight == nil)
+        #expect(session.errorDescription == nil)
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+    }
+
+    @Test("a recorded failure insight survives the durable session round-trip")
+    func failureInsightSurvivesDurableRoundTrip() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-insight-durable-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bootstrap = tftpRoot.appendingPathComponent("snponly-unsigned.efi")
+        try Data(repeating: 0xA5, count: 512).write(to: bootstrap)
+
+        let verdict = GemmaFailureVerdict(
+            stage: .tftp,
+            failureClass: "noBoot",
+            probableCause: "The client never requested a boot script.",
+            confidence: 0.4
+        )
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            failureInsightSource: StubFailureInsightSource(verdict: verdict, capturedInput: LockedBox(nil))
+        )
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let macAddress = try MACAddress("02:00:00:00:00:64")
+        let ipAddress = try IPv4Address("192.168.50.64")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.offered(
+            macAddress: macAddress,
+            ipAddress: ipAddress
+        )))
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.tftpCompleted(
+            ipAddress: ipAddress,
+            absolutePath: bootstrap.path
+        )))
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+
+        // A reopened runtime hydrates the schema-20 persisted verdict and the
+        // diagnosis timeline event.
+        let reopened = DaemonServiceRuntime(baseRoot: root)
+        let persisted = try await reopened.telemetrySnapshotForTesting()
+        let session = try #require(persisted.sessions.value?.first)
+        #expect(session.failureInsight == verdict)
+        #expect(session.stage == .failed)
+        #expect(session.endedAt != nil)
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("Library/catalog.sqlite3"))
+        let detailed = try #require(
+            try await store.catalogMetadataSnapshot().sessions.first { $0.id == session.id }
+        )
+        #expect(detailed.events.contains { event in
+            event.stage == .failed && event.message.contains("noBoot")
+        })
+    }
 }
 
 private func telemetryReadyImage(id: UUID = UUID()) -> ManagedBootImage {
@@ -413,4 +616,41 @@ private final class HTTPRecordCollector: @unchecked Sendable {
     func append(_ record: HTTPTransferTelemetryRecord) {
         lock.withLock { storage.append(record) }
     }
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: Value?
+
+    init(_ value: Value?) {
+        storage = value
+    }
+
+    var value: Value? { lock.withLock { storage } }
+
+    func set(_ value: Value) {
+        lock.withLock { storage = value }
+    }
+}
+
+private struct StubFailureInsightSource: GemmaEvidenceClassifying {
+    let verdict: GemmaFailureVerdict?
+    let capturedInput: LockedBox<(stageReached: String?, errorDescriptions: [String], profileDisplayName: String?)>
+
+    func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+        nil
+    }
+
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async throws -> GemmaFailureVerdict? {
+        capturedInput.set((stageReached, errorDescriptions, profileDisplayName))
+        return verdict
+    }
+
+    var modelIdentity: String? { nil }
 }

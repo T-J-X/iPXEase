@@ -310,6 +310,13 @@ public actor DaemonServiceRuntime {
     /// privileged runner; the app installs the hash-bound payload.
     private var miniTFTP: MiniTFTPServer?
     private let miniTFTPPort: UInt16
+    /// The on-device failure-insight source (design 13c troubleshooting
+    /// tier). The daemon's session lifecycle calls
+    /// `interpretSessionFailure` when a client session fails (transfer
+    /// abort, boot attempt that never completed) and records the structured
+    /// verdict on the session. Nil disables the tier (deterministic-only
+    /// daemon deployments).
+    private let failureInsightSource: (any GemmaEvidenceClassifying)?
 
     public init(
         baseRoot: URL = URL(fileURLWithPath: "/Library/Application Support/PXE Studio", isDirectory: true),
@@ -321,7 +328,8 @@ public actor DaemonServiceRuntime {
         downloadTransport: any DownloadTransport = URLSessionDownloadTransport(),
         managementPolicy: ManagementOwnerPolicy? = nil,
         qualificationPublicationContext: QualificationPublicationContext? = nil,
-        miniTFTPPort: UInt16 = 69
+        miniTFTPPort: UInt16 = 69,
+        failureInsightSource: (any GemmaEvidenceClassifying)? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
@@ -333,6 +341,7 @@ public actor DaemonServiceRuntime {
         self.qualificationPublicationContext = qualificationPublicationContext
         self.managementPolicy = managementPolicy
         self.miniTFTPPort = miniTFTPPort
+        self.failureInsightSource = failureInsightSource
         self.initializedAt = Date()
     }
 
@@ -3156,6 +3165,24 @@ public actor DaemonServiceRuntime {
                 message: message,
                 alwaysAppendEvent: record.phase == .failed
             )
+            // Transfer abort: the insight source interprets the failure
+            // evidence and records the structured verdict on the session
+            // (a retry may still complete the session; the stage is not
+            // flipped here).
+            if record.phase == .failed,
+               var session = telemetrySessions[sessionID],
+               await attachFailureInsightIfNeeded(
+                   to: &session,
+                   endReason: message,
+                   markFailed: false,
+                   observedAt: observedAt
+               ) {
+                _ = await persistTelemetrySession(
+                    session,
+                    newEvent: session.events.last,
+                    observedAt: observedAt
+                )
+            }
         }
 
         switch record.phase {
@@ -3226,6 +3253,12 @@ public actor DaemonServiceRuntime {
                     observedAt,
                     oldest.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? oldest.startedAt
                 )
+                let diagnosisEvent = await attachFailureInsightIfNeeded(
+                    to: &oldest,
+                    endReason: "Client-session tracking rotated the oldest active record at capacity.",
+                    markFailed: true,
+                    observedAt: endedAt
+                )
                 let sequence = (oldest.events.map(\.sequence).max() ?? 0) &+ 1
                 oldest.endedAt = endedAt
                 let event = PXECore.ClientSessionEvent(
@@ -3238,7 +3271,11 @@ public actor DaemonServiceRuntime {
                     oldest.events.removeFirst(oldest.events.count - Self.maximumSessionEvents + 1)
                 }
                 oldest.events.append(event)
-                guard await persistTelemetrySession(oldest, newEvent: event, observedAt: endedAt) else {
+                guard await persistTelemetrySession(
+                    oldest,
+                    newEvent: diagnosisEvent ? oldest.events.last : event,
+                    observedAt: endedAt
+                ) else {
                     return nil
                 }
                 removableID = oldestID
@@ -3332,6 +3369,76 @@ public actor DaemonServiceRuntime {
         return await persistTelemetrySession(next, newEvent: event, observedAt: timestamp)
     }
 
+    /// Failure-insight producer: when a client session fails — an explicit
+    /// HTTP transfer abort, or a boot attempt (TFTP bootstrap or later) that
+    /// ends without completion — the on-device insight source interprets the
+    /// bounded failure evidence and the structured verdict (failure code +
+    /// message) is recorded on the session with a timeline event. The tier
+    /// is presentation-only: it never changes session authority, and a nil
+    /// source or verdict leaves the session untouched.
+    private func attachFailureInsightIfNeeded(
+        to session: inout PXECore.ClientSession,
+        endReason: String?,
+        markFailed: Bool,
+        observedAt: Date
+    ) async -> Bool {
+        guard session.failureInsight == nil,
+              session.endedAt == nil,
+              Self.sessionStageRank(session.stage) >= Self.sessionStageRank(.tftpBootstrap),
+              let source = failureInsightSource else { return false }
+        let verdict: PXECore.GemmaFailureVerdict?
+        do {
+            verdict = try await source.interpretSessionFailure(
+                stageReached: session.stage.rawValue,
+                errorDescriptions: [session.errorDescription, endReason].compactMap { $0 },
+                kernelOutputExcerpt: nil,
+                initrdOutputExcerpt: nil,
+                profileDisplayName: await profileDisplayName(for: session.profileID)
+            )
+        } catch {
+            await noteTelemetryDiscontinuity(
+                "Failure-insight production failed: \(Self.sanitizedEventText(error.localizedDescription))"
+            )
+            return false
+        }
+        guard let verdict else { return false }
+        session.failureInsight = verdict
+        if session.errorDescription == nil {
+            session.errorDescription = [session.errorDescription, endReason]
+                .compactMap { $0 }
+                .joined(separator: " ")
+        }
+        if markFailed {
+            session.stage = .failed
+        }
+        let nextSequence = (session.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
+        guard !nextSequence.overflow else {
+            await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
+            return false
+        }
+        let timestamp = max(
+            observedAt,
+            session.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? session.startedAt
+        )
+        let event = PXECore.ClientSessionEvent(
+            sequence: nextSequence.partialValue,
+            timestamp: timestamp,
+            stage: .failed,
+            message: "Boot-failure diagnosis: \(verdict.failureClass ?? "unknown") — \(verdict.probableCause ?? "no probable cause recorded")."
+        )
+        if session.events.count >= Self.maximumSessionEvents {
+            session.events.removeFirst(session.events.count - Self.maximumSessionEvents + 1)
+        }
+        session.events.append(event)
+        return true
+    }
+
+    private func profileDisplayName(for profileID: UUID?) async -> String? {
+        guard let profileID, let library else { return nil }
+        let profiles = try? await library.catalogMetadataSnapshot().profiles
+        return profiles?.first { $0.id == profileID }?.name
+    }
+
     private func endActiveTelemetrySessions(reason: String) async {
         let activeIDs = telemetrySessionOrder.filter { telemetrySessions[$0]?.endedAt == nil }
         for id in activeIDs {
@@ -3339,6 +3446,12 @@ public actor DaemonServiceRuntime {
             let endedAt = max(
                 Date(),
                 next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
+            )
+            let diagnosisEvent = await attachFailureInsightIfNeeded(
+                to: &next,
+                endReason: reason,
+                markFailed: true,
+                observedAt: endedAt
             )
             let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
             guard !nextSequence.overflow else {
@@ -3356,7 +3469,11 @@ public actor DaemonServiceRuntime {
                 next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
             }
             next.events.append(event)
-            _ = await persistTelemetrySession(next, newEvent: event, observedAt: endedAt)
+            _ = await persistTelemetrySession(
+                next,
+                newEvent: diagnosisEvent ? next.events.last : event,
+                observedAt: endedAt
+            )
         }
     }
 
@@ -3371,6 +3488,12 @@ public actor DaemonServiceRuntime {
             let endedAt = max(
                 observedAt,
                 next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
+            )
+            let diagnosisEvent = await attachFailureInsightIfNeeded(
+                to: &next,
+                endReason: "Client-session observation expired after inactivity.",
+                markFailed: true,
+                observedAt: endedAt
             )
             let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
             guard !nextSequence.overflow else {
@@ -3388,7 +3511,11 @@ public actor DaemonServiceRuntime {
                 next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
             }
             next.events.append(event)
-            _ = await persistTelemetrySession(next, newEvent: event, observedAt: endedAt)
+            _ = await persistTelemetrySession(
+                next,
+                newEvent: diagnosisEvent ? next.events.last : event,
+                observedAt: endedAt
+            )
         }
     }
 

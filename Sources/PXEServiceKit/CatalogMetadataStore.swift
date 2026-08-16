@@ -1140,12 +1140,16 @@ extension CatalogStore {
             }
         }
         try ensureSessionInsertCapacity(id: session.id.uuidString, database: database)
+        let failureInsightJSON = session.failureInsight.flatMap { verdict -> String? in
+            guard let data = try? JSONEncoder().encode(verdict) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
         let sql = """
             INSERT INTO client_session(
                 id, mac_address, ip_address, host_name, architecture, firmware, vendor,
                 started_at, ended_at, stage, canonical_image_id, profile_id,
-                bytes_transferred, error_description
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                bytes_transferred, error_description, failure_insight
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 mac_address = excluded.mac_address, ip_address = excluded.ip_address,
                 host_name = excluded.host_name, architecture = excluded.architecture,
@@ -1153,7 +1157,8 @@ extension CatalogStore {
                 started_at = excluded.started_at, ended_at = excluded.ended_at,
                 stage = excluded.stage, canonical_image_id = excluded.canonical_image_id,
                 profile_id = excluded.profile_id, bytes_transferred = excluded.bytes_transferred,
-                error_description = excluded.error_description
+                error_description = excluded.error_description,
+                failure_insight = excluded.failure_insight
             """
         try withStatement(sql, database: database, context: "write a client session", operation: .write) { statement in
             guard sqlite3_bind_text(statement, 1, session.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
@@ -1170,6 +1175,7 @@ extension CatalogStore {
                   bind(session.profileID?.uuidString, at: 12, to: statement) == SQLITE_OK,
                   sqlite3_bind_int64(statement, 13, session.bytesTransferred) == SQLITE_OK,
                   bind(session.errorDescription, at: 14, to: statement) == SQLITE_OK,
+                  bind(failureInsightJSON, at: 15, to: statement) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a client session", operation: .write)
             }
@@ -1755,7 +1761,7 @@ extension CatalogStore {
         let sql = """
             SELECT id, mac_address, ip_address, host_name, architecture, firmware, vendor,
                    started_at, ended_at, stage, canonical_image_id, profile_id,
-                   bytes_transferred, error_description
+                   bytes_transferred, error_description, failure_insight
             FROM client_session ORDER BY started_at DESC, id
             """
         var result: [PXECore.ClientSession] = []
@@ -1793,6 +1799,19 @@ extension CatalogStore {
                 let macAddress: PXECore.MACAddress
                 do { macAddress = try PXECore.MACAddress(rawValue: macText) }
                 catch { throw corrupt("A client session MAC address is invalid.") }
+                let failureInsight: PXECore.GemmaFailureVerdict?
+                if let storedInsight = text(at: 14, from: statement) {
+                    do {
+                        failureInsight = try JSONDecoder().decode(
+                            PXECore.GemmaFailureVerdict.self,
+                            from: Data(storedInsight.utf8)
+                        )
+                    } catch {
+                        throw corrupt("A client session failure insight is invalid.")
+                    }
+                } else {
+                    failureInsight = nil
+                }
                 let session = PXECore.ClientSession(
                     id: id,
                     client: PXECore.ClientIdentity(
@@ -1810,7 +1829,8 @@ extension CatalogStore {
                     profileID: profileID,
                     bytesTransferred: sqlite3_column_int64(statement, 12),
                     errorDescription: text(at: 13, from: statement),
-                    events: includeEvents ? try readSessionEvents(sessionID: id, database: database) : []
+                    events: includeEvents ? try readSessionEvents(sessionID: id, database: database) : [],
+                    failureInsight: failureInsight
                 )
                 try validateDecoded(session)
                 result.append(session)

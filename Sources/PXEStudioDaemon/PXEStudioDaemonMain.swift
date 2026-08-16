@@ -49,7 +49,10 @@ struct PXEStudioDaemonMain {
             let launchArguments = arguments.filter { $0 != "--runner-only" }
             if launchArguments.isEmpty {
                 let runtime = DaemonServiceRuntime(
-                    thirdPartyRoot: bundledThirdPartyRoot()
+                    thirdPartyRoot: bundledThirdPartyRoot(),
+                    failureInsightSource: CoreMLGemmaEvidenceClassifier(
+                        locator: GemmaModelLocator(bundle: Bundle.main)
+                    )
                 )
                 try await runtime.cleanUpOrphanedShares()
                 let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
