@@ -49,6 +49,7 @@
 		2F4DBBF70430307642A7C826 /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
 		2F5CF78056C31BF5BE8D9B11 /* RecipePackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3844F6431C5E27EDA6958DEF /* RecipePackTests.swift */; };
 		30968F55DE7EB40264DE988F /* ServiceIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0129ED5F178DAE137C87402 /* ServiceIdentity.swift */; };
+		31D5D5345BD614ABD3270B11 /* DHCPServerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB687F4EFBAE97278A5EDF0 /* DHCPServerModels.swift */; };
 		35B5F305E39AB8CA2BF2F908 /* StudioModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC132C4467507928D9C62993 /* StudioModels.swift */; };
 		39040F661CFA5209044BA4C0 /* BootPublication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BABC55608AC4B1F87026498 /* BootPublication.swift */; };
 		3B1884A4D3AA7D7F391B7F05 /* StudioUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBBB8C88B0BD6F3AAD38F2A7 /* StudioUpdateController.swift */; };
@@ -72,6 +73,7 @@
 		4B5B57282986D59599B1F173 /* CommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02CF36D9A923AF2BADACC211 /* CommandRunner.swift */; };
 		4CD8200EA07C0452C8272D9E /* UnattendedSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09AFF2BFFD0093EB126EC5BD /* UnattendedSessionManager.swift */; };
 		4D3DEFA8077F2A1506698B6A /* OperationJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE826FEF22BD21AFD2D238F0 /* OperationJournal.swift */; };
+		4DAA8F3F9A1BE465F3D6375A /* SwiftDHCPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB35BC3DD554B61395762336 /* SwiftDHCPServer.swift */; };
 		4EC6D8AA72427BEB0801E860 /* QualificationEvidenceAuthorityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 722B9C64BFB6B02E048A7376 /* QualificationEvidenceAuthorityTests.swift */; };
 		504AE3D9E7A269C33424DD8E /* ReferencedImagePreparationModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1163CFFB8C3EC9A4D18991A /* ReferencedImagePreparationModelTests.swift */; };
 		505A7661633F3DCBDCD8AADC /* HelperServiceRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 855E779EFF99E82DDDBA7A3F /* HelperServiceRegistration.swift */; };
@@ -83,6 +85,7 @@
 		57F616495BBF62AC84474A3C /* MiniTFTPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3271EB0058931CFD85B2A3DA /* MiniTFTPTests.swift */; };
 		588927C1AB440532867F6337 /* CapabilityClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B26420AC40A687B538AFA84 /* CapabilityClaimTests.swift */; };
 		588F7AD2C915CA5890CD3125 /* ManagedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43C8039A3F21DE02F6DFD507 /* ManagedLibrary.swift */; };
+		58A3129A24D7ACEFF1E585A1 /* SwiftDHCPServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 096BD3F19F05865887E6338A /* SwiftDHCPServerTests.swift */; };
 		5A4A38B80FA92A4A0F5052BA /* InProcessControlPlaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 921683F3D070A22BE5261BA1 /* InProcessControlPlaneTests.swift */; };
 		5A6FBF096E3D7C0093458B13 /* XPCPeerIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */; };
 		5B75CA673FDB9C9493C6F686 /* IPv4InterfaceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7F880B5D4BB9138520D588C /* IPv4InterfaceResolver.swift */; };
@@ -463,6 +466,7 @@
 		05A2EC80F753FE84AB0A2AC3 /* UserTrustedDownloadSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserTrustedDownloadSourceTests.swift; sourceTree = "<group>"; };
 		06933D9FD69E1E79249A1F4B /* InProcessStudioServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InProcessStudioServiceTests.swift; sourceTree = "<group>"; };
 		077DA91843D000D480C06B28 /* LibrarySourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySourceTests.swift; sourceTree = "<group>"; };
+		096BD3F19F05865887E6338A /* SwiftDHCPServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDHCPServerTests.swift; sourceTree = "<group>"; };
 		09AFF2BFFD0093EB126EC5BD /* UnattendedSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnattendedSessionManager.swift; sourceTree = "<group>"; };
 		0A641A9A5D96A1A0FD1AC5BB /* StudioNativeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNativeSettingsView.swift; sourceTree = "<group>"; };
 		0B8AE98CCF09DEBFA9DD2D39 /* PXEStudioDaemonMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PXEStudioDaemonMain.swift; sourceTree = "<group>"; };
@@ -487,6 +491,7 @@
 		282CF5358411AB2FCAC1B017 /* SystemPowerEventTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemPowerEventTests.swift; sourceTree = "<group>"; };
 		2C02FBF05D0B94F17743ACAB /* WindowsInstallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsInstallTests.swift; sourceTree = "<group>"; };
 		2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPCPeerIdentity.swift; sourceTree = "<group>"; };
+		2EB687F4EFBAE97278A5EDF0 /* DHCPServerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DHCPServerModels.swift; sourceTree = "<group>"; };
 		2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNetworkInterface.swift; sourceTree = "<group>"; };
 		2FE893E1CA16A799860E5E76 /* ReadOnlyISODescriptorVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadOnlyISODescriptorVerifier.swift; sourceTree = "<group>"; };
 		3271EB0058931CFD85B2A3DA /* MiniTFTPTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniTFTPTests.swift; sourceTree = "<group>"; };
@@ -640,6 +645,7 @@
 		C90319EA6C4859AD1370F55A /* SourceObservationXPCTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceObservationXPCTests.swift; sourceTree = "<group>"; };
 		C934CD3FBD95276A5147C5F9 /* SnapshotArbitrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotArbitrationTests.swift; sourceTree = "<group>"; };
 		CA3F23E242050C66E3A24802 /* SourceObservationMountedClassificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceObservationMountedClassificationTests.swift; sourceTree = "<group>"; };
+		CB35BC3DD554B61395762336 /* SwiftDHCPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDHCPServer.swift; sourceTree = "<group>"; };
 		CB63535F8C3EBB3CFAF3E792 /* GemmaEvidenceClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GemmaEvidenceClassifier.swift; sourceTree = "<group>"; };
 		CD5A10B5C71DD6763F98E958 /* LibrarySourceLeaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySourceLeaseTests.swift; sourceTree = "<group>"; };
 		CE826FEF22BD21AFD2D238F0 /* OperationJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationJournal.swift; sourceTree = "<group>"; };
@@ -822,6 +828,7 @@
 				CA3F23E242050C66E3A24802 /* SourceObservationMountedClassificationTests.swift */,
 				DA05282FE47378DB6EDA71AB /* SourceObservationRuntimeTests.swift */,
 				C90319EA6C4859AD1370F55A /* SourceObservationXPCTests.swift */,
+				096BD3F19F05865887E6338A /* SwiftDHCPServerTests.swift */,
 				DFCB275A1A3FB1B094A293E0 /* UnattendedInstallTests.swift */,
 				DB2053B966FF8CF5F754A25C /* UnattendedSessionManagerTests.swift */,
 				05A2EC80F753FE84AB0A2AC3 /* UserTrustedDownloadSourceTests.swift */,
@@ -848,6 +855,7 @@
 			children = (
 				D9E7B526C9B475E9AC6E0A48 /* CatalogMetadataModels.swift */,
 				F72BBFB5F23BCEA16A773C6F /* DataRootMigrationModels.swift */,
+				2EB687F4EFBAE97278A5EDF0 /* DHCPServerModels.swift */,
 				61CFB89FEE2AE83C88F0CD15 /* DNSMasqConfigRenderer.swift */,
 				152C045000789BB212FFA325 /* DomainModels.swift */,
 				6AFFEB152F93CE258E731A8B /* DownloadProviders.swift */,
@@ -1096,6 +1104,7 @@
 				3B824DDCCD747F16FE297C97 /* ServiceLeaseManager.swift */,
 				1F0D39D1C5D43365392D6B8A /* ServiceModels.swift */,
 				B1D5B2599AA1930001F1F80A /* ServiceTelemetryModels.swift */,
+				CB35BC3DD554B61395762336 /* SwiftDHCPServer.swift */,
 				4CEBB881236C13883B9BB0AE /* TemporarySMBShareManager.swift */,
 				84A27B55089539EE960DA8B7 /* UnattendedPayloadSerializer.swift */,
 				09AFF2BFFD0093EB126EC5BD /* UnattendedSessionManager.swift */,
@@ -1586,6 +1595,7 @@
 				F9F87EF6C94540457AB86975 /* SourceObservationMountedClassificationTests.swift in Sources */,
 				8974C0119B9D1822B95690B3 /* SourceObservationRuntimeTests.swift in Sources */,
 				D45D0606F0BED5368348B991 /* SourceObservationXPCTests.swift in Sources */,
+				58A3129A24D7ACEFF1E585A1 /* SwiftDHCPServerTests.swift in Sources */,
 				3E6E07ADCA90B9F1C9E08DC9 /* UnattendedInstallTests.swift in Sources */,
 				A60365E9A476C09B5E71D039 /* UnattendedSessionManagerTests.swift in Sources */,
 				6B6F1DF33EA1401770645DF1 /* UserTrustedDownloadSourceTests.swift in Sources */,
@@ -1652,6 +1662,7 @@
 				1C5309A468B61099629A8716 /* ServiceLeaseManager.swift in Sources */,
 				DF10997F06758C34C33F355C /* ServiceModels.swift in Sources */,
 				922F38C4D744191079D43ED8 /* ServiceTelemetryModels.swift in Sources */,
+				4DAA8F3F9A1BE465F3D6375A /* SwiftDHCPServer.swift in Sources */,
 				F04C93B95005BBA428F820F0 /* TemporarySMBShareManager.swift in Sources */,
 				CA333B47F27A66431C70BB2A /* UnattendedPayloadSerializer.swift in Sources */,
 				4CD8200EA07C0452C8272D9E /* UnattendedSessionManager.swift in Sources */,
@@ -1719,6 +1730,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AFAB1FF3D39F35F89F399E47 /* CatalogMetadataModels.swift in Sources */,
+				31D5D5345BD614ABD3270B11 /* DHCPServerModels.swift in Sources */,
 				6558EB84FED0558A68C14A24 /* DNSMasqConfigRenderer.swift in Sources */,
 				1F2036A6377A38AA7DC328EB /* DataRootMigrationModels.swift in Sources */,
 				D29E55F6065E3351CC88F6D9 /* DomainModels.swift in Sources */,
