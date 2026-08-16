@@ -225,11 +225,23 @@ public actor BundledComponentLocator {
         ]
         for (source, name) in files {
             let destination = tftpRoot.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination.path),
+               try Self.sha256Hex(of: destination) == (try Self.sha256Hex(of: source)) {
+                // Idempotent staging: a sealed destination whose bytes match
+                // the verified bundled component is already staged. Skipping
+                // the rewrite also avoids renaming over the read-only sealed
+                // file, which the app sandbox can deny.
+                continue
+            }
             let temporary = tftpRoot.appendingPathComponent(".\(name).\(UUID().uuidString).tmp")
             defer { try? FileManager.default.removeItem(at: temporary) }
             try FileManager.default.copyItem(at: source, to: temporary)
             if FileManager.default.fileExists(atPath: destination.path) {
-                _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary)
+                // Replace the stale sealed file: remove first, then move. A
+                // direct replaceItemAt over a sealed destination can fail
+                // with EACCES under the app sandbox.
+                try FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: temporary, to: destination)
             } else {
                 try FileManager.default.moveItem(at: temporary, to: destination)
             }
@@ -244,6 +256,16 @@ public actor BundledComponentLocator {
             }
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o710], ofItemAtPath: tftpRoot.path)
+    }
+
+    private static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private func reclaimManagedBootstrapTemps(in root: URL) throws {

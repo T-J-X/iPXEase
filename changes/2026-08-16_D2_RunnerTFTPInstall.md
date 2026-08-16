@@ -74,6 +74,19 @@ retransmit beat and record the drop as a `withKnownIssue` when it occurs.
 `58cf37b578c184e7fa85a4c0922c914424a2bc4f`, helper CDHash
 `29f0b6509148b78d1832e7e1b87fde27923a4d28`.
 
+## Post-install hotfix (live Start failure)
+
+The operator's first live Start failed: `NSCocoaErrorDomain Code=513 "You don't
+have permission to save the file undionly.kpxe in the folder TFTP"` — the
+bootstrap staging re-copied and `replaceItemAt`-renamed over the ALREADY
+SEALED (0440) files on every Start, and the rename-over-sealed-file fails
+with EACCES under the app sandbox.
+
+Fix: idempotent staging — a sealed destination whose SHA-256 matches the
+verified bundled component is skipped entirely; a genuinely changed component
+is replaced via remove-then-move (not rename-over). Rebuilt candidate below;
+live Start re-verification is the operator's post-install step.
+
 ## Next (D3)
 
 - Delete the peer-pair / management-owner / `_pxestudio` / sealed-root
