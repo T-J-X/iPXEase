@@ -190,6 +190,31 @@ _TORCH_OPS_REGISTRY["or"] = my_or
 _TORCH_OPS_REGISTRY["__or__"] = my_or
 _TORCH_OPS_REGISTRY["bitwise_or"] = my_or
 
+def _fold_scalar_cast(context, node, python_dtype, mil_dtype):
+    # Traced int()/float()/bool() can land on 1-element constants; numpy 2 rejects
+    # int(np.array([...])) for ndim > 0, so fold such constants to their scalar.
+    inputs = _get_inputs(context, node)
+    x = inputs[0]
+    if x.val is not None:
+        arr = np.asarray(x.val)
+        scalar = arr.item() if arr.ndim == 0 else arr.reshape(-1)[0].item()
+        context.add(mb.const(val=python_dtype(scalar), name=node.name))
+    else:
+        context.add(mb.cast(x=x, dtype=mil_dtype, name=node.name))
+
+def my_int(context, node):
+    _fold_scalar_cast(context, node, int, "int32")
+
+def my_float(context, node):
+    _fold_scalar_cast(context, node, float, "fp32")
+
+def my_bool(context, node):
+    _fold_scalar_cast(context, node, bool, "bool")
+
+_TORCH_OPS_REGISTRY["int"] = my_int
+_TORCH_OPS_REGISTRY["float"] = my_float
+_TORCH_OPS_REGISTRY["bool"] = my_bool
+
 input_type = ct.TensorType(
     name="inputIds",
     shape=(1, ct.RangeDim(1, 1024, default=64)),
