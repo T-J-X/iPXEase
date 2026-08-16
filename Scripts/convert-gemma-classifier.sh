@@ -170,27 +170,23 @@ def new_ones(context, node):
     shape_cast = mb.cast(x=shape, dtype="int32")
     context.add(mb.fill(shape=shape_cast, value=1.0, name=node.name))
 
-@register_torch_op(override=True)
-def __and__(context, node):
+def my_and(context, node):
     inputs = _get_inputs(context, node)
     x = mb.cast(x=inputs[0], dtype="bool")
     y = mb.cast(x=inputs[1], dtype="bool")
     context.add(mb.logical_and(x=x, y=y, name=node.name))
 
-@register_torch_op(override=True)
-def bitwise_and(context, node):
-    return __and__(context, node)
-
-@register_torch_op(override=True)
-def __or__(context, node):
+def my_or(context, node):
     inputs = _get_inputs(context, node)
     x = mb.cast(x=inputs[0], dtype="bool")
     y = mb.cast(x=inputs[1], dtype="bool")
     context.add(mb.logical_or(x=x, y=y, name=node.name))
 
-@register_torch_op(override=True)
-def bitwise_or(context, node):
-    return __or__(context, node)
+from coremltools.converters.mil.frontend.torch.torch_op_registry import _TORCH_OPS_REGISTRY
+_TORCH_OPS_REGISTRY["__and__"] = my_and
+_TORCH_OPS_REGISTRY["bitwise_and"] = my_and
+_TORCH_OPS_REGISTRY["__or__"] = my_or
+_TORCH_OPS_REGISTRY["bitwise_or"] = my_or
 
 input_type = ct.TensorType(
     name="inputIds",
