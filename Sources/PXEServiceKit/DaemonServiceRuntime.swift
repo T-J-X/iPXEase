@@ -622,6 +622,27 @@ public actor DaemonServiceRuntime {
         return response
     }
 
+    /// Transport-agnostic in-process entry point for the app-hosted control
+    /// plane (in-app architecture, Phase A). Routes through the same request
+    /// handling as the XPC listener, with a synthetic identity for the hosting
+    /// app process; business failures are thrown as the decoded DTO instead of
+    /// a transport error.
+    public func executeInProcess(
+        _ request: DaemonXPCRequest
+    ) async throws -> DaemonXPCResponse {
+        // No pre-validation here: handle() validates and maps failures to the
+        // transport DTO, so the caller observes a consistent error type.
+        let response = await handle(
+            request,
+            client: DaemonXPCClientIdentity(
+                processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                effectiveUserIdentifier: geteuid()
+            )
+        )
+        _ = try response.successPayload(for: request)
+        return response
+    }
+
     public func importImage(
         _ request: DaemonXPCRequest,
         readOnlyFileHandle: FileHandle,
