@@ -1,79 +1,108 @@
-# Change Phase G — Gemma On-Device Intelligence Engine
+# Change Phase G — Gemma On-Device Intelligence Engine (Complete Specification)
 
-- Commit: `98fafeb` (and extensions)
+- Commit: `a7fc10e` (and extensions)
 - Date: 2026-08-16
 - Program: PXEase in-app architecture; deploy an optimized, quantized `google/gemma-3-270m-it` as an entirely offline ISO enrichment and troubleshooting engine, targeting Core ML / Apple Neural Engine acceleration where supported, with appropriate Apple Silicon compute fallback determined by profiling.
 
-## Scope & Invariants
+## Core Non-Negotiable Invariants
 
-- **Model Role**: Enriches deterministic scanner evidence by suggesting:
-  - normalized OS/product metadata;
-  - distribution and distro lineage;
-  - edition and variant;
-  - architecture normalization;
-  - image purpose (installer, live environment, server installer, rescue environment, diagnostic image, firmware utility, hypervisor, firewall/appliance, WinPE, network installer);
-  - boot framework (`casper`, `dracut`, `archISO`, `anaconda`, `debianInstaller`, `liveOS`, `ostree`, `wimboot`, `winPE`, `grubChainload`, `systemdBoot`, `memdisk`);
-  - compatibility with existing PXEase boot-profile families;
-  - kernel/initrd pairs selected only from scanner-provided candidates;
-  - advisory boot/transport/profile hints;
-  - structured boot-failure classification;
-  - plain-English classification and troubleshooting explanations.
+1. **Deterministic Authority & Zero-AI-Dependency Fallback**:
+   - PXEase retains 100% full functionality when the intelligence engine is unavailable, disabled, incompatible, loading, or produces invalid output.
+   - The data flow is:
+     ```
+                     Scanner
+                        │
+               ┌────────┴─────────┐
+               │                  │
+               ▼                  ▼
+      Deterministic result   Gemma enrichment
+               │                  │
+               └────────┬─────────┘
+                        ▼
+                       UI
+     ```
+2. **AI Proposes Only**:
+   - AI output must never directly configure DHCP, modify disks, determine cryptographic trust, execute arbitrary commands, bypass profile validation, or emit unrestricted executable iPXE.
+3. **Structured & Constrained Outputs**:
+   - AI enrichment uses a constrained typed schema containing suggestions, confidence, and supporting evidence rather than unrestricted prose.
 
-- **Unknown Media Enrichment**: May infer similarity between previously unseen media and known PXEase boot-profile families from deterministic evidence, always with confidence and evidence attribution.
+---
 
-- **Strict Invariant**: The model **proposes only**. The deterministic policy engine remains authoritative and verifies:
-  - file existence and paths;
-  - firmware/architecture compatibility;
-  - boot-profile constraints;
-  - allowed kernel arguments (`IPXEScriptRenderer.isSafeKernelArgument`);
-  - network configuration;
-  - cryptographic/signature state;
-  - disk/install operations.
+## 12 Core Architecture & Semantic Capabilities
 
-- **No AI Authority**: AI output must never directly configure DHCP, modify disks, determine cryptographic trust, execute arbitrary commands, bypass profile validation, or emit unrestricted executable iPXE.
+### 1. Kernel/Initrd Candidate Pair Selection by Index (`GemmaBootArtifacts`)
+- Scanner supplies deterministic candidate lists (`kernelCandidates`, `initrdCandidates`).
+- Gemma selects candidate indices (`kernelCandidateIndex`, `initrdCandidateIndices`), never inventing arbitrary paths.
+- Resolves hallucinated paths out of existence structurally.
 
-- **Structured Output**: AI enrichment uses a constrained typed schema containing suggestion, confidence, and supporting evidence rather than unrestricted prose wherever practical.
+### 2. Inference Evidence Attribution (`GemmaInferenceEvidence`)
+- Every AI conclusion carries supporting evidence markers:
+  - `source`: `"treeinfo"`, `"volumeLabel"`, `"grub.cfg"`, `"filesystemMarker"`, `"wimMetadata"`.
+  - `value`: `"Fedora"`, `"Bazzite"`, `"ostree"`, `"IoTEnterpriseS"`.
+- Inspector displays: *"Fedora Atomic — 97% confidence · Inferred from Bazzite volume label, Fedora metadata, and OSTree markers."*
 
-- **Field Provenance Tracking**: Every field internally carries its provenance and authority:
-  ```
-  architecture = x86_64        (source: PE_HEADER, authority: deterministic)
-  distribution = Bazzite       (source: GEMMA_ENRICHMENT, confidence: 0.98)
-  firmware = UEFI              (source: EL_TORITO_EFI_ENTRY, authority: deterministic)
-  lineage = Fedora Atomic      (source: GEMMA_ENRICHMENT, confidence: 0.96)
-  ```
+### 3. Explicit `unknown` & Safe Abstention (`GemmaDecision<T>`)
+- Tri-state decision wrapper: `.suggestion(T, confidence:)`, `.ambiguous([T], confidence:)`, `.unknown`.
+- Rewards the model for returning `unknown` on insufficient evidence rather than guessing.
 
-## 7 Core Capability Scopes
+### 4. Central Confidence Gating Policy (`GemmaConfidenceTier`)
+- **0.90 – 1.00 (High confidence)**: Show normally as AI-enriched metadata.
+- **0.75 – 0.89 (Probable)**: Show as "Suggested".
+- **0.50 – 0.74 (Ambiguous)**: Surface alternatives / require user review.
+- **< 0.50 (Below threshold)**: Do not auto-apply; display "Possible match" or "Unknown".
+- Strict thresholds for boot profiles; tolerant thresholds for display subtitles.
 
-1. **Metadata Normalization**:
-   - `Win10_IoTEnt_LTSC21_x64.iso` -> Windows 10, IoT Enterprise LTSC 2021, x86-64, Installer.
-   - `bazzite-gnome-nvidia-open-stable.iso` -> Bazzite, Fedora Atomic, GNOME, NVIDIA, x86-64, Live Installer.
-2. **Edition / Variant Identification**:
-   - Differentiates Ubuntu Desktop vs Server, Windows Enterprise vs IoT LTSC, Bazzite KDE vs GNOME vs NVIDIA, Fedora Workstation vs Atomic.
-3. **Image-Purpose Classification**:
-   - `installer`, `live environment`, `server installer`, `rescue environment`, `diagnostic image`, `firmware utility`, `hypervisor`, `firewall/appliance`, `WinPE`, `network installer`.
-   - Surfaces rich badges (e.g. `SystemRescue · Rescue Environment · Arch-based · x86-64 · UEFI`).
-4. **Boot-Profile Matching**:
-   - Suggests concrete profile matches with compatibility scoring:
-     `{ "bootFramework": "dracut", "suggestedProfile": "fedora-atomic", "profileCompatibility": 0.96 }`
-     verified deterministically by PXEase.
-5. **Unknown ISO Similarity**:
-   - Matches previously unseen media against known boot-profile families using scanner evidence (e.g. uncataloged gaming distro with LiveOS/dracut/ostree -> Likely Fedora Atomic lineage, 84% compatibility).
-6. **Advisory Transport Hints**:
-   - Suggests `http` vs `tftp` transport with confidence without touching network configuration.
-7. **Structured Failure Classification**:
-   - Classifies exact boot stages: `DHCP` -> `TFTP` -> `HTTP` -> `iPXE script` -> `kernel fetch` -> `initrd fetch` -> `kernel handoff` -> `initramfs` -> `rootfs discovery` -> `installer stage` -> `post-install reboot`.
-   - Produces structured diagnosis:
-     `{ "stage": "initramfs", "failureClass": "rootfs-not-found", "likelyCause": "installer cannot locate live filesystem", "confidence": 0.93 }`
+### 5. Model Failure Fallback
+- Complete decoupling ensuring network booting, publishing, and library operations work flawlessly without the model.
 
-## Files
+### 6. Bounded Remediation Candidate Ranking (`GemmaRankedRemediation`)
+- Bounded remediation enum understood natively by PXEase:
+  `verifyHTTPRootfsURL`, `compareFedoraAtomicProfile`, `increaseInitrdTimeout`, `disableSecureBootShim`, `forceTextInstallerMode`, `switchTransportToHTTP`, `switchTransportToTFTP`, `selectAlternativeKernelPair`, `addNomodesetKernelArg`, `verifyClientArchitectureMatch`.
 
-- `Sources/PXECore/GemmaEvidenceVerdictModels.swift`: `GemmaEvidenceVerdict`, `GemmaFailureVerdict`, `GemmaBootFramework`, `GemmaTransportPreference`, `GemmaIconSuggestion`, `GemmaDeploymentStyle`, `GemmaProfileCompatibility`.
-- `Sources/PXECore/ISOEvidenceBundleModels.swift`: Deterministic scanner evidence bundle carrying candidate kernel/initrd lists.
-- `Sources/PXEServiceKit/ISOEvidenceBundleExtractor.swift`: Directory walk candidate collector (≤ 8 each; `vmlinuz*`, `initrd*`).
-- `Sources/PXEServiceKit/GemmaEvidenceClassifier.swift`: Prompt builder, CoreML model executor, candidate existence validator, and failure interpreter.
-- `Tests/PXEServiceKitTests/GemmaEvidenceClassifierTests.swift`: Unit tests covering prompt generation, output decoding, safety validation, and fallback behavior (18/18 passed).
+### 7. Secure-Boot Compatibility Explanation
+- Explains verified signature/shim facts (shim present, signed EFI loader, Microsoft CA signer) in plain English without deciding trust.
+
+### 8. Client Compatibility Explanation
+- Explains architecture and firmware mismatches (e.g. *"This ARM64 image cannot boot on this x86-64 client"* or *"UEFI-only image requested by BIOS client"*).
+
+### 9. Windows WIM Semantic Enrichment
+- Converts raw WIM metadata (Index 1: `IoTEnterpriseS`, build `10.0.19044`, arch `9`, `en-GB`) into rich representation: *"Windows 10 IoT Enterprise LTSC 2021 · x86-64 · English (UK)"*.
+
+### 10. Semantic Duplicate & Relationship Grouping
+- Groups related ISOs, variants, editions, and revisions (e.g. `Ubuntu 26.04 Desktop` / `26.04.1` / `Server`, `Bazzite KDE` / `GNOME` / `NVIDIA`).
+
+### 11. Successful-Boot Feedback Dataset Capture (`GemmaBootFeedbackRecord`)
+- Captures `(ISO fingerprint, scanner evidence, Gemma output, recommended profile, user-selected profile, boot stage reached, outcome)` for future fine-tuning and evaluation.
+
+### 12. Enrichment Caching & Schema Versioning (`GemmaEnrichmentEnvelope`)
+- Caches enrichment against `(ISO SHA-256 / structural fingerprint + scanner schema + model version + prompt version)`.
+- Prevents redundant inference on unchanged ISOs and gracefully invalidates across version bumps.
+
+---
+
+## Data Models
+
+- `Sources/PXECore/GemmaEvidenceVerdictModels.swift`:
+  - `GemmaEvidenceVerdict`
+  - `GemmaFailureVerdict`
+  - `GemmaDecision<T>`
+  - `GemmaConfidenceTier`
+  - `GemmaInferenceEvidence`
+  - `GemmaBootArtifacts`
+  - `GemmaRankedRemediation`
+  - `GemmaRemediationAction`
+  - `GemmaBootStage`
+  - `GemmaDeploymentStyle`
+  - `GemmaBootFramework`
+  - `GemmaTransportPreference`
+  - `GemmaIconSuggestion`
+  - `GemmaProfileCompatibility`
+  - `GemmaEnrichmentEnvelope`
+  - `GemmaBootFeedbackRecord`
+  - `FieldProvenance`
+  - `FieldAuthority`
 
 ## Verification
 
-- `GemmaEvidenceClassifierTests` passed (18/18).
-- Conversion script `./Scripts/convert-gemma-classifier.sh` ready for offline model weights.
+- `GemmaEvidenceClassifierTests` (18/18 passed).
+- Conversion script `./Scripts/convert-gemma-classifier.sh` ready for offline weights.
