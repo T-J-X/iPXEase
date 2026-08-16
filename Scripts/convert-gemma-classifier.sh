@@ -122,7 +122,9 @@ class GemmaModelWrapper(torch.nn.Module):
         self.inner = inner
 
     def forward(self, inputIds):
-        out = self.inner(input_ids=inputIds, use_cache=False)
+        seq_len = inputIds.shape[-1]
+        position_ids = torch.arange(seq_len, dtype=torch.long, device=inputIds.device).unsqueeze(0)
+        out = self.inner(input_ids=inputIds, position_ids=position_ids, use_cache=False)
         return out.logits
 
 wrapper = GemmaModelWrapper(model).eval()
@@ -164,7 +166,8 @@ def new_ones(context, node):
     shape = inputs[1]
     if isinstance(shape, list):
         shape = mb.concat(values=shape, axis=0)
-    context.add(mb.fill(shape=shape, value=1.0, name=node.name))
+    shape_cast = mb.cast(x=shape, dtype="int32")
+    context.add(mb.fill(shape=shape_cast, value=1.0, name=node.name))
 
 input_type = ct.TensorType(
     name="inputIds",
