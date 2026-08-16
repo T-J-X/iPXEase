@@ -217,28 +217,46 @@ final class InProcessStudioService: StudioServiceFacade {
 
     // MARK: - StudioServiceFacade
 
-    func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
-        // The hosted runtime owns the user-level data plane (design Phase
-        // B/C): dnsmasq proxyDHCP + HTTP run in-process as the current user.
+    func start(
+        configuration: StudioServerConfiguration,
+        hostsProxyDHCPForUserAccount: DaemonUserAccount? = nil
+    ) async throws -> StudioSnapshot {
+        // The hosted runtime owns the user-level HTTP plane (design Phase
+        // B/C): PXEHTTPServer binds in-process as the current user. dnsmasq
+        // needs a BPF socket the sandbox denies, so proxyDHCP is hosted by
+        // the privileged runner and drops to the operator's account.
         _ = try await runtime.executeInProcess(DaemonXPCRequest(
             payload: .start(DaemonStartPayload(
                 interfaceName: configuration.interfaceName,
                 address: configuration.address,
                 httpPort: configuration.httpPort,
-                proxyModeOnly: configuration.proxyModeOnly
+                proxyModeOnly: configuration.proxyModeOnly,
+                proxyDHCPHostedByRunner: true
             ))
         ))
-        // The privileged runner serves the sealed TFTP payload on UDP 69.
         do {
+            _ = try await runner.start(
+                configuration: configuration,
+                hostsProxyDHCPForUserAccount: hostsProxyDHCPForUserAccount
+                    ?? Self.currentUserAccount()
+            )
             try await installMiniTFTPPayload()
         } catch {
             _ = try? await runtime.executeInProcess(DaemonXPCRequest(
-                payload: .stop(DaemonStopPayload(reason: "tftpPayloadRejected", gracePeriod: 0))
+                payload: .stop(DaemonStopPayload(reason: "runnerStartFailed", gracePeriod: 0))
             ))
             throw error
         }
         snapshot = try await refresh()
         return snapshot
+    }
+
+    private static func currentUserAccount() -> DaemonUserAccount {
+        let userID = geteuid()
+        let userName = getpwuid(userID).map { String(cString: $0.pointee.pw_name) } ?? "\(userID)"
+        let groupID = getegid()
+        let groupName = getgrgid(groupID).map { String(cString: $0.pointee.gr_name) } ?? "\(groupID)"
+        return DaemonUserAccount(userName: userName, groupName: groupName)
     }
 
     func startQualificationCapture(
@@ -261,6 +279,7 @@ final class InProcessStudioService: StudioServiceFacade {
         _ = try await runtime.executeInProcess(DaemonXPCRequest(
             payload: .stop(DaemonStopPayload(reason: "applicationRequest", gracePeriod: 10))
         ))
+        try? await runner.stop()
         try? await runner.clearMiniTFTPPayload()
         snapshot = try await refresh()
         return snapshot

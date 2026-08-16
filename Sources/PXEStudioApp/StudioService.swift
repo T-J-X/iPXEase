@@ -32,7 +32,10 @@ protocol StudioServiceFacade: AnyObject {
     var initialSnapshot: StudioSnapshot { get }
     var requiresEnabledHelper: Bool { get }
     var supportsProfileEditing: Bool { get }
-    func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot
+    func start(
+        configuration: StudioServerConfiguration,
+        hostsProxyDHCPForUserAccount: DaemonUserAccount?
+    ) async throws -> StudioSnapshot
     func startQualificationCapture(
         configuration: StudioServerConfiguration,
         imageID: UUID,
@@ -238,13 +241,17 @@ final class ProductionStudioService: StudioServiceFacade {
     let requiresEnabledHelper = true
     let supportsProfileEditing = true
 
-    func start(configuration: StudioServerConfiguration) async throws -> StudioSnapshot {
+    func start(
+        configuration: StudioServerConfiguration,
+        hostsProxyDHCPForUserAccount: DaemonUserAccount? = nil
+    ) async throws -> StudioSnapshot {
         try await connect()
         let response = try await client.send(payload: .start(DaemonStartPayload(
             interfaceName: configuration.interfaceName,
             address: configuration.address,
             httpPort: configuration.httpPort,
-            proxyModeOnly: configuration.proxyModeOnly
+            proxyModeOnly: configuration.proxyModeOnly,
+            hostsProxyDHCPForUserAccount: hostsProxyDHCPForUserAccount
         )))
         snapshot = try await decodeSnapshot(response)
         return snapshot

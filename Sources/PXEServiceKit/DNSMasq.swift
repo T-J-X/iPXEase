@@ -16,6 +16,14 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
     public var serviceGroupName: String
     /// The user-level data-plane lane: no privilege drop and no TFTP bind.
     public var runsWithoutPrivileges: Bool
+    /// The privileged-spawn user lane: dnsmasq drops to this account.
+    public var dropUserName: String?
+    public var dropGroupName: String?
+
+    public var dropsToUserAccount: (userName: String, groupName: String)? {
+        guard let dropUserName, let dropGroupName else { return nil }
+        return (dropUserName, dropGroupName)
+    }
 
     public init(
         interfaceName: String,
@@ -29,7 +37,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         secureBootEnabled: Bool = false,
         serviceUserName: String = ServiceIdentity.accountName,
         serviceGroupName: String = ServiceIdentity.accountName,
-        runsWithoutPrivileges: Bool = false
+        runsWithoutPrivileges: Bool = false,
+        dropsToUserAccount: (userName: String, groupName: String)? = nil
     ) {
         self.interfaceName = interfaceName
         self.subnetNetwork = subnetNetwork
@@ -43,6 +52,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         self.serviceUserName = serviceUserName
         self.serviceGroupName = serviceGroupName
         self.runsWithoutPrivileges = runsWithoutPrivileges
+        self.dropUserName = dropsToUserAccount?.userName
+        self.dropGroupName = dropsToUserAccount?.groupName
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -94,7 +105,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
             logDHCP: true,
             serviceUserName: runsWithoutPrivileges ? "" : serviceUserName,
             serviceGroupName: runsWithoutPrivileges ? "" : serviceGroupName,
-            runsWithoutPrivileges: runsWithoutPrivileges
+            runsWithoutPrivileges: runsWithoutPrivileges,
+            dropsToUserAccount: dropsToUserAccount
         )
         return PXECore.DNSMasqConfigRenderer.render(core)
     }

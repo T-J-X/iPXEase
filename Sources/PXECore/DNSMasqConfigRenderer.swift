@@ -40,6 +40,16 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
     /// current user, so it neither drops privileges nor binds the privileged
     /// TFTP port. The user/group directives and `enable-tftp` are omitted.
     public var runsWithoutPrivileges: Bool
+    /// The privileged-spawn user lane: the runner (root, unsandboxed) starts
+    /// dnsmasq — the BPF socket the sandboxed app cannot open — and dnsmasq
+    /// drops to the operator's account via these directives.
+    public var dropUserName: String?
+    public var dropGroupName: String?
+
+    public var dropsToUserAccount: (userName: String, groupName: String)? {
+        guard let dropUserName, let dropGroupName else { return nil }
+        return (dropUserName, dropGroupName)
+    }
 
     public init(
         interfaceName: String,
@@ -55,7 +65,8 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         logDHCP: Bool = true,
         serviceUserName: String = "_pxestudio",
         serviceGroupName: String = "_pxestudio",
-        runsWithoutPrivileges: Bool = false
+        runsWithoutPrivileges: Bool = false,
+        dropsToUserAccount: (userName: String, groupName: String)? = nil
     ) throws {
         guard !interfaceName.isEmpty,
               interfaceName.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) }) else {
@@ -86,9 +97,21 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         if runsWithoutPrivileges {
             // The no-drop lane declares its identity explicitly empty; the
             // renderer then omits the directives entirely.
-            guard serviceUserName.isEmpty, serviceGroupName.isEmpty else {
+            guard serviceUserName.isEmpty, serviceGroupName.isEmpty,
+                  dropsToUserAccount == nil else {
                 throw DNSMasqConfigurationError.invalidServiceIdentity(
                     "\(serviceUserName):\(serviceGroupName)"
+                )
+            }
+        } else if let dropsToUserAccount {
+            guard !dropsToUserAccount.userName.isEmpty,
+                  !dropsToUserAccount.groupName.isEmpty,
+                  dropsToUserAccount.userName.utf8.allSatisfy({ $0 >= 32 && $0 < 127 }),
+                  dropsToUserAccount.groupName.utf8.allSatisfy({ $0 >= 32 && $0 < 127 }),
+                  dropsToUserAccount.userName.utf8.count <= 128,
+                  dropsToUserAccount.groupName.utf8.count <= 128 else {
+                throw DNSMasqConfigurationError.invalidServiceIdentity(
+                    "\(dropsToUserAccount.userName):\(dropsToUserAccount.groupName)"
                 )
             }
         } else {
@@ -113,12 +136,14 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         self.serviceUserName = serviceUserName
         self.serviceGroupName = serviceGroupName
         self.runsWithoutPrivileges = runsWithoutPrivileges
+        self.dropUserName = dropsToUserAccount?.userName
+        self.dropGroupName = dropsToUserAccount?.groupName
     }
 
     private enum CodingKeys: String, CodingKey {
         case interfaceName, subnet, serverAddress, tftpRootPath, httpEndpoint
         case biosBootstrap, uefiBootstrap, uefiFallbackBootstrap, menuScript, pxeServiceName, logDHCP
-        case serviceUserName, serviceGroupName, runsWithoutPrivileges
+        case serviceUserName, serviceGroupName, runsWithoutPrivileges, dropUserName, dropGroupName
     }
 
     public init(from decoder: any Decoder) throws {
@@ -127,6 +152,14 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         let endpoint = try values.decode(HTTPServerEndpoint.self, forKey: .httpEndpoint)
         guard endpoint.address == serverAddress else {
             throw DNSMasqConfigurationError.endpointAddressMismatch
+        }
+        let dropUserName = try values.decodeIfPresent(String.self, forKey: .dropUserName)
+        let dropGroupName = try values.decodeIfPresent(String.self, forKey: .dropGroupName)
+        let dropsToUserAccount: (userName: String, groupName: String)?
+        if let dropUserName, let dropGroupName {
+            dropsToUserAccount = (dropUserName, dropGroupName)
+        } else {
+            dropsToUserAccount = nil
         }
         try self.init(
             interfaceName: values.decode(String.self, forKey: .interfaceName),
@@ -142,7 +175,8 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
             logDHCP: values.decode(Bool.self, forKey: .logDHCP),
             serviceUserName: values.decodeIfPresent(String.self, forKey: .serviceUserName) ?? "_pxestudio",
             serviceGroupName: values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? "_pxestudio",
-            runsWithoutPrivileges: values.decodeIfPresent(Bool.self, forKey: .runsWithoutPrivileges) ?? false
+            runsWithoutPrivileges: values.decodeIfPresent(Bool.self, forKey: .runsWithoutPrivileges) ?? false,
+            dropsToUserAccount: dropsToUserAccount
         )
     }
 }
@@ -156,13 +190,19 @@ public enum DNSMasqConfigRenderer {
             "no-hosts",
             "no-poll",
         ]
-        if !configuration.runsWithoutPrivileges {
+        if configuration.runsWithoutPrivileges {
+            // The sandboxed user lane: no drop directives, and no ICMP raw
+            // socket (the sandbox denies it).
+            lines.append("no-ping")
+        } else if let dropsToUserAccount = configuration.dropsToUserAccount {
+            // The privileged-spawn user lane: the runner starts dnsmasq as
+            // root and dnsmasq drops to the operator's account.
+            lines.append("user=\(dropsToUserAccount.userName)")
+            lines.append("group=\(dropsToUserAccount.groupName)")
+            lines.append("no-ping")
+        } else {
             lines.append("user=\(configuration.serviceUserName)")
             lines.append("group=\(configuration.serviceGroupName)")
-        } else {
-            // The sandboxed user lane cannot create dnsmasq's ICMP raw socket
-            // (lease-conflict ping); proxyDHCP does not need it.
-            lines.append("no-ping")
         }
         lines.append(contentsOf: [
             "interface=\(configuration.interfaceName)",
@@ -174,9 +214,11 @@ public enum DNSMasqConfigRenderer {
             "dhcp-match=set:efi64,option:client-arch,7",
             "dhcp-match=set:efi64,option:client-arch,9",
         ])
-        // The user-level lane serves proxyDHCP and HTTP only; the privileged
+        // The user-level lanes serve proxyDHCP and HTTP only; the privileged
         // TFTP port belongs to the mini-TFTP runner (design Phase C).
-        if !configuration.runsWithoutPrivileges {
+        if configuration.runsWithoutPrivileges || configuration.dropsToUserAccount != nil {
+            // nothing: TFTP stays off
+        } else {
             lines.append(contentsOf: [
                 "enable-tftp",
                 "tftp-no-blocksize",

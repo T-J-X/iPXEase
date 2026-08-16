@@ -29,19 +29,42 @@ public struct DaemonStartPayload: Codable, Sendable, Equatable {
     /// or changes durable profiles; it permits one exact image and firmware
     /// for a bounded server lifetime.
     public var qualificationCapture: DaemonQualificationCapturePayload?
+    /// The in-process lane hosts HTTP itself and delegates proxyDHCP to the
+    /// privileged runner (dnsmasq needs a BPF socket the sandbox denies).
+    /// When set, this start skips the dnsmasq supervisor entirely.
+    public var proxyDHCPHostedByRunner: Bool
+    /// The privileged-spawn user lane: dnsmasq runs on the runner as root and
+    /// drops to the operator's account. When set, this start serves ONLY
+    /// proxyDHCP (no HTTP, no TFTP) with the user-drop configuration.
+    public var hostsProxyDHCPForUserAccount: DaemonUserAccount?
 
     public init(
         interfaceName: String,
         address: String,
         httpPort: Int = 8080,
         proxyModeOnly: Bool = true,
-        qualificationCapture: DaemonQualificationCapturePayload? = nil
+        qualificationCapture: DaemonQualificationCapturePayload? = nil,
+        proxyDHCPHostedByRunner: Bool = false,
+        hostsProxyDHCPForUserAccount: DaemonUserAccount? = nil
     ) {
         self.interfaceName = interfaceName
         self.address = address
         self.httpPort = httpPort
         self.proxyModeOnly = proxyModeOnly
         self.qualificationCapture = qualificationCapture
+        self.proxyDHCPHostedByRunner = proxyDHCPHostedByRunner
+        self.hostsProxyDHCPForUserAccount = hostsProxyDHCPForUserAccount
+    }
+}
+
+/// A local account for the privileged-spawn user lane (design Phase B/C).
+public struct DaemonUserAccount: Codable, Sendable, Equatable {
+    public var userName: String
+    public var groupName: String
+
+    public init(userName: String, groupName: String) {
+        self.userName = userName
+        self.groupName = groupName
     }
 }
 
@@ -1535,7 +1558,11 @@ public actor DaemonServiceRuntime {
             secureBootEnabled: false,
             serviceUserName: serviceIdentity.userName,
             serviceGroupName: serviceIdentity.groupName,
-            runsWithoutPrivileges: serviceIdentity.userID == geteuid()
+            runsWithoutPrivileges: payload.hostsProxyDHCPForUserAccount == nil
+                && serviceIdentity.userID == geteuid(),
+            dropsToUserAccount: payload.hostsProxyDHCPForUserAccount.map {
+                ($0.userName, $0.groupName)
+            }
         )
         let dnsmasqLogSink = try PrivateBoundedLogSink(
             fileURL: filesystem.layout.logsRoot.appendingPathComponent("dnsmasq.log")
@@ -1553,10 +1580,12 @@ public actor DaemonServiceRuntime {
             observationHandler: { observationIngress.yield(.dnsmasq($0)) }
         )
         let coordinator = PXEServiceCoordinator(
-            dnsmasq: dnsmasq,
-            http: ChildProcessSupervisor(
-                telemetryHandler: { observationIngress.yield(.http($0)) }
-            ),
+            dnsmasq: payload.proxyDHCPHostedByRunner ? nil : dnsmasq,
+            http: payload.hostsProxyDHCPForUserAccount == nil
+                ? ChildProcessSupervisor(
+                    telemetryHandler: { observationIngress.yield(.http($0)) }
+                )
+                : nil,
             smb: smb,
             windowsSessions: windowsSessions,
             leaseTimeToLive: payload.qualificationCapture.map {

@@ -1116,7 +1116,10 @@ final class StudioAppModel {
                     heartbeatFailureCount = 0
                     snapshot.phase = .starting
                     applySnapshot(
-                        try await service.start(configuration: currentConfiguration)
+                        try await service.start(
+                            configuration: currentConfiguration,
+                            hostsProxyDHCPForUserAccount: nil
+                        )
                     )
                 }
             } catch {

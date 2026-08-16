@@ -48,8 +48,8 @@ public actor PXEServiceCoordinator {
         }
     }
 
-    private let dnsmasq: DNSMasqSupervisor
-    private let http: ChildProcessSupervisor
+    private let dnsmasq: DNSMasqSupervisor?
+    private let http: ChildProcessSupervisor?
     private let smb: TemporarySMBShareManager
     private let windowsSessions: WindowsInstallSessionManager?
     private let leases: ServiceLeaseManager
@@ -62,8 +62,8 @@ public actor PXEServiceCoordinator {
     private var stopWaiters: [CheckedContinuation<Void, any Error>] = []
 
     public init(
-        dnsmasq: DNSMasqSupervisor,
-        http: ChildProcessSupervisor,
+        dnsmasq: DNSMasqSupervisor?,
+        http: ChildProcessSupervisor?,
         smb: TemporarySMBShareManager,
         windowsSessions: WindowsInstallSessionManager? = nil,
         leaseTimeToLive: TimeInterval = 30
@@ -106,26 +106,34 @@ public actor PXEServiceCoordinator {
         configureComponents(for: configuration, at: startAt)
         var startupFailureKinds: Set<ServiceComponentKind> = [.proxyDHCP, .tftp]
         do {
-            _ = try await dnsmasq.preflight(configuration.proxyDHCP)
+            if let dnsmasq {
+                _ = try await dnsmasq.preflight(configuration.proxyDHCP)
+            }
             startupFailureKinds = [.http]
-            try await http.start(configuration.httpProcess)
-            let httpObservation = await http.observation()
-            observeRunning(.http, process: httpObservation)
+            if let http {
+                try await http.start(configuration.httpProcess)
+                let httpObservation = await http.observation()
+                observeRunning(.http, process: httpObservation)
+            }
             do {
                 startupFailureKinds = [.proxyDHCP, .tftp]
-                try await dnsmasq.start(configuration.proxyDHCP)
-                let dnsmasqObservation = await dnsmasq.observation()
-                observeRunning(.proxyDHCP, process: dnsmasqObservation)
-                observeRunning(.tftp, process: dnsmasqObservation)
+                if let dnsmasq {
+                    try await dnsmasq.start(configuration.proxyDHCP)
+                    let dnsmasqObservation = await dnsmasq.observation()
+                    observeRunning(.proxyDHCP, process: dnsmasqObservation)
+                    observeRunning(.tftp, process: dnsmasqObservation)
+                }
             } catch {
-                do {
-                    try await http.stop()
-                } catch let cleanupError {
-                    throw ServiceError.commandFailed(
-                        executable: "PXEase service startup",
-                        status: -1,
-                        message: "dnsmasq failed: \(error.localizedDescription). HTTP rollback also failed: \(cleanupError.localizedDescription)"
-                    )
+                if let http {
+                    do {
+                        try await http.stop()
+                    } catch let cleanupError {
+                        throw ServiceError.commandFailed(
+                            executable: "PXEase service startup",
+                            status: -1,
+                            message: "dnsmasq failed: \(error.localizedDescription). HTTP rollback also failed: \(cleanupError.localizedDescription)"
+                        )
+                    }
                 }
                 throw error
             }
@@ -281,17 +289,21 @@ public actor PXEServiceCoordinator {
         expiryTask?.cancel()
         expiryTask = nil
         var failures: [String] = []
-        do {
-            try await dnsmasq.stop(grace: .seconds(3))
-        } catch {
-            failures.append("dnsmasq: \(error.localizedDescription)")
-            markStopFailure([.proxyDHCP, .tftp], error: error, at: Date())
+        if let dnsmasq {
+            do {
+                try await dnsmasq.stop(grace: .seconds(3))
+            } catch {
+                failures.append("dnsmasq: \(error.localizedDescription)")
+                markStopFailure([.proxyDHCP, .tftp], error: error, at: Date())
+            }
         }
-        do {
-            try await http.stop(grace: .seconds(10))
-        } catch {
-            failures.append("HTTP: \(error.localizedDescription)")
-            markStopFailure([.http], error: error, at: Date())
+        if let http {
+            do {
+                try await http.stop(grace: .seconds(10))
+            } catch {
+                failures.append("HTTP: \(error.localizedDescription)")
+                markStopFailure([.http], error: error, at: Date())
+            }
         }
         if let windowsSessions {
             do {
@@ -364,30 +376,32 @@ public actor PXEServiceCoordinator {
     private func reconcileChildHealth() async {
         guard state == .running else { return }
         let observedAt = Date()
-        let dnsmasqObservation = await dnsmasq.observation(at: observedAt)
-        let httpObservation = await http.observation(at: observedAt)
-        if dnsmasqObservation.isRunning {
+        let dnsmasqObservation = await dnsmasq?.observation(at: observedAt)
+        let httpObservation = await http?.observation(at: observedAt)
+        if let dnsmasqObservation, dnsmasqObservation.isRunning {
             observeRunning(.proxyDHCP, process: dnsmasqObservation)
             observeRunning(.tftp, process: dnsmasqObservation)
         }
-        if httpObservation.isRunning {
+        if let httpObservation, httpObservation.isRunning {
             observeRunning(.http, process: httpObservation)
         }
-        guard dnsmasqObservation.isRunning, httpObservation.isRunning else {
-            let failedService = !dnsmasqObservation.isRunning && !httpObservation.isRunning
+        let dnsmasqHealthy = dnsmasqObservation?.isRunning ?? true
+        let httpHealthy = httpObservation?.isRunning ?? true
+        guard dnsmasqHealthy, httpHealthy else {
+            let failedService = !dnsmasqHealthy && !httpHealthy
                 ? "dnsmasq and HTTP exited unexpectedly"
-                : (!dnsmasqObservation.isRunning ? "dnsmasq exited unexpectedly" : "HTTP exited unexpectedly")
-            let output = !dnsmasqObservation.isRunning
-                ? dnsmasqObservation.capturedOutput
-                : httpObservation.capturedOutput
+                : (!dnsmasqHealthy ? "dnsmasq exited unexpectedly" : "HTTP exited unexpectedly")
+            let output = !dnsmasqHealthy
+                ? dnsmasqObservation?.capturedOutput ?? ""
+                : httpObservation?.capturedOutput ?? ""
             let message = [failedService, output.trimmingCharacters(in: .whitespacesAndNewlines)]
                 .filter { !$0.isEmpty }.joined(separator: ": ")
             var failedKinds = Set<ServiceComponentKind>()
-            if !dnsmasqObservation.isRunning {
+            if !dnsmasqHealthy, let dnsmasqObservation {
                 failedKinds.formUnion([.proxyDHCP, .tftp])
                 markUnexpectedExit([.proxyDHCP, .tftp], process: dnsmasqObservation, message: message)
             }
-            if !httpObservation.isRunning {
+            if !httpHealthy, let httpObservation {
                 failedKinds.insert(.http)
                 markUnexpectedExit([.http], process: httpObservation, message: message)
             }
