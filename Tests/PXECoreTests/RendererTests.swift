@@ -286,6 +286,8 @@ struct DNSMasqRendererTests {
         #expect(!rendered.contains("group="))
         #expect(!rendered.contains("enable-tftp"))
         #expect(!rendered.contains("tftp-root="))
+        // The sandboxed lane cannot create the ICMP raw socket.
+        #expect(rendered.contains("no-ping"))
         #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
         #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.10:9090/boot/menu.ipxe"))
         #expect(rendered.contains("pxe-service=tag:ipxe,X86-64_EFI"))

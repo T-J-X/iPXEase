@@ -159,6 +159,10 @@ public enum DNSMasqConfigRenderer {
         if !configuration.runsWithoutPrivileges {
             lines.append("user=\(configuration.serviceUserName)")
             lines.append("group=\(configuration.serviceGroupName)")
+        } else {
+            // The sandboxed user lane cannot create dnsmasq's ICMP raw socket
+            // (lease-conflict ping); proxyDHCP does not need it.
+            lines.append("no-ping")
         }
         lines.append(contentsOf: [
             "interface=\(configuration.interfaceName)",
