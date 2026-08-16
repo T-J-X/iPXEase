@@ -87,14 +87,27 @@ struct StudioRootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var workspaceWidth: CGFloat = 0
     @State private var hasPresentedOnboardingThisLaunch = false
+    /// Deferred mirror of the inspector presentation. macOS 27 beta aborts
+    /// with NSGenericException ("more Update Constraints in Window passes
+    /// than there are views in the window") when the inspector column is
+    /// presented or dismissed while NavigationSplitView is inside a layout
+    /// pass. The mirror is only updated on a deferred MainActor tick, so the
+    /// presentation never changes synchronously with the layout that
+    /// triggered it; the model's live `isInspectorVisibleInWorkspace` stays
+    /// authoritative for buttons and help text.
+    @State private var inspectorPresentedInWorkspace = false
+    @State private var layoutReconcileScheduled = false
 
     var body: some View {
         @Bindable var model = model
         let inspectorPresentation = Binding(
-            get: { model.isInspectorVisibleInWorkspace },
+            get: { inspectorPresentedInWorkspace },
             set: { isPresented in
                 guard model.canPresentInspector else { return }
-                model.isInspectorPresented = isPresented
+                if model.isInspectorPresented != isPresented {
+                    model.isInspectorPresented = isPresented
+                }
+                scheduleLayoutReconcile()
             }
         )
 
@@ -188,10 +201,20 @@ struct StudioRootView: View {
                 hasPresentedOnboardingThisLaunch = true
                 model.isShowingOnboarding = true
             }
+            scheduleLayoutReconcile()
         }
         .onChange(of: columnVisibility) { _, visibility in
             sidebarVisible = visibility != .detailOnly
-            updateInspectorFit()
+            scheduleLayoutReconcile()
+        }
+        .onChange(of: model.destination) { _, _ in
+            scheduleLayoutReconcile()
+        }
+        .onChange(of: model.isInspectorPresented) { _, _ in
+            scheduleLayoutReconcile()
+        }
+        .onChange(of: model.inspectorContentAvailable) { _, _ in
+            scheduleLayoutReconcile()
         }
         .onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.width
@@ -202,7 +225,40 @@ struct StudioRootView: View {
                 sidebarVisible: sidebarVisible
             ) else { return }
             workspaceWidth = width
-            updateInspectorFit()
+            scheduleLayoutReconcile()
+        }
+    }
+
+    /// Coalesced, deferred workspace reconciliation. Layout-affecting state
+    /// (inspector fit) and the inspector presentation must never change
+    /// synchronously from inside a layout pass: on macOS 27 beta the
+    /// resulting constraint re-entry loops until AppKit aborts the process
+    /// with NSGenericException. Every mutation therefore lands on the next
+    /// MainActor tick, after the transaction that triggered it has committed.
+    private func scheduleLayoutReconcile() {
+        guard !layoutReconcileScheduled else { return }
+        layoutReconcileScheduled = true
+        Task { @MainActor in
+            await Task.yield()
+            layoutReconcileScheduled = false
+            reconcileInspectorLayout()
+        }
+    }
+
+    private func reconcileInspectorLayout() {
+        updateInspectorFit()
+        let canShow = model.canPresentInspector
+        let shouldShow = model.isInspectorPresented && canShow
+        if inspectorPresentedInWorkspace != shouldShow {
+            inspectorPresentedInWorkspace = shouldShow
+        }
+        if model.isInspectorPresented, !model.inspectorFitsCurrentWindow {
+            // The inspector was forced closed because the detail column no
+            // longer fits it. Latch the dismissal by clearing the persisted
+            // intent; otherwise the freed width would immediately re-present
+            // and the two states would oscillate across transactions until
+            // the window aborts (the pre-fix crash on ~1280pt windows).
+            model.isInspectorPresented = false
         }
     }
 
