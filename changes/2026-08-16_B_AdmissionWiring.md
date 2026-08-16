@@ -129,6 +129,30 @@ exposes the **fast "Add to Library"** action for unverified discovered ISOs.
   `15e2e6e25aa54e5143a3fd5bdc99c48d446c69ea`, helper CDHash
   `a6854980b9a36b816e27b1caddfa1d8d26e7bbfe` (helper unchanged by this phase).
 
+## Post-install hotfix (live-bug, same phase)
+
+The operator's installed B candidate surfaced a blocking preflight on the real
+`/Users/terry/Documents/ISOS` catalog: **"The catalog contains invalid
+canonical image metadata."** Root cause and fix:
+
+- The metadata-fast admission records the filename-known family verdict
+  (CachyOS/Nobara → `custom`) on referenced-only cards. The SQLite schema-13
+  layer allows that for identity-backed cards, but the persisted-model
+  validation (`validateCatalogForPersistence`'s `managedFilenameIsValid`)
+  was stricter and rejected every whole-catalog `save()` round-trip
+  (reconcile/import paths) — blocking the app.
+- Fix 1: the model-layer rule now only pins `state == .actionRequired` for
+  nil-storedFilename cards; the identity exemption stays in the SQLite layer,
+  which every load passes through.
+- Fix 2 (latent): when a source scan marks the last active identity `stale`
+  (the ISO changed on disk), `downgradeOrphanedReferencedImageClaims` resets
+  the orphaned card's classification claims so the boot-claims check still
+  passes instead of blocking the next load.
+- Regression tests: `familyKnownFastCardSurvivesSaveRoundTrip` and
+  `staleObservationDowngradesOrphanedClaims` (mounted-evidence suite).
+- The operator's live catalog needs NO manual repair: the fixed candidate
+  loads the existing rows as-is.
+
 ## Human gates
 
 1. **RB7-HG-HELPER-ADMIN install gate**: after this phase's commit + build,

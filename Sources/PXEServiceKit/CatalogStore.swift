@@ -4826,6 +4826,82 @@ public actor CatalogStore {
               sqlite3_step(identity) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "mark observation identity stale", operation: .write)
         }
+        try downgradeOrphanedReferencedImageClaims(observationID: observationID, in: database)
+    }
+
+    /// Schema 13: classification claims on a referenced-only card require an
+    /// active (pendingVerification/attached) identity binding. When the last
+    /// active binding goes stale, the recorded family verdict is downgraded
+    /// back to unknown instead of leaving the catalog blocked on the next
+    /// load's boot-claims check.
+    private func downgradeOrphanedReferencedImageClaims(
+        observationID: UUID,
+        in database: OpaquePointer
+    ) throws {
+        let now = Date().timeIntervalSince1970
+        let claimsSQL = """
+            UPDATE canonical_image
+            SET os_family = 'unknown',
+                architecture = 'unknown',
+                recipe_id = NULL,
+                recipe_pack_id = NULL,
+                recipe_pack_version = NULL,
+                recipe_pack_manifest_sha256 = NULL,
+                windows_media_json = NULL,
+                partition_layout = NULL,
+                source_integrity_state = NULL,
+                source_integrity_byte_count = NULL,
+                source_integrity_sha256 = NULL,
+                source_integrity_verified_at = NULL,
+                extracted_integrity_state = NULL,
+                extracted_integrity_present = 0,
+                kernel_arguments_present = 0,
+                updated_at = ?
+            WHERE id = (
+                SELECT matched_canonical_image_id FROM source_observation_identity
+                WHERE observation_id = ?
+            )
+              AND NOT EXISTS (
+                SELECT 1 FROM source_observation_identity AS active
+                WHERE active.matched_canonical_image_id = canonical_image.id
+                  AND active.state IN ('pendingVerification', 'attached')
+              )
+            """
+        var claims: OpaquePointer?
+        guard sqlite3_prepare_v2(database, claimsSQL, -1, &claims, nil) == SQLITE_OK,
+              let claims else {
+            throw currentSQLiteError(database, context: "prepare orphaned referenced-claims downgrade", operation: .write)
+        }
+        defer { sqlite3_finalize(claims) }
+        guard sqlite3_bind_double(claims, 1, now) == SQLITE_OK,
+              sqlite3_bind_text(claims, 2, observationID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_step(claims) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "downgrade orphaned referenced-image claims", operation: .write)
+        }
+
+        for table in [
+            "image_firmware",
+            "image_observed_firmware",
+            "image_required_path",
+            "image_kernel_argument",
+            "image_asset_integrity",
+        ] {
+            var children: OpaquePointer?
+            guard sqlite3_prepare_v2(
+                database,
+                "DELETE FROM \(table) WHERE canonical_image_id = (SELECT matched_canonical_image_id FROM source_observation_identity WHERE observation_id = ?) AND NOT EXISTS (SELECT 1 FROM source_observation_identity AS active WHERE active.matched_canonical_image_id = \(table).canonical_image_id AND active.state IN ('pendingVerification', 'attached'))",
+                -1,
+                &children,
+                nil
+            ) == SQLITE_OK, let children else {
+                throw currentSQLiteError(database, context: "prepare orphaned referenced-claims child removal", operation: .write)
+            }
+            defer { sqlite3_finalize(children) }
+            guard sqlite3_bind_text(children, 1, observationID.uuidString, -1, sqliteTransient) == SQLITE_OK,
+                  sqlite3_step(children) == SQLITE_DONE else {
+                throw currentSQLiteError(database, context: "remove orphaned referenced-image claim children", operation: .write)
+            }
+        }
     }
 
     private func storedDiscoveredImage(
@@ -7272,22 +7348,13 @@ public actor CatalogStore {
                     && storedFilename.utf8.count <= 255
                     && URL(fileURLWithPath: storedFilename).lastPathComponent == storedFilename
             } else {
+                // Referenced-only cards mirror schema 13: they must stay
+                // actionRequired, but an identity-backed referenced card may
+                // record the filename/mounted-evidence classification (family,
+                // architecture, firmware rows). The identity exemption lives
+                // in the SQLite layer, which every load passes through; this
+                // model-level rule only pins the bootability boundary.
                 managedFilenameIsValid = image.state == .actionRequired
-                    && image.classification.family == .unknown
-                    && image.classification.architecture == .unknown
-                    && image.classification.supportedFirmware.isEmpty
-                    && image.classification.observedFirmware?.isEmpty != false
-                    && image.classification.requiredRelativePaths.isEmpty
-                    && image.classification.recipeID == nil
-                    && image.classification.kernelArguments == nil
-                    && image.classification.recipePackID == nil
-                    && image.classification.recipePackVersion == nil
-                    && image.classification.recipePackManifestSHA256 == nil
-                    && image.classification.windowsMedia == nil
-                    && image.sourceIntegrityState == nil
-                    && image.sourceIntegrity == nil
-                    && image.extractedAssetIntegrityState == nil
-                    && image.extractedAssetIntegrity == nil
             }
             let childCounts = [
                 image.classification.supportedFirmware.count,

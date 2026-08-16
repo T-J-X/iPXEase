@@ -58,6 +58,28 @@ struct SourceObservationMountedClassificationTests {
         func unmount(_ image: MountedDiskImage) async throws {}
     }
 
+    /// Simulates the built-in recipe pack recognizing a distribution by
+    /// filename: filename-only classification returns a family verdict, which
+    /// the metadata-fast admission records on the referenced card.
+    private struct FilenameAwareClassifier: ISOClassifying {
+        func classify(
+            sourceFilename: String,
+            mountedAt root: URL?
+        ) async throws -> ISOClassification {
+            ISOClassification(
+                family: .custom,
+                displayName: "CachyOS",
+                version: "260628",
+                architecture: .x86_64,
+                supportedFirmware: [.uefiX64],
+                observedFirmware: [.uefiX64],
+                requiredRelativePaths: ["cachyos/vmlinuz"],
+                recommendation: "Identified by filename; verification pending.",
+                kernelArguments: nil
+            )
+        }
+    }
+
     // MARK: - Fixture
 
     private struct Fixture {
@@ -316,6 +338,137 @@ struct SourceObservationMountedClassificationTests {
         }
         #expect(classifier.mountedCalls == 0)
         #expect(classifier.filenameOnlyCalls == 0)
+    }
+
+    @Test("a family-known metadata-fast card survives the catalog save round-trip")
+    func familyKnownFastCardSurvivesSaveRoundTrip() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let classifier = FilenameAwareClassifier()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let library = try Self.makeLibrary(
+            fixture: fixture,
+            classifier: classifier,
+            mounter: StubSourceMounting(mountPoint: mountPoint)
+        )
+        // Metadata-fast admission records the filename-known family verdict
+        // (CachyOS -> custom) on the referenced card with a pending identity.
+        var request = try makeReconciliationRequest(
+            fixture: fixture,
+            intent: .addReference,
+            admissionEvidence: .init(
+                observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+                contentSHA256: nil,
+                verifiedByteCount: fixture.observation.byteCount
+            )
+        )
+        request.preferMetadataVerification = true
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: request,
+            commandID: UUID()
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The metadata-fast preparation was not verified")
+            return
+        }
+        let admitted = try await library.commitLibrarySourceObservationReconciliation(
+            verified,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        #expect(admitted.result.disposition == .admittedReferenced)
+
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        var catalog = try await store.load()
+        let image = try #require(catalog.images.first { $0.id == admitted.result.canonicalImageID })
+        #expect(image.classification.family == .custom)
+        #expect(image.state == .actionRequired)
+
+        // The whole-catalog save round-trip (reconcile/import paths) must
+        // accept the identity-backed family verdict.
+        catalog.revision += 1
+        try await store.save(catalog)
+        let reloaded = try await store.load()
+        let reloadedImage = try #require(reloaded.images.first { $0.id == image.id })
+        #expect(reloadedImage.classification.family == .custom)
+        #expect(reloadedImage.classification.displayName == "CachyOS")
+    }
+
+    @Test("a stale observation downgrades orphaned referenced-card claims")
+    func staleObservationDowngradesOrphanedClaims() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let classifier = FilenameAwareClassifier()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let library = try Self.makeLibrary(
+            fixture: fixture,
+            classifier: classifier,
+            mounter: StubSourceMounting(mountPoint: mountPoint)
+        )
+        var request = try makeReconciliationRequest(
+            fixture: fixture,
+            intent: .addReference,
+            admissionEvidence: .init(
+                observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+                contentSHA256: nil,
+                verifiedByteCount: fixture.observation.byteCount
+            )
+        )
+        request.preferMetadataVerification = true
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: request,
+            commandID: UUID()
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The metadata-fast preparation was not verified")
+            return
+        }
+        let admitted = try await library.commitLibrarySourceObservationReconciliation(
+            verified,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        let imageID = try #require(admitted.result.canonicalImageID)
+
+        // The file changes on disk; the next scan stales the identity. The
+        // referenced card must be downgraded so the schema-13 boot-claims
+        // check still passes without an active identity binding.
+        try Data((0..<24_001).map { UInt8(truncatingIfNeeded: $0 &* 11) }).write(
+            to: fixture.observedISO
+        )
+        let changedObservation = try sourceObservationRuntimeObservation(
+            id: fixture.observation.id,
+            sourceID: fixture.source.id,
+            // A fresh URL instance: URL caches resource values per instance.
+            fileURL: URL(fileURLWithPath: fixture.observedISO.path)
+        )
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        let scanAt = Date()
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: fixture.source.id,
+            expectedSourceRevision: admitted.result.sourceRevision,
+            startedAt: scanAt,
+            completedAt: scanAt,
+            outcome: .completed,
+            availability: .available,
+            images: [changedObservation],
+            visitedEntryCount: 1
+        ))
+
+        let catalog = try await store.load()
+        let image = try #require(catalog.images.first { $0.id == imageID })
+        let listing = try await store.listDiscoveredLibraryImages(sourceID: fixture.source.id)
+        #expect(image.classification.family == .unknown)
+        #expect(image.classification.supportedFirmware.isEmpty)
+        #expect(image.classification.requiredRelativePaths.isEmpty)
+        #expect(image.state == .actionRequired)
+        #expect(listing.first?.identity?.state == .stale)
     }
 }
 
