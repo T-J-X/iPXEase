@@ -183,8 +183,10 @@ def my_or(context, node):
     context.add(mb.logical_or(x=x, y=y, name=node.name))
 
 from coremltools.converters.mil.frontend.torch.torch_op_registry import _TORCH_OPS_REGISTRY
+_TORCH_OPS_REGISTRY["and"] = my_and
 _TORCH_OPS_REGISTRY["__and__"] = my_and
 _TORCH_OPS_REGISTRY["bitwise_and"] = my_and
+_TORCH_OPS_REGISTRY["or"] = my_or
 _TORCH_OPS_REGISTRY["__or__"] = my_or
 _TORCH_OPS_REGISTRY["bitwise_or"] = my_or
 
