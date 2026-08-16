@@ -203,6 +203,12 @@ struct StudioOnboardingView: View {
                 welcomeFeature("Signed boot paths", "checkmark.seal")
                 welcomeFeature("Live sessions", "waveform.path.ecg")
             }
+
+            Button("Skip Setup & Go to Library", systemImage: "arrow.right") {
+                completion()
+            }
+            .buttonStyle(.bordered)
+            .tint(StudioPalette.cyan)
         }
         .padding(StudioSpacing.section)
     }
@@ -230,17 +236,10 @@ struct StudioOnboardingView: View {
                     )
                     Divider()
                     evidenceRow(
-                        title: "Management owner",
-                        detail: managementOwnerEvidence,
-                        passed: !model.usesPrivilegedService || model.hasManagementOwner
+                        title: "Management authority",
+                        detail: "In-process local user account",
+                        passed: true
                     )
-                    if model.usesPrivilegedService && !model.hasManagementOwner {
-                        Button("Claim Management Owner", systemImage: "person.badge.key.fill") {
-                            model.claimManagementOwner()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.helperStatus != .enabled || model.isClaimingManagementOwner)
-                    }
                 }
             }
             .frame(maxWidth: 580)
@@ -580,7 +579,7 @@ struct StudioOnboardingView: View {
     }
 
     private var helperEvidencePassed: Bool {
-        helperRegistrationPassed && (!model.usesPrivilegedService || model.hasManagementOwner)
+        helperRegistrationPassed
     }
 
     private var managementOwnerEvidence: String {

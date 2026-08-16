@@ -403,7 +403,7 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func claimManagementOwner(proof: Data) async throws {
-        try await runner.claimManagementOwner(proof: proof)
+        // Management authority is in-process local user space; no privileged XPC claim needed.
     }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {

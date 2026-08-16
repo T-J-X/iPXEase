@@ -306,7 +306,7 @@ final class StudioAppModel {
     var isRefreshingDownloads: Bool { downloadState.phase.isLoading }
     var downloadFailure: String?
     var isClaimingManagementOwner: Bool { operations.isActive(.managementOwner) }
-    var hasManagementOwner = false
+    var hasManagementOwner = true
 
     var availableInterfaces: [StudioNetworkInterface]
     var interfaceName: String {
@@ -2162,32 +2162,7 @@ final class StudioAppModel {
     }
 
     func claimManagementOwner() {
-        guard usesPrivilegedService,
-              admitPrivilegedOperation("claim the management owner") else { return }
-        if helperStatus != .enabled {
-            presentedError = "Register and approve the privileged helper before claiming the management owner."
-            return
-        }
-        guard let operationID = beginOperation(
-            .managementOwner,
-            label: "Claiming management owner…"
-        ) else { return }
-        Task {
-            var outcome: StudioOperationOutcome = .succeeded
-            defer { finishOperation(.managementOwner, id: operationID, outcome: outcome) }
-            do {
-                // The GUI is sandboxed, so the privileged daemon owns the
-                // interactive Authorization Services prompt. An empty proof is
-                // an explicit, typed request for that daemon-side flow.
-                try await service.claimManagementOwner(proof: Data())
-                hasManagementOwner = true
-                reconcileServiceState()
-            } catch {
-                outcome = .failed(error.localizedDescription)
-                hasManagementOwner = false
-                presentedError = mapServiceError(error, action: "claim management owner")
-            }
-        }
+        hasManagementOwner = true
     }
 
     func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {

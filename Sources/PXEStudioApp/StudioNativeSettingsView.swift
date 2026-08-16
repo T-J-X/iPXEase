@@ -527,24 +527,15 @@ struct StudioSettingsView: View {
                 }
             }
             Section("Management owner") {
-                Text("Claim a machine-wide management owner before running privileged catalog mutations.")
+                Text("PXEase uses in-process local user management for library, catalog, and boot profiles.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
-                    Text("Status")
+                    Text("Authority")
                     Spacer()
-                    Text(model.hasManagementOwner ? "Established" : "Not established")
-                        .foregroundStyle(
-                            model.hasManagementOwner
-                                ? StudioPalette.mint
-                                : StudioPalette.amber
-                        )
+                    Text("Local User Account")
+                        .foregroundStyle(StudioPalette.mint)
                 }
-                Button(model.hasManagementOwner ? "Reclaim management owner" : "Claim management owner") {
-                    model.claimManagementOwner()
-                }
-                .disabled(!model.usesPrivilegedService || model.helperStatus != .enabled || model.isClaimingManagementOwner || !model.canBeginPrivilegedOperation)
-                .help(model.helperStatus != .enabled ? "Enable and approve the privileged helper first." : "Establish local machine ownership for destructive operations.")
             }
             Section("Network safety") {
                 Label("ProxyDHCP only", systemImage: "checkmark.shield.fill")
