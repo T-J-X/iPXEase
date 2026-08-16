@@ -35,6 +35,7 @@ Rules (unchanged, read them carefully):
 | `85e526d` | **Live-fix: seal mini-TFTP manifest at 16 MiB** (ipxe-unsigned.efi is 1.15 MiB; 1 MiB cap rolled Start back) + runnerOnly snapshot enrichment tolerance. |
 | `19ee616` | **Live-fix: stream boot assets with pread chunks** (the sandboxed lane denies sendfile(2)). |
 | `3a87df4` | **Live-fix: eliminate MiniTFTP stop-rebind race** (loop cancellation/error exit + await stop completion) + rollback runner on failed Start. |
+| `0ba43e5` (chain `5f115dc`→`0ba43e5`) | **G: Gemma payload landed** — the coremltools frontend override chain (eager attention, `diff`/`new_ones`/`and`/`or`/`int`/`float`/`bool` MIL ops) unblocked the conversion lane; the operator run bundled the payload (129 MiB `GemmaClassifier.mlmodelc`, vocab, test vectors, hash manifest) at `Resources/App/ThirdParty/gemma-classifier/`. See `changes/2026-08-16_G_GemmaModelLanded.md`. |
 
 Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 `changes/2026-08-16_B_AdmissionWiring.md` (incl. hotfix), `changes/2026-08-16_C_UserLevelDataPlane.md`,
@@ -88,13 +89,14 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 - **Catalog**: schema v19; referenced-only cards stay actionRequired (claims need an
   active pendingVerification/attached identity; stale identities downgrade the card's
   claims). The persisted-model validation mirrors schema 13.
-- **The Gemma tier is fully wired but inert until the model payload lands**: the
-  operator's HF setup (accept the Gemma license at
-  https://huggingface.co/google/gemma-3-270m-it + a read token) →
-  `./Scripts/convert-gemma-classifier.sh` (operator lane; requires HF_TOKEN in their
-  shell; back-pin the printed SHA-256s afterwards). After landing, the only remaining
-  wiring is the admission enrichment seam (`ManagedLibrary.classifySourceObservationWithMountedEvidence`)
-  merging the validated verdict into the card's classification.
+- **The Gemma tier has its payload**: the operator lane
+  `./Scripts/convert-gemma-classifier.sh` completed (fix chain `5f115dc`→`0ba43e5`)
+  and bundled the classifier payload (129 MiB `GemmaClassifier.mlmodelc` +
+  `gemma-vocab.json` + `tokenizer-test-vectors.json` + `model-manifest.json`) at
+  `Resources/App/ThirdParty/gemma-classifier/` (git-ignored). The remaining wiring:
+  the admission enrichment seam (`ManagedLibrary.classifySourceObservationWithMountedEvidence`)
+  merging the validated verdict into the card's classification, plus the Swift-side
+  tokenizer conformance vectors test against the landed vectors file.
 
 ## 4. Phase Execution Status & Summary
 
@@ -120,6 +122,14 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
    - Full 25-capability ISO intelligence specification documented in `changes/2026-08-16_GemmaSpecExtension.md`.
    - Bounded CoreML prompt generator, verdict validator, candidate file verifier, and failure interpreter implemented in `GemmaEvidenceClassifier.swift` and verified in `GemmaEvidenceClassifierTests` (18/18 passed).
    - Ready for offline model conversion via `./Scripts/convert-gemma-classifier.sh`.
+
+6. **G (Gemma payload landing — COMPLETED)**: conversion lane unblocked (coremltools
+   frontend override chain `5f115dc`→`0ba43e5`) and the operator run bundled the
+   payload (129 MiB `GemmaClassifier.mlmodelc` + vocab + vectors + manifest) at
+   `Resources/App/ThirdParty/gemma-classifier/`. The tier is now payload-live; the
+   next unit wires the admission enrichment seam
+   (`ManagedLibrary.classifySourceObservationWithMountedEvidence`) and the Swift-side
+   tokenizer conformance vectors test.
 
 ## 5. Session discipline
 

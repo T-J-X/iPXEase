@@ -62,13 +62,18 @@ manifest are the tracked provenance.
 
 ## Human gates / follow-ups
 
-1. **HF/Gemma setup (operator, browser)**: accept the Gemma license at
+1. ~~**HF/Gemma setup (operator, browser)**: accept the Gemma license at
    `https://huggingface.co/google/gemma-3-270m-it`, create a read token
    (`https://huggingface.co/settings/tokens`), `export HF_TOKEN=...` in the
    operator's own shell. Then run `./Scripts/convert-gemma-classifier.sh`
    (operator-run lane). After the first run, back-pin the printed SHA-256s
-   into the script's `PINNED_INPUT_SHA256_*` variables.
-2. **Model landing integration** (future unit): once the payload exists, the
-   Gemma enrichment plugs into the admission's mounted-evidence classification
-   seam (`ManagedLibrary.classifySourceObservationWithMountedEvidence`) and the
-   tokenizer conformance vectors get a Swift-side test.
+   into the script's `PINNED_INPUT_SHA256_*` variables.~~ **COMPLETED — see
+   `changes/2026-08-16_G_GemmaModelLanded.md`**: the lane ran end-to-end and the
+   payload landed (129 MiB mlmodelc + vocab + vectors + manifest). Note: the
+   checkpoint SHA-256s are recorded in `model-manifest.json` `provenance.inputs`;
+   the script has no `PINNED_INPUT_SHA256_*` variables yet (optional hardening).
+2. **Model landing integration** (next unit): the Gemma enrichment plugs into the
+   admission's mounted-evidence classification seam
+   (`ManagedLibrary.classifySourceObservationWithMountedEvidence`) and the
+   tokenizer conformance vectors get a Swift-side test against the landed
+   `tokenizer-test-vectors.json`.
