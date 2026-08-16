@@ -966,7 +966,9 @@ public final class CoreMLGemmaGenerationEngine: GemmaGenerationEngine, @unchecke
         case .float16:
             let pointer = logits.dataPointer.assumingMemoryBound(to: UInt16.self)
             for index in 0..<vocabSize {
-                let value = Double(Float16(bitPattern: pointer[positionOffset + index * lastStride]))
+                let value = halfPrecisionBitsToDouble(
+                    pointer[positionOffset + index * lastStride]
+                )
                 if value > bestValue {
                     bestValue = value
                     bestIndex = index
@@ -996,6 +998,24 @@ public final class CoreMLGemmaGenerationEngine: GemmaGenerationEngine, @unchecke
             )
         }
         return bestIndex
+    }
+
+    /// Interprets IEEE 754 half-precision bits as a Double without going
+    /// through `Float16` — the stdlib's Float16 conversion initializers are
+    /// unavailable on the x86_64 slice of this toolchain, which silently
+    /// broke universal builds of the classifier.
+    private func halfPrecisionBitsToDouble(_ bits: UInt16) -> Double {
+        let sign = bits & 0x8000 == 0 ? 1.0 : -1.0
+        let exponent = Int((bits >> 10) & 0x1F)
+        let mantissa = Int(bits & 0x03FF)
+        switch exponent {
+        case 0:
+            return sign * Double(mantissa) * ldexp(1.0, -24)
+        case 31:
+            return mantissa == 0 ? sign * .infinity : .nan
+        default:
+            return sign * Double(1024 + mantissa) * ldexp(1.0, exponent - 25)
+        }
     }
 }
 
