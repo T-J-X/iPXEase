@@ -171,7 +171,7 @@ def new_ones(context, node):
     context.add(mb.fill(shape=shape_cast, value=1.0, name=node.name))
 
 @register_torch_op(override=True)
-def bitwise_and(context, node):
+def __and__(context, node):
     inputs = _get_inputs(context, node)
     x = inputs[0]
     y = inputs[1]
@@ -180,7 +180,7 @@ def bitwise_and(context, node):
     context.add(mb.logical_and(x=x_cast, y=y_cast, name=node.name))
 
 @register_torch_op(override=True)
-def bitwise_or(context, node):
+def __or__(context, node):
     inputs = _get_inputs(context, node)
     x = inputs[0]
     y = inputs[1]
