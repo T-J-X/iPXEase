@@ -96,11 +96,15 @@ public actor MiniTFTPServer {
         // always observed. It runs on a plain GCD queue thread: a blocking
         // recvfrom on the actor (or on a Swift-concurrency detached task)
         // can wedge the executor or drop the first loopback datagrams.
-        Self.applyReceiveTimeout(socket, nanoseconds: 250_000_000)
+        Self.applyReceiveTimeout(socket, nanoseconds: 100_000_000)
         listenSocket = socket
         let socketCopy = socket
+        var workItem: DispatchWorkItem?
         let work = DispatchWorkItem { [weak self] in
-            Self.blockingDispatchLoop(socket: socketCopy) { packet, peer in
+            Self.blockingDispatchLoop(
+                socket: socketCopy,
+                isCancelled: { workItem?.isCancelled ?? false }
+            ) { packet, peer in
                 Task { [weak self] in
                     guard let self else { return }
                     do {
@@ -111,19 +115,28 @@ public actor MiniTFTPServer {
                 }
             }
         }
+        workItem = work
         dispatchWorkItem = work
         DispatchQueue.global(qos: .utility).async(execute: work)
     }
 
-    public func stop() {
+    public func stop() async {
         // shutdown() wakes a blocked recvfrom (which close() alone does not
         // reliably do); the dispatch loop observes EOF + cancellation and
-        // owns the descriptor close so no fd-reuse race is possible.
+        // owns the descriptor close so no fd-reuse race is possible. The
+        // continuation waits for the loop's completion (and thus the close)
+        // so a caller that immediately rebinds the same port can never race
+        // a still-open descriptor.
         if let listenSocket {
             Darwin.shutdown(listenSocket, SHUT_RDWR)
         }
-        dispatchWorkItem?.cancel()
-        dispatchWorkItem = nil
+        if let work = dispatchWorkItem {
+            dispatchWorkItem = nil
+            work.cancel()
+            await withCheckedContinuation { continuation in
+                work.notify(queue: .global(qos: .utility)) { continuation.resume() }
+            }
+        }
         listenSocket = nil
     }
 
@@ -190,11 +203,12 @@ public actor MiniTFTPServer {
     /// callback, which hops to the actor for serving.
     nonisolated private static func blockingDispatchLoop(
         socket: Int32,
+        isCancelled: @escaping () -> Bool,
         onRequest: @escaping (MiniTFTPRequestPacket, MiniTFTPPeerAddress) -> Void
     ) {
         defer { Darwin.close(socket) }
         var buffer = [UInt8](repeating: 0, count: Constants.maximumDatagramBytes)
-        while true {
+        while !isCancelled() {
             var peer = sockaddr_in()
             var peerLength = socklen_t(MemoryLayout<sockaddr_in>.size)
             let received = buffer.withUnsafeMutableBytes { raw in
@@ -222,8 +236,15 @@ public actor MiniTFTPServer {
                     debugLoopPort = UInt16(bigEndian: bound.sin_port)
                 }
             }
+            if isCancelled() { break }
             if received == 0 { break }
-            guard received > 0 else { continue }
+            if received < 0 {
+                let err = errno
+                if err == EBADF || err == ENOTCONN || err == EINVAL {
+                    break
+                }
+                continue
+            }
             guard let packet = MiniTFTPRequestPacket.parse(
                 Data(buffer.prefix(received))
             ) else {

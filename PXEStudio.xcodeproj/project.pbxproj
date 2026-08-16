@@ -80,6 +80,7 @@
 		5293D82E755848E955CB935D /* ManagementAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42326B21D2454493C44A8FDA /* ManagementAuthorization.swift */; };
 		543A56F1BB5E6DFEE84822D3 /* ProductionCompositionIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA608272E180174B5A80261F /* ProductionCompositionIntegrationTests.swift */; };
 		55332224CF2676692A926A6B /* ProductionArtifactGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DDAD2103FC776C444F26F89 /* ProductionArtifactGuardTests.swift */; };
+		57F616495BBF62AC84474A3C /* MiniTFTPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3271EB0058931CFD85B2A3DA /* MiniTFTPTests.swift */; };
 		588927C1AB440532867F6337 /* CapabilityClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B26420AC40A687B538AFA84 /* CapabilityClaimTests.swift */; };
 		588F7AD2C915CA5890CD3125 /* ManagedLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43C8039A3F21DE02F6DFD507 /* ManagedLibrary.swift */; };
 		5A4A38B80FA92A4A0F5052BA /* InProcessControlPlaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 921683F3D070A22BE5261BA1 /* InProcessControlPlaneTests.swift */; };
@@ -137,6 +138,7 @@
 		8B3E5DD48D642EB95A66E0EE /* StudioOperationState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB62D8EFB85BFE995FC3EA58 /* StudioOperationState.swift */; };
 		8BB4AAF0CF568753A74BD467 /* GemmaEvidenceClassifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 916AD4D1EE7493428F307D99 /* GemmaEvidenceClassifierTests.swift */; };
 		8BE5F0CF9F53CA223925F449 /* HelperServiceRegistrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FA14B1E64BB1FB0BCF66940 /* HelperServiceRegistrationTests.swift */; };
+		8C230933F1DE1FA0C2A0E8B2 /* MiniTFTPPayloadManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9350FB982D5A9698C9848208 /* MiniTFTPPayloadManifest.swift */; };
 		8D25FA7B43A06B616DF05E70 /* StudioLayoutPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D7F3D8C209B31AAD882F7D9 /* StudioLayoutPolicyTests.swift */; };
 		8EC0B81079661941C60CB5BD /* CatalogMetadataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13C02678ED9B38307331AA7 /* CatalogMetadataStore.swift */; };
 		8EDE29D7A2818455F14D355C /* StudioNativeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A641A9A5D96A1A0FD1AC5BB /* StudioNativeSettingsView.swift */; };
@@ -177,6 +179,7 @@
 		AB8B2C1EDF6A8B81AFBD5204 /* ImageRemovalTargetProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9E404AAE3D20A997D2CC5B /* ImageRemovalTargetProjection.swift */; };
 		ABB537FECFA690C519082133 /* StudioISOFoldersSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 599E1B8A123A9C9AA296D5BF /* StudioISOFoldersSheet.swift */; };
 		ABFA3DB88F04C316FBCB6552 /* StudioOperationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63ECF5F6319692EA3776277 /* StudioOperationsView.swift */; };
+		AC9E9C8282A36B1B147D1DA2 /* MiniTFTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0D677192FA37B93C38A062 /* MiniTFTP.swift */; };
 		AE4D91E2D2EC90F86921D13B /* DownloadCatalogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CFB7287FBE189858545E253 /* DownloadCatalogStore.swift */; };
 		AE793654749E184CE9761608 /* StudioSettingsOnboardingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C373A32F6034E15A6CCB9E14 /* StudioSettingsOnboardingViews.swift */; };
 		AFAB1FF3D39F35F89F399E47 /* CatalogMetadataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E7B526C9B475E9AC6E0A48 /* CatalogMetadataModels.swift */; };
@@ -203,6 +206,7 @@
 		CA04313BB50956AE15D7D86B /* ImportCancellationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15F6E4ED1E3BFEBD7F6E160 /* ImportCancellationTests.swift */; };
 		CA333B47F27A66431C70BB2A /* UnattendedPayloadSerializer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84A27B55089539EE960DA8B7 /* UnattendedPayloadSerializer.swift */; };
 		CC44943C1F36018DFEDF98A0 /* PXEServiceKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		CD1FEAD1B7D17C4C16F942B0 /* MiniTFTPRunnerInstallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ED3A926A5AE489DAD468D75 /* MiniTFTPRunnerInstallTests.swift */; };
 		CDBE1027988A585A62BF55AF /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
 		CEB86EAAA43715051596B54A /* StudioPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7047BAB821BD20D6D7A9D62 /* StudioPreferencesTests.swift */; };
 		CEE6773ADD2A8118194AED06 /* NIOPosix in Frameworks */ = {isa = PBXBuildFile; productRef = E78A940BD968EBB66A982FB7 /* NIOPosix */; };
@@ -485,6 +489,7 @@
 		2C165DC9CBC288E235022F56 /* XPCPeerIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPCPeerIdentity.swift; sourceTree = "<group>"; };
 		2F25F081E48E731401159F27 /* StudioNetworkInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNetworkInterface.swift; sourceTree = "<group>"; };
 		2FE893E1CA16A799860E5E76 /* ReadOnlyISODescriptorVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadOnlyISODescriptorVerifier.swift; sourceTree = "<group>"; };
+		3271EB0058931CFD85B2A3DA /* MiniTFTPTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniTFTPTests.swift; sourceTree = "<group>"; };
 		33344F4B061AC1968A1509F1 /* StudioLoadableStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioLoadableStateTests.swift; sourceTree = "<group>"; };
 		3372C29334D013F4EB78E3A3 /* ISOEvidenceBundleExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISOEvidenceBundleExtractor.swift; sourceTree = "<group>"; };
 		341A906CAFB436730AF3D1D0 /* PXEStudioAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PXEStudioAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -496,6 +501,7 @@
 		386BA6EAF87540F6F88D4148 /* SourceRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceRefreshTests.swift; sourceTree = "<group>"; };
 		3B824DDCCD747F16FE297C97 /* ServiceLeaseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceLeaseManager.swift; sourceTree = "<group>"; };
 		3E3BCC1AB35B7471B02952D1 /* StudioDownloadComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDownloadComponents.swift; sourceTree = "<group>"; };
+		3ED3A926A5AE489DAD468D75 /* MiniTFTPRunnerInstallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniTFTPRunnerInstallTests.swift; sourceTree = "<group>"; };
 		40B6D875734BC5C97CD3A38D /* QualificationEvidenceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualificationEvidenceModels.swift; sourceTree = "<group>"; };
 		40F519D16F4C1B13AAEF9E41 /* ImageLocationPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLocationPresentationTests.swift; sourceTree = "<group>"; };
 		419F65068566FB2A3E6D52A8 /* DownloadTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadTransport.swift; sourceTree = "<group>"; };
@@ -576,10 +582,12 @@
 		8DBE45FCA4B9E86BDD6C013A /* ManagementAuthorizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagementAuthorizationTests.swift; sourceTree = "<group>"; };
 		8E9E404AAE3D20A997D2CC5B /* ImageRemovalTargetProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageRemovalTargetProjection.swift; sourceTree = "<group>"; };
 		8ED870490613CA45C7F46F4D /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
+		8F0D677192FA37B93C38A062 /* MiniTFTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniTFTP.swift; sourceTree = "<group>"; };
 		8FE2CDC7EAD1DFECF96F9F89 /* PXEHTTPServer */ = {isa = PBXFileReference; includeInIndex = 0; path = PXEHTTPServer; sourceTree = BUILT_PRODUCTS_DIR; };
 		916AD4D1EE7493428F307D99 /* GemmaEvidenceClassifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GemmaEvidenceClassifierTests.swift; sourceTree = "<group>"; };
 		921683F3D070A22BE5261BA1 /* InProcessControlPlaneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InProcessControlPlaneTests.swift; sourceTree = "<group>"; };
 		924A2C1076E44C1A8D3F1CC3 /* HealthTelemetryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthTelemetryPresentationTests.swift; sourceTree = "<group>"; };
+		9350FB982D5A9698C9848208 /* MiniTFTPPayloadManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniTFTPPayloadManifest.swift; sourceTree = "<group>"; };
 		94DA982FA31A2B294A02E682 /* StudioActivityDiagnosticsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioActivityDiagnosticsViews.swift; sourceTree = "<group>"; };
 		954F26A97FAC2339A98347C5 /* DaemonServiceRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonServiceRuntime.swift; sourceTree = "<group>"; };
 		9700219F8F1003D22555770D /* BootScriptPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootScriptPublisher.swift; sourceTree = "<group>"; };
@@ -795,6 +803,8 @@
 				077DA91843D000D480C06B28 /* LibrarySourceTests.swift */,
 				1145A9EC9B33E022758FE00A /* LocalHelperPackagingTests.swift */,
 				8DBE45FCA4B9E86BDD6C013A /* ManagementAuthorizationTests.swift */,
+				3ED3A926A5AE489DAD468D75 /* MiniTFTPRunnerInstallTests.swift */,
+				3271EB0058931CFD85B2A3DA /* MiniTFTPTests.swift */,
 				FF26838A35B313CDB6379223 /* OnDemandMediaCacheTests.swift */,
 				38607449F03FC1ADBF5BBD7C /* OperationJournalTests.swift */,
 				5DDAD2103FC776C444F26F89 /* ProductionArtifactGuardTests.swift */,
@@ -848,6 +858,7 @@
 				5685286EE0B9B02521E09376 /* LibrarySourceLeaseModels.swift */,
 				86630B0700F9AAD82FC8C6E4 /* LibrarySourceModels.swift */,
 				63F774519AF8CC8B40AB800A /* ManagementModels.swift */,
+				9350FB982D5A9698C9848208 /* MiniTFTPPayloadManifest.swift */,
 				B089ACAC3FAB80E351ACFCD1 /* NetworkTypes.swift */,
 				40B6D875734BC5C97CD3A38D /* QualificationEvidenceModels.swift */,
 				FAAFF041BC87E35DD7D3FF2F /* RecipePacks.swift */,
@@ -1068,6 +1079,7 @@
 				A0B99C52A14041322AF564F8 /* LibrarySourceScanner.swift */,
 				43C8039A3F21DE02F6DFD507 /* ManagedLibrary.swift */,
 				42326B21D2454493C44A8FDA /* ManagementAuthorization.swift */,
+				8F0D677192FA37B93C38A062 /* MiniTFTP.swift */,
 				CF914172C928D4A65CA88343 /* OnDemandMediaCache.swift */,
 				CE826FEF22BD21AFD2D238F0 /* OperationJournal.swift */,
 				A377C4DB6B7F56C612D3CAE7 /* OwnedProcessLedger.swift */,
@@ -1555,6 +1567,8 @@
 				20189BFF982935620EE0B12A /* LibrarySourceTests.swift in Sources */,
 				1211B188116F70DA07334075 /* LocalHelperPackagingTests.swift in Sources */,
 				5257F0973BB2D06D5DE50021 /* ManagementAuthorizationTests.swift in Sources */,
+				CD1FEAD1B7D17C4C16F942B0 /* MiniTFTPRunnerInstallTests.swift in Sources */,
+				57F616495BBF62AC84474A3C /* MiniTFTPTests.swift in Sources */,
 				4616F2745575E10AC58246B9 /* OnDemandMediaCacheTests.swift in Sources */,
 				62F8770E2568E28E7AD04E0B /* OperationJournalTests.swift in Sources */,
 				55332224CF2676692A926A6B /* ProductionArtifactGuardTests.swift in Sources */,
@@ -1621,6 +1635,7 @@
 				D72F0FC809C9A727CCBEE088 /* LibrarySourceScanner.swift in Sources */,
 				588F7AD2C915CA5890CD3125 /* ManagedLibrary.swift in Sources */,
 				5293D82E755848E955CB935D /* ManagementAuthorization.swift in Sources */,
+				AC9E9C8282A36B1B147D1DA2 /* MiniTFTP.swift in Sources */,
 				F52035BA1064F1790B8B13F6 /* OnDemandMediaCache.swift in Sources */,
 				4D3DEFA8077F2A1506698B6A /* OperationJournal.swift in Sources */,
 				B649B2683EB752C695C3E385 /* OwnedProcessLedger.swift in Sources */,
@@ -1715,6 +1730,7 @@
 				6D6260FFBD9FB1DE267D7729 /* LibrarySourceLeaseModels.swift in Sources */,
 				733B9370263760BF90EFDBE9 /* LibrarySourceModels.swift in Sources */,
 				DF81926C7CD2874502730159 /* ManagementModels.swift in Sources */,
+				8C230933F1DE1FA0C2A0E8B2 /* MiniTFTPPayloadManifest.swift in Sources */,
 				2185E9C3511D6CD528435878 /* NetworkTypes.swift in Sources */,
 				FC55F033C0D87A7100F0A2EF /* QualificationEvidenceModels.swift in Sources */,
 				291412F17DC191E0EBF96628 /* RecipePacks.swift in Sources */,

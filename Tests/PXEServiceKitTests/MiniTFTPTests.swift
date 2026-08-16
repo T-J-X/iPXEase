@@ -430,6 +430,27 @@ struct MiniTFTPTests {
         #expect(await server.boundPort == nil)
     }
 
+    @Test("stopping a server frees its port for an immediate rebind")
+    func stopReleasesPortForRebind() async throws {
+        let fixture = try PayloadFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let first = try makeServer(fixture)
+        try await first.start()
+        let port = try #require(await first.boundPort)
+        await first.stop()
+        // The dispatch loop owns the descriptor close; stop() must wait for
+        // it, otherwise an immediate rebind of the same port races a still
+        // open socket and fails with bindFailed (the live bindFailed(69)).
+        let second = MiniTFTPServer(configuration: .init(
+            port: port,
+            payloadRoot: fixture.root,
+            manifest: fixture.manifest
+        ))
+        try await second.start()
+        #expect(await second.boundPort == port)
+        await second.stop()
+    }
+
     @Test("the dispatch loop receives datagrams from loopback")
     func dispatchLoopReceives() async throws {
         let fixture = try PayloadFixture()
@@ -449,7 +470,7 @@ struct MiniTFTPTests {
             var loopback = in_addr()
             inet_pton(AF_INET, "127.0.0.1", &loopback)
             target.sin_addr.s_addr = loopback.s_addr
-            var payload = Data([1, 2, 3, 4, 5])
+            let payload = Data([1, 2, 3, 4, 5])
             let sent = DispatchQueue.global().sync {
                 payload.withUnsafeBytes { raw in
                     Darwin.sendto(

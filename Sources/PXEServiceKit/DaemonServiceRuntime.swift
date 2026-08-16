@@ -466,8 +466,6 @@ public actor DaemonServiceRuntime {
                     holdForMaintenance: payload.holdForMaintenance,
                     client: client
                 )
-                await miniTFTP?.stop()
-                miniTFTP = nil
                 response = .success(for: request, payload: .serverStopped(try await snapshot()))
             case .heartbeat(let payload):
                 try await heartbeat(claimedPID: payload.processIdentifier, client: client)
@@ -664,7 +662,7 @@ public actor DaemonServiceRuntime {
                     payload: .testClientLaunched(status)
                 )
             case .stopTestClient(let payload):
-                let status = try await stopTestClient(payload)
+                let status = await stopTestClient(payload)
                 response = .success(
                     for: request,
                     payload: .testClientStopped(status)
@@ -1725,6 +1723,11 @@ public actor DaemonServiceRuntime {
                 reason: "PXE service observation stopped."
             )
             try await cleanupPublicationSessions(revoking: false)
+            // Every stop path releases the sealed TFTP payload: the owner
+            // may have disconnected without a stop request, and a leaked
+            // listener would block the next install's rebind of port 69.
+            await miniTFTP?.stop()
+            miniTFTP = nil
             self.lease = nil
             self.owner = nil
             revision &+= 1
@@ -1754,6 +1757,10 @@ public actor DaemonServiceRuntime {
         self.owner = nil
         self.windowsInstallSessions = nil
         cleanupBlocked = false
+        // The sealed TFTP payload follows the data plane down on every stop
+        // path (owner-disconnect included), so the next install can rebind 69.
+        await miniTFTP?.stop()
+        miniTFTP = nil
         await finishDataPlaneObservationCapture(
             endingSessions: true,
             reason: "PXE service observation stopped."

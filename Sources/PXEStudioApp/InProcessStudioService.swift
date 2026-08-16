@@ -245,6 +245,11 @@ final class InProcessStudioService: StudioServiceFacade {
             _ = try? await runtime.executeInProcess(DaemonXPCRequest(
                 payload: .stop(DaemonStopPayload(reason: "runnerStartFailed", gracePeriod: 0))
             ))
+            // The runner may already hold the data plane (dnsmasq, sealed
+            // TFTP) when a later step fails; roll it back so a failed Start
+            // never leaves services running behind a stopped snapshot.
+            _ = try? await runner.stop()
+            _ = try? await runner.clearMiniTFTPPayload()
             throw error
         }
         snapshot = try await refresh()
