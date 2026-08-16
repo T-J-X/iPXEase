@@ -86,8 +86,10 @@ frontend (each commit is one operator-visible failure mode):
    `PINNED_INPUT_SHA256_*` fail-fast variables yet.
 4. **Live gate**: first app install with the payload — the locator verifies the
    bundled model at admission (operator live check).
-5. **Hazard — `Scripts/gemma-coreml-converter.py` (untracked)**: a divergent converter
-   variant (vocab without `schemaVersion`/`unkId`/`bosId`/`eosId`, no test vectors,
-   naive recursive tree hash, `rsync` copy) that would fail the locator's canonical
-   tree-manifest contract. It did NOT produce the landed payload — the `.sh` heredoc
-   is the source of truth. Do not switch the lane to it; decide: delete or reconcile.
+5. **`Scripts/gemma-coreml-converter.py` is the committed lane** (refactor `3b89608`
+   split the converter out of the bash heredoc). The first refactor draft regressed the
+   13d contract (vocab without `schemaVersion`/`unkId`/`bosId`/`eosId`, no test
+   vectors, non-canonical manifest schema, writes bypassing `$work_dir`); restored to
+   be byte-identical to the payload-producing heredoc. The `.sh` tail dittos
+   vocab/vectors/manifest from `$work_dir` — the converter must keep writing them
+   there, not into the runtime root.
