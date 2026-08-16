@@ -173,20 +173,24 @@ def new_ones(context, node):
 @register_torch_op(override=True)
 def __and__(context, node):
     inputs = _get_inputs(context, node)
-    x = inputs[0]
-    y = inputs[1]
-    x_cast = mb.cast(x=x, dtype="bool")
-    y_cast = mb.cast(x=y, dtype="bool")
-    context.add(mb.logical_and(x=x_cast, y=y_cast, name=node.name))
+    x = mb.cast(x=inputs[0], dtype="bool")
+    y = mb.cast(x=inputs[1], dtype="bool")
+    context.add(mb.logical_and(x=x, y=y, name=node.name))
+
+@register_torch_op(override=True)
+def bitwise_and(context, node):
+    return __and__(context, node)
 
 @register_torch_op(override=True)
 def __or__(context, node):
     inputs = _get_inputs(context, node)
-    x = inputs[0]
-    y = inputs[1]
-    x_cast = mb.cast(x=x, dtype="bool")
-    y_cast = mb.cast(x=y, dtype="bool")
-    context.add(mb.logical_or(x=x_cast, y=y_cast, name=node.name))
+    x = mb.cast(x=inputs[0], dtype="bool")
+    y = mb.cast(x=inputs[1], dtype="bool")
+    context.add(mb.logical_or(x=x, y=y, name=node.name))
+
+@register_torch_op(override=True)
+def bitwise_or(context, node):
+    return __or__(context, node)
 
 input_type = ct.TensorType(
     name="inputIds",
