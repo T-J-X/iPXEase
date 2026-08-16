@@ -76,6 +76,11 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
   Production is unaffected (real clients retransmit).
 - **Sandbox**: the app now has network.client + network.server; raw ICMP sockets are
   still denied (hence no-ping). The child helpers inherit the app's sandbox.
+- **BPF is root-only on macOS** (`/dev/bpf*` is `crw------- root:wheel`, no group
+  access, no entitlement exists): the app lane can NEVER serve DHCP, and the runner's
+  `user=`/`group=` drop is safe only because dnsmasq opens the BPF socket BEFORE the
+  drop — proven by the pre-C lane, which served live with `user=_pxestudio`. The drop
+  directives govern the file plane only.
 - **Catalog**: schema v19; referenced-only cards stay actionRequired (claims need an
   active pendingVerification/attached identity; stale identities downgrade the card's
   claims). The persisted-model validation mirrors schema 13.
@@ -89,10 +94,11 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 
 ## 4. What remains (in order)
 
-1. **Install gate**: operator installs the no-ping candidate → live Start must reach
-   Online (dnsmasq + HTTP as the user, TFTP 69 sealed). Iterate any remaining sandbox
-   denials the same way (read `log show --predicate 'process == "PXE Studio"'` for the
-   exact error).
+1. **Live gate (in progress)**: the split-lanes candidate `145253Z` is installed
+   (app CDHash `26d9081e…`, helper `99e233f7…`). Start must reach Online: HTTP 8080
+   in-app, dnsmasq 4011 on the runner as root dropping to the operator's account,
+   sealed TFTP 69. Any new denial: read `log show --predicate 'process == "PXE Studio"'
+   first, fix root cause, add a regression test, commit, rebuild, re-gate.
 2. **D3 (Phase C finish)**: delete the legacy privileged machinery —
    `claimManagementOwner` + `ManagementOwnerPolicy` (the operator asked whether it is
    still needed: it is NOT — the in-process lane replaces the helper pair), the

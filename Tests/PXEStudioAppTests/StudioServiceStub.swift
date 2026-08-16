@@ -1,5 +1,6 @@
 import Foundation
 import PXECore
+import PXEServiceKit
 @testable import PXEStudioApp
 
 @MainActor
@@ -105,7 +106,10 @@ final class StudioServiceStub: StudioServiceFacade {
     var heartbeatCalls = 0
     var prepareForTerminationCalls = 0
 
-    func start(configuration _: StudioServerConfiguration) async throws -> StudioSnapshot { initialSnapshot }
+    func start(
+        configuration _: StudioServerConfiguration,
+        hostsProxyDHCPForUserAccount _: DaemonUserAccount?
+    ) async throws -> StudioSnapshot { initialSnapshot }
 
     func startQualificationCapture(
         configuration _: StudioServerConfiguration,

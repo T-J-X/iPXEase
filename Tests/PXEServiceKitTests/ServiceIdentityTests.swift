@@ -190,6 +190,32 @@ struct ServiceIdentityTests {
         #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.2:9090/boot/menu.ipxe"))
         #expect(rendered.contains("pxe-service=tag:ipxe,x86PC"))
     }
+
+    @Test("the privileged-spawn lane renders the operator drop with TFTP off")
+    func runnerSpawnDNSMasqRendering() throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let configuration = ProxyDHCPConfiguration(
+            interfaceName: "en7",
+            subnetNetwork: "192.168.50.0",
+            subnetMask: "255.255.255.0",
+            serverAddress: "192.168.50.2",
+            httpPort: 9090,
+            tftpRoot: root,
+            dropsToUserAccount: (userName: "terry", groupName: "staff")
+        )
+        let rendered = try configuration.renderedDNSMasqConfiguration()
+        // The runner starts dnsmasq as root (BPF opens before the drop) and
+        // dnsmasq drops to the operator's account; TFTP stays on the runner.
+        #expect(rendered.contains("user=terry"))
+        #expect(rendered.contains("group=staff"))
+        #expect(rendered.contains("no-ping"))
+        #expect(!rendered.contains("enable-tftp"))
+        #expect(!rendered.contains("tftp-root="))
+        #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
+        #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.2:9090/boot/menu.ipxe"))
+        #expect(rendered.contains("pxe-service=tag:ipxe,x86PC"))
+    }
 }
 
 @Suite("Private bounded service log")

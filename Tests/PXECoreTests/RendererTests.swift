@@ -323,6 +323,61 @@ struct DNSMasqRendererTests {
         }
     }
 
+    @Test("the privileged-spawn lane drops to the operator account and keeps TFTP off")
+    func rendersPrivilegedSpawnDropLane() throws {
+        let configuration = try DNSMasqProxyConfiguration(
+            interfaceName: "en8",
+            subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+            serverAddress: IPv4Address("192.168.50.10"),
+            tftpRootPath: "/tmp/runner-lane-tftp",
+            biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+            uefiBootstrap: ManagedRelativePath("snponly-unsigned.efi"),
+            menuScript: ManagedRelativePath("boot/menu.ipxe"),
+            dropsToUserAccount: ("terry", "staff")
+        )
+        let rendered = DNSMasqConfigRenderer.render(configuration)
+        // The runner spawns dnsmasq as root (BPF opens before the drop), then
+        // dnsmasq drops to the operator's account for the file plane.
+        #expect(rendered.contains("user=terry"))
+        #expect(rendered.contains("group=staff"))
+        #expect(rendered.contains("no-ping"))
+        // TFTP stays on the mini-TFTP runner; this lane is proxyDHCP only.
+        #expect(!rendered.contains("enable-tftp"))
+        #expect(!rendered.contains("tftp-root="))
+        #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
+        #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.10:8080/boot/menu.ipxe"))
+        #expect(rendered.contains("pxe-service=tag:ipxe,X86-64_EFI"))
+        // The drop identity must be complete and printable, and it must not
+        // combine with the no-drop user lane.
+        #expect(throws: DNSMasqConfigurationError.invalidServiceIdentity(":staff")) {
+            _ = try DNSMasqProxyConfiguration(
+                interfaceName: "en8",
+                subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+                serverAddress: IPv4Address("192.168.50.10"),
+                tftpRootPath: "/tmp/runner-lane-tftp",
+                biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+                uefiBootstrap: ManagedRelativePath("snponly-unsigned.efi"),
+                menuScript: ManagedRelativePath("boot/menu.ipxe"),
+                dropsToUserAccount: ("", "staff")
+            )
+        }
+        #expect(throws: DNSMasqConfigurationError.self) {
+            _ = try DNSMasqProxyConfiguration(
+                interfaceName: "en8",
+                subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+                serverAddress: IPv4Address("192.168.50.10"),
+                tftpRootPath: "/tmp/runner-lane-tftp",
+                biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+                uefiBootstrap: ManagedRelativePath("snponly-unsigned.efi"),
+                menuScript: ManagedRelativePath("boot/menu.ipxe"),
+                serviceUserName: "",
+                serviceGroupName: "",
+                runsWithoutPrivileges: true,
+                dropsToUserAccount: ("terry", "staff")
+            )
+        }
+    }
+
     @Test("Renderer configuration rejects interface injection and off-subnet servers")
     func rejectsUnsafeConfiguration() throws {
         let subnet = try IPv4Subnet(cidr: "10.0.0.0/24")
