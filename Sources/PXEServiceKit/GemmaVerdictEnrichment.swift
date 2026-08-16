@@ -62,6 +62,8 @@ public enum GemmaVerdictEnrichment {
                 ? validated.kernelArguments
                 : nil,
             suggestedEdition: validated.edition.flatMap { $0.isEmpty ? nil : $0 },
+            explanation: validated.explanation.flatMap { $0.isEmpty ? nil : $0 },
+            evidence: validated.evidence.flatMap { $0.isEmpty ? nil : $0 },
             bootFramework: validated.bootFramework,
             deploymentStyle: validated.deploymentStyle,
             confidence: validated.confidence,

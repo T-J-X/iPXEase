@@ -1,4 +1,5 @@
 import AppKit
+import PXECore
 import SwiftUI
 
 struct StudioDevicesView: View {
@@ -293,6 +294,62 @@ struct StudioSessionInspector: View {
                     ) { model.destination = .diagnostics }
                 }
 
+                if let insight = session.failureInsight {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        HStack(spacing: StudioSpacing.small) {
+                            Image(systemName: "brain.head.profile")
+                                .foregroundStyle(StudioPalette.interactiveTiffany)
+                                .accessibilityHidden(true)
+                            Text("Gemma diagnosis")
+                                .font(StudioTypography.groupTitle)
+                            Spacer()
+                            Text("AI-suggested")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(StudioPalette.interactiveTiffany)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(StudioPalette.interactiveTiffany.opacity(0.12), in: Capsule())
+                        }
+                        Text("The on-device Gemma tier interpreted this session's failure evidence. It never changes session authority.")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        StudioPropertyRow(
+                            title: "Boot stage",
+                            value: StudioSessionInsightPresentation.stageTitle(insight.stage)
+                        )
+                        if let failureClass = insight.failureClass, !failureClass.isEmpty {
+                            StudioPropertyRow(title: "Failure class", value: failureClass)
+                        }
+                        if let probableCause = insight.probableCause, !probableCause.isEmpty {
+                            StudioPropertyRow(title: "Likely cause", value: probableCause)
+                        }
+                        if let suggestion = insight.suggestion, !suggestion.isEmpty {
+                            StudioPropertyRow(title: "Suggestion", value: suggestion)
+                        }
+                        if !insight.remediations.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Remediation").font(StudioTypography.caption).foregroundStyle(.secondary)
+                                ForEach(Array(insight.remediations.enumerated()), id: \.offset) { _, remediation in
+                                    Label(
+                                        StudioSessionInsightPresentation.remediationTitle(remediation),
+                                        systemImage: "wrench.and.screwdriver"
+                                    )
+                                    .font(StudioTypography.caption)
+                                }
+                            }
+                        }
+                        if let explanation = insight.explanation, !explanation.isEmpty {
+                            StudioPropertyRow(title: "Explanation", value: explanation)
+                        }
+                    }
+                    .padding(StudioSpacing.medium)
+                    .background(
+                        StudioPalette.interactiveTiffany.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                    )
+                }
+
                 if session.stage == .transferring {
                     VStack(alignment: .leading, spacing: StudioSpacing.small) {
                         HStack {
@@ -367,5 +424,31 @@ struct StudioSessionInspector: View {
         ] + events).joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(summary, forType: .string)
+    }
+}
+
+/// Presentation mapping for the structured Gemma boot-failure diagnosis.
+/// AI-suggested; the deterministic session record stays authoritative.
+enum StudioSessionInsightPresentation {
+    static func stageTitle(_ stage: PXECore.GemmaBootStage) -> String {
+        switch stage {
+        case .unknown: "Unknown stage"
+        case .dhcp: "DHCP"
+        case .tftp: "TFTP"
+        case .http: "HTTP"
+        case .ipxeScript: "iPXE script"
+        case .kernelFetch: "Kernel fetch"
+        case .initrdFetch: "Initrd fetch"
+        case .kernelHandoff: "Kernel handoff"
+        case .initramfs: "Initramfs"
+        case .rootfsDiscovery: "Rootfs discovery"
+        case .installerStage: "Installer stage"
+        case .postInstallReboot: "Post-install reboot"
+        }
+    }
+
+    static func remediationTitle(_ remediation: PXECore.GemmaRankedRemediation) -> String {
+        let confidence = remediation.confidence.formatted(.percent.precision(.fractionLength(0)))
+        return "\(remediation.description) · \(confidence)"
     }
 }

@@ -573,6 +573,89 @@ struct GemmaEvidenceClassifierTests {
         #expect(counter.unloads == 1)
     }
 
+    @Test func failureInterpreterRunsPipelineAndDecodes() async throws {
+        let root = try Self.makeClassifierPayload()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let counter = StubEngineCounter()
+        let classifier = CoreMLGemmaEvidenceClassifier(
+            locator: GemmaModelLocator(resourceRoot: root),
+            engineFactory: { payload in
+                StubGemmaEngine(
+                    response: { prompt, maxNewTokens in
+                        #expect(prompt.contains("Interpret this PXE boot failure evidence"))
+                        #expect(prompt.contains("initramfs"))
+                        #expect(maxNewTokens > 0)
+                        return #"{"stage":"initramfs","failureClass":"rootfs-not-found","probableCause":"installer cannot locate live filesystem","suggestion":"verify the live rootfs source","remediations":[{"action":"verifyHTTPRootfsURL","confidence":0.93}],"confidence":0.93,"explanation":"The kernel and initrd were delivered; the live filesystem was not found."}"#
+                    },
+                    counter: counter
+                )
+            }
+        )
+        let verdict = try await classifier.interpretSessionFailure(
+            stageReached: "initramfs",
+            errorDescriptions: ["could not find rootfs"],
+            kernelOutputExcerpt: nil,
+            initrdOutputExcerpt: nil,
+            profileDisplayName: "Bazzite"
+        )
+        #expect(verdict?.stage == .initramfs)
+        #expect(verdict?.failureClass == "rootfs-not-found")
+        #expect(verdict?.probableCause == "installer cannot locate live filesystem")
+        #expect(verdict?.remediations.first?.action == .verifyHTTPRootfsURL)
+        #expect(verdict?.remediations.first?.confidence == 0.93)
+        #expect(verdict?.confidence == 0.93)
+        #expect(counter.loads == 1)
+        #expect(counter.unloads == 1)
+    }
+
+    @Test func failureInterpreterReturnsNilWithoutPayloadAndNeverTouchesTheEngine() async throws {
+        let emptyRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gemma-payload-none-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: emptyRoot) }
+        let counter = StubEngineCounter()
+        let classifier = CoreMLGemmaEvidenceClassifier(
+            locator: GemmaModelLocator(resourceRoot: emptyRoot),
+            engineFactory: { _ in
+                StubGemmaEngine(response: { _, _ in "{}" }, counter: counter)
+            }
+        )
+        let verdict = try await classifier.interpretSessionFailure(
+            stageReached: "dhcp",
+            errorDescriptions: ["no offer"],
+            kernelOutputExcerpt: nil,
+            initrdOutputExcerpt: nil,
+            profileDisplayName: nil
+        )
+        #expect(verdict == nil)
+        #expect(counter.loads == 0)
+        #expect(counter.unloads == 0)
+    }
+
+    @Test func failureInterpreterPropagatesEngineFailures() async throws {
+        let root = try Self.makeClassifierPayload()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let counter = StubEngineCounter()
+        let failingClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: GemmaModelLocator(resourceRoot: root),
+            engineFactory: { _ in
+                StubGemmaEngine(
+                    response: { _, _ in throw GemmaClassificationError.generationFailed("boom") },
+                    counter: counter
+                )
+            }
+        )
+        await #expect(throws: GemmaClassificationError.generationFailed("boom")) {
+            _ = try await failingClassifier.interpretSessionFailure(
+                stageReached: "http",
+                errorDescriptions: ["connection reset"],
+                kernelOutputExcerpt: nil,
+                initrdOutputExcerpt: nil,
+                profileDisplayName: nil
+            )
+        }
+    }
+
     @Test func classifierReturnsNilWithoutPayloadAndNeverTouchesTheEngine() async throws {
         let emptyRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("gemma-payload-none-\(UUID().uuidString)", isDirectory: true)

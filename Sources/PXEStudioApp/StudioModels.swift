@@ -476,6 +476,10 @@ struct StudioClientSession: Identifiable, Hashable, Sendable {
     var endedAt: Date?
     var lastSeen: Date
     var events: [StudioSessionEvent] = []
+    /// Structured on-device diagnosis of the boot failure, when the Gemma
+    /// tier interpreted this session's failure evidence. Rendered as
+    /// AI-suggested; never session authority.
+    var failureInsight: PXECore.GemmaFailureVerdict? = nil
 
     var isActive: Bool {
         endedAt == nil && ![.complete, .failed].contains(stage)

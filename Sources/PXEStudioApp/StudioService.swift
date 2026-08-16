@@ -1990,7 +1990,8 @@ final class ProductionStudioService: StudioServiceFacade {
                     stage: adaptStage($0.stage),
                     message: $0.message
                 )
-            }
+            },
+            failureInsight: session.failureInsight
         )
     }
 

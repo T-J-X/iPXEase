@@ -558,6 +558,11 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
     public var suggestedKernelArguments: [String]?
     /// The verdict's edition when the deterministic tier had none.
     public var suggestedEdition: String?
+    /// Plain-English explanation of the classification, carried from the
+    /// validated verdict for the inspector. AI-suggested, never policy.
+    public var explanation: String?
+    /// Supporting evidence summary carried from the validated verdict.
+    public var evidence: String?
     public var bootFramework: GemmaBootFramework
     public var deploymentStyle: GemmaDeploymentStyle
     /// Post-validation confidence of the applied verdict.
@@ -578,6 +583,8 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
         suggestedFirmwareModes: [FirmwareMode]? = nil,
         suggestedKernelArguments: [String]? = nil,
         suggestedEdition: String? = nil,
+        explanation: String? = nil,
+        evidence: String? = nil,
         bootFramework: GemmaBootFramework = .unknown,
         deploymentStyle: GemmaDeploymentStyle = .unknown,
         confidence: Double = 0,
@@ -590,6 +597,8 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
         self.suggestedFirmwareModes = suggestedFirmwareModes
         self.suggestedKernelArguments = suggestedKernelArguments
         self.suggestedEdition = suggestedEdition
+        self.explanation = explanation
+        self.evidence = evidence
         self.bootFramework = bootFramework
         self.deploymentStyle = deploymentStyle
         self.confidence = confidence

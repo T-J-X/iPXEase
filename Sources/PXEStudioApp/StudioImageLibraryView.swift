@@ -1119,6 +1119,12 @@ struct StudioImageInspector: View {
                         if let edition = assessment.suggestedEdition, !edition.isEmpty {
                             StudioPropertyRow(title: "Suggested edition", value: edition)
                         }
+                        if let explanation = assessment.explanation, !explanation.isEmpty {
+                            StudioPropertyRow(title: "Explanation", value: explanation)
+                        }
+                        if let evidence = assessment.evidence, !evidence.isEmpty {
+                            StudioPropertyRow(title: "Evidence", value: evidence)
+                        }
                         StudioPropertyRow(
                             title: "Confidence",
                             value: assessment.confidence.formatted(.percent.precision(.fractionLength(0)))

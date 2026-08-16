@@ -22,6 +22,18 @@ public protocol GemmaEvidenceClassifying: Sendable {
     /// (the deterministic-only tier; callers proceed without enrichment).
     func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict?
 
+    /// Interprets PXE boot-failure evidence into a structured verdict, or nil
+    /// when the bundled model is absent (deterministic-only tier). The input
+    /// is bounded by `GemmaFailureInterpreter`; the output never changes
+    /// session authority — it is a presentation-only diagnosis.
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async throws -> GemmaFailureVerdict?
+
     /// Stable identity of the model weights backing this classifier (the
     /// bundled payload's tree-manifest digest). Enrichment caches key on it
     /// so a model swap invalidates cached verdicts. Nil disables caching
@@ -31,6 +43,16 @@ public protocol GemmaEvidenceClassifying: Sendable {
 
 public extension GemmaEvidenceClassifying {
     var modelIdentity: String? { nil }
+
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async throws -> GemmaFailureVerdict? {
+        nil
+    }
 }
 
 // MARK: - Prompt
@@ -1055,6 +1077,27 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
         let response = try await engine.generate(prompt: prompt, maxNewTokens: maximumNewTokens)
         let verdict = try GemmaEvidenceVerdictDecoder.decode(from: response)
         return GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
+    }
+
+    public func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async throws -> GemmaFailureVerdict? {
+        guard let payload = try locator.locate() else { return nil }
+        let engine = try engineFactory(payload)
+        defer { engine.unload() }
+        let prompt = GemmaFailureInterpreter.makePrompt(
+            stageReached: stageReached,
+            errorDescriptions: errorDescriptions,
+            kernelOutputExcerpt: kernelOutputExcerpt,
+            initrdOutputExcerpt: initrdOutputExcerpt,
+            profileDisplayName: profileDisplayName
+        )
+        let response = try await engine.generate(prompt: prompt, maxNewTokens: maximumNewTokens)
+        return try GemmaFailureInterpreter.decode(from: response)
     }
 
     public nonisolated var modelIdentity: String? {

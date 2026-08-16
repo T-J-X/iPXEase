@@ -95,6 +95,8 @@ struct GemmaVerdictEnrichmentTests {
         #expect(assessment?.suggestedFirmwareModes == [.uefiX64])
         #expect(assessment?.suggestedKernelArguments == ["autoinstall", "quiet"])
         #expect(assessment?.suggestedEdition == "Server")
+        #expect(assessment?.evidence == "volume label and treeinfo identify Ubuntu Server")
+        #expect(assessment?.explanation == nil)
         #expect(assessment?.bootFramework == .casper)
         #expect(assessment?.deploymentStyle == .serverInstaller)
         // The fixture verdict carries no profile-compatibility fact, so the
@@ -197,6 +199,34 @@ struct GemmaVerdictEnrichmentTests {
         #expect(decoded.suggestedFirmwareModes == nil)
         #expect(decoded.suggestedKernelArguments == nil)
         #expect(decoded.suggestedEdition == nil)
+        #expect(decoded.explanation == nil)
+        #expect(decoded.evidence == nil)
+    }
+
+    @Test("client sessions round-trip with and without a failure insight")
+    func clientSessionRoundTripsFailureInsight() throws {
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        let bare = try decoder.decode(
+            ClientSession.self,
+            from: Data(#"{"id":"9A2E1A16-3F7A-4B8A-9F2B-000000000001","client":{"macAddress":"00:11:22:33:44:55","architecture":"unknown"},"startedAt":0,"stage":"discovered","bytesTransferred":0,"events":[]}"#.utf8)
+        )
+        #expect(bare.failureInsight == nil)
+
+        let insight = GemmaFailureVerdict(
+            stage: .initramfs,
+            failureClass: "rootfs-not-found",
+            probableCause: "cannot locate live filesystem",
+            remediations: [GemmaRankedRemediation(action: .verifyHTTPRootfsURL, confidence: 0.93)],
+            confidence: 0.91,
+            explanation: "The kernel and initrd were delivered; the rootfs was not found."
+        )
+        var withInsight = bare
+        withInsight.failureInsight = insight
+        let decoded = try decoder.decode(ClientSession.self, from: encoder.encode(withInsight))
+        #expect(decoded.failureInsight?.stage == .initramfs)
+        #expect(decoded.failureInsight?.failureClass == "rootfs-not-found")
+        #expect(decoded.failureInsight?.remediations.first?.action == .verifyHTTPRootfsURL)
     }
 
     @Test("boot modes unsupported by parser facts are dropped before the merge")

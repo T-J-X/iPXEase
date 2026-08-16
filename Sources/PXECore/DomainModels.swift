@@ -849,6 +849,10 @@ public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
     public var bytesTransferred: Int64
     public var errorDescription: String?
     public var events: [ClientSessionEvent]
+    /// Structured on-device diagnosis of the boot failure, when the Gemma
+    /// tier interpreted this session's failure evidence. AI-suggested and
+    /// presentation-only; never changes session authority.
+    public var failureInsight: GemmaFailureVerdict?
 
     public init(
         id: UUID = UUID(),
@@ -860,7 +864,8 @@ public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
         profileID: UUID? = nil,
         bytesTransferred: Int64 = 0,
         errorDescription: String? = nil,
-        events: [ClientSessionEvent] = []
+        events: [ClientSessionEvent] = [],
+        failureInsight: GemmaFailureVerdict? = nil
     ) {
         self.id = id
         self.client = client
@@ -872,6 +877,7 @@ public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
         self.bytesTransferred = bytesTransferred
         self.errorDescription = errorDescription
         self.events = events
+        self.failureInsight = failureInsight
     }
 }
 
