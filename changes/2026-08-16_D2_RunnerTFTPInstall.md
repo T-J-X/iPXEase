@@ -67,6 +67,13 @@ in standalone processes and in most test configurations). Real TFTP clients
 retransmit, so the production path is unaffected; the tests mirror the
 retransmit beat and record the drop as a `withKnownIssue` when it occurs.
 
+## Build
+
+`./Scripts/build-local-helper-installer.sh` — completed. Candidate
+`PXEStudio-local-helper-0.1.0-1-20260816T100732Z.pkg`; app CDHash
+`58cf37b578c184e7fa85a4c0922c914424a2bc4f`, helper CDHash
+`29f0b6509148b78d1832e7e1b87fde27923a4d28`.
+
 ## Next (D3)
 
 - Delete the peer-pair / management-owner / `_pxestudio` / sealed-root
