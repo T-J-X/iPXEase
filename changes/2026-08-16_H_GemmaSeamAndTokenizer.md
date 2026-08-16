@@ -1,7 +1,7 @@
 # Change Phase H — Gemma admission enrichment seam + tokenizer conformance fix
 
 - Commits: `333b8a5` (tokenizer BPE fix + prompt alignment + cancellation + model identity),
-  `07fb1cf` (enrichment seam + merge engine + cache), `28e71fb` (test suites), `…` (docs)
+  `07fb1cf` (enrichment seam + merge engine + cache), `28e71fb` (test suites), `e0feeaf` (docs)
 - Date: 2026-08-16
 - Program: PXEase in-app architecture (design 13c/13d)
 - Preceded by: `0ba43e5`/`958f00d` (phase G — payload landed, converter restored)
