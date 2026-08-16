@@ -1,16 +1,38 @@
 import Foundation
 
-/// Deployment intent the on-device classifier suggests for the media
-/// (design 13c). This is a suggestion tier only: the deterministic
-/// classifier and its recipe/boot-critical-path rules remain the authority.
+/// Authority tier for classification metadata fields.
+public enum FieldAuthority: String, Codable, CaseIterable, Hashable, Sendable {
+    case deterministic
+    case advisory
+}
+
+/// Provenance and authority tracking for an individual evidence or classification field.
+public struct FieldProvenance: Codable, Hashable, Sendable, Equatable {
+    public var source: String
+    public var authority: FieldAuthority
+    public var confidence: Double?
+
+    public init(source: String, authority: FieldAuthority, confidence: Double? = nil) {
+        self.source = source
+        self.authority = authority
+        self.confidence = confidence
+    }
+}
+
+/// Image purpose classification suggested by the on-device intelligence tier.
 public enum GemmaDeploymentStyle: String, Codable, CaseIterable, Hashable, Sendable {
     case unknown
     case live
     case installer
+    case serverInstaller
     case netinstall
     case windowsInstaller
     case rescue
     case diagnostic
+    case firmwareUtility
+    case hypervisor
+    case firewallAppliance
+    case winPE
 }
 
 /// The boot technology the classifier infers from the evidence. Drives the
@@ -65,6 +87,22 @@ public enum GemmaProfileCompatibility: String, Codable, CaseIterable, Hashable, 
     case none
 }
 
+/// Structured boot progression stages for failure classification.
+public enum GemmaBootStage: String, Codable, CaseIterable, Hashable, Sendable {
+    case unknown
+    case dhcp
+    case tftp
+    case http
+    case ipxeScript
+    case kernelFetch
+    case initrdFetch
+    case kernelHandoff
+    case initramfs
+    case rootfsDiscovery
+    case installerStage
+    case postInstallReboot
+}
+
 /// The on-device Gemma tier's evidence verdict (design 13c/13d output spec).
 ///
 /// The verdict is produced from an `ISOEvidenceBundle` (the parser stays the
@@ -97,6 +135,7 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
     public var kernelArguments: [String]
     public var explanation: String?
     public var evidence: String?
+    public var provenance: [String: FieldProvenance]?
 
     public init(
         family: OperatingSystemFamily,
@@ -120,7 +159,8 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         profileSuggestion: String? = nil,
         kernelArguments: [String] = [],
         explanation: String? = nil,
-        evidence: String? = nil
+        evidence: String? = nil,
+        provenance: [String: FieldProvenance]? = nil
     ) {
         self.family = family
         self.lineage = lineage
@@ -144,6 +184,7 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         self.kernelArguments = kernelArguments
         self.explanation = explanation
         self.evidence = evidence
+        self.provenance = provenance
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -151,7 +192,7 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         case deploymentStyle, bootModes, bootFramework, kernelCandidate
         case initrdCandidate, transportPreference, iconSuggestion, subtitle
         case profileCompatibility, recommendedProfile, profileDifferences
-        case confidence, profileSuggestion, kernelArguments, explanation, evidence
+        case confidence, profileSuggestion, kernelArguments, explanation, evidence, provenance
     }
 
     /// Tolerant decode: family, architecture, bootModes, and confidence are
@@ -180,15 +221,15 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         kernelArguments = try values.decodeIfPresent([String].self, forKey: .kernelArguments) ?? []
         explanation = try values.decodeIfPresent(String.self, forKey: .explanation)
         evidence = try values.decodeIfPresent(String.self, forKey: .evidence)
+        provenance = try values.decodeIfPresent([String: FieldProvenance].self, forKey: .provenance)
     }
 }
 
 /// Boot-failure interpretation (design 13c, troubleshooting tier). The input
 /// is bounded client-session failure evidence (stage reached, kernel/initrd
-/// output excerpts); the output is a plain-language diagnosis. It never
-/// changes boot decisions - the deterministic layer still owns retries,
-/// profiles, and publication.
+/// output excerpts); the output is a structured, plain-language diagnosis.
 public struct GemmaFailureVerdict: Codable, Hashable, Sendable, Equatable {
+    public var stage: GemmaBootStage
     public var failureClass: String?
     public var probableCause: String?
     public var suggestion: String?
@@ -196,16 +237,47 @@ public struct GemmaFailureVerdict: Codable, Hashable, Sendable, Equatable {
     public var explanation: String?
 
     public init(
+        stage: GemmaBootStage = .unknown,
         failureClass: String? = nil,
         probableCause: String? = nil,
         suggestion: String? = nil,
         confidence: Double,
         explanation: String? = nil
     ) {
+        self.stage = stage
         self.failureClass = failureClass
         self.probableCause = probableCause
         self.suggestion = suggestion
         self.confidence = confidence
         self.explanation = explanation
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case stage, failureClass, probableCause, suggestion, confidence, explanation
+    }
+
+    private enum FallbackKeys: String, CodingKey {
+        case likelyCause
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        stage = try values.decodeIfPresent(GemmaBootStage.self, forKey: .stage) ?? .unknown
+        failureClass = try values.decodeIfPresent(String.self, forKey: .failureClass)
+        let fallback = try? decoder.container(keyedBy: FallbackKeys.self)
+        probableCause = try values.decodeIfPresent(String.self, forKey: .probableCause) ?? fallback?.decodeIfPresent(String.self, forKey: .likelyCause)
+        suggestion = try values.decodeIfPresent(String.self, forKey: .suggestion)
+        confidence = try values.decode(Double.self, forKey: .confidence)
+        explanation = try values.decodeIfPresent(String.self, forKey: .explanation)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(stage, forKey: .stage)
+        try container.encodeIfPresent(failureClass, forKey: .failureClass)
+        try container.encodeIfPresent(probableCause, forKey: .probableCause)
+        try container.encodeIfPresent(suggestion, forKey: .suggestion)
+        try container.encode(confidence, forKey: .confidence)
+        try container.encodeIfPresent(explanation, forKey: .explanation)
     }
 }
