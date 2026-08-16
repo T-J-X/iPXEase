@@ -245,6 +245,45 @@ struct MiniTFTPTests {
         }
     }
 
+    @Test("manifest entries accept the largest staged bootstrap and cap at 16 MiB")
+    func manifestEntryByteCountBoundary() throws {
+        let digest = String(repeating: "a", count: 64)
+        // The live boot chain stages ipxe-unsigned.efi at 1,148,416 bytes,
+        // which exceeded the original 1 MiB cap and rolled every Start back.
+        _ = try MiniTFTPPayloadManifest.Entry(
+            relativePath: "ipxe-unsigned.efi",
+            sha256: digest,
+            byteCount: 1_148_416
+        )
+        #expect(throws: MiniTFTPPayloadError.invalidManifestByteCount("x")) {
+            _ = try MiniTFTPPayloadManifest.Entry(
+                relativePath: "x",
+                sha256: digest,
+                byteCount: MiniTFTPPayloadManifest.maximumEntryByteCount + 1
+            )
+        }
+    }
+
+    @Test("payload verification accepts a bootstrap larger than 1 MiB")
+    func payloadVerificationAcceptsLargeBootstrap() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mini-tftp-large-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = Data(repeating: 0x5A, count: 1_148_416)
+        let fileURL = root.appendingPathComponent("ipxe-unsigned.efi")
+        try data.write(to: fileURL)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let manifest = MiniTFTPPayloadManifest(entries: [
+            try MiniTFTPPayloadManifest.Entry(
+                relativePath: "ipxe-unsigned.efi",
+                sha256: digest,
+                byteCount: Int64(data.count)
+            ),
+        ])
+        try MiniTFTPPayloadVerifier.verify(payloadRoot: root, manifest: manifest)
+    }
+
     @Test("payload verification is hash-bound and fail-closed")
     func payloadVerification() throws {
         let fixture = try PayloadFixture()

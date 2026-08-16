@@ -295,7 +295,7 @@ final class InProcessStudioService: StudioServiceFacade {
             guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
             let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
             let byteCount = Int64(values.fileSize ?? 0)
-            guard byteCount > 0, byteCount <= 16 * 1_048_576 else { continue }
+            guard byteCount > 0, byteCount <= MiniTFTPPayloadManifest.maximumEntryByteCount else { continue }
             let digest = try Self.sha256Hex(of: fileURL)
             entries.append(try .init(
                 relativePath: name,

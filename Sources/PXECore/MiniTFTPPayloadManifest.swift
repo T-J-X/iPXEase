@@ -7,6 +7,12 @@ import Foundation
 /// payload bytes are staged by the app and verified against this manifest
 /// before the runner binds the privileged TFTP port.
 public struct MiniTFTPPayloadManifest: Codable, Hashable, Sendable {
+    /// Matches the app-side staging guard: bundled bootstraps (undionly.kpxe,
+    /// ipxe-unsigned.efi, …) exceed 1 MiB, so the per-entry cap must be large
+    /// enough for the largest staged bootstrap. The daemon additionally caps
+    /// the total sealed payload at 64 MiB.
+    public static let maximumEntryByteCount: Int64 = 16 * 1_048_576
+
     public struct Entry: Codable, Hashable, Sendable {
         public var relativePath: String
         public var sha256: String
@@ -25,7 +31,7 @@ public struct MiniTFTPPayloadManifest: Codable, Hashable, Sendable {
                   sha256.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else {
                 throw MiniTFTPPayloadError.invalidManifestDigest(relativePath)
             }
-            guard byteCount >= 0, byteCount <= 1_048_576 else {
+            guard byteCount >= 0, byteCount <= MiniTFTPPayloadManifest.maximumEntryByteCount else {
                 throw MiniTFTPPayloadError.invalidManifestByteCount(relativePath)
             }
             self.relativePath = relativePath

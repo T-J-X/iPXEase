@@ -1646,8 +1646,18 @@ final class ProductionStudioService: StudioServiceFacade {
 
     private func decodeSnapshot(_ response: DaemonXPCResponsePayload) async throws -> StudioSnapshot {
         var backend = try decodeCoreSnapshot(response)
-        backend.profiles = try await catalogProfiles()
-        try await refreshServiceEvents()
+        // The privileged runner lane does not serve catalog metadata or
+        // service events (in-app carve-out); enrichment is best-effort there.
+        do {
+            backend.profiles = try await catalogProfiles()
+        } catch let error as PXECore.ServiceErrorDTO where error.code == "runnerOnly" {
+            // Profiles are supplied by the in-process lane in the split design.
+        }
+        do {
+            try await refreshServiceEvents()
+        } catch let error as PXECore.ServiceErrorDTO where error.code == "runnerOnly" {
+            // Service events are supplied by the in-process lane in the split design.
+        }
         backend = applyServiceEventProjection(to: backend)
         return presentAndStore(backend)
     }

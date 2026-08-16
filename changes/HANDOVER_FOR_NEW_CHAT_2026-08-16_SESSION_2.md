@@ -95,10 +95,20 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 ## 4. What remains (in order)
 
 1. **Live gate (in progress)**: the split-lanes candidate `145253Z` is installed
-   (app CDHash `26d9081e…`, helper `99e233f7…`). Start must reach Online: HTTP 8080
-   in-app, dnsmasq 4011 on the runner as root dropping to the operator's account,
-   sealed TFTP 69. Any new denial: read `log show --predicate 'process == "PXE Studio"'
-   first, fix root cause, add a regression test, commit, rebuild, re-gate.
+   (app CDHash `26d9081e…`, helper `99e233f7…`). Live Start found TWO more issues,
+   both fixed in-tree (next candidate = install gate):
+   - **Start rolled back ~1s after reaching running**: `MiniTFTPPayloadManifest.Entry`
+     capped `byteCount` at 1 MiB but the staged `ipxe-unsigned.efi` is 1,148,416 B;
+     the manifest build threw → `installMiniTFTPPayload` failed → the in-process lane
+     was stopped. Fixed: shared `maximumEntryByteCount = 16 MiB` (matches the staging
+     guard; the daemon still caps the total at 64 MiB).
+   - **`runnerOnly` noise**: the XPC lane's `decodeSnapshot` enrichment (profiles +
+     service events) is rejected by the runner-only daemon on every heartbeat/start;
+     now tolerated (best-effort) so the split lane stops churning.
+   - **App crashes (flaky)**: `UC::DriverCore` SIGSEGV in `UpdateCycle.framework`
+     (macOS 27 beta `26A5406e`) while NSAlert sheets animate — 3 crashes today
+     (15:12/15:14/16:05); not an app bug, but it kills the HTTP child mid-Start when
+     it fires. Watch for it; do not chase it as an app defect.
 2. **D3 (Phase C finish)**: delete the legacy privileged machinery —
    `claimManagementOwner` + `ManagementOwnerPolicy` (the operator asked whether it is
    still needed: it is NOT — the in-process lane replaces the helper pair), the
