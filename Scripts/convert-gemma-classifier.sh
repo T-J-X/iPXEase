@@ -170,6 +170,24 @@ def new_ones(context, node):
     shape_cast = mb.cast(x=shape, dtype="int32")
     context.add(mb.fill(shape=shape_cast, value=1.0, name=node.name))
 
+@register_torch_op(override=True)
+def bitwise_and(context, node):
+    inputs = _get_inputs(context, node)
+    x = inputs[0]
+    y = inputs[1]
+    x_cast = mb.cast(x=x, dtype="bool")
+    y_cast = mb.cast(x=y, dtype="bool")
+    context.add(mb.logical_and(x=x_cast, y=y_cast, name=node.name))
+
+@register_torch_op(override=True)
+def bitwise_or(context, node):
+    inputs = _get_inputs(context, node)
+    x = inputs[0]
+    y = inputs[1]
+    x_cast = mb.cast(x=x, dtype="bool")
+    y_cast = mb.cast(x=y, dtype="bool")
+    context.add(mb.logical_or(x=x_cast, y=y_cast, name=node.name))
+
 input_type = ct.TensorType(
     name="inputIds",
     shape=(1, ct.RangeDim(1, 1024, default=64)),
