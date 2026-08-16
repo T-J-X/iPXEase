@@ -239,7 +239,7 @@ struct HeartbeatMonitoringTests {
         restored.connectionState = .available
         restored.revision = 1
         restored.generatedAt = Date()
-        service.refreshSnapshotResults = [.success(restored)]
+        service.refreshSnapshotResults = [.success(restored), .success(restored)]
         let model = StudioAppModel(
             service: service,
             interfaceDiscovery: { [] },
@@ -247,9 +247,13 @@ struct HeartbeatMonitoringTests {
         )
         model.helperStatus = .enabled
         model.startHeartbeatLoop()
+        // Mirrors the real onAppear sequence: the supervision loop observes
+        // the stopped server via the light snapshot read, and the startup
+        // reconciliation restores the management owner from a fresh snapshot.
+        model.reconcileServiceState()
 
         await waitUntil {
-            service.refreshSnapshotCalls >= 1 && model.hasManagementOwner
+            service.refreshSnapshotCalls >= 2 && model.hasManagementOwner
         }
 
         #expect(service.refreshSnapshotCalls >= 1)

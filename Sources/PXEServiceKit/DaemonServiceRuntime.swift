@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import CommonCrypto
+import os
 import PXECore
 
 public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
@@ -166,6 +167,11 @@ public actor DaemonServiceRuntime {
         let httpPort: Int
     }
 
+    private static let runtimeLog = Logger(
+        subsystem: "dev.pxestudio.daemon",
+        category: "runtime"
+    )
+
     public let baseRoot: URL
     private let thirdPartyRoot: URL?
     private let httpExecutableOverride: URL?
@@ -261,6 +267,7 @@ public actor DaemonServiceRuntime {
     }
 
     public func handle(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> DaemonXPCResponse {
+        let requestStartedAt = Date()
         do {
             try request.validate()
         } catch {
@@ -287,7 +294,19 @@ public actor DaemonServiceRuntime {
             switch request.payload {
             case .snapshot:
                 try await authorizeSensitiveRead(client: client)
-                response = .success(for: request, payload: .snapshot(try await snapshot()))
+                let snapshotStartedAt = Date()
+                do {
+                    let snap = try await snapshot()
+                    Self.runtimeLog.info(
+                        "snapshot ok in \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s"
+                    )
+                    response = .success(for: request, payload: .snapshot(snap))
+                } catch {
+                    Self.runtimeLog.error(
+                        "snapshot failed in \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s: \(String(describing: error), privacy: .public)"
+                    )
+                    throw error
+                }
             case .listServiceEvents(let listingRequest):
                 try await authorizeSensitiveRead(client: client)
                 response = .success(
@@ -594,6 +613,9 @@ public actor DaemonServiceRuntime {
                 )
             }
         } catch {
+            Self.runtimeLog.error(
+                "request \(String(describing: request.kind), privacy: .public) failed in \(Date().timeIntervalSince(requestStartedAt), privacy: .public)s: \(String(describing: error), privacy: .public)"
+            )
             response = .failure(for: request, error: Self.transportError(error))
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
@@ -3301,23 +3323,38 @@ public actor DaemonServiceRuntime {
     }
 
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
+        let snapshotStartedAt = Date()
         _ = try ensureQualificationEvidenceAuthority()
+        Self.runtimeLog.info("snapshot step authority \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         let backend = await coordinator?.snapshot()
         let observedAt = Date()
         let catalog: ImageCatalog
         let profiles: [PXECore.BootProfile]
         if let library = try existingManagedLibrary() {
-            _ = try await reconcileLibraryOperationsIfRequired(library)
-            if let context = try? await publicationContext(for: library) {
-                try? await reconcileCatalogPublicationOperations(
-                    library: library,
-                    context: context
-                )
+            if coordinator != nil {
+                // Publication reconciliation (which can rebuild a boot
+                // generation) belongs to the running service and to the
+                // mutation/start/preflight paths that already invoke it.
+                // A stopped server must not pay that cost on every status
+                // poll: the open-time snapshot stays a light state read and
+                // the retained menu remains visible as-is until start.
+                _ = try await reconcileLibraryOperationsIfRequired(library)
+                if let context = try? await publicationContext(for: library) {
+                    try? await reconcileCatalogPublicationOperations(
+                        library: library,
+                        context: context
+                    )
+                }
+            } else {
+                Self.runtimeLog.info("snapshot step reconcile skipped (service stopped)")
             }
+            Self.runtimeLog.info("snapshot step reconcile-ops \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
             try await hydrateTelemetrySessionsIfNeeded(library: library)
             await expireInactiveTelemetrySessions(at: observedAt)
+            Self.runtimeLog.info("snapshot step telemetry \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
             profiles = try await library.catalogMetadataSnapshot().profiles
             catalog = try await library.catalogSnapshot()
+            Self.runtimeLog.info("snapshot step catalog \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         } else {
             catalog = ImageCatalog()
             profiles = []
@@ -3340,6 +3377,7 @@ public actor DaemonServiceRuntime {
                 reason: String(error.localizedDescription.prefix(512))
             )
         }
+        Self.runtimeLog.info("snapshot step menu \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         return PXECore.ServiceSnapshot(
             instanceID: instanceID,
             revision: revision &+ catalog.revision,

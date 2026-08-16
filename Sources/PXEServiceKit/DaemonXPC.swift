@@ -1,6 +1,7 @@
 import Foundation
 import PXECore
 import Security
+import os
 
 public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case snapshot
@@ -1603,6 +1604,11 @@ public final class ServiceXPCClient: @unchecked Sendable {
         case invalidated
     }
 
+    private static let clientLog = Logger(
+        subsystem: "dev.pxestudio.xpc",
+        category: "client"
+    )
+
     /// True when the running app resolves against the local ad-hoc peer pair
     /// instead of a Developer ID team identity. The local development lane
     /// suppresses onboarding and permission gates. Detection is anchored on
@@ -1714,14 +1720,26 @@ public final class ServiceXPCClient: @unchecked Sendable {
     }
 
     public func send(_ request: DaemonXPCRequest) async throws -> DaemonXPCResponse {
-        try request.validate()
-        let encoded = try JSONEncoder().encode(request)
-        let responseData = try await performWithCancellation(request: request) { proxy, reply in
-            proxy.sendRequest(encoded, withReply: reply)
+        let startedAt = Date()
+        let kind = String(describing: request.kind)
+        do {
+            try request.validate()
+            let encoded = try JSONEncoder().encode(request)
+            let responseData = try await performWithCancellation(request: request) { proxy, reply in
+                proxy.sendRequest(encoded, withReply: reply)
+            }
+            let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
+            _ = try response.successPayload(for: request)
+            Self.clientLog.info(
+                "send \(kind, privacy: .public) ok in \(Date().timeIntervalSince(startedAt), privacy: .public)s"
+            )
+            return response
+        } catch {
+            Self.clientLog.error(
+                "send \(kind, privacy: .public) failed in \(Date().timeIntervalSince(startedAt), privacy: .public)s: \(String(describing: error), privacy: .public)"
+            )
+            throw error
         }
-        let response = try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
-        _ = try response.successPayload(for: request)
-        return response
     }
 
     public func send(

@@ -3512,32 +3512,66 @@ final class StudioAppModel {
                 let phase = self.snapshot.phase
                 if self.isOnline || phase == .starting || phase == .degraded
                     || !self.hasCurrentConnectionEvidence {
-                    do {
-                        self.applySnapshot(try await self.service.heartbeat())
-                        self.heartbeatFailureCount = 0
-                        self.presentedError = nil
-                        lastAttemptFailed = false
-                        backoff = heartbeatInterval
-                    } catch {
-                        lastAttemptFailed = true
-                        self.heartbeatFailureCount += 1
-                        if let latest = try? await self.service.refreshSnapshot() {
-                            self.applySnapshot(latest)
-                            if latest.phase == .offline {
-                                self.heartbeatFailureCount = 0
-                                self.presentedError = nil
+                    if self.isOnline || phase == .starting || phase == .degraded {
+                        do {
+                            self.applySnapshot(try await self.service.heartbeat())
+                            self.heartbeatFailureCount = 0
+                            self.presentedError = nil
+                            lastAttemptFailed = false
+                            backoff = heartbeatInterval
+                        } catch {
+                            lastAttemptFailed = true
+                            self.heartbeatFailureCount += 1
+                            if let latest = try? await self.service.refreshSnapshot() {
+                                self.applySnapshot(latest)
+                                if latest.phase == .offline {
+                                    self.heartbeatFailureCount = 0
+                                    self.presentedError = nil
+                                }
+                            }
+                            if self.heartbeatFailureCount >= 3 {
+                                self.snapshot.markConnectionUnavailable(
+                                    at: Date(),
+                                    reason: "The privileged helper could not be reached after three consecutive observations."
+                                )
+                                self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                            } else {
+                                self.snapshot.markConnectionStale(at: Date())
+                                if self.heartbeatFailureCount == 1 {
+                                    self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                }
                             }
                         }
-                        if self.heartbeatFailureCount >= 3 {
-                            self.snapshot.markConnectionUnavailable(
-                                at: Date(),
-                                reason: "The privileged helper could not be reached after three consecutive observations."
-                            )
-                            self.presentedError = "The privileged helper could not be reached after three consecutive observations."
-                        } else {
-                            self.snapshot.markConnectionStale(at: Date())
-                            if self.heartbeatFailureCount == 1 {
-                                self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                    } else {
+                        // Stopped state. The service lease exists only while
+                        // the server is running, so a heartbeat would answer
+                        // leaseRejected by design; treating that expected
+                        // response as an interruption churned the shared XPC
+                        // connection and pinned the UI to a stale state.
+                        // Observe the stopped server with the light snapshot
+                        // read instead: a healthy stopped server presents
+                        // fresh (Offline), and only real observation failures
+                        // degrade to stale/unavailable.
+                        do {
+                            self.applySnapshot(try await self.service.refreshSnapshot())
+                            self.heartbeatFailureCount = 0
+                            self.presentedError = nil
+                            lastAttemptFailed = false
+                            backoff = heartbeatInterval
+                        } catch {
+                            lastAttemptFailed = true
+                            self.heartbeatFailureCount += 1
+                            if self.heartbeatFailureCount >= 3 {
+                                self.snapshot.markConnectionUnavailable(
+                                    at: Date(),
+                                    reason: "The privileged helper could not be reached after three consecutive observations."
+                                )
+                                self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                            } else {
+                                self.snapshot.markConnectionStale(at: Date())
+                                if self.heartbeatFailureCount == 1 {
+                                    self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                }
                             }
                         }
                     }

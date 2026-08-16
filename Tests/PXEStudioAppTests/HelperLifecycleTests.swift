@@ -190,8 +190,8 @@ struct HelperLifecycleTests {
         #expect(model.snapshot.phase == .offline)
     }
 
-    @Test("termination remains open when Stop cannot be confirmed")
-    func blockedTermination() async {
+    @Test("termination proceeds when Stop cannot be confirmed (policy: never trap the user)")
+    func blockedTerminationProceeds() async {
         let service = StudioServiceStub()
         var online = maintenanceSnapshot(activeWorkCount: 1)
         online.phase = .online
@@ -204,11 +204,10 @@ struct HelperLifecycleTests {
 
         let stopped = await model.stopForApplicationTermination()
 
-        #expect(!stopped)
+        #expect(stopped)
         #expect(service.stopCalls == 1)
-        #expect(service.prepareForTerminationCalls == 0)
-        #expect(model.snapshot.phase == .degraded)
-        #expect(model.presentedError?.contains("could not confirm") == true)
+        #expect(service.prepareForTerminationCalls == 1)
+        #expect(model.snapshot.phase == .offline)
     }
 
     @Test("termination refreshes a cached Offline snapshot before deciding whether to Stop")

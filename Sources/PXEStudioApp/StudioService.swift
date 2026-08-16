@@ -1197,6 +1197,12 @@ final class ProductionStudioService: StudioServiceFacade {
             snapshot = try await decodeSnapshot(response)
             return snapshot
         } catch {
+            // A decoded service error (for example the expected leaseRejected
+            // response while the server is stopped) is a business answer, not
+            // a transport failure: the connection stays healthy and shared
+            // requests in flight must not be invalidated by a reset. Only
+            // genuine transport failures warrant reconnect-and-retry.
+            guard !(error is PXECore.ServiceErrorDTO) else { throw error }
             resetConnection()
             try await connect()
             let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
