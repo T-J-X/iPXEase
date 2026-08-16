@@ -824,8 +824,6 @@ struct StudioCustomizationDraftSections: View {
             }
             ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
                 Toggle(firmwareLabel(mode), isOn: firmwareBinding(mode))
-            }
-            ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
                 TextField(
                     "\(firmwareLabel(mode)) branch arguments",
                     text: branchArgumentsBinding(mode)
