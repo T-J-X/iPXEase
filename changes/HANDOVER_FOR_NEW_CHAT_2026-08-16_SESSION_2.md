@@ -36,6 +36,7 @@ Rules (unchanged, read them carefully):
 | `19ee616` | **Live-fix: stream boot assets with pread chunks** (the sandboxed lane denies sendfile(2)). |
 | `3a87df4` | **Live-fix: eliminate MiniTFTP stop-rebind race** (loop cancellation/error exit + await stop completion) + rollback runner on failed Start. |
 | `0ba43e5` (chain `5f115dc`→`0ba43e5`) | **G: Gemma payload landed** — the coremltools frontend override chain (eager attention, `diff`/`new_ones`/`and`/`or`/`int`/`float`/`bool` MIL ops) unblocked the conversion lane; the operator run bundled the payload (129 MiB `GemmaClassifier.mlmodelc`, vocab, test vectors, hash manifest) at `Resources/App/ThirdParty/gemma-classifier/`. See `changes/2026-08-16_G_GemmaModelLanded.md`. |
+| `333b8a5`, `07fb1cf`, `28e71fb` | **H: Gemma enrichment seam + tokenizer conformance** — admission enrichment seam (`GemmaVerdictEnrichment` merge engine + `GemmaEnrichmentCache`, injectable via `ManagedLibrary(root:classifier:mounter:gemmaClassifier:)`); BPE-conformant tokenizer (the bundled model is sentencepiece BPE, not unigram; verified against the real `tokenizer.model`); generation cancellation; prompt/schema alignment. See `changes/2026-08-16_H_GemmaSeamAndTokenizer.md`. |
 
 Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 `changes/2026-08-16_B_AdmissionWiring.md` (incl. hotfix), `changes/2026-08-16_C_UserLevelDataPlane.md`,
@@ -89,14 +90,17 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 - **Catalog**: schema v19; referenced-only cards stay actionRequired (claims need an
   active pendingVerification/attached identity; stale identities downgrade the card's
   claims). The persisted-model validation mirrors schema 13.
-- **The Gemma tier has its payload**: the operator lane
-  `./Scripts/convert-gemma-classifier.sh` completed (fix chain `5f115dc`→`0ba43e5`)
-  and bundled the classifier payload (129 MiB `GemmaClassifier.mlmodelc` +
-  `gemma-vocab.json` + `tokenizer-test-vectors.json` + `model-manifest.json`) at
-  `Resources/App/ThirdParty/gemma-classifier/` (git-ignored). The remaining wiring:
-  the admission enrichment seam (`ManagedLibrary.classifySourceObservationWithMountedEvidence`)
-  merging the validated verdict into the card's classification, plus the Swift-side
-  tokenizer conformance vectors test against the landed vectors file.
+- **The Gemma tier is payload-live and seam-wired**: the operator lane
+  `./Scripts/convert-gemma-classifier.sh` completed (fix chain `5f115dc`→`0ba43e5`) and
+  bundled the classifier payload (129 MiB `GemmaClassifier.mlmodelc` + `gemma-vocab.json`
+  + `tokenizer-test-vectors.json` + `model-manifest.json`) at
+  `Resources/App/ThirdParty/gemma-classifier/` (git-ignored). Phase H wired the admission
+  enrichment seam (`ManagedLibrary.classifySourceObservationWithMountedEvidence` merges
+  validated verdicts via `GemmaVerdictEnrichment`, bounded `GemmaEnrichmentCache`) and
+  fixed tokenizer conformance (the model is sentencepiece **BPE** — split_digits, no
+  dummy prefix; the port matches the real `tokenizer.model` 9/9). Remaining: the
+  operator's live benchmark gate (latency/memory/ANE), the feedback-dataset capture, and
+  D3's legacy cleanup.
 
 ## 4. Phase Execution Status & Summary
 
@@ -126,10 +130,16 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 6. **G (Gemma payload landing — COMPLETED)**: conversion lane unblocked (coremltools
    frontend override chain `5f115dc`→`0ba43e5`) and the operator run bundled the
    payload (129 MiB `GemmaClassifier.mlmodelc` + vocab + vectors + manifest) at
-   `Resources/App/ThirdParty/gemma-classifier/`. The tier is now payload-live; the
-   next unit wires the admission enrichment seam
-   (`ManagedLibrary.classifySourceObservationWithMountedEvidence`) and the Swift-side
-   tokenizer conformance vectors test.
+   `Resources/App/ThirdParty/gemma-classifier/`. The tier is now payload-live.
+
+7. **H (Gemma enrichment seam + tokenizer conformance — COMPLETED)**: admission
+   enrichment seam (`GemmaVerdictEnrichment` merge engine, injectable classifier),
+   bounded verdict cache (`GemmaEnrichmentCache`, keyed by evidence fingerprint +
+   model identity), generation cancellation, prompt/schema alignment, and the BPE
+   tokenizer fix (the bundled model is sentencepiece BPE; encode now matches the real
+   model — verified against the conformance vectors and the actual `tokenizer.model`).
+   Next: the operator's live benchmark gate, feedback-dataset capture, D3 legacy
+   cleanup.
 
 ## 5. Session discipline
 

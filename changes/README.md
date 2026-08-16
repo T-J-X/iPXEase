@@ -1,0 +1,32 @@
+# Change Phases — PXEase in-app architecture, 2026-08-16
+
+One `.md` per commit phase, newest last. Each phase doc records what shipped,
+the engineering facts that must not be rediscovered, verification evidence,
+and the human gates / follow-ups that remain.
+
+| Phase | Doc | Summary |
+|---|---|---|
+| A-NEXT | `2026-08-16_A_NEXT_GemmaEvidenceClassifier.md` | On-device Gemma evidence classifier wrapper + conversion lane (prompt/decoder/validator/tokenizer/CoreML engine/hash-bound locator). |
+| B | `2026-08-16_B_AdmissionWiring.md` | Mounted-evidence classification at admission; pendingVerification→attached in-place upgrade; fast Add-to-Library UI. |
+| C | `2026-08-16_C_UserLevelDataPlane.md` | dnsmasq/HTTP as the current user (no `_pxestudio` drop); renderer `runsWithoutPrivileges`. |
+| D1 | `2026-08-16_D1_MiniTFTPCore.md` | Sealed read-only payload manifest + RRQ-only TFTP core. |
+| D2 | `2026-08-16_D2_RunnerTFTPInstall.md` | `installMiniTFTPPayload`/`clearMiniTFTPPayload` on the runner surface; in-process Start/Stop rewired to the hosted runtime. |
+| Gemma spec | `2026-08-16_GemmaSpecExtension.md` | Full ISO-intelligence contract (lineage, boot frameworks, kernel/initrd candidates, transport/icon/metadata, failure interpretation) behind the deterministic policy layer. |
+| G | `2026-08-16_G_GemmaModelLanded.md` | Conversion lane unblocked (coremltools override chain); the 129 MiB payload landed (mlmodelc + vocab + vectors + manifest). |
+| H | `2026-08-16_H_GemmaSeamAndTokenizer.md` | Admission enrichment seam (verdict merge engine + bounded cache), tokenizer conformance fix (the model is BPE, not unigram), trust-boundary audit. |
+
+## Session conventions (operator-driven)
+
+- The operator (TJX) is the sole committer/pusher identity; the agent is
+  authorized to commit and push under it. ONE intelligent commit per unit.
+- Every installed-package change goes through the RB7-HG-HELPER-ADMIN gate:
+  the operator runs `sudo installer -pkg ... -target /` in their own Terminal.
+  Never run sudo.
+- Tests: `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer swift test --filter '<Suite>'`
+  (Swift Testing, `.serialized`). Builds: `./Scripts/build-local-helper-installer.sh`
+  (the generated `PXEStudio.xcodeproj` churns — never hand-edit it).
+- NEVER start the PXE server or QEMU during implementation passes; the
+  operator performs live checks after each install gate.
+- Evidence: append records under `PXE-Evidence/2026-08-16/` when installed
+  state changes. The Gemma payload and conversion artifacts are never
+  committed (`Resources/App/ThirdParty/gemma-classifier/` is git-ignored).
