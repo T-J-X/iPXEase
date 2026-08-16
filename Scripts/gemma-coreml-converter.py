@@ -189,45 +189,20 @@ if not compiled_path.is_dir():
     raise SystemExit("coremlcompiler did not produce GemmaClassifier.mlmodelc")
 
 print("Exporting tokenizer vocabulary and test vectors...")
-sp = spm.SentencePieceProcessor()
-sp.load(str(inputs_dir / "tokenizer.model"))
-vocab = [{"id": i, "piece": sp.id_to_piece(i), "score": sp.get_score(i)} for i in range(sp.get_piece_size())]
-
-runtime_root = project_root / "Resources" / "App" / "ThirdParty" / "gemma-classifier"
-runtime_root.mkdir(parents=True, exist_ok=True)
-
-subprocess.run(["rsync", "-a", "--delete", f"{compiled_path}/", f"{runtime_root}/GemmaClassifier.mlmodelc/"], check=True)
-
-with open(runtime_root / "gemma-vocab.json", "w") as f:
-    json.dump({"pieces": vocab}, f, separators=(",", ":"))
-
-def tree_hash(path: pathlib.Path) -> str:
-    if not path.exists():
-        return ""
-    if path.is_file():
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    hashes = []
-    for item in sorted(path.iterdir(), key=lambda p: p.name):
-        hashes.append(tree_hash(item))
-    return hashlib.sha256("".join(hashes).encode()).hexdigest()
-
-manifest = {
-    "version": "1.0",
-    "checkpoint": repo,
-    "revision": revision,
-    "coremltoolsVersion": coremltools_version,
-    "mlmodelcSha256": tree_hash(runtime_root / "GemmaClassifier.mlmodelc"),
-    "vocabSha256": tree_hash(runtime_root / "gemma-vocab.json"),
-    "inputs": input_hashes,
+processor = spm.SentencePieceProcessor(model_file=str(inputs_dir / "tokenizer.model"))
+pieces = [
+    {"id": i, "piece": processor.id_to_piece(i), "score": float(processor.get_score(i))}
+    for i in range(processor.get_piece_size())
+]
+vocab = {
+    "schemaVersion": 1,
+    "unkId": processor.unk_id(),
+    "bosId": processor.bos_id(),
+    "eosId": processor.eos_id(),
+    "pieces": pieces,
 }
-with open(runtime_root / "model-manifest.json", "w") as f:
-    json.dump(manifest, f, indent=2)
-    f.write("\n")
-
-print("Conversion and packaging complete!")
-print(f"Bundled classifier payload: {runtime_root}")
-total_size = sum(f.stat().st_size for f in (runtime_root / "GemmaClassifier.mlmodelc").rglob("*") if f.is_file())
-print(f"Model directory size: {total_size // 1048576} MB (KiB-scale {total_size // 1024} KiB)")
+vocab_path = work_dir / "gemma-vocab.json"
+vocab_path.write_text(json.dumps(vocab, separators=(",", ":")), encoding="utf-8")
 
 encode_texts = [
     "Ubuntu 24.04.4 LTS",
@@ -242,9 +217,9 @@ encode_texts = [
 ]
 vectors = {"schemaVersion": 1, "encode": [], "decode": []}
 for text in encode_texts:
-    ids = sp.encode(text, out_type=int)
+    ids = processor.encode(text, out_type=int)
     vectors["encode"].append({"text": text, "ids": ids})
-    round_trip = sp.decode(ids)
+    round_trip = processor.decode(ids)
     if text and round_trip != text:
         raise SystemExit(
             f"SentencePiece did not round-trip the vector text {text!r} (decoded {round_trip!r}); "
@@ -267,7 +242,7 @@ manifest = {
         },
         "vocab": {
             "path": "gemma-vocab.json",
-            "sha256": sha256_file(runtime_root / "gemma-vocab.json"),
+            "sha256": sha256_file(vocab_path),
         },
         "testVectors": {
             "path": "tokenizer-test-vectors.json",
@@ -287,3 +262,5 @@ manifest = {
 }
 manifest_path = work_dir / "model-manifest.json"
 manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+print("Conversion and packaging complete!")
