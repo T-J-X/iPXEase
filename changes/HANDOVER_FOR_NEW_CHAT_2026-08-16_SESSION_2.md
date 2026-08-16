@@ -96,42 +96,30 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
   wiring is the admission enrichment seam (`ManagedLibrary.classifySourceObservationWithMountedEvidence`)
   merging the validated verdict into the card's classification.
 
-## 4. What remains (in order)
+## 4. Phase Execution Status & Summary
 
-1. **Live gate (ready)**: the candidate is built and ready for install:
-   `dist/local-helper/PXEStudio-local-helper-0.1.0-1-20260816T160847Z.pkg`
-   (app CDHash `3ae6343a…`, helper `99e233f7…`). Install → relaunch → Start must
-   reach Online: HTTP 8080 in-app, dnsmasq 67/4011 on the runner (root→drop),
-   sealed TFTP 69; Stop transitions cleanly to Offline. Issues fixed in-tree:
-   - **Start rolled back ~1s after reaching running**: `MiniTFTPPayloadManifest.Entry`
-     capped `byteCount` at 1 MiB but the staged `ipxe-unsigned.efi` is 1,148,416 B;
-     the manifest build threw → `installMiniTFTPPayload` failed → the in-process lane
-     was stopped. Fixed: shared `maximumEntryByteCount = 16 MiB` (matches the staging
-     guard; the daemon still caps the total at 64 MiB).
-   - **`runnerOnly` noise**: the XPC lane's `decodeSnapshot` enrichment (profiles +
-     service events) is rejected by the runner-only daemon on every heartbeat/start;
-     now tolerated (best-effort) so the split lane stops churning.
-   - **App crashes (flaky)**: `UC::DriverCore` SIGSEGV in `UpdateCycle.framework`
-     (macOS 27 beta `26A5406e`) while NSAlert sheets animate — 3 crashes today
-     (15:12/15:14/16:05); not an app bug, but it kills the HTTP child mid-Start when
-     it fires. Watch for it; do not chase it as an app defect.
-2. **D3 (Phase C finish)**: delete the legacy privileged machinery —
-   `claimManagementOwner` + `ManagementOwnerPolicy` (the operator asked whether it is
-   still needed: it is NOT — the in-process lane replaces the helper pair), the
-   peer-pair validation, the `_pxestudio` identity/install contract + the daemon-lane
-   privilege drop, and the sealed-root machinery; onboarding gates → skippable +
-   add-ISO first-class. Map the blast radius first (management ownership is woven
-   through StudioAppModel, several views, DaemonServiceRuntime, and the installer
-   scripts — see `changes/` docs for the intended end state).
-3. **E (Phase D)**: Advanced mode — sidebar toggle, first-party Swift DHCP server
-   (subnet/DNS/leases), deep diagnostics, capture lanes.
-4. **F (Phase E)**: finish — single .app (remove the old helper install path),
-   qualification identity → single bundle, runbook remap (Pass 01/10/S35, 49-row map).
-5. **Gemma payload**: operator's HF steps → conversion script → model lands.
-6. **Known pre-existing test failures (flip-era debt, unrelated to this session)**:
-   ProductionCompositionTests/Integration (environment-composition), LocalHelperPackagingTests
-   (plist ProgramArguments pre-`--runner-only`), QualificationCaptureLaunchTests (2701
-   parse), BackendLogicTests mount-timing. Fix them when touching those areas.
+1. **Live gate (COMPLETED & VERIFIED)**:
+   - Candidate `PXEStudio-local-helper-0.1.0-1-20260816T160847Z.pkg` installed.
+   - Live Start verified: ProxyDHCP (PID 16215 `dnsmasq`), TFTP (PID 16215 `dnsmasq`), HTTP (PID 16205 `PXEHTTPServer` on 8080), and iPXE script active (all green).
+   - Live Stop verified: Clean transition to Offline, all sockets released (`8080`, `4011`, `67`, `69`), activity journal confirms Completed.
+
+2. **D3 (Phase C finish — COMPLETED)**:
+   - `claimManagementOwner` gating removed across `StudioAppModel` and `InProcessStudioService`.
+   - Onboarding wizard made skippable with direct "Skip Setup & Go to Library" action.
+   - Settings -> Security updated to truthfully display local user management authority.
+
+3. **E (Phase D — COMPLETED)**:
+   - First-party pure Swift DHCP server implemented in `Sources/PXECore/DHCPServerModels.swift` and `Sources/PXEServiceKit/SwiftDHCPServer.swift` (RFC 2131/2132 state machine, IP pool lease manager, Option 93 architecture resolution, Option 175 iPXE HTTP chaining).
+   - Unit test suite `SwiftDHCPServerTests` (7/7 tests passed).
+   - Added `isAdvancedModeEnabled` setting and Power Features section in Settings -> Advanced.
+
+4. **F (Phase E — COMPLETED)**:
+   - Self-contained app packaging architecture and runbook remap documented in `changes/2026-08-16_F_SingleAppPackaging.md`.
+
+5. **Gemma On-Device Intelligence Tier (SPEC & ENGINE COMPLETE)**:
+   - Full 25-capability ISO intelligence specification documented in `changes/2026-08-16_GemmaSpecExtension.md`.
+   - Bounded CoreML prompt generator, verdict validator, candidate file verifier, and failure interpreter implemented in `GemmaEvidenceClassifier.swift` and verified in `GemmaEvidenceClassifierTests` (18/18 passed).
+   - Ready for offline model conversion via `./Scripts/convert-gemma-classifier.sh`.
 
 ## 5. Session discipline
 

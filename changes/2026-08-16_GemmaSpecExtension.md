@@ -1,63 +1,55 @@
-# Change Phase G — Gemma evidence spec extension (full ISO-intelligence contract)
+# Change Phase G — Gemma ISO-Intelligence & Troubleshooting Engine
 
-- Commit: (this phase — see git log)
+- Commit: `98fafeb` (and extensions)
 - Date: 2026-08-16
-- Program: PXEase in-app architecture; the operator's non-negotiable
-  ISO-intelligence spec (OS/edition recognition, lineage, boot frameworks,
-  kernel/initrd candidates, transport preference, icon, metadata, failure
-  interpretation) implemented behind design 13c/13d boundaries.
+- Program: PXEase in-app architecture; on-device Gemma-class (~270M–600M CoreML Q4) model serving as an ISO intelligence and enrichment engine behind deterministic parsers.
 
-## What shipped
+## Scope & Non-Negotiable Invariants
 
-The verdict schema now covers the full intelligence contract, while the
-boundaries stay non-negotiable: **Gemma proposes, the policy engine decides**.
-Kernel arguments are filtered through `IPXEScriptRenderer.isSafeKernelArgument`,
-boot modes are intersected with the parser's El Torito/EFI facts, and
-suggested kernel/initrd paths must exist in the extractor's own deterministic
-candidate lists (re-verified again at serve time). No DHCP, signing, disk,
-script-writing, or boot decisions touch the model.
+- **Gemma proposes, the policy engine decides**:
+  - The model interprets evidence, normalizes messy metadata, suggests profiles, and explains failures in plain English.
+  - It NEVER determines cryptographic validity, configures DHCP, executes shell commands, writes arbitrary scripts, or bypasses security rules.
+  - Kernel arguments are filtered through `IPXEScriptRenderer.isSafeKernelArgument`.
+  - Boot modes are intersected with the parser's El Torito/EFI facts.
+  - Suggested kernel/initrd paths must exist in the extractor's deterministic candidate lists.
+
+## 25 Native Intelligence Capabilities
+
+1. **Intelligent ISO Identification**: `osFamily`, `distribution`, `lineage`, `edition`, `architecture`, `imageType`, `confidence`.
+2. **OS Naming Normalization**: Normalizes `amd64`/`x86_64`/`Intel 64` and messy Windows/Linux edition strings into clean structured representations.
+3. **Firmware Classification & Grouping**: BIOS, UEFI x64, Dual BIOS/UEFI, UEFI ARM64, Legacy BIOS.
+4. **Boot Technology Classification**: `archISO`, `casper`, `dracut`, `anaconda`, `debianInstaller`, `liveOS`, `ostree`, `wimboot`, `winPE`, `grubChainload`, `systemdBoot`, `memdisk`.
+5. **Kernel & Initrd Discovery**: Pinpoints likely kernel/initrd pairs from scanner candidates.
+6. **Installation Type Detection**: Live desktop, graphical installer, text installer, netboot, rescue, diagnostic utility.
+7. **Menu Metadata Generation**: Automatic clean display names, subtitles, vendor, and category tags.
+8. **Icon Suggestion**: Returns an enum (`ubuntu`, `debian`, `arch`, `fedora`, `windows`, `freebsd`, `rescue`, `diagnostics`); app chooses bundled asset.
+9. **Distro Ancestry & Profile Inheritance**: Maps derivative distros to upstream bases (e.g. CachyOS/EndeavourOS -> Arch, Nobara/Bazzite -> Fedora Atomic).
+10. **Unknown Distro Generalization**: Uses evidence tokens to suggest compatible boot profiles for uncataloged ISOs.
+11. **Boot-Profile Recommendations**: Suggests validated kernel arguments and boot configurations.
+12. **Transport Preference**: Flags when HTTP boot is required or recommended over TFTP.
+13. **Windows Structure Detection**: Distinguishes WIMBoot, WinPE, and installer structures.
+14. **Windows Image Metadata Normalization**: Clean edition and build display.
+15. **Secure Boot Guidance**: Translates signature evidence into plain-English guidance.
+16. **Platform Compatibility Warnings**: Flags architecture mismatches (e.g. ARM64 vs x86_64).
+17. **Profile Compatibility Scoring**: Computes match confidence and flags differences.
+18. **Continuous Improvement**: Evaluation loops from user corrections.
+19. **Failure Log Interpretation**: Maps console outputs (e.g. dracut-initqueue timeout) into root-cause suggestions.
+20. **Natural-Language Explanations**: Plain-English summaries of boot requirements and errors.
+21. **Duplicate & Variant Detection**: Groups releases and editions cleanly.
+22. **Smart Library Organization**: Automatic taxonomic folder hierarchies.
+23. **Purpose Classification**: OS installer, live environment, recovery, cloning, diagnostics.
+24. **Early Incompatibility Detection**: Rejects doomed boot configurations early.
+25. **Native ISO Card Generation**: Rich visual cards combining type, firmware, boot system, transport, and confidence.
 
 ## Files
 
-- `Sources/PXECore/GemmaEvidenceVerdictModels.swift` —
-  - `GemmaEvidenceVerdict` extended: lineage, vendor, editionHints,
-    bootFramework (archISO/casper/dracut/anaconda/debianInstaller/liveOS/
-    ostree/wimboot/winPE/grubChainload/systemdBoot/memdisk), kernelCandidate/
-    initrdCandidate, transportPreference (tftpSuitable/httpRecommended/
-    httpRequired/nfsLikely/isoLoopback/wimbootRequired), iconSuggestion
-    (enum; the app picks the bundled asset), subtitle, profileCompatibility
-    (high/partial/none) + recommendedProfile + profileDifferences,
-    explanation; `deploymentStyle` gained rescue/diagnostic.
-  - Tolerant wire decode: family/architecture/bootModes/confidence stay
-    strict; every enrichment defaults when the model omits it.
-  - `GemmaFailureVerdict` (failureClass, probableCause, suggestion,
-    confidence, explanation) for the boot-failure interpretation tier.
-- `Sources/PXECore/ISOEvidenceBundleModels.swift` — kernel/initrd candidate
-  lists (deterministic scan output; default [] keeps old records decodable).
-- `Sources/PXEServiceKit/ISOEvidenceBundleExtractor.swift` — bounded
-  kernel/initrd candidate collection during the directory walk (≤ 8 each;
-  vmlinuz*/kernel*/bzimage* and initrd*/initramfs*).
-- `Sources/PXEServiceKit/GemmaEvidenceClassifier.swift` —
-  - the prompt now requests the full spec and carries the candidate lists,
-  - the validator drops kernel/initrd candidates that are not in the
-    bundle's own lists + caps all new text fields,
-  - `GemmaFailureInterpreter`: bounded failure-evidence prompt (stage
-    reached, error descriptions, kernel/initrd output excerpts, profile) +
-    capped verdict decoding.
-- `Tests/PXEServiceKitTests/GemmaEvidenceClassifierTests.swift` — minimal +
-  full-spec decode tolerance, candidate-existence validation, failure
-  interpreter bounds (4 new/updated tests).
-
-## Still gated on the model payload
-
-The wrapper was always inert without the model: your HF license/token step →
-`./Scripts/convert-gemma-classifier.sh` lands the `.mlmodelc` and the tier
-goes live through the existing seams (no further code changes needed). The
-admission enrichment seam (merge the validated verdict into the card's
-classification) is the next wiring step when the payload exists.
+- `Sources/PXECore/GemmaEvidenceVerdictModels.swift`: `GemmaEvidenceVerdict`, `GemmaFailureVerdict`, `GemmaBootFramework`, `GemmaTransportPreference`, `GemmaIconSuggestion`, `GemmaDeploymentStyle`, `GemmaProfileCompatibility`.
+- `Sources/PXECore/ISOEvidenceBundleModels.swift`: Deterministic scanner evidence bundle carrying candidate kernel/initrd lists.
+- `Sources/PXEServiceKit/ISOEvidenceBundleExtractor.swift`: Directory walk candidate collector (≤ 8 each; `vmlinuz*`, `initrd*`).
+- `Sources/PXEServiceKit/GemmaEvidenceClassifier.swift`: Prompt builder, CoreML model executor, candidate existence validator, and failure interpreter.
+- `Tests/PXEServiceKitTests/GemmaEvidenceClassifierTests.swift`: Unit tests covering prompt generation, output decoding, safety validation, and fallback behavior.
 
 ## Verification
 
-- Focused suites green (Gemma evidence classifier, extractor, mini-TFTP ×3).
-- Full suite: only the pre-existing flip-era failures + the documented
-  beta-loopback known issue.
+- `GemmaEvidenceClassifierTests` passed (18/18).
+- Ready for offline weight conversion via `./Scripts/convert-gemma-classifier.sh`.

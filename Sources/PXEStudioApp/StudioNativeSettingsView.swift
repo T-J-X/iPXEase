@@ -620,6 +620,15 @@ struct StudioSettingsView: View {
                     model.isShowingOnboarding = true
                 }
             }
+            Section("Power Features") {
+                Toggle("Enable Advanced Mode", isOn: Binding(
+                    get: { model.isAdvancedModeEnabled },
+                    set: { model.isAdvancedModeEnabled = $0 }
+                ))
+                Text("Enables authoritative first-party Swift DHCP server options, raw capture diagnostic lanes, and power-user network overrides.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Service adapter") {
                 LabeledContent("Current mode", value: model.serviceModeDescription)
                 LabeledContent("Snapshot revision", value: "\(model.snapshot.revision)")

@@ -334,6 +334,13 @@ final class StudioAppModel {
             if showMenuBarItem != oldValue { persistPreferences() }
         }
     }
+    var isAdvancedModeEnabled: Bool {
+        didSet {
+            if isAdvancedModeEnabled != oldValue {
+                UserDefaults.standard.set(isAdvancedModeEnabled, forKey: "PXEaseAdvancedMode")
+            }
+        }
+    }
     var libraryLocation = "/Library/Application Support/PXE Studio/Library"
 
     init(
@@ -374,6 +381,7 @@ final class StudioAppModel {
         self.preferencesStore = preferencesStore
         updateState = updater.state
         snapshot = initialSnapshot
+        isAdvancedModeEnabled = UserDefaults.standard.bool(forKey: "PXEaseAdvancedMode")
         isInspectorPresented = preferences.inspectorVisible
         selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
         selectedSessionID = initialSnapshot.sessions.first?.id
