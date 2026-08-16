@@ -70,6 +70,20 @@ served by the user lane; it belongs to the mini-TFTP runner (next phase, D).
   `ps -o user= -p <dnsmasq pid>` should show the operator's account, not
   `_pxestudio`. No QEMU/server starts during the implementation pass.
 
+## Post-install hotfix (live Start gate)
+
+The operator's live Start check surfaced a gate bug: `StudioAppModel.preflightState`
+treated advisory findings (`.warning`) as blocking, and additionally demanded the
+Router DHCP check be `.passed` — but the operator's router omits its DHCP server
+identifier, so that advisory finding can never pass and Start stayed permanently
+gated (the engine itself labels these findings "Advisory", non-blocking).
+
+Fix: only `.failed` findings block Start; advisory findings (router DHCP server
+identifier, unreadable firewall state in the in-process lane) stay visible in
+Diagnostics but never gate the data plane. The Router DHCP requirement accepts
+`.passed` or `.warning`. Regression test: `advisoryFindingsDoNotGateStart`
+(HealthTelemetryPresentationTests). Candidate rebuilt below.
+
 ## Human gates
 
 1. **RB7-HG-HELPER-ADMIN install gate** — operator installs the candidate

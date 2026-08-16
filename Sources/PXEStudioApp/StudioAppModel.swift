@@ -943,11 +943,17 @@ final class StudioAppModel {
         guard diagnosticsConfigurationFingerprint == currentConfiguration.fingerprint else {
             return .stale
         }
-        if snapshot.diagnostics.contains(where: { $0.status == .failed || $0.status == .warning }) {
+        // Only blocking findings gate Start. Advisory findings (the engine's
+        // own non-blocking tier - e.g. a router that omits its DHCP server
+        // identifier, or a firewall state that needs admin rights to read in
+        // the in-process lane) stay visible in Diagnostics but never block
+        // the data plane.
+        if snapshot.diagnostics.contains(where: { $0.status == .failed }) {
             return .needsAttention
         }
         guard snapshot.diagnostics.contains(where: {
-            Self.normalizedDiagnosticID($0.id) == Self.routerDHCPDiagnosticID && $0.status == .passed
+            Self.normalizedDiagnosticID($0.id) == Self.routerDHCPDiagnosticID
+                && ($0.status == .passed || $0.status == .warning)
         }) else {
             return .notRun
         }

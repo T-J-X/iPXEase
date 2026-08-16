@@ -159,6 +159,68 @@ struct HealthTelemetryPresentationTests {
         #expect(model.preflightState == .notRun)
     }
 
+    @Test("advisory findings stay visible but never gate Start; failures still block")
+    func advisoryFindingsDoNotGateStart() async throws {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        service.initialSnapshot = initial
+        var advisory = initial
+        advisory.diagnostics = [
+            StudioDiagnosticCheck(
+                id: "router-dhcp",
+                title: "Router DHCP",
+                detail: "No router DHCP server identifier was returned for en7.",
+                remediation: "Reconnect Ethernet, renew the Mac's DHCP lease, and run diagnostics again.",
+                symbol: "network",
+                status: .warning
+            ),
+            StudioDiagnosticCheck(
+                id: "firewall",
+                title: "macOS firewall",
+                detail: "Firewall state could not be read.",
+                remediation: nil,
+                symbol: "flame",
+                status: .warning
+            ),
+            StudioDiagnosticCheck(
+                id: "ports",
+                title: "Service ports",
+                detail: "Required ports are available.",
+                remediation: nil,
+                symbol: "checkmark.circle",
+                status: .passed
+            ),
+        ]
+        service.diagnosticResults = [.success(advisory)]
+        let model = StudioAppModel(service: service)
+        model.interfaceName = "en7"
+        model.serverAddress = "192.168.68.107"
+
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isPerformingCommand }
+
+        #expect(model.preflightState == .passed)
+        #expect(model.canToggleServer)
+
+        var failed = advisory
+        failed.diagnostics.append(StudioDiagnosticCheck(
+            id: "dnsmasq",
+            title: "dnsmasq",
+            detail: "The bundled dnsmasq binary is unavailable.",
+            remediation: nil,
+            symbol: "xmark.octagon",
+            status: .failed
+        ))
+        service.diagnosticResults = [.success(failed)]
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 2 && !model.isPerformingCommand }
+        #expect(model.preflightState == .needsAttention)
+        #expect(!model.canToggleServer)
+    }
+
     @Test("a failed diagnostic request exits Running and blocks start")
     func diagnosticFailureDoesNotStayRunning() async {
         let service = StudioServiceStub()
