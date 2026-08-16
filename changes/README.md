@@ -20,6 +20,12 @@ and the human gates / follow-ups that remain.
 
 ## Session conventions (operator-driven)
 
+- Handoff for a fresh chat: `HANDOVER_FOR_NEW_CHAT_2026-08-16_SESSION_3.md`
+  (state, engineering facts, four problems with confirmed root causes).
+- Paste-ready starter prompt: `STARTER_PROMPT_FOR_NEW_CHAT.md` (P1
+  heartbeat grace, P2 schema-13 referenced-card claims, P3 failure-insight
+  producer, P4 data-root ownership).
+
 - The operator (TJX) is the sole committer/pusher identity; the agent is
   authorized to commit and push under it. ONE intelligent commit per unit.
 - Every installed-package change goes through the RB7-HG-HELPER-ADMIN gate:
