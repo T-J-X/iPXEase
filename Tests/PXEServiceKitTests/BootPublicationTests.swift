@@ -690,6 +690,67 @@ struct BootPublicationTests {
         #expect(observedFirst || observedSecond)
     }
 
+    @Test("the HTTP server streams the published menu body end-to-end")
+    func httpServerStreamsPublishedMenu() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let image = try fixture.makeReadyImage(name: "Serve target")
+        _ = try await fixture.publisher().publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            serverAddress: "192.0.2.30",
+            httpPort: 8080
+        )
+        let router = try HTTPAssetRouter(contentRoot: fixture.root)
+        let route = try router.route(uri: "/boot/menu.ipxe")
+        guard case .file(let menuURL) = route else {
+            Issue.record("The menu route did not resolve to a file.")
+            return
+        }
+        let expected = try Data(contentsOf: menuURL)
+        #expect(!expected.isEmpty)
+
+        let port = try Self.allocateEphemeralPort()
+        let server = try PXEHTTPServer(configuration: HTTPServerConfiguration(
+            host: "127.0.0.1",
+            port: port,
+            contentRoot: fixture.root
+        ))
+        try await server.start()
+        defer { Task { try? await server.stop() } }
+
+        let url = URL(string: "http://127.0.0.1:\(port)/boot/menu.ipxe")!
+        let (data, response) = try await URLSession.shared.data(from: url)
+        let http = try #require(response as? HTTPURLResponse)
+        #expect(http.statusCode == 200)
+        #expect(data == expected)
+    }
+
+    private static func allocateEphemeralPort() throws -> Int {
+        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard socket >= 0 else { throw ServiceError.invalidConfiguration("Could not allocate a test socket.") }
+        defer { Darwin.close(socket) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = 0
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else { throw ServiceError.invalidConfiguration("Could not bind an ephemeral test port.") }
+        var name = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let got = withUnsafeMutablePointer(to: &name) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(socket, $0, &length)
+            }
+        }
+        guard got == 0 else { throw ServiceError.invalidConfiguration("Could not read the ephemeral test port.") }
+        return Int(UInt16(bigEndian: name.sin_port))
+    }
+
     @Test("every injected publication failure preserves the active bootable generation")
     func injectedFailuresRollback() async throws {
         for faultPoint in BootPublicationFaultPoint.allCases {

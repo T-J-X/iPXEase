@@ -549,6 +549,19 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
+    // File bodies stream through pread-based chunked writes instead of NIO
+    // FileRegion: the sandboxed in-process lane denies sendfile(2), so a
+    // file-region response stalls forever after its head (200 + content-length,
+    // zero body bytes). Positional reads are served from the shared thread pool
+    // and never block the event loop; each chunk is flushed so large transfers
+    // respect the socket's high-water mark instead of buffering in memory.
+    private static let streamingIO: NonBlockingFileIO = {
+        let pool = NIOThreadPool(numberOfThreads: max(2, min(4, System.coreCount)))
+        pool.start()
+        return NonBlockingFileIO(threadPool: pool)
+    }()
+    private static let streamingChunkBytes = 1 << 20
+
     private let router: HTTPAssetRouter
     private let telemetry: HTTPTransferTelemetryCounter
     private let rangeParser = HTTPRangeParser()
@@ -685,18 +698,73 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
             )
             return
         }
-        // The handle is event-loop confined and closed only after the final flushed write completes.
-        let start = Int(byteRange?.start ?? 0)
-        let end = Int((byteRange?.end ?? (size - 1)) + 1)
-        let region = FileRegion(fileHandle: fileHandle, readerIndex: start, endIndex: end)
-        context.write(wrapOutboundOut(.body(.fileRegion(region))), promise: nil)
-        finish(
-            keepAlive: keepAlive,
+        let start = Int64(byteRange?.start ?? 0)
+        let end = Int64((byteRange?.end ?? (size - 1)) + 1)
+        streamFile(
             fileHandle: fileHandle,
+            from: start,
+            to: end,
+            keepAlive: keepAlive,
             telemetryToken: telemetryToken,
-            bytesTransferred: responseSize,
             context: context
         )
+    }
+
+    private func streamFile(
+        fileHandle: NIOFileHandle,
+        from start: Int64,
+        to end: Int64,
+        keepAlive: Bool,
+        telemetryToken: HTTPTransferTelemetryToken?,
+        context: ChannelHandlerContext
+    ) {
+        let allocator = context.channel.allocator
+        func next(offset: Int64) {
+            let remaining = end - offset
+            guard remaining > 0 else {
+                finish(
+                    keepAlive: keepAlive,
+                    fileHandle: fileHandle,
+                    telemetryToken: telemetryToken,
+                    bytesTransferred: end - start,
+                    context: context
+                )
+                return
+            }
+            let byteCount = Int(min(Int64(Self.streamingChunkBytes), remaining))
+            Self.streamingIO.read(
+                fileHandle: fileHandle,
+                fromOffset: offset,
+                byteCount: byteCount,
+                allocator: allocator,
+                eventLoop: context.eventLoop
+            ).whenComplete { result in
+                switch result {
+                case .success(var buffer):
+                    guard buffer.readableBytes > 0 else {
+                        // A short read at EOF ends the stream with what was
+                        // actually transferred.
+                        self.finish(
+                            keepAlive: keepAlive,
+                            fileHandle: fileHandle,
+                            telemetryToken: telemetryToken,
+                            bytesTransferred: offset - start,
+                            context: context
+                        )
+                        return
+                    }
+                    let advanced = Int64(buffer.readableBytes)
+                    context.writeAndFlush(self.wrapOutboundOut(.body(.byteBuffer(buffer)))).whenComplete { _ in
+                        next(offset: offset + advanced)
+                    }
+                case .failure:
+                    try? fileHandle.close()
+                    telemetryToken?.finish(succeeded: false, bytesTransferred: 0)
+                    context.close(promise: nil)
+                }
+            }
+        }
+        next(offset: start)
     }
 
     private func finish(
