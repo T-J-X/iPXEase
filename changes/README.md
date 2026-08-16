@@ -16,6 +16,7 @@ and the human gates / follow-ups that remain.
 | H | `2026-08-16_H_GemmaSeamAndTokenizer.md` | Admission enrichment seam (verdict merge engine + bounded cache), tokenizer conformance fix (the model is BPE, not unigram), trust-boundary audit. |
 | I | `2026-08-16_I_InspectorCrashFixAndAssessmentUI.md` | ISO-tab NSGenericException constraint-loop crash fixed (deferred inspector presentation + dismissal latch); universal-build float16 fix; on-device assessment persisted and surfaced in the image inspector. |
 | J | `2026-08-16_J_GemmaDraftWiring.md` | Gemma suggestions now flow into boot-profile drafts (firmware modes, kernel args, family, architecture, edition) via a deterministic-first fallback chain; schema-13 referenced-card gate documented; duplicate-ForEach editor identity bug fixed. |
+| K | `2026-08-16_K_FailureDiagnosisWiring.md` | Classification explanation/evidence persist and render in the inspector; structured boot-failure diagnosis wired end to end (engine entry → session DTO → Devices & Sessions presentation); daemon producer documented as the follow-up. |
 
 ## Session conventions (operator-driven)
 
