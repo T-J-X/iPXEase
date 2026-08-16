@@ -158,6 +158,23 @@ def diff(context, node):
     res = mb.sub(x=s1, y=s0, name=node.name)
     context.add(res)
 
+@register_torch_op
+def new_ones(context, node):
+    inputs = _get_inputs(context, node)
+    shape = inputs[1]
+    if isinstance(shape, list):
+        shape = mb.concat(values=shape, axis=0)
+    context.add(mb.fill(shape=shape, value=1.0, name=node.name))
+
+@register_torch_op
+def new_full(context, node):
+    inputs = _get_inputs(context, node)
+    shape = inputs[1]
+    val = inputs[2].val if len(inputs) > 2 and inputs[2].val is not None else 0.0
+    if isinstance(shape, list):
+        shape = mb.concat(values=shape, axis=0)
+    context.add(mb.fill(shape=shape, value=val, name=node.name))
+
 input_type = ct.TensorType(
     name="inputIds",
     shape=(1, ct.RangeDim(1, 1024, default=64)),
