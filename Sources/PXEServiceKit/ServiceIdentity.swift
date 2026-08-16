@@ -9,23 +9,65 @@ public struct ServiceIdentity: Hashable, Sendable {
     public let userID: uid_t
     public let groupID: gid_t
 
+    /// The HTTP helper drops to the service account only when the process
+    /// does not already run as that account (the root daemon lane). In the
+    /// user-level data-plane lane the identity is the current user and the
+    /// children inherit it directly.
     public var httpPrivilegeDropArguments: [String] {
-        ["--run-as-user", "\(userID)", "--run-as-group", "\(groupID)"]
+        guard userID != geteuid() || groupID != getegid() else { return [] }
+        return ["--run-as-user", "\(userID)", "--run-as-group", "\(groupID)"]
     }
 
     public init(userName: String, groupName: String, userID: uid_t, groupID: gid_t) throws {
-        guard userName == Self.accountName,
-              groupName == Self.accountName,
+        guard !userName.isEmpty, userName.utf8.count <= 128,
+              userName.utf8.allSatisfy({ $0 >= 32 && $0 < 127 }),
+              !groupName.isEmpty, groupName.utf8.count <= 128,
+              groupName.utf8.allSatisfy({ $0 >= 32 && $0 < 127 }),
               userID > 0,
               groupID > 0 else {
             throw ServiceError.invalidConfiguration(
-                "The data plane requires the dedicated non-root _pxestudio user and group."
+                "The data-plane service identity must name a non-root local account."
             )
         }
         self.userName = userName
         self.groupName = groupName
         self.userID = userID
         self.groupID = groupID
+    }
+
+    /// The user-level data-plane identity (design Phase B): the current
+    /// process account, resolved with a numeric round-trip so a renamed
+    /// account cannot smuggle capabilities.
+    public static func currentUser() throws -> ServiceIdentity {
+        let userID = geteuid()
+        guard userID > 0,
+              let password = getpwuid(userID)?.pointee else {
+            throw ServiceError.invalidConfiguration(
+                "The data plane requires a non-root local user account."
+            )
+        }
+        let userName = String(cString: password.pw_name)
+        let primaryGroupID = password.pw_gid
+        guard let group = getgrgid(primaryGroupID)?.pointee else {
+            throw ServiceError.invalidConfiguration(
+                "The current user's primary group could not be resolved."
+            )
+        }
+        let identity = try ServiceIdentity(
+            userName: userName,
+            groupName: String(cString: group.gr_name),
+            userID: userID,
+            groupID: primaryGroupID
+        )
+        guard let canonicalUser = getpwuid(identity.userID)?.pointee.pw_name,
+              String(cString: canonicalUser) == userName,
+              let canonicalGroup = getgrgid(identity.groupID)?.pointee.gr_name,
+              String(cString: canonicalGroup) == identity.groupName else {
+            throw ServiceError.invalidConfiguration(
+                "The current user's numeric identity does not resolve uniquely back to its account."
+            )
+        }
+        return identity
     }
 }
 
@@ -49,6 +91,12 @@ public struct SystemServiceIdentityResolver: ServiceIdentityResolving {
     public init() {}
 
     public func resolve() throws -> ServiceIdentity {
+        // The user-level data-plane lane (design Phase B) runs in the app
+        // process and owns the children directly; the strict _pxestudio
+        // drop identity applies only to the root daemon lane.
+        if geteuid() != 0 {
+            return try ServiceIdentity.currentUser()
+        }
         let account = ServiceIdentity.accountName
         guard let password = getpwnam(account)?.pointee else {
             throw ServiceError.invalidConfiguration(

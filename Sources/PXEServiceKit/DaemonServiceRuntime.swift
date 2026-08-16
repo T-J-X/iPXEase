@@ -1319,11 +1319,6 @@ public actor DaemonServiceRuntime {
             throw ServiceError.invalidConfiguration("A non-root client account is required to own the service lease.")
         }
         let binding = try interfaceResolver.resolve(interfaceName: payload.interfaceName, address: payload.address)
-        guard geteuid() == 0 else {
-            throw ServiceError.invalidConfiguration(
-                "The PXEase control daemon must run as root before it can create read-only data-plane capabilities."
-            )
-        }
         let serviceIdentity = try serviceIdentityResolver.resolve()
         let filesystem = ServiceFilesystemPolicy(baseRoot: baseRoot, identity: serviceIdentity)
         try filesystem.prepareRoots()
@@ -1461,7 +1456,8 @@ public actor DaemonServiceRuntime {
             uefiBootstrap: "snponly-unsigned.efi",
             secureBootEnabled: false,
             serviceUserName: serviceIdentity.userName,
-            serviceGroupName: serviceIdentity.groupName
+            serviceGroupName: serviceIdentity.groupName,
+            runsWithoutPrivileges: serviceIdentity.userID == geteuid()
         )
         let dnsmasqLogSink = try PrivateBoundedLogSink(
             fileURL: filesystem.layout.logsRoot.appendingPathComponent("dnsmasq.log")

@@ -36,6 +36,10 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
     public var logDHCP: Bool
     public var serviceUserName: String
     public var serviceGroupName: String
+    /// The user-level data-plane lane (design Phase B): dnsmasq runs as the
+    /// current user, so it neither drops privileges nor binds the privileged
+    /// TFTP port. The user/group directives and `enable-tftp` are omitted.
+    public var runsWithoutPrivileges: Bool
 
     public init(
         interfaceName: String,
@@ -50,7 +54,8 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         pxeServiceName: String = "PXEase",
         logDHCP: Bool = true,
         serviceUserName: String = "_pxestudio",
-        serviceGroupName: String = "_pxestudio"
+        serviceGroupName: String = "_pxestudio",
+        runsWithoutPrivileges: Bool = false
     ) throws {
         guard !interfaceName.isEmpty,
               interfaceName.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) }) else {
@@ -78,10 +83,20 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
               !pxeServiceName.contains("\"") else {
             throw DNSMasqConfigurationError.invalidPXEServiceName(pxeServiceName)
         }
-        guard serviceUserName == "_pxestudio", serviceGroupName == "_pxestudio" else {
-            throw DNSMasqConfigurationError.invalidServiceIdentity(
-                "\(serviceUserName):\(serviceGroupName)"
-            )
+        if runsWithoutPrivileges {
+            // The no-drop lane declares its identity explicitly empty; the
+            // renderer then omits the directives entirely.
+            guard serviceUserName.isEmpty, serviceGroupName.isEmpty else {
+                throw DNSMasqConfigurationError.invalidServiceIdentity(
+                    "\(serviceUserName):\(serviceGroupName)"
+                )
+            }
+        } else {
+            guard serviceUserName == "_pxestudio", serviceGroupName == "_pxestudio" else {
+                throw DNSMasqConfigurationError.invalidServiceIdentity(
+                    "\(serviceUserName):\(serviceGroupName)"
+                )
+            }
         }
 
         self.interfaceName = interfaceName
@@ -97,12 +112,13 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
         self.logDHCP = logDHCP
         self.serviceUserName = serviceUserName
         self.serviceGroupName = serviceGroupName
+        self.runsWithoutPrivileges = runsWithoutPrivileges
     }
 
     private enum CodingKeys: String, CodingKey {
         case interfaceName, subnet, serverAddress, tftpRootPath, httpEndpoint
         case biosBootstrap, uefiBootstrap, uefiFallbackBootstrap, menuScript, pxeServiceName, logDHCP
-        case serviceUserName, serviceGroupName
+        case serviceUserName, serviceGroupName, runsWithoutPrivileges
     }
 
     public init(from decoder: any Decoder) throws {
@@ -125,7 +141,8 @@ public struct DNSMasqProxyConfiguration: Codable, Hashable, Sendable {
             pxeServiceName: values.decode(String.self, forKey: .pxeServiceName),
             logDHCP: values.decode(Bool.self, forKey: .logDHCP),
             serviceUserName: values.decodeIfPresent(String.self, forKey: .serviceUserName) ?? "_pxestudio",
-            serviceGroupName: values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? "_pxestudio"
+            serviceGroupName: values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? "_pxestudio",
+            runsWithoutPrivileges: values.decodeIfPresent(Bool.self, forKey: .runsWithoutPrivileges) ?? false
         )
     }
 }
@@ -138,8 +155,12 @@ public enum DNSMasqConfigRenderer {
             "no-resolv",
             "no-hosts",
             "no-poll",
-            "user=\(configuration.serviceUserName)",
-            "group=\(configuration.serviceGroupName)",
+        ]
+        if !configuration.runsWithoutPrivileges {
+            lines.append("user=\(configuration.serviceUserName)")
+            lines.append("group=\(configuration.serviceGroupName)")
+        }
+        lines.append(contentsOf: [
             "interface=\(configuration.interfaceName)",
             "bind-dynamic",
             "dhcp-range=\(configuration.subnet.networkAddress.rawValue),proxy,\(configuration.subnet.netmask.rawValue)",
@@ -148,9 +169,17 @@ public enum DNSMasqConfigRenderer {
             "dhcp-match=set:bios,option:client-arch,0",
             "dhcp-match=set:efi64,option:client-arch,7",
             "dhcp-match=set:efi64,option:client-arch,9",
-            "enable-tftp",
-            "tftp-no-blocksize",
-            "tftp-root=\(configuration.tftpRootPath)",
+        ])
+        // The user-level lane serves proxyDHCP and HTTP only; the privileged
+        // TFTP port belongs to the mini-TFTP runner (design Phase C).
+        if !configuration.runsWithoutPrivileges {
+            lines.append(contentsOf: [
+                "enable-tftp",
+                "tftp-no-blocksize",
+                "tftp-root=\(configuration.tftpRootPath)",
+            ])
+        }
+        lines.append(contentsOf: [
             "dhcp-boot=tag:ipxe,\(configuration.httpEndpoint.url(for: configuration.menuScript)),,\(configuration.serverAddress.rawValue)",
             "dhcp-boot=tag:!ipxe,tag:bios,\(configuration.biosBootstrap.rawValue),,\(configuration.serverAddress.rawValue)",
             "dhcp-boot=tag:!ipxe,tag:efi64,\(configuration.uefiBootstrap.rawValue),,\(configuration.serverAddress.rawValue)",
@@ -158,7 +187,7 @@ public enum DNSMasqConfigRenderer {
             "pxe-service=tag:ipxe,X86-64_EFI,\"\(configuration.pxeServiceName)\",\(configuration.httpEndpoint.url(for: configuration.menuScript))",
             "pxe-service=tag:!ipxe,tag:bios,x86PC,\"\(configuration.pxeServiceName)\",\(configuration.biosBootstrap.rawValue)",
             "pxe-service=tag:!ipxe,tag:efi64,X86-64_EFI,\"\(configuration.pxeServiceName)\",\(configuration.uefiBootstrap.rawValue)",
-        ]
+        ])
         if let fallback = configuration.uefiFallbackBootstrap {
             lines.append("pxe-service=tag:!ipxe,tag:efi64,X86-64_EFI,\"\(configuration.pxeServiceName) (compatibility)\",\(fallback.rawValue)")
         }

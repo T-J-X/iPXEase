@@ -6,11 +6,8 @@ import Testing
 
 @Suite("Private service identity and filesystem")
 struct ServiceIdentityTests {
-    @Test("dedicated identity rejects ambient and root accounts")
+    @Test("identities reject root accounts and resolve the user lane cleanly")
     func identityContract() throws {
-        #expect(throws: ServiceError.self) {
-            _ = try ServiceIdentity(userName: "nobody", groupName: "nobody", userID: 99, groupID: 99)
-        }
         #expect(throws: ServiceError.self) {
             _ = try ServiceIdentity(
                 userName: ServiceIdentity.accountName,
@@ -19,12 +16,15 @@ struct ServiceIdentityTests {
                 groupID: 0
             )
         }
-        let identity = try currentTestIdentity()
+        #expect(throws: ServiceError.self) {
+            _ = try ServiceIdentity(userName: "", groupName: "staff", userID: 99, groupID: 99)
+        }
+        // The user-level lane (design Phase B) resolves the current account.
+        let identity = try ServiceIdentity.currentUser()
+        #expect(identity.userID == geteuid())
+        #expect(identity.groupID == getegid())
+        #expect(identity.httpPrivilegeDropArguments.isEmpty)
         #expect(try FixedServiceIdentityResolver(identity: identity).resolve() == identity)
-        #expect(identity.httpPrivilegeDropArguments == [
-            "--run-as-user", "\(identity.userID)",
-            "--run-as-group", "\(identity.groupID)",
-        ])
         let contract = ServiceIdentityInstallContract()
         #expect(contract.homeDirectory == "/var/empty")
         #expect(contract.loginShell == "/usr/bin/false")
@@ -33,8 +33,35 @@ struct ServiceIdentityTests {
         #expect(!contract.allowsSupplementaryGroups)
     }
 
+    @Test("the drop identity keeps the child drop arguments and the resolver branches on euid")
+    func dropIdentityAndResolverBranch() throws {
+        // A foreign identity (root-lane _pxestudio) still drops.
+        let foreign = try ServiceIdentity(
+            userName: ServiceIdentity.accountName,
+            groupName: ServiceIdentity.accountName,
+            userID: geteuid() == 0 ? 501 : 42_001,
+            groupID: geteuid() == 0 ? 501 : 42_001
+        )
+        #expect(foreign.httpPrivilegeDropArguments == [
+            "--run-as-user", "\(foreign.userID)",
+            "--run-as-group", "\(foreign.groupID)",
+        ])
+        // Non-root processes (CI/dev machines) resolve the current user.
+        if geteuid() != 0 {
+            let resolved = try SystemServiceIdentityResolver().resolve()
+            #expect(resolved.userID == geteuid())
+        }
+    }
+
     @Test("system identity ignores macOS implicit groups but rejects explicit membership")
     func systemIdentityUsesExplicitMembership() throws {
+        // The strict _pxestudio resolution only applies to the root lane;
+        // non-root test processes resolve the current user instead.
+        guard geteuid() == 0 else {
+            let identity = try SystemServiceIdentityResolver().resolve()
+            #expect(identity.userID == geteuid())
+            return
+        }
         guard getpwnam(ServiceIdentity.accountName) != nil else { return }
         let identity = try SystemServiceIdentityResolver().resolve()
         #expect(identity.userName == ServiceIdentity.accountName)
@@ -131,12 +158,37 @@ struct ServiceIdentityTests {
         let rendered = try configuration.renderedDNSMasqConfiguration()
         #expect(rendered.contains("user=_pxestudio"))
         #expect(rendered.contains("group=_pxestudio"))
+        #expect(rendered.contains("enable-tftp"))
         #expect(rendered.contains("log-dhcp"))
         #expect(rendered.contains("log-async=25"))
         #expect(rendered.contains("log-facility=-"))
         #expect(!rendered.contains("tftp-secure"))
         #expect(!rendered.contains("user=nobody"))
         #expect(!rendered.contains("group=nobody"))
+    }
+
+    @Test("the user-level lane renders proxyDHCP and HTTP only, without a privilege drop")
+    func userLaneDNSMasqRendering() throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let configuration = ProxyDHCPConfiguration(
+            interfaceName: "en7",
+            subnetNetwork: "192.168.50.0",
+            subnetMask: "255.255.255.0",
+            serverAddress: "192.168.50.2",
+            httpPort: 9090,
+            tftpRoot: root,
+            runsWithoutPrivileges: true
+        )
+        let rendered = try configuration.renderedDNSMasqConfiguration()
+        #expect(!rendered.contains("user="))
+        #expect(!rendered.contains("group="))
+        #expect(!rendered.contains("enable-tftp"))
+        #expect(!rendered.contains("tftp-root="))
+        // The proxyDHCP + HTTP boot chain remains intact.
+        #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
+        #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.2:9090/boot/menu.ipxe"))
+        #expect(rendered.contains("pxe-service=tag:ipxe,x86PC"))
     }
 }
 

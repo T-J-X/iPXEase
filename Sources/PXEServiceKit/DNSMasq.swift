@@ -14,6 +14,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
     public var secureBootEnabled: Bool
     public var serviceUserName: String
     public var serviceGroupName: String
+    /// The user-level data-plane lane: no privilege drop and no TFTP bind.
+    public var runsWithoutPrivileges: Bool
 
     public init(
         interfaceName: String,
@@ -26,7 +28,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         uefiBootstrap: String = "snponly-unsigned.efi",
         secureBootEnabled: Bool = false,
         serviceUserName: String = ServiceIdentity.accountName,
-        serviceGroupName: String = ServiceIdentity.accountName
+        serviceGroupName: String = ServiceIdentity.accountName,
+        runsWithoutPrivileges: Bool = false
     ) {
         self.interfaceName = interfaceName
         self.subnetNetwork = subnetNetwork
@@ -39,11 +42,13 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         self.secureBootEnabled = secureBootEnabled
         self.serviceUserName = serviceUserName
         self.serviceGroupName = serviceGroupName
+        self.runsWithoutPrivileges = runsWithoutPrivileges
     }
 
     private enum CodingKeys: String, CodingKey {
         case interfaceName, subnetNetwork, subnetMask, serverAddress, httpPort, tftpRoot
         case biosBootstrap, uefiBootstrap, secureBootEnabled, serviceUserName, serviceGroupName
+        case runsWithoutPrivileges
     }
 
     public init(from decoder: any Decoder) throws {
@@ -59,7 +64,8 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
             uefiBootstrap: try values.decodeIfPresent(String.self, forKey: .uefiBootstrap) ?? "snponly-unsigned.efi",
             secureBootEnabled: try values.decodeIfPresent(Bool.self, forKey: .secureBootEnabled) ?? false,
             serviceUserName: try values.decodeIfPresent(String.self, forKey: .serviceUserName) ?? ServiceIdentity.accountName,
-            serviceGroupName: try values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? ServiceIdentity.accountName
+            serviceGroupName: try values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? ServiceIdentity.accountName,
+            runsWithoutPrivileges: try values.decodeIfPresent(Bool.self, forKey: .runsWithoutPrivileges) ?? false
         )
     }
 
@@ -86,8 +92,9 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
             menuScript: PXECore.ManagedRelativePath("boot/menu.ipxe"),
             pxeServiceName: "PXEase",
             logDHCP: true,
-            serviceUserName: serviceUserName,
-            serviceGroupName: serviceGroupName
+            serviceUserName: runsWithoutPrivileges ? "" : serviceUserName,
+            serviceGroupName: runsWithoutPrivileges ? "" : serviceGroupName,
+            runsWithoutPrivileges: runsWithoutPrivileges
         )
         return PXECore.DNSMasqConfigRenderer.render(core)
     }

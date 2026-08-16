@@ -28,7 +28,17 @@ final class InProcessStudioService: StudioServiceFacade {
     ) {
         self.baseRoot = baseRoot ?? Self.defaultBaseRoot()
         self.runner = runner
-        self.runtime = DaemonServiceRuntime(baseRoot: self.baseRoot)
+        // The HTTP helper lives beside the daemon in the app bundle's
+        // LaunchServices directory; the in-process lane must resolve it
+        // explicitly (the daemon-lane sibling heuristic does not apply).
+        let bundledHTTPHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchServices/PXEHTTPServer")
+        self.runtime = DaemonServiceRuntime(
+            baseRoot: self.baseRoot,
+            httpExecutableURL: FileManager.default.isExecutableFile(
+                atPath: bundledHTTPHelper.path
+            ) ? bundledHTTPHelper : nil
+        )
     }
 
     static func defaultBaseRoot() -> URL {

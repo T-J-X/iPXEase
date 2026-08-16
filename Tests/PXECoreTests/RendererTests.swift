@@ -261,8 +261,64 @@ struct DNSMasqRendererTests {
         #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.10:8080/boot/menu.ipxe"))
         #expect(rendered.contains("user=_pxestudio"))
         #expect(rendered.contains("group=_pxestudio"))
+        #expect(rendered.contains("enable-tftp"))
         #expect(!rendered.contains("tftp-secure"))
         #expect(!rendered.contains("dhcp-authoritative"))
+    }
+
+    @Test("the user-level lane omits the privilege drop and the TFTP bind")
+    func rendersUserLaneConfiguration() throws {
+        let configuration = try DNSMasqProxyConfiguration(
+            interfaceName: "en8",
+            subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+            serverAddress: IPv4Address("192.168.50.10"),
+            tftpRootPath: "/tmp/user-lane-tftp",
+            httpPort: 9090,
+            biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+            uefiBootstrap: ManagedRelativePath("snponly-unsigned.efi"),
+            menuScript: ManagedRelativePath("boot/menu.ipxe"),
+            serviceUserName: "",
+            serviceGroupName: "",
+            runsWithoutPrivileges: true
+        )
+        let rendered = DNSMasqConfigRenderer.render(configuration)
+        #expect(!rendered.contains("user="))
+        #expect(!rendered.contains("group="))
+        #expect(!rendered.contains("enable-tftp"))
+        #expect(!rendered.contains("tftp-root="))
+        #expect(rendered.contains("dhcp-range=192.168.50.0,proxy,255.255.255.0"))
+        #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.10:9090/boot/menu.ipxe"))
+        #expect(rendered.contains("pxe-service=tag:ipxe,X86-64_EFI"))
+        // The user lane declares the no-drop identity explicitly; a
+        // mixed state must not render.
+        #expect(throws: DNSMasqConfigurationError.invalidServiceIdentity("_pxestudio:")) {
+            _ = try DNSMasqProxyConfiguration(
+                interfaceName: "en8",
+                subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+                serverAddress: IPv4Address("192.168.50.10"),
+                tftpRootPath: "/tmp/user-lane-tftp",
+                biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+                uefiBootstrap: ManagedRelativePath("snponly-unsigned.efi"),
+                menuScript: ManagedRelativePath("boot/menu.ipxe"),
+                serviceUserName: "_pxestudio",
+                serviceGroupName: "",
+                runsWithoutPrivileges: true
+            )
+        }
+        #expect(throws: DNSMasqConfigurationError.invalidServiceIdentity(":")) {
+            _ = try DNSMasqProxyConfiguration(
+                interfaceName: "en8",
+                subnet: IPv4Subnet(cidr: "192.168.50.0/24"),
+                serverAddress: IPv4Address("192.168.50.10"),
+                tftpRootPath: "/tmp/user-lane-tftp",
+                biosBootstrap: ManagedRelativePath("undionly.kpxe"),
+                uefiBootstrap: ManagedRelativePath("snponly-unsigned.efi"),
+                menuScript: ManagedRelativePath("boot/menu.ipxe"),
+                serviceUserName: "",
+                serviceGroupName: "",
+                runsWithoutPrivileges: false
+            )
+        }
     }
 
     @Test("Renderer configuration rejects interface injection and off-subnet servers")
