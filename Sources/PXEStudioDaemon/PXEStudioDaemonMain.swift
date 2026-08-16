@@ -41,7 +41,13 @@ struct PXEStudioDaemonMain {
     static func main() async {
         do {
             let arguments = Array(CommandLine.arguments.dropFirst())
-            if arguments.isEmpty {
+            // Phase A step 3: the privileged daemon becomes a data-plane
+            // runner. Activation is gated on the --runner-only launch argument
+            // so the default XPC lane keeps the full control plane until the
+            // in-process lane flips (Phase A/B completion commit).
+            let runnerOnly = arguments.contains("--runner-only")
+            let launchArguments = arguments.filter { $0 != "--runner-only" }
+            if launchArguments.isEmpty {
                 let runtime = DaemonServiceRuntime(
                     thirdPartyRoot: bundledThirdPartyRoot()
                 )
@@ -59,7 +65,10 @@ struct PXEStudioDaemonMain {
                         }
                     },
                     handler: { request, client in
-                        await runtime.handle(request, client: client)
+                        if runnerOnly, !RunnerSurface.supports(request.kind) {
+                            return RunnerSurface.runnerOnlyResponse(for: request)
+                        }
+                        return await runtime.handle(request, client: client)
                     },
                     importHandler: { request, handle, client in
                         switch request.kind {
@@ -101,7 +110,8 @@ struct PXEStudioDaemonMain {
                              .removeUserTrustedDownloadSource, .createDownloadJob,
                              .controlDownloadJob, .acceptQualificationEvidence,
                              .revokeQualificationEvidence, .launchTestClient,
-                             .stopTestClient, .testClientStatus, .listServiceEvents:
+                             .stopTestClient, .testClientStatus, .listServiceEvents,
+                             .migrateDataRoot:
                             .failure(
                                 for: request,
                                 error: PXECore.ServiceErrorDTO(

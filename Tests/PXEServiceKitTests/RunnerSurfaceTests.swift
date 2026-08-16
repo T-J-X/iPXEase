@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+@testable import PXEServiceKit
+import PXECore
+
+@Suite("Runner surface", .serialized)
+struct RunnerSurfaceTests {
+    @Test("the runner accepts exactly its data-plane kinds")
+    func runnerAcceptsDataPlaneKinds() {
+        let supported: Set<DaemonXPCRequestKind> = [
+            .start, .stop, .heartbeat,
+            .launchTestClient, .stopTestClient, .testClientStatus,
+            .migrateDataRoot,
+        ]
+        for kind in supported {
+            #expect(RunnerSurface.supports(kind), "expected \(kind) to be runner-owned")
+        }
+    }
+
+    @Test("every control-plane kind is rejected with the runner-only response")
+    func controlPlaneKindsAreRejected() {
+        let supported = RunnerSurface.supportedKinds
+        let allKinds: [DaemonXPCRequestKind] = [
+            .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks,
+            .listDownloads, .listImageLocations, .listCatalogMetadata,
+            .mutateCatalogMetadata, .bulkMutateImageMetadata,
+            .claimManagementOwner, .start, .stop, .heartbeat, .importImage,
+            .attachImageLocation, .reconcileLibrarySourceObservation,
+            .prepareReferencedImage, .detachImageLocation,
+            .setPrimaryImageLocation, .preflightImageRemoval, .removeImage,
+            .upsertLibrarySource, .removeLibrarySource, .commitLibrarySourceScan,
+            .pruneLibrarySourceDerivedCache, .installRecipePack,
+            .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
+            .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
+            .createDownloadJob, .controlDownloadJob, .acceptQualificationEvidence,
+            .revokeQualificationEvidence, .launchTestClient, .stopTestClient,
+            .testClientStatus, .diagnostics, .migrateDataRoot,
+        ]
+        for kind in allKinds where !supported.contains(kind) {
+            let request = DaemonXPCRequest(
+                commandID: UUID(),
+                correlationID: UUID(),
+                issuedAt: Date(),
+                deadline: Date().addingTimeInterval(60),
+                payload: .snapshot(PXECore.SnapshotRequest())
+            )
+            let response = RunnerSurface.runnerOnlyResponse(for: request)
+            guard case .failure(let error) = response.result else {
+                Issue.record("expected a failure for \(kind)")
+                continue
+            }
+            #expect(error.code == "runnerOnly")
+        }
+    }
+}
+
+@Suite("Data-root migration", .serialized)
+struct DataRootMigrationTests {
+    private func makeRoot(_ name: String) throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-migration-\(name)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    private func seedLegacyCatalog(at root: URL) throws {
+        let catalogURL = root.appendingPathComponent("catalog.sqlite3")
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("State", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [catalogURL.path, "CREATE TABLE images(id TEXT PRIMARY KEY, name TEXT); INSERT INTO images VALUES('1','seed');"]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
+    @Test("migration copies the catalog and writes the marker once")
+    func migrationCopiesCatalogAndWritesMarker() async throws {
+        let source = try makeRoot("source")
+        try seedLegacyCatalog(at: source)
+        let target = try makeRoot("target")
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+
+        let result = try await runtime.migrateDataRoot(
+            DaemonDataRootMigrationPayload(
+                targetRoot: target,
+                targetUserIdentifier: geteuid()
+            ),
+            client: DaemonXPCClientIdentity(
+                processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                effectiveUserIdentifier: geteuid()
+            )
+        )
+        #expect(result.copiedFiles.contains("catalog.sqlite3"))
+        #expect(!result.sourceSHA256.isEmpty)
+
+        let catalogExists = FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("catalog.sqlite3").path
+        )
+        #expect(catalogExists)
+        let markerExists = FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("State/data-root-migration.json").path
+        )
+        #expect(markerExists)
+
+        // One-shot: the second migration refuses.
+        await #expect(throws: ServiceError.self) {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: target,
+                    targetUserIdentifier: geteuid()
+                ),
+                client: DaemonXPCClientIdentity(
+                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                    effectiveUserIdentifier: geteuid()
+                )
+            )
+        }
+    }
+
+    @Test("migration refuses an empty legacy root")
+    func migrationRefusesEmptyRoot() async throws {
+        let source = try makeRoot("empty-source")
+        let target = try makeRoot("empty-target")
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+        await #expect(throws: ServiceError.self) {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: target,
+                    targetUserIdentifier: geteuid()
+                ),
+                client: DaemonXPCClientIdentity(
+                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                    effectiveUserIdentifier: geteuid()
+                )
+            )
+        }
+    }
+}

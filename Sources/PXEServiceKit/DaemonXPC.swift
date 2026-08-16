@@ -43,6 +43,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case stopTestClient
     case testClientStatus
     case diagnostics
+    case migrateDataRoot
 }
 
 public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
@@ -261,6 +262,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case stopTestClient(DaemonTestClientStopPayload)
     case testClientStatus(DaemonTestClientStatusRequest)
     case diagnostics(DaemonDiagnosticPayload)
+    case migrateDataRoot(DaemonDataRootMigrationPayload)
 
     public var kind: DaemonXPCRequestKind {
         switch self {
@@ -303,6 +305,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .stopTestClient: .stopTestClient
         case .testClientStatus: .testClientStatus
         case .diagnostics: .diagnostics
+        case .migrateDataRoot: .migrateDataRoot
         }
     }
 
@@ -359,6 +362,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case testClientStopped(PXECore.TestClientStatus)
     case testClientStatus(PXECore.TestClientStatus)
     case diagnosticsCompleted(PXECore.ServiceSnapshot)
+    case dataRootMigrated(PXECore.DataRootMigrationResult)
 
     public var kind: DaemonXPCRequestKind {
         switch self {
@@ -401,6 +405,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .testClientStopped: .stopTestClient
         case .testClientStatus: .testClientStatus
         case .diagnosticsCompleted: .diagnostics
+        case .dataRootMigrated: .migrateDataRoot
         }
     }
 
@@ -1478,7 +1483,7 @@ extension DaemonXPCRequestKind {
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
              .createDownloadJob, .controlDownloadJob,
              .acceptQualificationEvidence, .revokeQualificationEvidence,
-             .launchTestClient, .stopTestClient: .mutation
+             .launchTestClient, .stopTestClient, .migrateDataRoot: .mutation
         case .testClientStatus: .control
         }
     }

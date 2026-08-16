@@ -67,6 +67,20 @@ public struct DaemonDiagnosticPayload: Codable, Sendable, Equatable {
     }
 }
 
+/// One-shot data-root migration request (Phase B): the runner copies the
+/// legacy root-owned data root into the user-owned target and chowns the
+/// copied files to the target user. The target user identifier is the
+/// requesting app's UID.
+public struct DaemonDataRootMigrationPayload: Codable, Sendable, Equatable {
+    public var targetRoot: URL
+    public var targetUserIdentifier: UInt32
+
+    public init(targetRoot: URL, targetUserIdentifier: UInt32) {
+        self.targetRoot = targetRoot.standardizedFileURL
+        self.targetUserIdentifier = targetUserIdentifier
+    }
+}
+
 private enum DaemonInterfaceConstraints {
     static let maximumDiagnosticInterfaceLength = 32
 
@@ -597,6 +611,9 @@ public actor DaemonServiceRuntime {
                 try await authorizeSensitiveRead(client: client)
                 try await runDiagnostics(payload)
                 response = .success(for: request, payload: .diagnosticsCompleted(try await snapshot()))
+            case .migrateDataRoot(let payload):
+                let result = try await migrateDataRoot(payload, client: client)
+                response = .success(for: request, payload: .dataRootMigrated(result))
             case .importImage:
                 throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle XPC method.")
             case .prepareReferencedImage:
@@ -641,6 +658,100 @@ public actor DaemonServiceRuntime {
         )
         _ = try response.successPayload(for: request)
         return response
+    }
+
+    /// One-shot Phase B migration: copies the legacy data files (catalog,
+    /// management policy, service events — including any SQLite WAL/SHM peers)
+    /// into the user-owned target root and chowns them to the target user.
+    /// Refuses when the target already carries the migration marker, so the
+    /// migration can never clobber a live user root. SQLite recovers the WAL
+    /// automatically on first open, so the copy is consistent without a
+    /// checkpoint.
+    public func migrateDataRoot(
+        _ payload: DaemonDataRootMigrationPayload,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.DataRootMigrationResult {
+        guard payload.targetUserIdentifier > 0 else {
+            throw ServiceError.invalidConfiguration("The data-root migration target user is invalid.")
+        }
+        let fileManager = FileManager.default
+        let markerURL = payload.targetRoot
+            .appendingPathComponent("State/data-root-migration.json")
+        guard !fileManager.fileExists(atPath: markerURL.path) else {
+            throw ServiceError.invalidConfiguration("The data root has already been migrated.")
+        }
+        try fileManager.createDirectory(
+            at: payload.targetRoot.appendingPathComponent("State", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        let sourceFiles = [
+            baseRoot.appendingPathComponent("catalog.sqlite3"),
+            baseRoot.appendingPathComponent("State/management.sqlite3"),
+            baseRoot.appendingPathComponent("State/service-events.sqlite3"),
+        ]
+        var copied: [String] = []
+        var sourceSHA256 = ""
+        for source in sourceFiles {
+            guard fileManager.fileExists(atPath: source.path) else { continue }
+            let suffixes = source.pathExtension == "sqlite3" ? ["", "-wal", "-shm"] : [""]
+            for suffix in suffixes {
+                let candidate = source.appendingPathExtension(suffix)
+                guard fileManager.fileExists(atPath: candidate.path) else { continue }
+                let destination = payload.targetRoot
+                    .appendingPathComponent(candidate.lastPathComponent)
+                try fileManager.copyItem(at: candidate, to: destination)
+                try Self.adoptOwnership(of: destination, uid: payload.targetUserIdentifier)
+                copied.append(destination.lastPathComponent)
+            }
+            if source.lastPathComponent == "catalog.sqlite3" {
+                sourceSHA256 = Self.sha256Digest(of: source) ?? ""
+            }
+        }
+        guard !copied.isEmpty else {
+            throw ServiceError.invalidConfiguration("The legacy data root contains no migratable data.")
+        }
+        let migratedAt = Date()
+        let marker: [String: Any] = [
+            "version": 1,
+            "sourceSHA256": sourceSHA256,
+            "migratedAt": ISO8601DateFormatter().string(from: migratedAt),
+            "copiedFiles": copied,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: marker, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: markerURL, options: [.atomic])
+        try Self.adoptOwnership(of: markerURL, uid: payload.targetUserIdentifier)
+        return PXECore.DataRootMigrationResult(
+            copiedFiles: copied,
+            sourceSHA256: sourceSHA256,
+            migratedAt: migratedAt
+        )
+    }
+
+    private nonisolated static func adoptOwnership(
+        of url: URL,
+        uid: UInt32
+    ) throws {
+        let gid = getgrnam("staff")?.pointee.gr_gid ?? 20
+        guard chown(url.path, uid, gid) == 0 else {
+            throw ServiceError.invalidConfiguration("The data-root migration could not adopt ownership of \(url.lastPathComponent).")
+        }
+    }
+
+    private nonisolated static func sha256Digest(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var context = CC_SHA256_CTX()
+        CC_SHA256_Init(&context)
+        while true {
+            let chunk = (try? handle.read(upToCount: 1 << 20)) ?? nil
+            guard let chunk, !chunk.isEmpty else { break }
+            chunk.withUnsafeBytes { buffer in
+                _ = CC_SHA256_Update(&context, buffer.baseAddress, CC_LONG(buffer.count))
+            }
+        }
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        CC_SHA256_Final(&digest, &context)
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     public func importImage(
