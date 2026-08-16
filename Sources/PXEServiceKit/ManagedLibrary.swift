@@ -70,6 +70,13 @@ public actor ManagedLibrary {
     private let operationJournal: LibraryOperationJournal
     private let onDemandMediaCache: OnDemandMediaCache
     private let configuredClassifier: (any ISOClassifying)?
+    /// On-device evidence classifier (design 13d). Absent payload or any
+    /// enrichment failure leaves the deterministic classification untouched;
+    /// the model can never fail admission.
+    private let gemmaClassifier: (any GemmaEvidenceClassifying)?
+    /// Bounded verdict cache keyed by evidence fingerprint + model identity;
+    /// advisory, degrades to re-running the classifier.
+    private let gemmaCache: GemmaEnrichmentCache
     private let recipePackTrustStore: RecipePackTrustStore
     private let recipePackVerificationContext: RecipePackVerificationContext
     private let mounter: (any DiskImageMounting)?
@@ -114,6 +121,7 @@ public actor ManagedLibrary {
         root: URL,
         classifier: (any ISOClassifying)? = nil,
         mounter: (any DiskImageMounting)? = SystemDiskImageMounter(),
+        gemmaClassifier: (any GemmaEvidenceClassifying)? = CoreMLGemmaEvidenceClassifier(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         recipePackTrustStore: RecipePackTrustStore = .init(),
         appVersion: SemanticVersion = SemanticVersion("0.1.0")!
@@ -122,6 +130,7 @@ public actor ManagedLibrary {
             root: root,
             classifier: classifier,
             mounter: mounter,
+            gemmaClassifier: gemmaClassifier,
             faultInjector: faultInjector,
             availableCapacity: Self.volumeAvailableCapacity,
             recipePackTrustStore: recipePackTrustStore,
@@ -133,6 +142,7 @@ public actor ManagedLibrary {
         root: URL,
         classifier: (any ISOClassifying)? = nil,
         mounter: (any DiskImageMounting)? = SystemDiskImageMounter(),
+        gemmaClassifier: (any GemmaEvidenceClassifying)? = CoreMLGemmaEvidenceClassifier(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         availableCapacity: @escaping @Sendable (URL) throws -> Int64?,
         recipePackTrustStore: RecipePackTrustStore = .init(),
@@ -170,6 +180,10 @@ public actor ManagedLibrary {
             availableCapacity: availableCapacity
         )
         self.configuredClassifier = classifier
+        self.gemmaClassifier = gemmaClassifier
+        self.gemmaCache = GemmaEnrichmentCache(
+            url: canonicalState.appendingPathComponent("gemma-enrichment-cache.json")
+        )
         self.recipePackTrustStore = recipePackTrustStore
         self.recipePackVerificationContext = RecipePackVerificationContext(appVersion: appVersion)
         self.mounter = mounter
@@ -533,9 +547,14 @@ public actor ManagedLibrary {
                 sourceFilename: sourceFilename,
                 mountedAt: mounted.mountPoint
             )
+            let enriched = try await enrichWithGemma(
+                classification,
+                sourceFileURL: imageURL,
+                sourceFilename: sourceFilename
+            )
             try await mounter.unmount(mounted)
             try sourceInspectionMountLedger.clear()
-            return classification
+            return enriched
         } catch is CancellationError {
             if let mountedImage {
                 if (try? await mounter.unmount(mountedImage)) != nil {
@@ -554,6 +573,54 @@ public actor ManagedLibrary {
                 try? await sourceInspectionMountLedger.cleanOrphan(awaitProvisionalAttachment: false)
             }
             return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
+        }
+    }
+
+    /// Runs the on-device evidence classifier over the source ISO's
+    /// deterministic evidence bundle and merges the validated verdict into
+    /// the classification. Enrichment is advisory: absent payload, extraction
+    /// failure, classifier failure, or a below-threshold verdict all leave the
+    /// deterministic classification untouched.
+    private func enrichWithGemma(
+        _ classification: ISOClassification,
+        sourceFileURL: URL,
+        sourceFilename: String
+    ) async throws -> ISOClassification {
+        guard let gemmaClassifier else { return classification }
+        var metadata = stat()
+        guard lstat(sourceFileURL.path, &metadata) == 0 else { return classification }
+        do {
+            let handle = try FileHandle(forReadingFrom: sourceFileURL)
+            defer { try? handle.close() }
+            let bundle = try ISOEvidenceBundleExtractor.extract(
+                from: handle,
+                filename: sourceFilename,
+                byteCount: metadata.st_size
+            )
+            let key = GemmaEnrichmentCache.key(
+                for: bundle,
+                modelIdentity: await gemmaClassifier.modelIdentity
+            )
+            if let key, let cached = gemmaCache.entry(forKey: key) {
+                return GemmaVerdictEnrichment.apply(
+                    verdict: cached,
+                    to: classification,
+                    bundle: bundle
+                )
+            }
+            guard let verdict = try await gemmaClassifier.classify(bundle) else {
+                return classification
+            }
+            if let key {
+                gemmaCache.store(verdict, forKey: key)
+            }
+            return GemmaVerdictEnrichment.apply(
+                verdict: verdict,
+                to: classification,
+                bundle: bundle
+            )
+        } catch {
+            return classification
         }
     }
 

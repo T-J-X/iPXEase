@@ -1,0 +1,103 @@
+import Foundation
+import PXECore
+
+/// Host-side merge of a Gemma verdict into an `ISOClassification` (design
+/// 13c/13d). The deterministic classifier stays the authority: the model can
+/// only fill fields the deterministic tier left unresolved, and only above a
+/// confidence floor. Firmware support, recipe, qualification, and layout
+/// fields are never touched by the model.
+public enum GemmaVerdictEnrichment {
+    /// Verdicts at or below this confidence contribute nothing to the
+    /// classification (the deterministic result stands as-is).
+    public static let minimumUsefulConfidence = 0.45
+
+    public static func apply(
+        verdict: GemmaEvidenceVerdict,
+        to classification: ISOClassification,
+        bundle: ISOEvidenceBundle
+    ) -> ISOClassification {
+        // The classifier pipeline validates, but the seam accepts any
+        // GemmaEvidenceClassifying; re-validate so the merge never consumes
+        // an unclamped or parser-contradicted verdict.
+        let validated = GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
+        guard validated.confidence.isFinite,
+              validated.confidence >= minimumUsefulConfidence else {
+            return classification
+        }
+        var result = classification
+        if result.family == .unknown, validated.family != .unknown,
+           let family = serviceFamily(from: validated.family, edition: validated.edition) {
+            result.family = family
+        }
+        if result.architecture == .unknown {
+            result.architecture = imageArchitecture(from: validated.architecture)
+        }
+        if result.kernelArguments == nil, !validated.kernelArguments.isEmpty {
+            result.kernelArguments = validated.kernelArguments
+        }
+        if result.recommendation == nil {
+            result.recommendation = recommendation(from: validated)
+        }
+        let observed = Set(validated.bootModes.compactMap(firmwareKind))
+        if !observed.isEmpty {
+            result.observedFirmware = (result.observedFirmware ?? []).union(observed)
+        }
+        return result
+    }
+
+    private static func serviceFamily(
+        from core: PXECore.OperatingSystemFamily,
+        edition: String?
+    ) -> PXEServiceKit.OperatingSystemFamily? {
+        switch core {
+        case .ubuntu: return PXEServiceKit.OperatingSystemFamily.ubuntu
+        case .debian: return PXEServiceKit.OperatingSystemFamily.debian
+        case .fedora: return PXEServiceKit.OperatingSystemFamily.fedora
+        case .archLinux: return PXEServiceKit.OperatingSystemFamily.archLinux
+        case .custom: return PXEServiceKit.OperatingSystemFamily.custom
+        case .unknown: return nil
+        case .windows:
+            // PXECore collapses Windows editions; the service model splits
+            // 10/11. The edition text decides; otherwise abstain rather than
+            // guess a Windows generation.
+            if let edition, edition.localizedCaseInsensitiveContains("11") {
+                return .windows11
+            }
+            if let edition, edition.localizedCaseInsensitiveContains("10") {
+                return .windows10
+            }
+            return nil
+        }
+    }
+
+    private static func imageArchitecture(from machine: MachineArchitecture) -> ImageArchitecture {
+        switch machine {
+        case .x86_64: .x86_64
+        case .arm64: .arm64
+        case .i386, .unknown: .unknown
+        }
+    }
+
+    private static func firmwareKind(from mode: FirmwareMode) -> FirmwareKind {
+        switch mode {
+        case .legacyBIOS: .bios
+        case .uefiX64: .uefiX64
+        }
+    }
+
+    private static func recommendation(from verdict: GemmaEvidenceVerdict) -> String? {
+        let profile = verdict.profileSuggestion ?? verdict.recommendedProfile
+        var text = ""
+        if let profile, !profile.isEmpty {
+            text += "Suggested profile: \(profile)."
+        }
+        if let evidence = verdict.evidence, !evidence.isEmpty {
+            if !text.isEmpty { text += " " }
+            text += "Evidence: \(evidence)"
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty
+            ? nil
+            : String(trimmed.prefix(GemmaEvidenceVerdictValidator.maximumTextLength))
+    }
+}
