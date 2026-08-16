@@ -17,9 +17,15 @@ and the human gates / follow-ups that remain.
 | I | `2026-08-16_I_InspectorCrashFixAndAssessmentUI.md` | ISO-tab NSGenericException constraint-loop crash fixed (deferred inspector presentation + dismissal latch); universal-build float16 fix; on-device assessment persisted and surfaced in the image inspector. |
 | J | `2026-08-16_J_GemmaDraftWiring.md` | Gemma suggestions now flow into boot-profile drafts (firmware modes, kernel args, family, architecture, edition) via a deterministic-first fallback chain; schema-13 referenced-card gate documented; duplicate-ForEach editor identity bug fixed. |
 | K | `2026-08-16_K_FailureDiagnosisWiring.md` | Classification explanation/evidence persist and render in the inspector; structured boot-failure diagnosis wired end to end (engine entry → session DTO → Devices & Sessions presentation); daemon producer documented as the follow-up. |
+| L1 | `2026-08-16_L1_HeartbeatWarmupGrace.md` | Silent heartbeat warmup grace for the launch-race banner (15 s, gated on "never evidenced"); first success ends the grace; escalation unchanged. |
+| L2 | `2026-08-16_L2_Schema13ReferencedCardClaims.md` | Referenced-card admissions persist only reference + display name; the catalog validator self-heals orphaned schema-13 claims (source-removal cascade) instead of throwing catalogCorrupt; live catalog repaired. |
+| L3 | `2026-08-16_L3_FailureInsightProducer.md` | Daemon session lifecycle produces the structured failure insight (transfer abort, session end without completion) and persists it via schema v20 `client_session.failure_insight`. |
+| L4 | `2026-08-16_L4_DataRootOwnership.md` | The daemon adopts the data root it creates to the operator account (root-ensure + migration lanes) — fixes the EACCES save-lane foot-gun. |
 
 ## Session conventions (operator-driven)
 
+- Session 4 recap (P1–P4 + build lane + install gate, evidence table):
+  `2026-08-16_SESSION_4_Summary.md`.
 - Handoff for a fresh chat: `HANDOVER_FOR_NEW_CHAT_2026-08-16_SESSION_3.md`
   (state, engineering facts, four problems with confirmed root causes).
 - Paste-ready starter prompt: `STARTER_PROMPT_FOR_NEW_CHAT.md` (P1
