@@ -112,4 +112,13 @@ struct InProcessStudioServiceTests {
             )
         }
     }
+
+    @Test("heartbeat returns the in-process snapshot and tolerates unreachable runner")
+    func heartbeatReturnsSnapshot() async throws {
+        let (service, _) = try makeService()
+        let snapshot = try await service.heartbeat()
+        #expect(snapshot.phase == .offline)
+        #expect(snapshot.connectionState == .available)
+        #expect(snapshot.services.contains { $0.kind == .http })
+    }
 }

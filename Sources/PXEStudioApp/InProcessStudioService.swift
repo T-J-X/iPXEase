@@ -124,7 +124,11 @@ final class InProcessStudioService: StudioServiceFacade {
 
     // MARK: - Presentation
 
-    private func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
+    private func adapt(
+        _ backend: PXECore.ServiceSnapshot,
+        runnerServices: [StudioServiceKind: StudioServiceState] = [:],
+        now: Date = Date()
+    ) -> StudioSnapshot {
         let images = backend.images.map(StudioSnapshotPresentation.adaptImage)
         let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
         let sessions = (backend.sessions.value ?? []).map {
@@ -177,6 +181,9 @@ final class InProcessStudioService: StudioServiceFacade {
             activeBootMenu: backend.activeBootMenu,
             sessions: sessions,
             services: StudioServiceKind.allCases.map { kind in
+                if (kind == .proxyDHCP || kind == .tftp), let runnerService = runnerServices[kind] {
+                    return runnerService
+                }
                 guard let component = componentByKind[StudioSnapshotPresentation.coreKind(kind)] else {
                     return StudioSnapshotPresentation.unavailableService(
                         kind: kind,
@@ -211,8 +218,12 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     private func refresh() async throws -> StudioSnapshot {
+        let runnerSnapshot = try? await runner.refreshSnapshot()
+        let runnerServices = runnerSnapshot.map { snapshot in
+            Dictionary(uniqueKeysWithValues: snapshot.services.map { ($0.kind, $0) })
+        } ?? [:]
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        return adapt(try snapshotPayload(payload))
+        return adapt(try snapshotPayload(payload), runnerServices: runnerServices)
     }
 
     // MARK: - StudioServiceFacade
@@ -284,8 +295,8 @@ final class InProcessStudioService: StudioServiceFacade {
         _ = try await runtime.executeInProcess(DaemonXPCRequest(
             payload: .stop(DaemonStopPayload(reason: "applicationRequest", gracePeriod: 10))
         ))
-        try? await runner.stop()
-        try? await runner.clearMiniTFTPPayload()
+        _ = try? await runner.stop()
+        _ = try? await runner.clearMiniTFTPPayload()
         snapshot = try await refresh()
         return snapshot
     }
@@ -674,7 +685,7 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {
-        guard let confirmationToken = preflight.confirmationToken else {
+        guard preflight.confirmationToken != nil else {
             throw StudioServiceError.invalidImage
         }
         _ = try await execute(.removeImage(preflight.asCore()))
@@ -1048,7 +1059,12 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func heartbeat() async throws -> StudioSnapshot {
-        try await runner.heartbeat()
+        let runnerSnapshot = try? await runner.heartbeat()
+        let runnerServices = runnerSnapshot.map { snapshot in
+            Dictionary(uniqueKeysWithValues: snapshot.services.map { ($0.kind, $0) })
+        } ?? [:]
+        let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
+        return adapt(try snapshotPayload(payload), runnerServices: runnerServices)
     }
 
     func prepareForApplicationTermination() {
