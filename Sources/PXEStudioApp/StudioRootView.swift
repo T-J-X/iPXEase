@@ -5,6 +5,14 @@ enum StudioWorkspaceLayoutPolicy {
     // window width. The sidebar has already been removed from that proposal.
     static let minimumInspectorWidthWithSidebar: CGFloat = 1_020
     static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
+    /// Width margin below the inspector breakpoint before a presented
+    /// inspector is dismissed. Prevents the presentation from flipping while
+    /// NavigationSplitView negotiates widths around the breakpoint: on
+    /// macOS 27 beta, toggling the inspector column during a layout pass can
+    /// re-enter AppKit constraint updates until the window throws
+    /// NSGenericException ("more Update Constraints in Window passes than
+    /// there are views in the window").
+    static let inspectorHysteresisMargin: CGFloat = 24
     static let compactDockTopReservation: CGFloat = 60
     static let toolbarDockIconControlWidth: CGFloat = 36
     static let toolbarDockActionMinimumWidth: CGFloat = 142
@@ -34,6 +42,18 @@ enum StudioWorkspaceLayoutPolicy {
         width >= (sidebarVisible
             ? minimumInspectorWidthWithSidebar
             : minimumInspectorWidthWithoutSidebar)
+    }
+
+    /// Hysteresis-guarded inspector fit. Once presented, the inspector stays
+    /// until the width falls a margin below the breakpoint; once dismissed,
+    /// the breakpoint applies strictly. A monotonic decision around the
+    /// boundary keeps the inspector column from being added/removed during a
+    /// layout pass.
+    static func stableInspectorFit(width: CGFloat, currentlyFits: Bool) -> Bool {
+        if currentlyFits {
+            return width >= minimumInspectorWidthWithoutSidebar - inspectorHysteresisMargin
+        }
+        return width >= minimumInspectorWidthWithoutSidebar
     }
 
     static func reservesTopDockBand(width: CGFloat, sidebarVisible: Bool) -> Bool {
@@ -187,12 +207,12 @@ struct StudioRootView: View {
     }
 
     private func updateInspectorFit() {
-        let fits = StudioWorkspaceLayoutPolicy.inspectorFits(
+        let effectiveFits = StudioWorkspaceLayoutPolicy.stableInspectorFit(
             width: workspaceWidth,
-            sidebarVisible: sidebarVisible
+            currentlyFits: model.inspectorFitsCurrentWindow
         )
-        guard model.inspectorFitsCurrentWindow != fits else { return }
-        model.inspectorFitsCurrentWindow = fits
+        guard model.inspectorFitsCurrentWindow != effectiveFits else { return }
+        model.inspectorFitsCurrentWindow = effectiveFits
     }
 
     @ViewBuilder
