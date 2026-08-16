@@ -50,6 +50,26 @@ struct InProcessStudioServiceTests {
         #expect(taxonomy.categories.contains { $0.id == category.id })
     }
 
+    @Test("the default lane is in-process; the XPC lane is the opt-out")
+    func defaultLaneIsInProcess() {
+        let production = StudioServiceEnvironment.makeDefault(
+            environment: ["PXEASE_XPC_LANE": "1"]
+        )
+        #expect(production is ProductionStudioService)
+        let inProcess = StudioServiceEnvironment.makeDefault(environment: [:])
+        #expect(inProcess is InProcessStudioService)
+    }
+
+    @Test("the migration trigger is best-effort when the runner is unreachable")
+    func migrationTriggerIsBestEffort() async throws {
+        let (service, _) = try makeService()
+        // The runner is the real XPC client (no daemon in tests): the one-shot
+        // migration attempt fails silently and the facade still works with a
+        // fresh root.
+        let snapshot = try await service.refreshSnapshot()
+        #expect(snapshot.phase == .offline)
+    }
+
     @Test("source-observation paths fail closed on the in-process lane")
     func sourceObservationPathsFailClosed() async throws {
         let (service, _) = try makeService()

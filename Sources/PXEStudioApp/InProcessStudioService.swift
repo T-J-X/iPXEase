@@ -58,9 +58,23 @@ final class InProcessStudioService: StudioServiceFacade {
 
     // MARK: - In-process transport
 
+    private var migrationAttempted = false
+
+    /// One-shot Phase B migration: when the user-owned root has no catalog,
+    /// ask the runner to copy the legacy root-owned data root in (best-effort;
+    /// a fresh root is a valid state until the runner is reachable).
+    private func ensureDataRootMigrated() async {
+        guard !migrationAttempted else { return }
+        migrationAttempted = true
+        let catalogURL = baseRoot.appendingPathComponent("catalog.sqlite3")
+        guard !FileManager.default.fileExists(atPath: catalogURL.path) else { return }
+        _ = try? await runner.migrateDataRoot(to: baseRoot)
+    }
+
     private func ensureOwnerSeeded() async throws {
         guard !ownerSeeded else { return }
         ownerSeeded = true
+        await ensureDataRootMigrated()
         let store = ManagementPolicyStore(
             databaseURL: baseRoot.appendingPathComponent("State/management.sqlite3")
         )

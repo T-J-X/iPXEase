@@ -147,16 +147,17 @@ enum StudioServiceError: LocalizedError {
 
 @MainActor
 enum StudioServiceEnvironment {
-    /// Phase A transition flag: `PXEASE_IN_PROCESS=1` selects the in-process
-    /// control plane (in-app architecture); the default stays on the XPC lane
-    /// until the data root migration completes (Phase B).
+    /// Phase A/B flip: the control plane is in-process by default. The legacy
+    /// XPC lane remains available with `PXEASE_XPC_LANE=1` during the
+    /// transition, and `PXEASE_IN_PROCESS=1` is kept as an explicit opt-in.
     static let inProcessEnvironmentKey = "PXEASE_IN_PROCESS"
+    static let xpcLaneEnvironmentKey = "PXEASE_XPC_LANE"
 
     static func makeDefault(environment: [String: String] = ProcessInfo.processInfo.environment) -> any StudioServiceFacade {
-        if environment[inProcessEnvironmentKey] == "1" {
-            return InProcessStudioService()
+        if environment[xpcLaneEnvironmentKey] == "1" {
+            return ProductionStudioService()
         }
-        return ProductionStudioService()
+        return InProcessStudioService()
     }
 }
 
@@ -325,6 +326,22 @@ final class ProductionStudioService: StudioServiceFacade {
                 requestsInteractiveAuthorization: proof.isEmpty
             )
         ))
+    }
+
+    /// One-shot Phase B migration through the runner: the daemon copies the
+    /// legacy root-owned data root into the user-owned target.
+    func migrateDataRoot(to targetRoot: URL) async throws -> PXECore.DataRootMigrationResult {
+        try await connect()
+        let response = try await client.send(payload: .migrateDataRoot(
+            DaemonDataRootMigrationPayload(
+                targetRoot: targetRoot,
+                targetUserIdentifier: geteuid()
+            )
+        ))
+        guard case .dataRootMigrated(let result) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
     }
 
     func launchTestClient(

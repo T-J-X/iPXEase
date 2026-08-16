@@ -108,8 +108,12 @@ if [[ "$(/usr/bin/plutil -extract Label raw -o - "$legacy_daemon_plist")" != "$e
   exit 65
 fi
 if /usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
-  echo "The local legacy launch daemon plist contains unexpected extra arguments." >&2
-  exit 65
+  # The in-app control plane (Phase A/B flip) runs the daemon as a data-plane
+  # runner: the only permitted extra argument is --runner-only.
+  if [[ "$(/usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist")" != "--runner-only" ]]; then
+    echo "The local legacy launch daemon plist contains unexpected extra arguments." >&2
+    exit 65
+  fi
 fi
 escaped_helper_identifier="${expected_helper_identifier//./\\.}"
 legacy_mach_service="$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")"
