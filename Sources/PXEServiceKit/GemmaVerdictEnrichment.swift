@@ -55,6 +55,13 @@ public enum GemmaVerdictEnrichment {
         result.gemmaAssessment = GemmaAssessmentSummary(
             suggestedFamily: filled.contains("family") ? validated.family : nil,
             suggestedArchitecture: filled.contains("architecture") ? validated.architecture : nil,
+            suggestedFirmwareModes: filled.contains("observedFirmware")
+                ? validated.bootModes.sorted { $0.rawValue < $1.rawValue }
+                : nil,
+            suggestedKernelArguments: filled.contains("kernelArguments")
+                ? validated.kernelArguments
+                : nil,
+            suggestedEdition: validated.edition.flatMap { $0.isEmpty ? nil : $0 },
             bootFramework: validated.bootFramework,
             deploymentStyle: validated.deploymentStyle,
             confidence: validated.confidence,

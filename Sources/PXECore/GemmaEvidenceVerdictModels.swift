@@ -548,6 +548,16 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
     public var suggestedFamily: OperatingSystemFamily?
     /// The verdict's architecture when the deterministic tier left it unresolved.
     public var suggestedArchitecture: MachineArchitecture?
+    /// The verdict's firmware modes when the deterministic tier left the
+    /// observed set unresolved. Presentation-only prefill for a boot-profile
+    /// draft; never a validated publication claim.
+    public var suggestedFirmwareModes: [FirmwareMode]?
+    /// The verdict's kernel arguments when the deterministic tier left the
+    /// argument list unresolved. Presentation-only prefill; every argument is
+    /// re-validated as an iPXE token before it can persist.
+    public var suggestedKernelArguments: [String]?
+    /// The verdict's edition when the deterministic tier had none.
+    public var suggestedEdition: String?
     public var bootFramework: GemmaBootFramework
     public var deploymentStyle: GemmaDeploymentStyle
     /// Post-validation confidence of the applied verdict.
@@ -565,6 +575,9 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
     public init(
         suggestedFamily: OperatingSystemFamily? = nil,
         suggestedArchitecture: MachineArchitecture? = nil,
+        suggestedFirmwareModes: [FirmwareMode]? = nil,
+        suggestedKernelArguments: [String]? = nil,
+        suggestedEdition: String? = nil,
         bootFramework: GemmaBootFramework = .unknown,
         deploymentStyle: GemmaDeploymentStyle = .unknown,
         confidence: Double = 0,
@@ -574,6 +587,9 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
     ) {
         self.suggestedFamily = suggestedFamily
         self.suggestedArchitecture = suggestedArchitecture
+        self.suggestedFirmwareModes = suggestedFirmwareModes
+        self.suggestedKernelArguments = suggestedKernelArguments
+        self.suggestedEdition = suggestedEdition
         self.bootFramework = bootFramework
         self.deploymentStyle = deploymentStyle
         self.confidence = confidence

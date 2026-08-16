@@ -537,8 +537,8 @@ struct StudioBootProfilesView: View {
             isDefault: isReady && !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
             sortOrder: model.snapshot.profiles.count,
             timeoutSeconds: 8,
-            allowedFirmware: image.supportedFirmware,
-            kernelArguments: image.kernelArguments,
+            allowedFirmware: StudioProfileEditorPolicy.suggestedFirmware(for: image),
+            kernelArguments: StudioProfileEditorPolicy.suggestedKernelArguments(for: image),
             customization: StudioProfileEditorPolicy.customizationDraft(for: image)
         )
     }
@@ -677,11 +677,42 @@ private struct StudioProfileEditorContext: Identifiable {
 }
 
 enum StudioProfileEditorPolicy {
+    /// Firmware modes for a profile draft: the deterministic validated set
+    /// when present, otherwise the on-device assessment's suggestion. The
+    /// draft is a disabled starting point; the operator confirms before the
+    /// image is Ready and the profile can be enabled.
+    static func suggestedFirmware(for image: StudioBootImage?) -> [PXECore.FirmwareMode] {
+        guard let image else { return [] }
+        if !image.supportedFirmware.isEmpty { return image.supportedFirmware }
+        return image.assessment?.suggestedFirmwareModes ?? []
+    }
+
+    /// Kernel arguments for a profile draft: the deterministic list when
+    /// present, otherwise the on-device assessment's suggestion filtered to
+    /// safe iPXE tokens. The persistence gate re-validates every argument.
+    static func suggestedKernelArguments(for image: StudioBootImage?) -> [String] {
+        guard let image else { return [] }
+        if !image.kernelArguments.isEmpty { return image.kernelArguments }
+        return (image.assessment?.suggestedKernelArguments ?? [])
+            .filter(IPXEScriptRenderer.isSafeKernelArgument)
+    }
+
     static func customizationDraft(for image: StudioBootImage?) -> PXECore.BootInstallCustomizationProfile {
         guard let image else { return .init() }
-        let architecture = PXECore.MachineArchitecture(
+        let assessment = image.assessment
+        let deterministicFamily = image.family.coreFamily
+        let family = (deterministicFamily == .custom || deterministicFamily == .unknown)
+            ? (assessment?.suggestedFamily ?? deterministicFamily)
+            : deterministicFamily
+        let resolvedArchitecture = PXECore.MachineArchitecture(
             rawValue: image.architecture.replacingOccurrences(of: "-", with: "_")
-        ) ?? .unknown
+        )
+        let architecture: PXECore.MachineArchitecture
+        if let resolvedArchitecture, resolvedArchitecture != .unknown {
+            architecture = resolvedArchitecture
+        } else {
+            architecture = assessment?.suggestedArchitecture ?? resolvedArchitecture ?? .unknown
+        }
         let facts = image.metadata.keys.sorted().compactMap { key -> PXECore.BootMetadataFact? in
             guard let value = image.metadata[key], !value.isEmpty else { return nil }
             return PXECore.BootMetadataFact(
@@ -694,16 +725,16 @@ enum StudioProfileEditorPolicy {
         }
         return PXECore.BootInstallCustomizationProfile(
             displayName: image.presentationTitle,
-            family: image.family.coreFamily,
+            family: family,
             baseFamily: image.metadata["os.baseFamily"].flatMap(PXECore.OperatingSystemFamily.init(rawValue:)),
             release: image.release,
-            edition: image.edition,
+            edition: image.edition ?? assessment?.suggestedEdition,
             language: image.metadata["windows.language"],
             architecture: architecture,
             hardwareTarget: image.metadata["hardware.target"].flatMap(PXECore.BootHardwareTarget.init(rawValue:))
                 ?? .clientDecides,
             partitionLayout: image.metadata["partition.layout"],
-            firmwareIntent: image.supportedFirmware,
+            firmwareIntent: suggestedFirmware(for: image),
             secureBootIntent: image.secureBoot ? .required : .unspecified,
             sourceMode: image.isReferencedOnly ? .referencedInPlace : .managedCopy,
             observedFacts: facts,
@@ -723,8 +754,8 @@ enum StudioProfileEditorPolicy {
             isDefault: false,
             sortOrder: sortOrder,
             timeoutSeconds: 8,
-            allowedFirmware: image.supportedFirmware,
-            kernelArguments: image.kernelArguments,
+            allowedFirmware: suggestedFirmware(for: image),
+            kernelArguments: suggestedKernelArguments(for: image),
             customization: customizationDraft(for: image)
         )
     }

@@ -92,6 +92,9 @@ struct GemmaVerdictEnrichmentTests {
         #expect(assessment?.confidence == 0.95)
         #expect(assessment?.suggestedFamily == .ubuntu)
         #expect(assessment?.suggestedArchitecture == .x86_64)
+        #expect(assessment?.suggestedFirmwareModes == [.uefiX64])
+        #expect(assessment?.suggestedKernelArguments == ["autoinstall", "quiet"])
+        #expect(assessment?.suggestedEdition == "Server")
         #expect(assessment?.bootFramework == .casper)
         #expect(assessment?.deploymentStyle == .serverInstaller)
         // The fixture verdict carries no profile-compatibility fact, so the
@@ -166,8 +169,34 @@ struct GemmaVerdictEnrichmentTests {
         #expect(assessment?.filledFields == ["family"])
         #expect(assessment?.suggestedFamily == .ubuntu)
         #expect(assessment?.suggestedArchitecture == nil)
+        #expect(assessment?.suggestedFirmwareModes == nil)
+        #expect(assessment?.suggestedKernelArguments == nil)
+        #expect(assessment?.suggestedEdition == "Server")
         #expect(assessment?.modelIdentity == "abcdef0123456789")
         #expect(assessment?.confidence == 0.95)
+    }
+
+    @Test("legacy assessment rows decode without the draft-suggestion fields")
+    func legacyAssessmentRowsDecodeTolerantly() throws {
+        let legacyJSON = """
+        {
+          "suggestedFamily": "ubuntu",
+          "bootFramework": "casper",
+          "deploymentStyle": "serverInstaller",
+          "confidence": 0.95,
+          "requiresUserReview": true,
+          "filledFields": ["family"],
+          "modelIdentity": null
+        }
+        """
+        let decoded = try JSONDecoder().decode(
+            GemmaAssessmentSummary.self,
+            from: Data(legacyJSON.utf8)
+        )
+        #expect(decoded.suggestedFamily == .ubuntu)
+        #expect(decoded.suggestedFirmwareModes == nil)
+        #expect(decoded.suggestedKernelArguments == nil)
+        #expect(decoded.suggestedEdition == nil)
     }
 
     @Test("boot modes unsupported by parser facts are dropped before the merge")

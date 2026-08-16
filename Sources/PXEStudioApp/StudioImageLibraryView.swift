@@ -1104,6 +1104,21 @@ struct StudioImageInspector: View {
                         if assessment.deploymentStyle != .unknown {
                             StudioPropertyRow(title: "Deployment style", value: assessment.deploymentStyle.rawValue)
                         }
+                        if let modes = assessment.suggestedFirmwareModes, !modes.isEmpty {
+                            StudioPropertyRow(
+                                title: "Suggested firmware",
+                                value: modes.map(\.rawValue).joined(separator: " + ")
+                            )
+                        }
+                        if let arguments = assessment.suggestedKernelArguments, !arguments.isEmpty {
+                            StudioPropertyRow(
+                                title: "Suggested kernel arguments",
+                                value: arguments.joined(separator: " ")
+                            )
+                        }
+                        if let edition = assessment.suggestedEdition, !edition.isEmpty {
+                            StudioPropertyRow(title: "Suggested edition", value: edition)
+                        }
                         StudioPropertyRow(
                             title: "Confidence",
                             value: assessment.confidence.formatted(.percent.precision(.fractionLength(0)))

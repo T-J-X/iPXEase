@@ -306,6 +306,89 @@ struct ProfileMutationTests {
         #expect(draft.customization?.hardwareTarget == .clientDecides)
     }
 
+    @Test("profile drafts fall back to the on-device assessment suggestions")
+    func draftFallsBackToAssessmentSuggestions() {
+        let image = StudioBootImage(
+            id: UUID(uuidString: "7c000000-0000-0000-0000-000000000006")!,
+            name: "CachyOS suggested image",
+            release: "rolling",
+            family: .custom,
+            architecture: "unknown",
+            sizeBytes: 4_096,
+            readiness: .actionRequired,
+            secureBoot: false,
+            supportedFirmware: [],
+            kernelArguments: [],
+            checksum: String(repeating: "f", count: 64),
+            importedAt: Date(timeIntervalSince1970: 1_800_000_006),
+            assessment: GemmaAssessmentSummary(
+                suggestedFamily: .archLinux,
+                suggestedArchitecture: .x86_64,
+                suggestedFirmwareModes: [.uefiX64, .legacyBIOS],
+                suggestedKernelArguments: ["archisobasedir=arch", "ip=dhcp"],
+                suggestedEdition: "rolling",
+                bootFramework: .systemdBoot,
+                deploymentStyle: .live,
+                confidence: 0.92,
+                requiresUserReview: false,
+                filledFields: ["family", "architecture", "kernelArguments", "observedFirmware"],
+                modelIdentity: "gemma-2b"
+            )
+        )
+
+        let draft = StudioProfileEditorPolicy.draft(for: image, sortOrder: 6)
+        let firmwareIntent = draft.customization?.firmwareIntent
+
+        #expect(draft.allowedFirmware == [.uefiX64, .legacyBIOS])
+        #expect(draft.kernelArguments == ["archisobasedir=arch", "ip=dhcp"])
+        #expect(draft.customization?.family == PXECore.OperatingSystemFamily.archLinux)
+        #expect(draft.customization?.architecture == PXECore.MachineArchitecture.x86_64)
+        #expect(draft.customization?.edition == "rolling")
+        #expect(firmwareIntent == [PXECore.FirmwareMode.uefiX64, PXECore.FirmwareMode.legacyBIOS])
+    }
+
+    @Test("deterministic draft values win over the assessment suggestions")
+    func deterministicDraftValuesWinOverAssessment() {
+        let image = StudioBootImage(
+            id: UUID(uuidString: "7c000000-0000-0000-0000-000000000007")!,
+            name: "Ubuntu review image",
+            release: "24.04",
+            family: .ubuntu,
+            architecture: "x86_64",
+            sizeBytes: 4_096,
+            readiness: .actionRequired,
+            secureBoot: false,
+            supportedFirmware: [.uefiX64],
+            kernelArguments: ["autoinstall"],
+            checksum: String(repeating: "0", count: 64),
+            importedAt: Date(timeIntervalSince1970: 1_800_000_007),
+            assessment: GemmaAssessmentSummary(
+                suggestedFamily: .fedora,
+                suggestedArchitecture: .arm64,
+                suggestedFirmwareModes: [.legacyBIOS],
+                suggestedKernelArguments: ["nomodeset"],
+                suggestedEdition: "Server",
+                bootFramework: .casper,
+                deploymentStyle: .serverInstaller,
+                confidence: 0.9,
+                requiresUserReview: true,
+                filledFields: ["family", "architecture", "kernelArguments", "observedFirmware"],
+                modelIdentity: "gemma-2b"
+            )
+        )
+
+        let draft = StudioProfileEditorPolicy.draft(for: image, sortOrder: 7)
+
+        // The deterministic tier is authoritative for everything it resolved;
+        // the assessment fills only the gaps (edition has no deterministic
+        // value on this record, so the suggestion carries it).
+        #expect(draft.allowedFirmware == [.uefiX64])
+        #expect(draft.kernelArguments == ["autoinstall"])
+        #expect(draft.customization?.family == PXECore.OperatingSystemFamily.ubuntu)
+        #expect(draft.customization?.architecture == PXECore.MachineArchitecture.x86_64)
+        #expect(draft.customization?.edition == "Server")
+    }
+
     @Test("Action Required drafts can record firmware intent without enabling publication")
     func actionRequiredFirmwareDraftPolicy() {
         let image = StudioBootImage(
