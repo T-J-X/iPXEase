@@ -167,13 +167,20 @@ public struct DiskImageMountLedger: Sendable {
     private let ownerUserID: uid_t
     private let mountedFileSystemInspector: @Sendable (URL, String) -> Bool
     private static let maximumLedgerByteCount = 64 * 1_024
+    /// When true, read-only inspection mounts of user-owned source ISOs
+    /// outside the managed library (folder-source observations) are also
+    /// ledgerable. Such records still require a local `.iso` path and are
+    /// written only by callers that resolved a registered source
+    /// observation; the managed-root rule stays strict.
+    private let allowExternalSourceISOs: Bool
 
-    public init(ledgerURL: URL, allowedImagesRoot: URL) throws {
+    public init(ledgerURL: URL, allowedImagesRoot: URL, allowExternalSourceISOs: Bool = false) throws {
         try self.init(
             ledgerURL: ledgerURL,
             allowedImagesRoot: allowedImagesRoot,
             ownerUserID: geteuid(),
-            mountedFileSystemInspector: Self.isExpectedMountedFileSystem
+            mountedFileSystemInspector: Self.isExpectedMountedFileSystem,
+            allowExternalSourceISOs: allowExternalSourceISOs
         )
     }
 
@@ -181,7 +188,8 @@ public struct DiskImageMountLedger: Sendable {
         ledgerURL: URL,
         allowedImagesRoot: URL,
         ownerUserID: uid_t,
-        mountedFileSystemInspector: @escaping @Sendable (URL, String) -> Bool = Self.isExpectedMountedFileSystem
+        mountedFileSystemInspector: @escaping @Sendable (URL, String) -> Bool = Self.isExpectedMountedFileSystem,
+        allowExternalSourceISOs: Bool = false
     ) throws {
         guard ledgerURL.isFileURL, allowedImagesRoot.isFileURL else {
             throw ServiceError.invalidConfiguration("The disk-image ledger requires local paths.")
@@ -190,6 +198,7 @@ public struct DiskImageMountLedger: Sendable {
         self.allowedImagesRoot = allowedImagesRoot.standardizedFileURL.resolvingSymlinksInPath()
         self.ownerUserID = ownerUserID
         self.mountedFileSystemInspector = mountedFileSystemInspector
+        self.allowExternalSourceISOs = allowExternalSourceISOs
         try validateExistingLedgerIfPresent()
     }
 
@@ -408,10 +417,17 @@ public struct DiskImageMountLedger: Sendable {
     private func validatedImageURL(_ path: String) throws -> URL {
         let image = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
         let rootPath = allowedImagesRoot.path.hasSuffix("/") ? allowedImagesRoot.path : allowedImagesRoot.path + "/"
-        guard image.path.hasPrefix(rootPath),
-              image.pathExtension.lowercased() == "iso",
-              UUID(uuidString: image.deletingPathExtension().lastPathComponent) != nil else {
-            throw ServiceError.unsafePath("The disk-image ledger refers outside the managed ISO library.")
+        if image.path.hasPrefix(rootPath) {
+            guard image.pathExtension.lowercased() == "iso",
+                  UUID(uuidString: image.deletingPathExtension().lastPathComponent) != nil else {
+                throw ServiceError.unsafePath("The disk-image ledger refers outside the managed ISO library.")
+            }
+            return image
+        }
+        guard allowExternalSourceISOs, image.pathExtension.lowercased() == "iso" else {
+            throw ServiceError.unsafePath(
+                "The disk-image ledger refers outside the managed ISO library and source-inspection mounts are not ledgerable here."
+            )
         }
         return image
     }

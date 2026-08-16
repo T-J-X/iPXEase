@@ -2427,11 +2427,86 @@ final class StudioAppModel {
                     observation: observation
                 )
                 applyLibrarySourceObservationReconciliation(result)
+                // A verification can upgrade a metadata-fast (pending) card
+                // in place; refresh the Image Library projection when the
+                // disposition changed canonical images.
+                if result.disposition == .upgradedVerification
+                    || result.disposition == .attached {
+                    do {
+                        _ = applySnapshot(try await service.refreshSnapshot())
+                    } catch {
+                        recordLibrarySourcePostReconciliationRefreshFailure(
+                            error,
+                            sourceID: source.id
+                        )
+                    }
+                }
                 do {
                     applyLibrarySourceListing(try await service.listLibrarySources())
                 } catch {
                     recordLibrarySourcePostReconciliationRefreshFailure(
                         error,
+                        sourceID: source.id
+                    )
+                }
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                recordLibrarySourceFailure(
+                    error,
+                    phase: .reconciling,
+                    sourceID: source.id
+                )
+            }
+        }
+    }
+
+    /// The folder-source fast path: attaches the discovered ISO as a library
+    /// reference immediately from the folder metadata (authority seal + byte
+    /// count) with a pending-verification note; the exact content hash and
+    /// the mounted-evidence classification upgrade the card later.
+    func fastAddLibrarySourceObservationAsReference(_ observationID: UUID) {
+        guard admitPrivilegedOperation("add a referenced ISO to the library"),
+              admitPrivilegedServiceAuthority("add a referenced ISO to the library"),
+              !isRefreshingLibrarySources,
+              let observation = discoveredLibraryImages.first(where: { $0.id == observationID }),
+              observation.identity == nil,
+              let source = librarySources.first(where: { $0.id == observation.sourceID }),
+              source.isEnabled,
+              observation.availability == .available || observation.availability == .changed else { return }
+        let operationKey = StudioOperationKey.librarySource(source.id)
+        guard let operationID = beginOperation(
+            operationKey,
+            label: "Adding \(observation.filename) from folder metadata…"
+        ) else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            do {
+                let result = try await service.addLibrarySourceObservationAsReference(
+                    source: source,
+                    observation: observation,
+                    preferMetadataVerification: true
+                )
+                applyLibrarySourceObservationReconciliation(result)
+
+                var projectionFailures: [String] = []
+                do {
+                    _ = applySnapshot(try await service.refreshSnapshot())
+                } catch {
+                    projectionFailures.append(
+                        mapServiceError(error, action: "refresh the Image Library")
+                    )
+                }
+                do {
+                    applyLibrarySourceListing(try await service.listLibrarySources())
+                } catch {
+                    projectionFailures.append(
+                        mapServiceError(error, action: "refresh ISO folders")
+                    )
+                }
+                if !projectionFailures.isEmpty {
+                    recordLibrarySourcePostAdmissionRefreshFailure(
+                        projectionFailures,
                         sourceID: source.id
                     )
                 }
@@ -2466,7 +2541,8 @@ final class StudioAppModel {
             do {
                 let result = try await service.addLibrarySourceObservationAsReference(
                     source: source,
-                    observation: observation
+                    observation: observation,
+                    preferMetadataVerification: false
                 )
                 applyLibrarySourceObservationReconciliation(result)
 

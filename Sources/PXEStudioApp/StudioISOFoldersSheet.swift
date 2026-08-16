@@ -58,6 +58,9 @@ struct StudioISOFoldersSheet: View {
                                 verify: { model.reconcileLibrarySourceObservation(image.id) },
                                 addReference: {
                                     model.addLibrarySourceObservationAsReference(image.id)
+                                },
+                                fastAddReference: {
+                                    model.fastAddLibrarySourceObservationAsReference(image.id)
                                 }
                             )
                             if index < discoveredImages.count - 1 {
@@ -131,6 +134,7 @@ private struct StudioDiscoveredISOFileRow: View {
     let disabledHelp: String
     let verify: () -> Void
     let addReference: () -> Void
+    let fastAddReference: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -208,6 +212,19 @@ private struct StudioDiscoveredISOFileRow: View {
 
     @ViewBuilder
     private var observationActions: some View {
+        if image.identity == nil {
+            // Folder-source fast path: attach immediately from the folder
+            // metadata; the exact content hash and the mounted-evidence
+            // classification upgrade the pending card later.
+            Button("Add to Library", action: fastAddReference)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!canVerify)
+                .help(canVerify
+                      ? "Add this ISO from its folder metadata right away. It stays Action Required with a verification-pending note until the exact bytes are verified."
+                      : disabledHelp)
+                .accessibilityIdentifier("images.discovered.\(image.id.uuidString).fastAddReference")
+        }
         if image.identity?.state == .verifiedUnmatched {
             Button("Add to Library as Reference", action: addReference)
                 .buttonStyle(.borderedProminent)

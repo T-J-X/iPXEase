@@ -107,7 +107,8 @@ protocol StudioServiceFacade: AnyObject {
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult
     func addLibrarySourceObservationAsReference(
         source: StudioLibrarySource,
-        observation: StudioDiscoveredLibraryImage
+        observation: StudioDiscoveredLibraryImage,
+        preferMetadataVerification: Bool
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult
     func prepareReferencedImage(
         source: StudioLibrarySource,
@@ -869,8 +870,28 @@ final class ProductionStudioService: StudioServiceFacade {
 
     func addLibrarySourceObservationAsReference(
         source: StudioLibrarySource,
-        observation: StudioDiscoveredLibraryImage
+        observation: StudioDiscoveredLibraryImage,
+        preferMetadataVerification: Bool = false
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        if preferMetadataVerification {
+            // Metadata-fast admission: attach from the folder metadata
+            // (authority seal + byte count); the full hash and the
+            // mounted-evidence classification upgrade the card later.
+            guard observation.identity == nil else {
+                throw StudioServiceError.invalidImage
+            }
+            return try await performLibrarySourceObservationReconciliation(
+                source: source,
+                observation: observation,
+                intent: .addReference,
+                admissionEvidence: .init(
+                    observationFingerprintSHA256: observation.observationFingerprintSHA256,
+                    contentSHA256: nil,
+                    verifiedByteCount: observation.byteCount
+                ),
+                preferMetadataVerification: true
+            )
+        }
         guard let identity = observation.identity,
               identity.state == .verifiedUnmatched else {
             throw StudioServiceError.invalidImage
@@ -944,7 +965,8 @@ final class ProductionStudioService: StudioServiceFacade {
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage,
         intent: PXECore.LibrarySourceObservationReconciliationIntent,
-        admissionEvidence: PXECore.LibrarySourceObservationAdmissionEvidence?
+        admissionEvidence: PXECore.LibrarySourceObservationAdmissionEvidence?,
+        preferMetadataVerification: Bool = false
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
         try await connect()
         guard source.id == observation.sourceID,
@@ -960,7 +982,8 @@ final class ProductionStudioService: StudioServiceFacade {
                 bookmarkData: access.bookmarkData,
                 intent: intent,
                 admissionEvidence: admissionEvidence,
-                sourceLease: access.sourceLease
+                sourceLease: access.sourceLease,
+                preferMetadataVerification: preferMetadataVerification
             )
             try request.validate()
             let commandID = UUID()

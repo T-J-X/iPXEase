@@ -230,6 +230,284 @@ struct SourceObservationRuntimeTests {
         #expect(current.observation.identity?.state == .pendingVerification)
     }
 
+    @Test("full verification upgrades the metadata-fast card in place")
+    func verificationUpgradesPendingReferencedCardInPlace() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make(
+            filename: "ubuntu-24.04.4-desktop-amd64.iso"
+        )
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+
+        // 1. Metadata-fast admission attaches the pending card.
+        var fastPayload = fixture.reconciliation
+        fastPayload.intent = .addReference
+        fastPayload.admissionEvidence = .init(
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            verifiedByteCount: fixture.observation.byteCount
+        )
+        fastPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: fastPayload,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        fastPayload.preferMetadataVerification = true
+        let fastRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "B60B1B9B-2F40-4C39-8A93-2A9AF8E4C601")!,
+            payload: .reconcileLibrarySourceObservation(fastPayload)
+        )
+        let fastDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let fastResponse = await runtime.reconcileLibrarySourceObservation(
+            fastRequest,
+            readOnlyFileHandle: fastDescriptor,
+            client: fixture.owner
+        )
+        try fastDescriptor.close()
+        let fastAdmitted = try sourceObservationRuntimeResult(fastResponse, for: fastRequest)
+        #expect(fastAdmitted.disposition == .admittedReferenced)
+        #expect(fastAdmitted.contentSHA256 == nil)
+        let pendingImageID = try #require(fastAdmitted.canonicalImageID)
+        let pendingLocationID = try #require(fastAdmitted.imageLocationID)
+        let pendingState = try await fixture.catalogState()
+        #expect(pendingState.observation.identity?.state == .pendingVerification)
+
+        // 2. The full verification upgrades the same card in place: the exact
+        // digest binds, the observation identity becomes attached, and no
+        // duplicate canonical image is created.
+        var upgradePayload = fixture.reconciliation
+        upgradePayload.expectedSourceRevision = fastAdmitted.sourceRevision
+        upgradePayload.sourceLease = try sourceObservationRuntimeLease(
+            for: upgradePayload,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        let upgradeRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "D123F1C2-4A55-40B6-9B04-3BAAF9D5D712")!,
+            payload: .reconcileLibrarySourceObservation(upgradePayload)
+        )
+        let upgradeDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let upgradeResponse = await runtime.reconcileLibrarySourceObservation(
+            upgradeRequest,
+            readOnlyFileHandle: upgradeDescriptor,
+            client: fixture.owner
+        )
+        try upgradeDescriptor.close()
+        let upgraded = try sourceObservationRuntimeResult(upgradeResponse, for: upgradeRequest)
+        #expect(upgraded.disposition == .upgradedVerification)
+        #expect(upgraded.canonicalImageID == pendingImageID)
+        #expect(upgraded.imageLocationID == pendingLocationID)
+        #expect(upgraded.contentSHA256 == sourceObservationRuntimeSHA256(fixture.observedBytes))
+
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        let images = try await store.load().images
+        #expect(images.count == 1)
+        let image = try #require(images.first { $0.id == pendingImageID })
+        #expect(image.sha256 == upgraded.contentSHA256)
+        // This lane has no mounted-evidence classification (no mounter), so
+        // the card stays honestly actionRequired with the digest bound.
+        #expect(image.state == .actionRequired)
+        #expect(image.statusMessage == "Added from \(fixture.source.name).")
+        let listing = try await store.listImageLocations(for: pendingImageID)
+        #expect(listing.locations.count == 1)
+
+        let finalState = try await fixture.catalogState()
+        #expect(finalState.observation.identity?.state == .attached)
+        #expect(finalState.observation.identity?.contentSHA256 == upgraded.contentSHA256)
+        #expect(finalState.observation.identity?.canonicalImageID == pendingImageID)
+        #expect(finalState.observation.identity?.imageLocationID == pendingLocationID)
+
+        let snapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
+        let snapshotResponse = await runtime.handle(snapshotRequest, client: fixture.owner)
+        guard case .snapshot(let snapshot) = try snapshotResponse.successPayload(
+            for: snapshotRequest
+        ) else {
+            Issue.record("The post-upgrade snapshot returned an unexpected payload")
+            return
+        }
+        let projected = try #require(snapshot.images.first { $0.id == pendingImageID })
+        #expect(projected.status == .actionRequired)
+    }
+
+    @Test("verification folds a pending card into an existing canonical image with the same bytes")
+    func verificationFoldsPendingCardIntoMatchingCanonicalImage() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+
+        // A second source observes a copy of the exact same bytes; its full
+        // verification and admission create the hashed canonical image the
+        // pending card will later fold into.
+        let secondSourceRoot = fixture.parentRoot.appendingPathComponent(
+            "Mirror ISOs",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: secondSourceRoot,
+            withIntermediateDirectories: true
+        )
+        let mirroredISO = secondSourceRoot.appendingPathComponent(fixture.observedISO.lastPathComponent)
+        try fixture.observedBytes.write(to: mirroredISO)
+        let secondSource = LibrarySource(
+            id: UUID(uuidString: "9C4D5E6F-7A8B-4C2D-9E1F-0A2B3C4D5E6F")!,
+            name: "Mirror observed ISOs",
+            bookmarkData: try sourceObservationRuntimeBookmark(for: secondSourceRoot),
+            folderDisplayHint: secondSourceRoot.lastPathComponent,
+            availability: .available
+        )
+        let mirroredObservation = try sourceObservationRuntimeObservation(
+            id: UUID(uuidString: "5E7F8A9B-1C2D-4E3F-8A9B-7C6D5E4F3A2B")!,
+            sourceID: secondSource.id,
+            fileURL: mirroredISO
+        )
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        try await store.upsertLibrarySource(secondSource)
+        let scanAt = Date()
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: secondSource.id,
+            expectedSourceRevision: secondSource.revision,
+            startedAt: scanAt,
+            completedAt: scanAt,
+            outcome: .completed,
+            availability: .available,
+            images: [mirroredObservation],
+            visitedEntryCount: 1
+        ))
+        let persistedMirrorSource = try #require(
+            try await store.listLibrarySources().first { $0.id == secondSource.id }
+        )
+        let persistedMirrorObservation = try #require(
+            try await store.listDiscoveredLibraryImages(sourceID: secondSource.id)
+                .first { $0.id == mirroredObservation.id }
+        )
+
+        // Verify + admit the mirrored observation (full path) -> hashed image.
+        var mirrorVerifyPayload = LibrarySourceObservationReconciliationRequest(
+            sourceID: secondSource.id,
+            observationID: mirroredObservation.id,
+            expectedSourceRevision: persistedMirrorSource.revision,
+            bookmarkData: try sourceObservationRuntimeBookmark(for: mirroredISO)
+        )
+        mirrorVerifyPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: mirrorVerifyPayload,
+            observationFingerprintSHA256: persistedMirrorObservation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: persistedMirrorObservation.byteCount
+        )
+        let mirrorVerifyRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "6F8A1B2C-3D4E-4F5A-9B8C-8D7E6F5A4B3C")!,
+            payload: .reconcileLibrarySourceObservation(mirrorVerifyPayload)
+        )
+        let mirrorVerifyDescriptor = try FileHandle(forReadingFrom: mirroredISO)
+        let mirrorVerifyResponse = await runtime.reconcileLibrarySourceObservation(
+            mirrorVerifyRequest,
+            readOnlyFileHandle: mirrorVerifyDescriptor,
+            client: fixture.owner
+        )
+        try mirrorVerifyDescriptor.close()
+        let mirrorVerified = try sourceObservationRuntimeResult(
+            mirrorVerifyResponse,
+            for: mirrorVerifyRequest
+        )
+        #expect(mirrorVerified.disposition == .verifiedUnmatched)
+        let mirrorDigest = try #require(mirrorVerified.contentSHA256)
+
+        var mirrorAdmitPayload = mirrorVerifyPayload
+        mirrorAdmitPayload.expectedSourceRevision = mirrorVerified.sourceRevision
+        mirrorAdmitPayload.intent = .addReference
+        mirrorAdmitPayload.admissionEvidence = .init(identity: mirrorVerified.identity)
+        mirrorAdmitPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: mirrorAdmitPayload,
+            observationFingerprintSHA256: mirrorVerified.identity.observationFingerprintSHA256,
+            contentSHA256: mirrorVerified.identity.contentSHA256,
+            byteCount: mirrorVerified.identity.verifiedByteCount
+        )
+        let mirrorAdmitRequest = DaemonXPCRequest(
+            payload: .reconcileLibrarySourceObservation(mirrorAdmitPayload)
+        )
+        let mirrorAdmitDescriptor = try FileHandle(forReadingFrom: mirroredISO)
+        let mirrorAdmitResponse = await runtime.reconcileLibrarySourceObservation(
+            mirrorAdmitRequest,
+            readOnlyFileHandle: mirrorAdmitDescriptor,
+            client: fixture.owner
+        )
+        try mirrorAdmitDescriptor.close()
+        let mirrorAdmitted = try sourceObservationRuntimeResult(
+            mirrorAdmitResponse,
+            for: mirrorAdmitRequest
+        )
+        let canonicalImageID = try #require(mirrorAdmitted.canonicalImageID)
+
+        // Metadata-fast admission of the original observation -> pending card.
+        var fastPayload = fixture.reconciliation
+        fastPayload.intent = .addReference
+        fastPayload.admissionEvidence = .init(
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            verifiedByteCount: fixture.observation.byteCount
+        )
+        fastPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: fastPayload,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        fastPayload.preferMetadataVerification = true
+        let fastRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "8C2D4E6F-5A6B-4C7D-8E9F-1A2B3C4D5E6F")!,
+            payload: .reconcileLibrarySourceObservation(fastPayload)
+        )
+        let fastDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let fastResponse = await runtime.reconcileLibrarySourceObservation(
+            fastRequest,
+            readOnlyFileHandle: fastDescriptor,
+            client: fixture.owner
+        )
+        try fastDescriptor.close()
+        let fastAdmitted = try sourceObservationRuntimeResult(fastResponse, for: fastRequest)
+        let pendingImageID = try #require(fastAdmitted.canonicalImageID)
+        #expect(pendingImageID != canonicalImageID)
+
+        // Full verification of the original observation: the exact bytes match
+        // the mirror's canonical image, so the pending card folds into it.
+        var foldPayload = fixture.reconciliation
+        foldPayload.expectedSourceRevision = fastAdmitted.sourceRevision
+        foldPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: foldPayload,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        let foldRequest = DaemonXPCRequest(
+            commandID: UUID(uuidString: "1A3B5C7D-9E8F-4D6C-5B4A-3C2D1E0F9A8B")!,
+            payload: .reconcileLibrarySourceObservation(foldPayload)
+        )
+        let foldDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let foldResponse = await runtime.reconcileLibrarySourceObservation(
+            foldRequest,
+            readOnlyFileHandle: foldDescriptor,
+            client: fixture.owner
+        )
+        try foldDescriptor.close()
+        let folded = try sourceObservationRuntimeResult(foldResponse, for: foldRequest)
+        #expect(folded.disposition == .attached)
+        #expect(folded.canonicalImageID == canonicalImageID)
+        #expect(folded.contentSHA256 == mirrorDigest)
+
+        // Exactly one canonical image remains; the pending card is gone and
+        // the original observation now references the mirror's image.
+        let images = try await store.load().images
+        #expect(images.map(\.id) == [canonicalImageID])
+        #expect(!images.contains { $0.id == pendingImageID })
+        let finalState = try await fixture.catalogState()
+        #expect(finalState.observation.identity?.state == .attached)
+        #expect(finalState.observation.identity?.canonicalImageID == canonicalImageID)
+        #expect(finalState.observation.identity?.contentSHA256 == mirrorDigest)
+        let locationListing = try await store.listImageLocations(for: canonicalImageID)
+        #expect(locationListing.locations.count == 2)
+    }
+
     @Test("preparation copies exact referenced bytes, preserves the source, and replays durably")
     func preparationCreatesManagedPrimaryAndPreservesReference() async throws {
         let fixture = try await SourceObservationRuntimeFixture.make()

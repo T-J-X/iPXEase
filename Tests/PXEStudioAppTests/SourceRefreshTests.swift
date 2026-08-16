@@ -754,6 +754,98 @@ struct SourceRefreshTests {
         #expect(model.operations.history.first?.outcome == .succeeded)
     }
 
+    @Test("the folder fast add admits an unverified ISO from folder metadata")
+    func fastAddAdmitsUnverifiedObservationFromFolderMetadata() async throws {
+        let source = makeSource()
+        let observedAt = Date(timeIntervalSince1970: 1_786_450_000)
+        let observation = makeObservation(
+            source: source,
+            filename: "fast-add.iso",
+            observedAt: observedAt
+        )
+        #expect(observation.identity == nil)
+        let canonicalImageID = UUID()
+        let imageLocationID = UUID()
+        let verifiedAt = observedAt.addingTimeInterval(10)
+        let result = LibrarySourceObservationReconciliationResult(
+            commandID: UUID(),
+            sourceID: source.id,
+            observationID: observation.id,
+            sourceRevision: source.revision + 1,
+            observationFingerprintSHA256: observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            verifiedByteCount: observation.byteCount,
+            verifiedAt: verifiedAt,
+            disposition: .admittedReferenced,
+            canonicalImageID: canonicalImageID,
+            imageLocationID: imageLocationID,
+            catalogRevision: 1
+        )
+        var refreshedSource = source
+        refreshedSource.revision = result.sourceRevision
+        var refreshedObservation = observation
+        refreshedObservation.identity = result.identity
+
+        let service = StudioServiceStub()
+        service.librarySourceReferenceAdmissionResults = [.success(result)]
+        service.librarySourceListingResults = [.success(.init(
+            sources: [refreshedSource],
+            discoveredImages: [refreshedObservation]
+        ))]
+        let model = authorizedModel(service: service)
+        var refreshedSnapshot = model.snapshot
+        refreshedSnapshot.revision += 1
+        refreshedSnapshot.generatedAt = model.snapshot.generatedAt.addingTimeInterval(1)
+        refreshedSnapshot.images = [makeReferencedImage(
+            id: canonicalImageID,
+            checksum: "",
+            importedAt: verifiedAt
+        )]
+        service.refreshSnapshotResults = [.success(refreshedSnapshot)]
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [observation]
+
+        model.fastAddLibrarySourceObservationAsReference(observation.id)
+        await waitUntil {
+            service.admittedLibrarySourceObservations.count == 1
+                && !model.isScanningLibrarySource
+        }
+
+        let call = try #require(service.admittedLibrarySourceObservations.first)
+        #expect(call.source.id == source.id)
+        #expect(call.observation.id == observation.id)
+        #expect(call.preferMetadataVerification == true)
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(model.snapshot.images.map(\.id) == [canonicalImageID])
+        #expect(model.discoveredLibraryImages.first?.identity == result.identity)
+        #expect(model.librarySources.first?.revision == result.sourceRevision)
+        #expect(model.librarySourceFailure == nil)
+        #expect(model.presentedError == nil)
+        #expect(model.operations.history.first?.label == "Adding fast-add.iso from folder metadata…")
+        #expect(model.operations.history.first?.outcome == .succeeded)
+    }
+
+    @Test("the folder fast add requires an observation without an identity")
+    func fastAddRequiresUnverifiedObservation() {
+        let source = makeSource()
+        let observedAt = Date(timeIntervalSince1970: 1_786_460_000)
+        let verified = makeVerifiedUnmatchedObservation(
+            source: source,
+            filename: "already-verified.iso",
+            observedAt: observedAt
+        )
+        let service = StudioServiceStub()
+        let model = authorizedModel(service: service)
+        model.librarySources = [source]
+        model.discoveredLibraryImages = [verified]
+
+        model.fastAddLibrarySourceObservationAsReference(verified.id)
+
+        #expect(service.admittedLibrarySourceObservations.isEmpty)
+        #expect(model.operations.history.isEmpty)
+        #expect(!model.isScanningLibrarySource)
+    }
+
     @Test("a failed referenced admission retains verified unmatched evidence")
     func referenceAdmissionFailureRetainsVerificationEvidence() async throws {
         let source = makeSource()

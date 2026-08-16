@@ -94,6 +94,10 @@ public enum LibrarySourceObservationReconciliationDisposition: String, Codable, 
     case verifiedUnmatched
     case attached
     case admittedReferenced
+    /// A metadata-fast (pendingVerification) referenced card was upgraded in
+    /// place by the full content verification: the exact digest and the
+    /// classification now bind the same canonical image.
+    case upgradedVerification
 }
 
 public enum LibrarySourceObservationReconciliationIntent: String, Codable, CaseIterable, Hashable, Sendable {
@@ -341,7 +345,7 @@ public struct LibrarySourceObservationReconciliationResult: Codable, Hashable, S
     public var identity: LibrarySourceObservationIdentity {
         let state: LibrarySourceObservationIdentityState = switch disposition {
             case .verifiedUnmatched: .verifiedUnmatched
-            case .attached, .admittedReferenced: .attached
+            case .attached, .admittedReferenced, .upgradedVerification: .attached
         }
         return LibrarySourceObservationIdentity(
             state: state,

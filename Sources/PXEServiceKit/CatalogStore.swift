@@ -2360,16 +2360,52 @@ public actor CatalogStore {
                 )
             }
 
-            var canonicalImageID = contentSHA256.flatMap {
+            let contentMatch = contentSHA256.flatMap {
                 try? matchingCanonicalImageID(
                     contentSHA256: $0,
                     byteCount: verifiedByteCount,
                     in: database
                 )
             }
+            var canonicalImageID: UUID? = contentMatch
             let disposition: PXECore.LibrarySourceObservationReconciliationDisposition
             let imageLocationID: UUID?
-            if let canonicalImageID {
+            if request.intent == .verifyOnly,
+               let contentSHA256,
+               let pendingIdentity = observation.identity,
+               pendingIdentity.state == .pendingVerification,
+               let pendingImageID = pendingIdentity.canonicalImageID {
+                // The metadata-fast card upgrades in place with the exact
+                // digest and the mounted-evidence classification; when the
+                // bytes already match another canonical image, the pending
+                // card folds into it instead of duplicating.
+                let upgrade = try upgradePendingReferencedImage(
+                    pendingImageID: pendingImageID,
+                    observation: observation,
+                    source: source,
+                    request: request,
+                    contentSHA256: contentSHA256,
+                    verifiedByteCount: verifiedByteCount,
+                    verifiedAt: verifiedAt,
+                    classification: classification,
+                    matchingImageID: contentMatch,
+                    in: database
+                )
+                canonicalImageID = upgrade.canonicalImageID
+                imageLocationID = upgrade.imageLocationID
+                disposition = upgrade.disposition
+                try persistObservationIdentity(
+                    observationID: observation.id,
+                    state: .attached,
+                    observationFingerprintSHA256: observationFingerprintSHA256,
+                    contentSHA256: contentSHA256,
+                    verifiedByteCount: verifiedByteCount,
+                    verifiedAt: verifiedAt,
+                    canonicalImageID: upgrade.canonicalImageID,
+                    imageLocationID: upgrade.imageLocationID,
+                    in: database
+                )
+            } else if let canonicalImageID {
                 let locationID = try attachOrReuseReconciledLocation(
                     observation: observation,
                     source: source,
@@ -4051,31 +4087,18 @@ public actor CatalogStore {
             .lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = filenameStem.isEmpty ? observation.filename : filenameStem
-        // Family-aware admission: the classification comes from the folder
-        // metadata (filename), so a known distribution reaches Ready and its
-        // initial boot profile immediately; the pending content verification
-        // is surfaced honestly in the status message.
+        // Family-aware admission: the mounted-evidence classification records
+        // the family verdict, but a referenced-only card stays actionRequired
+        // (schema 13: referenced-only images must not claim bootability until
+        // preparation creates the managed primary). The pending content
+        // verification is surfaced honestly in the status message.
         let pendingVerification = contentSHA256 == nil
-        let classification = ISOClassification(
-            family: classification.family,
-            displayName: classification.displayName.isEmpty ? displayName : classification.displayName,
-            version: classification.version,
-            architecture: classification.architecture,
-            supportedFirmware: classification.supportedFirmware,
-            observedFirmware: classification.observedFirmware,
-            requiredRelativePaths: classification.requiredRelativePaths,
-            recommendation: pendingVerification
-                ? "Added from \(source.name). Full content verification is pending; the reference is attached from the folder metadata."
-                : classification.recommendation,
-            recipeID: classification.recipeID,
-            kernelArguments: classification.kernelArguments,
-            recipePackID: classification.recipePackID,
-            recipePackVersion: classification.recipePackVersion,
-            recipePackManifestSHA256: classification.recipePackManifestSHA256,
-            windowsMedia: classification.windowsMedia,
-            partitionLayout: classification.partitionLayout
+        let classification = admissionClassification(
+            classification,
+            displayName: displayName,
+            sourceName: source.name,
+            pendingVerification: pendingVerification
         )
-        let hasFirmwareEvidence = !classification.supportedFirmware.isEmpty
         let image = ManagedBootImage(
             id: canonicalImageID,
             originalFilename: observation.filename,
@@ -4084,12 +4107,13 @@ public actor CatalogStore {
             sha256: contentSHA256,
             importedAt: verifiedAt,
             classification: classification,
-            state: hasFirmwareEvidence ? .ready : .actionRequired,
+            state: .actionRequired,
             statusMessage: pendingVerification
                 ? "Added from \(source.name). Verification pending - the exact content hash runs in the background."
                 : "Added from \(source.name)."
         )
         try upsertCanonicalImage(image, sortOrder: Int(imageCount), into: database)
+        try replaceImageChildren(for: image, in: database)
         try insertReferencedLocation(
             id: locationID,
             canonicalImageID: canonicalImageID,
@@ -4102,6 +4126,149 @@ public actor CatalogStore {
             into: database
         )
         return (canonicalImageID, locationID)
+    }
+
+    private func admissionClassification(
+        _ classification: ISOClassification,
+        displayName fallbackDisplayName: String,
+        sourceName: String,
+        pendingVerification: Bool
+    ) -> ISOClassification {
+        ISOClassification(
+            family: classification.family,
+            displayName: classification.displayName.isEmpty
+                ? fallbackDisplayName
+                : classification.displayName,
+            version: classification.version,
+            architecture: classification.architecture,
+            supportedFirmware: classification.supportedFirmware,
+            observedFirmware: classification.observedFirmware,
+            requiredRelativePaths: classification.requiredRelativePaths,
+            recommendation: pendingVerification
+                ? "Added from \(sourceName). Full content verification is pending; the reference is attached from the folder metadata."
+                : classification.recommendation,
+            recipeID: classification.recipeID,
+            kernelArguments: classification.kernelArguments,
+            recipePackID: classification.recipePackID,
+            recipePackVersion: classification.recipePackVersion,
+            recipePackManifestSHA256: classification.recipePackManifestSHA256,
+            windowsMedia: classification.windowsMedia,
+            partitionLayout: classification.partitionLayout
+        )
+    }
+
+    private struct PendingReferencedImageRow {
+        let contentSHA256: String?
+        let byteCount: Int64
+        let sortOrder: Int
+        let importedAt: Date
+    }
+
+    private func readPendingReferencedImageRow(
+        _ imageID: UUID,
+        in database: OpaquePointer
+    ) throws -> PendingReferencedImageRow {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT content_sha256, byte_count, sort_order, imported_at FROM canonical_image WHERE id = ?",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "prepare pending referenced image read", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(imageID.uuidString, at: 1, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind pending referenced image read", operation: .read)
+        }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW:
+            let row = PendingReferencedImageRow(
+                contentSHA256: text(at: 0, from: statement),
+                byteCount: sqlite3_column_int64(statement, 1),
+                sortOrder: Int(sqlite3_column_int(statement, 2)),
+                importedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 3))
+            )
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt(
+                    "A pending referenced image resolved to more than one row."
+                )
+            }
+            return row
+        case SQLITE_DONE:
+            throw ServiceError.catalogCorrupt(
+                "A pendingVerification identity references a missing canonical image."
+            )
+        default:
+            throw currentSQLiteError(database, context: "read pending referenced image", operation: .read)
+        }
+    }
+
+    /// The metadata-fast (pendingVerification) card upgrade: the full content
+    /// verification binds the exact digest and the mounted-evidence
+    /// classification to the same canonical image, or folds the pending card
+    /// into an existing canonical image when the exact bytes already match.
+    private func upgradePendingReferencedImage(
+        pendingImageID: UUID,
+        observation: PXECore.DiscoveredLibraryImage,
+        source: PXECore.LibrarySource,
+        request: PXECore.LibrarySourceObservationReconciliationRequest,
+        contentSHA256: String,
+        verifiedByteCount: Int64,
+        verifiedAt: Date,
+        classification: ISOClassification,
+        matchingImageID: UUID?,
+        in database: OpaquePointer
+    ) throws -> (canonicalImageID: UUID, imageLocationID: UUID?, disposition: PXECore.LibrarySourceObservationReconciliationDisposition) {
+        let pendingRow = try readPendingReferencedImageRow(pendingImageID, in: database)
+        guard pendingRow.contentSHA256 == nil else {
+            throw ServiceError.catalogCorrupt(
+                "A pendingVerification identity references a fully-hashed canonical image."
+            )
+        }
+        guard pendingRow.byteCount == verifiedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The referenced ISO changed after its metadata-fast admission. Re-scan the ISO folder and verify again."
+            )
+        }
+        if let matchingImageID {
+            let locationID = try attachOrReuseReconciledLocation(
+                observation: observation,
+                source: source,
+                canonicalImageID: matchingImageID,
+                request: request,
+                verifiedAt: verifiedAt,
+                in: database
+            )
+            try deleteCanonicalImage(pendingImageID, from: database)
+            return (matchingImageID, locationID, .attached)
+        }
+        let filenameStem = URL(fileURLWithPath: observation.filename)
+            .deletingPathExtension()
+            .lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = filenameStem.isEmpty ? observation.filename : filenameStem
+        let effectiveClassification = admissionClassification(
+            classification,
+            displayName: displayName,
+            sourceName: source.name,
+            pendingVerification: false
+        )
+        let image = ManagedBootImage(
+            id: pendingImageID,
+            originalFilename: observation.filename,
+            storedFilename: nil,
+            byteCount: verifiedByteCount,
+            sha256: contentSHA256,
+            importedAt: pendingRow.importedAt,
+            classification: effectiveClassification,
+            state: .actionRequired,
+            statusMessage: "Added from \(source.name)."
+        )
+        try upsertCanonicalImage(image, sortOrder: pendingRow.sortOrder, into: database)
+        try replaceImageChildren(for: image, in: database)
+        return (pendingImageID, observation.identity?.imageLocationID, .upgradedVerification)
     }
 
     private func replayAttachedLocationIsValid(

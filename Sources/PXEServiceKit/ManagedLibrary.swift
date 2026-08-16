@@ -74,6 +74,7 @@ public actor ManagedLibrary {
     private let recipePackVerificationContext: RecipePackVerificationContext
     private let mounter: (any DiskImageMounting)?
     private let mountLedger: DiskImageMountLedger
+    private let sourceInspectionMountLedger: DiskImageMountLedger
     private let faultInjector: @Sendable (ManagedLibraryFaultPoint) throws -> Void
     private let availableCapacity: @Sendable (URL) throws -> Int64?
     private var cachedCatalog: ImageCatalog?
@@ -177,6 +178,11 @@ public actor ManagedLibrary {
         self.mountLedger = try DiskImageMountLedger(
             ledgerURL: canonicalState.appendingPathComponent("iso-mount.json"),
             allowedImagesRoot: canonicalImages
+        )
+        self.sourceInspectionMountLedger = try DiskImageMountLedger(
+            ledgerURL: canonicalState.appendingPathComponent("source-iso-mount.json"),
+            allowedImagesRoot: canonicalImages,
+            allowExternalSourceISOs: true
         )
     }
 
@@ -487,6 +493,91 @@ public actor ManagedLibrary {
             packVersion: active.manifest.version.description,
             manifestSHA256: active.manifestSHA256
         ).classify(sourceFilename: sourceFilename, mountedAt: root)
+    }
+
+    /// Mounted-evidence classification for the full content-verification path
+    /// (design 13c): the deterministic classifier needs mounted volume
+    /// evidence for a family verdict, and filename-only classification stays
+    /// actionRequired. The source ISO is mounted read-only, cross-checked
+    /// against the verified descriptor seal, classified, and detached before
+    /// the commit revalidation runs. Inspection failure is advisory: the
+    /// admission falls back to the filename-only classification.
+    private func classifySourceObservationWithMountedEvidence(
+        bookmarkData: Data,
+        sourceFilename: String,
+        expectedSeal: DescriptorSeal
+    ) async throws -> ISOClassification {
+        guard let mounter else {
+            return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
+        }
+        var mountedImage: MountedDiskImage?
+        do {
+            let imageURL = try Self.resolveSourceObservationBookmark(bookmarkData)
+            var metadata = stat()
+            guard lstat(imageURL.path, &metadata) == 0,
+                  (try? Self.descriptorSeal(metadata)) == expectedSeal else {
+                return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
+            }
+            try sourceInspectionMountLedger.recordProvisional(imageURL: imageURL)
+            let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+            mountedImage = mounted
+            do {
+                try sourceInspectionMountLedger.recordAttached(imageURL: imageURL, mounted: mounted)
+            } catch {
+                if (try? await mounter.unmount(mounted)) != nil {
+                    try? sourceInspectionMountLedger.clear()
+                }
+                throw error
+            }
+            let classification = try await classifyISO(
+                sourceFilename: sourceFilename,
+                mountedAt: mounted.mountPoint
+            )
+            try await mounter.unmount(mounted)
+            try sourceInspectionMountLedger.clear()
+            return classification
+        } catch is CancellationError {
+            if let mountedImage {
+                if (try? await mounter.unmount(mountedImage)) != nil {
+                    try? sourceInspectionMountLedger.clear()
+                }
+            } else {
+                try? await sourceInspectionMountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+            }
+            throw CancellationError()
+        } catch {
+            if let mountedImage {
+                if (try? await mounter.unmount(mountedImage)) != nil {
+                    try? sourceInspectionMountLedger.clear()
+                }
+            } else {
+                try? await sourceInspectionMountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+            }
+            return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
+        }
+    }
+
+    private static func resolveSourceObservationBookmark(_ bookmarkData: Data) throws -> URL {
+        var bookmarkIsStale = false
+        let url: URL
+        do {
+            url = try URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope, .withoutUI],
+                relativeTo: nil,
+                bookmarkDataIsStale: &bookmarkIsStale
+            )
+        } catch {
+            throw ServiceError.importFailed(
+                "The source-observation bookmark could not be resolved safely."
+            )
+        }
+        guard !bookmarkIsStale else {
+            throw ServiceError.importFailed(
+                "The source-observation bookmark is stale. Re-scan the ISO folder and try again."
+            )
+        }
+        return url
     }
 
     private func activeReadinessValidator(
@@ -1703,9 +1794,10 @@ public actor ManagedLibrary {
             expectedSHA256: request.admissionEvidence?.contentSHA256,
             label: "source-observed ISO"
         )
-        let classification = try await classifyISO(
+        let classification = try await classifySourceObservationWithMountedEvidence(
+            bookmarkData: request.bookmarkData,
             sourceFilename: observation.filename,
-            mountedAt: nil
+            expectedSeal: verification.seal
         )
         return .verified(VerifiedLibrarySourceObservation(
             request: request,
@@ -1752,9 +1844,11 @@ public actor ManagedLibrary {
                 )
             }
         )
-        if result.result.disposition == .admittedReferenced {
-            // Admission adds a canonical image outside the legacy whole-catalog
-            // save path. Force the next snapshot to rebuild the projection.
+        if result.result.disposition == .admittedReferenced
+            || result.result.disposition == .upgradedVerification {
+            // Admission or in-place verification upgrade adds or mutates a
+            // canonical image outside the legacy whole-catalog save path.
+            // Force the next snapshot to rebuild the projection.
             cachedCatalog = nil
         } else {
             cachedCatalog?.revision = result.result.catalogRevision

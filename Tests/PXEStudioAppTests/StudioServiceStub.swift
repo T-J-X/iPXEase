@@ -34,7 +34,11 @@ final class StudioServiceStub: StudioServiceFacade {
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
     var prunedLibrarySourceCaches: [StudioLibrarySource] = []
     var reconciledLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
-    var admittedLibrarySourceObservations: [(source: StudioLibrarySource, observation: StudioDiscoveredLibraryImage)] = []
+    var admittedLibrarySourceObservations: [(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        preferMetadataVerification: Bool
+    )] = []
     var referencedImagePreparationCalls: [(
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage,
@@ -335,9 +339,14 @@ final class StudioServiceStub: StudioServiceFacade {
 
     func addLibrarySourceObservationAsReference(
         source: StudioLibrarySource,
-        observation: StudioDiscoveredLibraryImage
+        observation: StudioDiscoveredLibraryImage,
+        preferMetadataVerification: Bool = false
     ) async throws -> LibrarySourceObservationReconciliationResult {
-        admittedLibrarySourceObservations.append((source, observation))
+        admittedLibrarySourceObservations.append((
+            source,
+            observation,
+            preferMetadataVerification
+        ))
         guard !librarySourceReferenceAdmissionResults.isEmpty else { throw StubError.unimplemented }
         return try librarySourceReferenceAdmissionResults.removeFirst().get()
     }
