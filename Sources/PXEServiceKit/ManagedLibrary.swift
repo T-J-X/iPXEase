@@ -32,6 +32,9 @@ struct VerifiedLibrarySourceObservation: Equatable, Sendable {
     let contentSHA256: String?
     let verifiedByteCount: Int64
     let verifiedAt: Date
+    /// Admission-time classification from the folder metadata (filename).
+    /// Family-aware readiness and the initial boot profile derive from it.
+    let classification: ISOClassification
 }
 
 private struct LibrarySourceDerivedCacheManifest: Codable, Sendable {
@@ -1676,6 +1679,10 @@ public actor ManagedLibrary {
                     fileBookmarkData: request.bookmarkData,
                     label: "source-observed ISO"
                 )
+            let classification = try await classifyISO(
+                sourceFilename: observation.filename,
+                mountedAt: nil
+            )
             return .verified(VerifiedLibrarySourceObservation(
                 request: request,
                 source: source,
@@ -1684,7 +1691,8 @@ public actor ManagedLibrary {
                 observationFingerprintSHA256: observationFingerprintSHA256,
                 contentSHA256: nil,
                 verifiedByteCount: metadataVerification.byteCount,
-                verifiedAt: Self.durableMillisecondDate(Date())
+                verifiedAt: Self.durableMillisecondDate(Date()),
+                classification: classification
             ))
         }
         let verification = try await ReadOnlyISODescriptorVerifier.verifySourceObservation(
@@ -1695,6 +1703,10 @@ public actor ManagedLibrary {
             expectedSHA256: request.admissionEvidence?.contentSHA256,
             label: "source-observed ISO"
         )
+        let classification = try await classifyISO(
+            sourceFilename: observation.filename,
+            mountedAt: nil
+        )
         return .verified(VerifiedLibrarySourceObservation(
             request: request,
             source: source,
@@ -1703,7 +1715,8 @@ public actor ManagedLibrary {
             observationFingerprintSHA256: observationFingerprintSHA256,
             contentSHA256: verification.sha256,
             verifiedByteCount: verification.byteCount,
-            verifiedAt: Self.durableMillisecondDate(Date())
+            verifiedAt: Self.durableMillisecondDate(Date()),
+            classification: classification
         ))
     }
 
@@ -1727,6 +1740,7 @@ public actor ManagedLibrary {
             contentSHA256: verification.contentSHA256,
             verifiedByteCount: verification.verifiedByteCount,
             verifiedAt: verification.verifiedAt,
+            classification: verification.classification,
             deadline: deadline,
             precommitValidation: {
                 try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(

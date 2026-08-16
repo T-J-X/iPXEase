@@ -260,12 +260,25 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
                 )
             }
         case .addReference:
-            guard let admissionEvidence else {
-                throw LibrarySourceContractError.invalid(
-                    "Adding a referenced image requires the exact prior verification evidence."
-                )
+            if preferMetadataVerification {
+                // Metadata-fast admission: the evidence carries the folder
+                // metadata binding (fingerprint + byte count) without a
+                // content digest; the full hash upgrades it later.
+                guard let admissionEvidence,
+                      admissionEvidence.contentSHA256 == nil else {
+                    throw LibrarySourceContractError.invalid(
+                        "Metadata-fast admission requires metadata-only admission evidence."
+                    )
+                }
+                try admissionEvidence.validate()
+            } else {
+                guard let admissionEvidence else {
+                    throw LibrarySourceContractError.invalid(
+                        "Adding a referenced image requires the exact prior verification evidence."
+                    )
+                }
+                try admissionEvidence.validate()
             }
-            try admissionEvidence.validate()
         }
     }
 
@@ -364,14 +377,26 @@ public struct LibrarySourceObservationReconciliationResult: Codable, Hashable, S
                 )
             }
         case .addReference:
-            guard disposition == .attached || disposition == .admittedReferenced,
-                  let evidence = request.admissionEvidence,
-                  evidence.observationFingerprintSHA256 == observationFingerprintSHA256,
-                  evidence.contentSHA256 == contentSHA256,
-                  evidence.verifiedByteCount == verifiedByteCount else {
+            guard disposition == .attached || disposition == .admittedReferenced else {
                 throw LibrarySourceContractError.invalid(
                     "The referenced-image admission result is not bound to its verified evidence."
                 )
+            }
+            if let evidence = request.admissionEvidence {
+                guard evidence.observationFingerprintSHA256 == observationFingerprintSHA256,
+                      evidence.contentSHA256 == contentSHA256,
+                      evidence.verifiedByteCount == verifiedByteCount else {
+                    throw LibrarySourceContractError.invalid(
+                        "The referenced-image admission result is not bound to its verified evidence."
+                    )
+                }
+            } else {
+                guard request.preferMetadataVerification,
+                      contentSHA256 == nil else {
+                    throw LibrarySourceContractError.invalid(
+                        "The referenced-image admission result is not bound to its verified evidence."
+                    )
+                }
             }
         }
     }

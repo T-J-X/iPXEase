@@ -209,6 +209,26 @@ demand in Advanced mode:
   operator's identity; the deterministic core works with zero model
   dependency.
 
+## 13d. Bundled model, zero runtime downloads (operator-directed)
+
+**DECIDED: Core ML.** The tiny model ships INSIDE the .app - no user download
+of weights or runtime, mirroring the operator's Discord-bot bundling
+precedent:
+
+- The Gemma 3 270M weights are converted to `.mlmodelc` at build time by a
+  build-phase script (coremltools on the operator's machine, like
+  fetch-boot-assets.sh / build-dnsmasq.sh) and bundled in Resources
+  (~250-300MB). The app uses only Apple frameworks (CoreML + ANE) - no MLX,
+  no third-party runtime, no first-run warmup.
+- **Alternative**: mlx-swift or llama.cpp vendored as build-time SPM
+  dependencies compiled into the binary (no runtime download; mlx has a
+  one-time Metal kernel warmup). Same vendoring pattern as dnsmasq.
+- The "download" happens once on the build machine; the user receives the
+  model inside the .app. Gemma license recorded in THIRD_PARTY_NOTICES.md
+  with the conversion script and source-offer entry.
+- Load/unload on demand: the model maps in for the ~50-150 token evidence
+  transform and unmaps afterwards (~180-300MB resident while active).
+
 ## 14. Constraints / risks (original)
 
 - macOS app sandbox: needs `com.apple.security.network.server` (bind 4011/8080) +

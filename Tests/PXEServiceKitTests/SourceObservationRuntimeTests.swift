@@ -164,6 +164,72 @@ struct SourceObservationRuntimeTests {
         #expect(try Data(contentsOf: fixture.observedISO) == fixture.observedBytes)
     }
 
+    @Test("metadata-fast admission attaches the card immediately with the pending note")
+    func metadataFastAdmissionClassifiesAndReadies() async throws {
+        let fixture = try await SourceObservationRuntimeFixture.make(
+            filename: "ubuntu-24.04.4-desktop-amd64.iso"
+        )
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let runtime = try await fixture.authorizedRuntime()
+
+        var fastPayload = fixture.reconciliation
+        fastPayload.intent = .addReference
+        fastPayload.admissionEvidence = .init(
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            verifiedByteCount: fixture.observation.byteCount
+        )
+        fastPayload.sourceLease = try sourceObservationRuntimeLease(
+            for: fastPayload,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        fastPayload.preferMetadataVerification = true
+        let request = DaemonXPCRequest(
+            commandID: UUID(uuidString: "D2215C2A-9C1E-4A63-B5B2-3EF3A7B24E11")!,
+            payload: .reconcileLibrarySourceObservation(fastPayload)
+        )
+        let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
+        let response = await runtime.reconcileLibrarySourceObservation(
+            request,
+            readOnlyFileHandle: descriptor,
+            client: fixture.owner
+        )
+        try descriptor.close()
+        let admitted = try sourceObservationRuntimeResult(response, for: request)
+        #expect(admitted.disposition == .admittedReferenced)
+        #expect(admitted.contentSHA256 == nil)
+        let imageID = try #require(admitted.canonicalImageID)
+
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        let image = try #require(try await store.load().images.first { $0.id == imageID })
+        #expect(image.storedFilename == nil)
+        // The deterministic classifier requires mounted-volume evidence for a
+        // family verdict; the filename-only admission stays actionRequired
+        // until the verification upgrade (mount evidence or the LLM tier).
+        #expect(image.state == .actionRequired)
+        #expect(image.statusMessage?.contains("Verification pending") == true)
+
+        let snapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
+        let snapshotResponse = await runtime.handle(snapshotRequest, client: fixture.owner)
+        guard case .snapshot(let snapshot) = try snapshotResponse.successPayload(
+            for: snapshotRequest
+        ) else {
+            Issue.record("The snapshot returned an unexpected payload")
+            return
+        }
+        let projected = try #require(snapshot.images.first { $0.id == imageID })
+        // The card is present immediately; the family-aware profile follows
+        // the classification upgrade (the pending verification).
+        #expect(projected.status == .actionRequired)
+        #expect(snapshot.profiles.allSatisfy { $0.imageID != imageID })
+
+        // The observation carries the pending verification state.
+        let current = try await fixture.catalogState()
+        #expect(current.observation.identity?.state == .pendingVerification)
+    }
+
     @Test("preparation copies exact referenced bytes, preserves the source, and replays durably")
     func preparationCreatesManagedPrimaryAndPreservesReference() async throws {
         let fixture = try await SourceObservationRuntimeFixture.make()
@@ -837,7 +903,7 @@ private struct SourceObservationRuntimeFixture {
     let policy: ManagementOwnerPolicy
     let owner: DaemonXPCClientIdentity
 
-    static func make() async throws -> Self {
+    static func make(filename: String = "observed.iso") async throws -> Self {
         let parentRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
             "PXESourceObservationRuntimeTests-\(UUID().uuidString)",
             isDirectory: true
@@ -848,7 +914,7 @@ private struct SourceObservationRuntimeFixture {
 
         let sourceRoot = parentRoot.appendingPathComponent("User ISOs", isDirectory: true)
         try FileManager.default.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
-        let observedISO = sourceRoot.appendingPathComponent("observed.iso")
+        let observedISO = sourceRoot.appendingPathComponent(filename)
         let observedBytes = Data((0..<65_793).map { UInt8(truncatingIfNeeded: $0 &* 29) })
         try observedBytes.write(to: observedISO)
         let sourceBookmark = try sourceObservationRuntimeBookmark(for: sourceRoot)

@@ -159,7 +159,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 18
+    static let databaseSchemaVersion: Int32 = 19
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -2295,6 +2295,7 @@ public actor CatalogStore {
         contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
+        classification: ISOClassification = ISOClassification(family: .unknown, displayName: ""),
         deadline: Date = .distantFuture,
         precommitValidation: @Sendable () throws -> Void = {},
         commitDecisionClock: @Sendable () -> Date = Date.init
@@ -2412,6 +2413,7 @@ public actor CatalogStore {
                     contentSHA256: contentSHA256,
                     verifiedByteCount: verifiedByteCount,
                     verifiedAt: verifiedAt,
+                    classification: classification,
                     in: database
                 )
                 canonicalImageID = admitted.canonicalImageID
@@ -3946,6 +3948,20 @@ public actor CatalogStore {
         matches observation: PXECore.DiscoveredLibraryImage
     ) throws {
         guard request.intent == .addReference else { return }
+        if request.preferMetadataVerification {
+            // Metadata-fast admission: the reference attaches from the folder
+            // metadata; the full-hash verification upgrades it later.
+            if let expected = request.admissionEvidence {
+                guard expected.observationFingerprintSHA256 == observation.observationFingerprintSHA256,
+                      expected.contentSHA256 == nil,
+                      expected.verifiedByteCount == observation.byteCount else {
+                    throw ServiceError.invalidConfiguration(
+                        "The discovered ISO metadata no longer matches the admission evidence."
+                    )
+                }
+            }
+            return
+        }
         guard let expected = request.admissionEvidence,
               let identity = observation.identity,
               identity.state == .verifiedUnmatched,
@@ -4015,6 +4031,7 @@ public actor CatalogStore {
         contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
+        classification: ISOClassification,
         in database: OpaquePointer
     ) throws -> (canonicalImageID: UUID, locationID: UUID) {
         let imageCount = try scalarInt64(
@@ -4034,7 +4051,31 @@ public actor CatalogStore {
             .lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = filenameStem.isEmpty ? observation.filename : filenameStem
-        let statusMessage = "Referenced ISO added from \(source.name). Prepare and verify its support assets before creating or enabling a boot profile."
+        // Family-aware admission: the classification comes from the folder
+        // metadata (filename), so a known distribution reaches Ready and its
+        // initial boot profile immediately; the pending content verification
+        // is surfaced honestly in the status message.
+        let pendingVerification = contentSHA256 == nil
+        let classification = ISOClassification(
+            family: classification.family,
+            displayName: classification.displayName.isEmpty ? displayName : classification.displayName,
+            version: classification.version,
+            architecture: classification.architecture,
+            supportedFirmware: classification.supportedFirmware,
+            observedFirmware: classification.observedFirmware,
+            requiredRelativePaths: classification.requiredRelativePaths,
+            recommendation: pendingVerification
+                ? "Added from \(source.name). Full content verification is pending; the reference is attached from the folder metadata."
+                : classification.recommendation,
+            recipeID: classification.recipeID,
+            kernelArguments: classification.kernelArguments,
+            recipePackID: classification.recipePackID,
+            recipePackVersion: classification.recipePackVersion,
+            recipePackManifestSHA256: classification.recipePackManifestSHA256,
+            windowsMedia: classification.windowsMedia,
+            partitionLayout: classification.partitionLayout
+        )
+        let hasFirmwareEvidence = !classification.supportedFirmware.isEmpty
         let image = ManagedBootImage(
             id: canonicalImageID,
             originalFilename: observation.filename,
@@ -4042,13 +4083,11 @@ public actor CatalogStore {
             byteCount: verifiedByteCount,
             sha256: contentSHA256,
             importedAt: verifiedAt,
-            classification: ISOClassification(
-                family: .unknown,
-                displayName: displayName,
-                recommendation: "Classify and prepare this referenced ISO before advertising it to PXE clients."
-            ),
-            state: .actionRequired,
-            statusMessage: statusMessage
+            classification: classification,
+            state: hasFirmwareEvidence ? .ready : .actionRequired,
+            statusMessage: pendingVerification
+                ? "Added from \(source.name). Verification pending - the exact content hash runs in the background."
+                : "Added from \(source.name)."
         )
         try upsertCanonicalImage(image, sortOrder: Int(imageCount), into: database)
         try insertReferencedLocation(
@@ -4723,11 +4762,12 @@ public actor CatalogStore {
             guard let fingerprint = text(at: 12, from: statement),
                   let stateText = text(at: 13, from: statement),
                   let state = PXECore.LibrarySourceObservationIdentityState(rawValue: stateText),
-                  let contentSHA256 = text(at: 14, from: statement),
                   sqlite3_column_type(statement, 15) != SQLITE_NULL,
                   sqlite3_column_type(statement, 16) != SQLITE_NULL else {
                 throw ServiceError.catalogCorrupt("A source-observation identity row is invalid.")
             }
+            // Nil for the metadata-fast pending-verification identity.
+            let contentSHA256 = text(at: 14, from: statement)
             let canonicalImageID: UUID?
             if let canonicalText = text(at: 17, from: statement) {
                 guard let parsed = UUID(uuidString: canonicalText) else {
@@ -4965,6 +5005,10 @@ public actor CatalogStore {
         if migratedVersion == 17 {
             try migrateFromVersionSeventeen(database, operation: operation)
             migratedVersion = 18
+        }
+        if migratedVersion == 18 {
+            try migrateFromVersionEighteen(database, operation: operation)
+            migratedVersion = 19
         }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
@@ -6439,6 +6483,213 @@ public actor CatalogStore {
         committed = true
     }
 
+    /// Schema 18 -> 19: canonical_image.content_sha256 becomes nullable so the
+    /// metadata-fast referenced admission (pendingVerification) can persist a
+    /// canonical image whose exact content digest is not yet known. SQLite
+    /// cannot drop a column constraint in place, so the table is rebuilt.
+    private func migrateFromVersionEighteen(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        // The table rebuilds DROP the legacy tables; with foreign keys
+        // enabled the DROP cascades into image_location and the identity
+        // rows. PRAGMA foreign_keys is a no-op inside a transaction, so it
+        // is toggled around the migration's transaction.
+        try execute("PRAGMA foreign_keys = OFF", on: database, operation: operation)
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        try execute("DROP INDEX IF EXISTS canonical_image_display_name", on: database, operation: operation)
+        try execute("DROP INDEX IF EXISTS canonical_image_content_sha256", on: database, operation: operation)
+        try execute(
+            """
+            CREATE TABLE canonical_image_v19 (
+                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+                content_sha256 TEXT CHECK (
+                    content_sha256 IS NULL OR
+                    (length(content_sha256) = 64 AND lower(content_sha256) = content_sha256)
+                ),
+                original_filename TEXT NOT NULL CHECK (length(original_filename) BETWEEN 1 AND 255),
+                byte_count INTEGER NOT NULL CHECK (byte_count > 0),
+                sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
+                imported_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                os_family TEXT NOT NULL,
+                display_name TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 255),
+                release TEXT CHECK (release IS NULL OR length(release) <= 128),
+                architecture TEXT NOT NULL,
+                state TEXT NOT NULL CHECK (
+                    state IN ('importing', 'ready', 'actionRequired', 'unsupported', 'failed')
+                ),
+                status_message TEXT CHECK (status_message IS NULL OR length(status_message) <= 4096),
+                recommendation TEXT CHECK (recommendation IS NULL OR length(recommendation) <= 4096),
+                recipe_id TEXT CHECK (recipe_id IS NULL OR length(recipe_id) <= 255),
+                source_integrity_state TEXT CHECK (
+                    source_integrity_state IS NULL OR
+                    source_integrity_state IN ('unverified', 'verified', 'failed')
+                ),
+                source_integrity_byte_count INTEGER,
+                source_integrity_sha256 TEXT CHECK (
+                    source_integrity_sha256 IS NULL OR length(source_integrity_sha256) = 64
+                ),
+                source_integrity_verified_at REAL,
+                extracted_integrity_state TEXT CHECK (
+                    extracted_integrity_state IS NULL OR
+                    extracted_integrity_state IN ('unverified', 'verified', 'failed')
+                ),
+                extracted_integrity_present INTEGER NOT NULL CHECK (extracted_integrity_present IN (0, 1)),
+                kernel_arguments_present INTEGER NOT NULL CHECK (kernel_arguments_present IN (0, 1)),
+                recipe_pack_id TEXT CHECK (
+                    recipe_pack_id IS NULL OR length(recipe_pack_id) BETWEEN 1 AND 255
+                ),
+                recipe_pack_version TEXT CHECK (
+                    recipe_pack_version IS NULL OR length(recipe_pack_version) BETWEEN 5 AND 128
+                ),
+                recipe_pack_manifest_sha256 TEXT CHECK (
+                    recipe_pack_manifest_sha256 IS NULL OR length(recipe_pack_manifest_sha256) = 64
+                ),
+                windows_media_json BLOB CHECK (
+                    windows_media_json IS NULL OR length(windows_media_json) BETWEEN 2 AND 65536
+                ),
+                partition_layout TEXT CHECK (
+                    partition_layout IS NULL OR partition_layout IN ('gpt', 'mbr', 'hybrid', 'unknown')
+                )
+            ) WITHOUT ROWID
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            INSERT INTO canonical_image_v19 SELECT * FROM canonical_image
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute("DROP TABLE canonical_image", on: database, operation: operation)
+        try execute(
+            "ALTER TABLE canonical_image_v19 RENAME TO canonical_image",
+            on: database,
+            operation: operation
+        )
+        // Dropping the table dropped its BEFORE DELETE trigger; recreate it so
+        // identity records stale exactly as before when an image is removed.
+        try execute(
+            """
+            CREATE TRIGGER source_observation_identity_canonical_delete
+            BEFORE DELETE ON canonical_image
+            FOR EACH ROW BEGIN
+                UPDATE source_observation_identity
+                SET state = 'stale', matched_canonical_image_id = NULL, image_location_id = NULL
+                WHERE matched_canonical_image_id = OLD.id;
+            END
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE UNIQUE INDEX canonical_image_content_sha256 ON canonical_image(content_sha256)",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE INDEX canonical_image_display_name ON canonical_image(display_name COLLATE NOCASE, id)",
+            on: database,
+            operation: operation
+        )
+        // The identity table also requires a nullable content digest and the
+        // pendingVerification state for the metadata-fast admission; rebuild it
+        // with the same column order so the copy is positional.
+        try execute(
+            "DROP INDEX IF EXISTS source_observation_identity_content_match",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "DROP INDEX IF EXISTS source_observation_identity_canonical",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            CREATE TABLE source_observation_identity_v19 (
+                observation_id TEXT PRIMARY KEY NOT NULL CHECK (length(observation_id) = 36),
+                observation_fingerprint_sha256 TEXT NOT NULL CHECK (
+                    length(observation_fingerprint_sha256) = 64
+                    AND lower(observation_fingerprint_sha256) = observation_fingerprint_sha256
+                    AND observation_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'
+                ),
+                state TEXT NOT NULL CHECK (
+                    state IN ('verifiedUnmatched', 'pendingVerification', 'attached', 'stale')
+                ),
+                content_sha256 TEXT CHECK (
+                    content_sha256 IS NULL OR (
+                        length(content_sha256) = 64
+                        AND lower(content_sha256) = content_sha256
+                        AND content_sha256 NOT GLOB '*[^0-9a-f]*'
+                    )
+                ),
+                verified_byte_count INTEGER NOT NULL CHECK (verified_byte_count > 0),
+                verified_at REAL NOT NULL,
+                matched_canonical_image_id TEXT CHECK (
+                    matched_canonical_image_id IS NULL OR length(matched_canonical_image_id) = 36
+                ),
+                image_location_id TEXT UNIQUE CHECK (
+                    image_location_id IS NULL OR length(image_location_id) = 36
+                ),
+                FOREIGN KEY(observation_id) REFERENCES discovered_library_image(id) ON DELETE CASCADE,
+                FOREIGN KEY(matched_canonical_image_id) REFERENCES canonical_image(id) ON DELETE SET NULL,
+                FOREIGN KEY(image_location_id) REFERENCES image_location(id) ON DELETE SET NULL,
+                CHECK (
+                    (state = 'verifiedUnmatched'
+                        AND matched_canonical_image_id IS NULL
+                        AND image_location_id IS NULL)
+                    OR (state IN ('pendingVerification', 'attached')
+                        AND matched_canonical_image_id IS NOT NULL
+                        AND image_location_id IS NOT NULL)
+                    OR (state = 'stale'
+                        AND ((matched_canonical_image_id IS NULL AND image_location_id IS NULL)
+                            OR (matched_canonical_image_id IS NOT NULL AND image_location_id IS NOT NULL)))
+                )
+            ) WITHOUT ROWID
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            INSERT INTO source_observation_identity_v19 SELECT * FROM source_observation_identity
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute("DROP TABLE source_observation_identity", on: database, operation: operation)
+        try execute(
+            "ALTER TABLE source_observation_identity_v19 RENAME TO source_observation_identity",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE INDEX source_observation_identity_content_match ON source_observation_identity(content_sha256, verified_byte_count, state)",
+            on: database,
+            operation: operation
+        )
+        try execute(
+            "CREATE INDEX source_observation_identity_canonical ON source_observation_identity(matched_canonical_image_id, state) WHERE matched_canonical_image_id IS NOT NULL",
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 19 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 19", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+        try execute("PRAGMA foreign_keys = ON", on: database, operation: operation)
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -6549,7 +6800,6 @@ public actor CatalogStore {
                 throw ServiceError.catalogCorrupt("The normalized catalog exceeds the image-count safety limit.")
             }
             guard let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
-                  let sha256 = text(at: 1, from: statement),
                   let originalFilename = text(at: 2, from: statement),
                   let familyText = text(at: 6, from: statement),
                   let family = OperatingSystemFamily(rawValue: familyText),
@@ -6560,6 +6810,7 @@ public actor CatalogStore {
                   let state = ManagedImageState(rawValue: stateText) else {
                 throw ServiceError.catalogCorrupt("A normalized canonical image row is invalid.")
             }
+            let sha256 = text(at: 1, from: statement)
             let sourceState: IntegrityVerificationState?
             if let sourceStateText = text(at: 14, from: statement) {
                 guard let decoded = IntegrityVerificationState(rawValue: sourceStateText) else {
@@ -7888,7 +8139,13 @@ public actor CatalogStore {
             FROM canonical_image AS image
             JOIN image_location AS location
               ON location.canonical_image_id = image.id AND location.is_primary = 1
-            WHERE location.ownership = 'referenced' AND (
+            WHERE location.ownership = 'referenced'
+              AND NOT EXISTS (
+                SELECT 1 FROM source_observation_identity AS identity
+                WHERE identity.matched_canonical_image_id = image.id
+                  AND identity.state IN ('pendingVerification', 'attached')
+              )
+              AND (
                 image.state != 'actionRequired'
                 OR image.os_family != 'unknown'
                 OR image.architecture != 'unknown'
@@ -7911,7 +8168,7 @@ public actor CatalogStore {
                 OR EXISTS (SELECT 1 FROM image_kernel_argument WHERE canonical_image_id = image.id)
                 OR EXISTS (SELECT 1 FROM image_asset_integrity WHERE canonical_image_id = image.id)
                 OR EXISTS (SELECT 1 FROM boot_profile WHERE canonical_image_id = image.id)
-            )
+              )
             """,
             on: database,
             operation: .read
@@ -8078,12 +8335,13 @@ public actor CatalogStore {
                     OR length(expected_observation_fingerprint_sha256) != 64
                     OR lower(expected_observation_fingerprint_sha256) != expected_observation_fingerprint_sha256
                     OR expected_observation_fingerprint_sha256 GLOB '*[^0-9a-f]*'
-                    OR expected_content_sha256 IS NULL
-                    OR length(expected_content_sha256) != 64
-                    OR lower(expected_content_sha256) != expected_content_sha256
-                    OR expected_content_sha256 GLOB '*[^0-9a-f]*'
                     OR expected_verified_byte_count IS NULL
                     OR expected_verified_byte_count < 1
+                    OR (expected_content_sha256 IS NOT NULL AND (
+                        length(expected_content_sha256) != 64
+                        OR lower(expected_content_sha256) != expected_content_sha256
+                        OR expected_content_sha256 GLOB '*[^0-9a-f]*'
+                    ))
                ))
                OR typeof(result_json) != 'blob'
                OR length(result_json) < 1
