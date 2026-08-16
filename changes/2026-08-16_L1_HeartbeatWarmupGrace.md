@@ -58,3 +58,11 @@ seconds — the banner was a startup race, not a dead helper.
    while the helper reconnects.
 2. Follow-ups from the session: P2 schema-13 referenced-card claims,
    P3 failure-insight producer, P4 data-root ownership.
+
+**Operator confirmation (2026-08-16, after the RB7-HG-HELPER-ADMIN gate)**:
+the new pair (`3fd56a17…`/`2cce4430…`) is installed and the operator
+confirmed it is working — "all working" — including the post-gate live
+checks (app launch, catalog load, no PXE server/QEMU running). The
+launch-banner observation is covered by that confirmation; if the banner
+ever reappears on a future launch, reopen with the heartbeat grace
+details above.

@@ -64,3 +64,10 @@ repaired.
    validator; the operator's catalog is already repaired, so the first app
    launch after the install gate should load cleanly.
 2. Follow-ups: P3 failure-insight producer, P4 data-root ownership.
+
+**Operator confirmation (2026-08-16, after the RB7-HG-HELPER-ADMIN gate)**:
+the new pair (`3fd56a17…`/`2cce4430…`) is installed and the operator
+confirmed it is working — "all working" — including the post-gate live
+checks (app launch, catalog load, no PXE server/QEMU running). The
+repaired catalog loads cleanly on the new build; the self-healing
+validator and the gated admission are live in the installed pair.

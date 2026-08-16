@@ -61,3 +61,11 @@ creates on the operator's behalf:
    EACCES.
 2. Follow-ups: build lane (`./Scripts/build-local-helper-installer.sh`),
    then the install gate.
+
+**Operator confirmation (2026-08-16, after the RB7-HG-HELPER-ADMIN gate)**:
+the new pair (`3fd56a17…`/`2cce4430…`) is installed and the operator
+confirmed it is working — "all working" — including the post-gate live
+checks (app launch, catalog load, no PXE server/QEMU running). The
+fresh-root EACCES scenario (delete `PXEase`, save) remains an optional
+operator test; the ownership adoption is live in the installed pair and
+covered by the migration/policy tests.
