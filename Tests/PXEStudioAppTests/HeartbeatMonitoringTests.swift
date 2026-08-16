@@ -207,6 +207,106 @@ struct HeartbeatMonitoringTests {
         model.prepareForApplicationTermination()
     }
 
+    @Test("heartbeat failures during warmup grace stay silent and the first success ends the grace")
+    func warmupGraceSilencesStartupRace() async {
+        let service = StudioServiceStub()
+        // Launch state: the fresh embedded snapshot carries no availability
+        // evidence (connectionState = .unavailable); the server phase is
+        // online so the supervision loop warms the lease via heartbeat.
+        var starting = StudioSnapshot.empty
+        starting.phase = .online
+        starting.serverAddress = "192.168.50.40"
+        starting.selectedInterface = "en0"
+        service.initialSnapshot = starting
+        var healthy = starting
+        healthy.connectionState = .available
+        healthy.generatedAt = Date()
+        // The daemon connection settles after a couple of failed observations.
+        service.heartbeatResults = [
+            .failure(HeartbeatFailure()),
+            .failure(HeartbeatFailure()),
+            .success(healthy)
+        ]
+        let discovered = [
+            StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.40")
+        ]
+
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: { discovered },
+            heartbeatInterval: .milliseconds(50)
+        )
+
+        model.serverAddress = starting.serverAddress
+        model.interfaceName = starting.selectedInterface
+        model.startHeartbeatLoop()
+
+        await waitUntil {
+            service.heartbeatCalls >= 2
+        }
+
+        // Failures inside the grace window surface nothing: no banner, no
+        // stale/unavailable mutation, no failure escalation.
+        #expect(service.heartbeatCalls >= 2)
+        #expect(model.presentedError == nil)
+        #expect(model.snapshot.connectionState != .stale)
+
+        // The first success inside the grace establishes the connection.
+        await waitUntil {
+            service.heartbeatCalls >= 3
+        }
+
+        #expect(model.snapshot.connectionState == .available)
+        #expect(model.presentedError == nil)
+        model.prepareForApplicationTermination()
+    }
+
+    @Test("warmup grace expires into the interruption banner")
+    func warmupGraceExpirySurfacesBanner() async {
+        let service = StudioServiceStub()
+        var starting = StudioSnapshot.empty
+        starting.phase = .online
+        starting.serverAddress = "192.168.50.44"
+        starting.selectedInterface = "en0"
+        service.initialSnapshot = starting
+        service.heartbeatResults = Array(
+            repeating: .failure(HeartbeatFailure()),
+            count: 24
+        )
+        let discovered = [
+            StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.44")
+        ]
+        let clock = MutableClock(now: Date(timeIntervalSince1970: 1_700_000_000))
+
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: { discovered },
+            heartbeatInterval: .milliseconds(50),
+            currentDate: { clock.now }
+        )
+
+        model.serverAddress = starting.serverAddress
+        model.interfaceName = starting.selectedInterface
+        model.startHeartbeatLoop()
+
+        // Failures inside the grace window stay silent.
+        await waitUntil {
+            service.heartbeatCalls >= 3
+        }
+
+        #expect(model.presentedError == nil)
+        #expect(model.snapshot.connectionState == .unavailable)
+
+        // The 15 s deadline passes; the next failure counts and surfaces.
+        clock.now = clock.now.addingTimeInterval(20)
+        await waitUntil {
+            model.presentedError != nil
+        }
+
+        #expect(model.presentedError?.contains("helper heartbeat was interrupted") == true)
+        model.prepareForApplicationTermination()
+    }
+
     @Test("refresh with empty discovery clears selection")
     func refreshNetworkInterfacesClearsOfflineSelection() {
         let service = StudioServiceStub()
@@ -278,4 +378,11 @@ struct HeartbeatMonitoringTests {
     }
 
     private struct HeartbeatFailure: Error {}
+
+    private final class MutableClock: @unchecked Sendable {
+        var now: Date
+        init(now: Date) {
+            self.now = now
+        }
+    }
 }

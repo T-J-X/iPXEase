@@ -164,6 +164,8 @@ final class StudioAppModel {
     @ObservationIgnored private let currentDate: @Sendable () -> Date
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
+    @ObservationIgnored private var heartbeatConnectionEstablishedOnce = false
+    @ObservationIgnored private var heartbeatLoopStartedAt: Date?
     @ObservationIgnored private var isReconcilingSnapshot = false
     @ObservationIgnored private var needsFollowUpSnapshotReconciliation = false
     @ObservationIgnored private var updateAdmissionExpiresAt: Date?
@@ -173,6 +175,7 @@ final class StudioAppModel {
     @ObservationIgnored private var qualificationCaptureActive = false
     private static let updateAdmissionLifetime: TimeInterval = 30
     private static let maximumRetiredServiceInstances = 16
+    private static let heartbeatWarmupGrace: TimeInterval = 15
     private static let helperDiagnosticID = "helper"
     private static let routerDHCPDiagnosticID = "router-dhcp"
     private static let diagnosticRunFailureID = "preflight-run"
@@ -891,6 +894,18 @@ final class StudioAppModel {
     private var hasCurrentConnectionEvidence: Bool {
         guard snapshot.connectionState == .available else { return false }
         return currentDate().timeIntervalSince(snapshot.generatedAt) <= max(snapshot.staleAfter, 0)
+    }
+    /// Silent warmup window for the launch race: while the connection has
+    /// never been evidenced — no successful heartbeat/refresh yet and no
+    /// availability evidence at loop start — observation failures within
+    /// ~15 s of `startHeartbeatLoop()` are tolerated without counting them,
+    /// marking the connection stale/unavailable, or surfacing the
+    /// interruption banner. The daemon connection/lease settles seconds
+    /// after launch; the first successful observation ends the grace.
+    private var isWithinHeartbeatWarmupGrace: Bool {
+        guard !heartbeatConnectionEstablishedOnce else { return false }
+        guard let startedAt = heartbeatLoopStartedAt else { return false }
+        return currentDate().timeIntervalSince(startedAt) <= Self.heartbeatWarmupGrace
     }
     private var hasPrivilegedServiceAuthority: Bool {
         !usesPrivilegedService || (
@@ -3557,6 +3572,14 @@ final class StudioAppModel {
 
     func startHeartbeatLoop() {
         guard heartbeatTask == nil else { return }
+        heartbeatLoopStartedAt = currentDate()
+        // A snapshot that already carries availability evidence means the
+        // connection was observed before supervision started (e.g. a refresh
+        // landed during the launch handshake); the warmup grace then has
+        // nothing to protect and stays off.
+        if !heartbeatConnectionEstablishedOnce {
+            heartbeatConnectionEstablishedOnce = snapshot.connectionState == .available
+        }
         heartbeatTask = Task { [weak self] in
             guard let self else { return }
             // Single supervision state machine: warm the connection on the
@@ -3584,30 +3607,37 @@ final class StudioAppModel {
                     if self.isOnline || phase == .starting || phase == .degraded {
                         do {
                             self.applySnapshot(try await self.service.heartbeat())
+                            self.heartbeatConnectionEstablishedOnce = true
                             self.heartbeatFailureCount = 0
                             self.presentedError = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
                         } catch {
                             lastAttemptFailed = true
-                            self.heartbeatFailureCount += 1
-                            if let latest = try? await self.service.refreshSnapshot() {
-                                self.applySnapshot(latest)
-                                if latest.phase == .offline {
-                                    self.heartbeatFailureCount = 0
-                                    self.presentedError = nil
-                                }
-                            }
-                            if self.heartbeatFailureCount >= 3 {
-                                self.snapshot.markConnectionUnavailable(
-                                    at: Date(),
-                                    reason: "The privileged helper could not be reached after three consecutive observations."
-                                )
-                                self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                            if self.isWithinHeartbeatWarmupGrace {
+                                // Startup race: the daemon connection/lease
+                                // has not settled yet. Stay silent; the backoff
+                                // sleep below paces the retry.
                             } else {
-                                self.snapshot.markConnectionStale(at: Date())
-                                if self.heartbeatFailureCount == 1 {
-                                    self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                self.heartbeatFailureCount += 1
+                                if let latest = try? await self.service.refreshSnapshot() {
+                                    self.applySnapshot(latest)
+                                    if latest.phase == .offline {
+                                        self.heartbeatFailureCount = 0
+                                        self.presentedError = nil
+                                    }
+                                }
+                                if self.heartbeatFailureCount >= 3 {
+                                    self.snapshot.markConnectionUnavailable(
+                                        at: Date(),
+                                        reason: "The privileged helper could not be reached after three consecutive observations."
+                                    )
+                                    self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                                } else {
+                                    self.snapshot.markConnectionStale(at: Date())
+                                    if self.heartbeatFailureCount == 1 {
+                                        self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                    }
                                 }
                             }
                         }
@@ -3623,23 +3653,30 @@ final class StudioAppModel {
                         // degrade to stale/unavailable.
                         do {
                             self.applySnapshot(try await self.service.refreshSnapshot())
+                            self.heartbeatConnectionEstablishedOnce = true
                             self.heartbeatFailureCount = 0
                             self.presentedError = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
                         } catch {
                             lastAttemptFailed = true
-                            self.heartbeatFailureCount += 1
-                            if self.heartbeatFailureCount >= 3 {
-                                self.snapshot.markConnectionUnavailable(
-                                    at: Date(),
-                                    reason: "The privileged helper could not be reached after three consecutive observations."
-                                )
-                                self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                            if self.isWithinHeartbeatWarmupGrace {
+                                // Startup race: the daemon connection/lease
+                                // has not settled yet. Stay silent; the backoff
+                                // sleep below paces the retry.
                             } else {
-                                self.snapshot.markConnectionStale(at: Date())
-                                if self.heartbeatFailureCount == 1 {
-                                    self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                self.heartbeatFailureCount += 1
+                                if self.heartbeatFailureCount >= 3 {
+                                    self.snapshot.markConnectionUnavailable(
+                                        at: Date(),
+                                        reason: "The privileged helper could not be reached after three consecutive observations."
+                                    )
+                                    self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                                } else {
+                                    self.snapshot.markConnectionStale(at: Date())
+                                    if self.heartbeatFailureCount == 1 {
+                                        self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                    }
                                 }
                             }
                         }
