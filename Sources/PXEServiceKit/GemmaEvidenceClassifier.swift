@@ -1010,11 +1010,11 @@ public final class CoreMLGemmaGenerationEngine: GemmaGenerationEngine, @unchecke
         let mantissa = Int(bits & 0x03FF)
         switch exponent {
         case 0:
-            return sign * Double(mantissa) * ldexp(1.0, -24)
+            return sign * Double(mantissa) * scalbn(1.0, -24)
         case 31:
             return mantissa == 0 ? sign * .infinity : .nan
         default:
-            return sign * Double(1024 + mantissa) * ldexp(1.0, exponent - 25)
+            return sign * Double(1024 + mantissa) * scalbn(1.0, Int32(exponent - 25))
         }
     }
 }

@@ -46,7 +46,7 @@ public struct GemmaEnrichmentCache: Sendable {
             // Refresh recency.
             entries.order.removeAll { $0 == key }
             entries.order.append(key)
-            try? Self.write(entries, to: url)
+            Self.write(entries, to: url)
             return verdict
         }
     }
@@ -62,7 +62,7 @@ public struct GemmaEnrichmentCache: Sendable {
                 let oldest = entries.order.removeFirst()
                 entries.verdicts.removeValue(forKey: oldest)
             }
-            try? Self.write(entries, to: url)
+            Self.write(entries, to: url)
         }
     }
 
@@ -85,7 +85,7 @@ public struct GemmaEnrichmentCache: Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = url.appendingPathExtension("tmp")
         guard (try? data.write(to: temporary, options: .atomic)) != nil else { return }
-        try? FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        _ = try? FileManager.default.replaceItemAt(url, withItemAt: temporary)
     }
 
     private static func canonicalJSON<T: Encodable>(of value: T) -> Data {
