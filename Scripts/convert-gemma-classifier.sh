@@ -130,6 +130,34 @@ example_input = torch.tensor([[2, 100]], dtype=torch.int32)
 traced = torch.jit.trace(wrapper, example_input)
 
 print("Converting with coremltools (float16)...")
+from coremltools.converters.mil.frontend.torch.ops import register_torch_op, _get_inputs
+from coremltools.converters.mil.mil import Builder as mb
+
+@register_torch_op
+def diff(context, node):
+    inputs = _get_inputs(context, node)
+    x = inputs[0]
+    dim = inputs[2].val if len(inputs) > 2 and inputs[2].val is not None else -1
+    rank = len(x.shape)
+    if dim < 0:
+        dim += rank
+
+    begin1 = [0] * rank
+    begin1[dim] = 1
+    end1 = [0] * rank
+    end_mask1 = [True] * rank
+
+    begin0 = [0] * rank
+    end0 = [0] * rank
+    end0[dim] = -1
+    end_mask0 = [True] * rank
+    end_mask0[dim] = False
+
+    s1 = mb.slice_by_index(x=x, begin=begin1, end=end1, end_mask=end_mask1)
+    s0 = mb.slice_by_index(x=x, begin=begin0, end=end0, end_mask=end_mask0)
+    res = mb.sub(x=s1, y=s0, name=node.name)
+    context.add(res)
+
 input_type = ct.TensorType(
     name="inputIds",
     shape=(1, ct.RangeDim(1, 1024, default=64)),
