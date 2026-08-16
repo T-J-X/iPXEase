@@ -173,7 +173,8 @@ public enum GemmaEvidenceVerdictValidator {
         against bundle: ISOEvidenceBundle
     ) -> GemmaEvidenceVerdict {
         var result = verdict
-        result.confidence = min(max(result.confidence, 0), 1)
+        let rawConfidence = result.confidence.isFinite ? result.confidence : 0.0
+        result.confidence = min(max(rawConfidence, 0.0), 1.0)
         result.kernelArguments = verdict.kernelArguments.filter {
             IPXEScriptRenderer.isSafeKernelArgument($0)
         }
@@ -185,17 +186,24 @@ public enum GemmaEvidenceVerdictValidator {
             bootModes.remove(.uefiX64)
         }
         result.bootModes = bootModes
-        // Suggested kernel/initrd paths must exist in the extractor's own
-        // deterministic candidate lists; anything else is dropped (the
-        // policy layer re-verifies existence again at serve time).
-        if let kernel = result.kernelCandidate,
-           !bundle.kernelCandidates.contains(kernel) {
-            result.kernelCandidate = nil
+
+        // Candidate indices must be strictly within bounds of deterministic candidate lists
+        if var artifacts = result.bootArtifacts {
+            if let kIndex = artifacts.kernelCandidateIndex, !bundle.kernelCandidates.indices.contains(kIndex) {
+                artifacts.kernelCandidateIndex = nil
+            }
+            artifacts.initrdCandidateIndices = Array(Set(artifacts.initrdCandidateIndices)).filter {
+                bundle.initrdCandidates.indices.contains($0)
+            }.sorted()
+            artifacts.evidenceIDs = artifacts.evidenceIDs.filter {
+                bundle.validEvidenceIDs.contains($0)
+            }
+            let rawArtifactConf = artifacts.confidence.isFinite ? artifacts.confidence : 0.0
+            artifacts.confidence = min(max(rawArtifactConf, 0.0), 1.0)
+            result.bootArtifacts = artifacts
         }
-        if let initrd = result.initrdCandidate,
-           !bundle.initrdCandidates.contains(initrd) {
-            result.initrdCandidate = nil
-        }
+
+        result.evidenceIDs = result.evidenceIDs.filter { bundle.validEvidenceIDs.contains($0) }
         result.edition = capped(verdict.edition)
         result.evidence = capped(verdict.evidence)
         result.lineage = capped(verdict.lineage)
@@ -203,6 +211,10 @@ public enum GemmaEvidenceVerdictValidator {
         result.subtitle = capped(verdict.subtitle)
         result.recommendedProfile = capped(verdict.recommendedProfile)
         result.explanation = capped(verdict.explanation, limit: 1_024)
+        result.secureBootExplanation = capped(verdict.secureBootExplanation, limit: 512)
+        result.clientCompatibilityExplanation = capped(verdict.clientCompatibilityExplanation, limit: 512)
+        result.wimMetadataSummary = capped(verdict.wimMetadataSummary, limit: 256)
+        result.relatedImageGroupID = capped(verdict.relatedImageGroupID, limit: 64)
         result.editionHints = Array(verdict.editionHints.prefix(8)).map {
             String($0.prefix(maximumTextLength))
         }

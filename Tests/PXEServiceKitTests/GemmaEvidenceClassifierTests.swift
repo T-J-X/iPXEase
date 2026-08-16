@@ -217,8 +217,8 @@ struct GemmaEvidenceClassifierTests {
         {"family":"custom","lineage":"Arch Linux","vendor":null,"edition":"KDE",
         "editionHints":["CachyOS","archiso"],"architecture":"x86_64",
         "deploymentStyle":"live","bootModes":["uefiX64"],
-        "bootFramework":"archISO","kernelCandidate":"arch/boot/x86_64/vmlinuz-linux",
-        "initrdCandidate":"arch/boot/x86_64/initramfs-linux.img",
+        "bootFramework":"archISO",
+        "bootArtifacts":{"kernelCandidateIndex":0,"initrdCandidateIndices":[0],"confidence":0.99,"evidenceIDs":["ev_volume_label"]},
         "transportPreference":"httpRecommended","iconSuggestion":"arch",
         "subtitle":"Arch-based Linux · x86-64","profileCompatibility":"high",
         "recommendedProfile":"arch-live","profileDifferences":[],
@@ -230,8 +230,8 @@ struct GemmaEvidenceClassifierTests {
         #expect(full.edition == "KDE")
         #expect(full.editionHints == ["CachyOS", "archiso"])
         #expect(full.bootFramework == .archISO)
-        #expect(full.kernelCandidate == "arch/boot/x86_64/vmlinuz-linux")
-        #expect(full.initrdCandidate == "arch/boot/x86_64/initramfs-linux.img")
+        #expect(full.bootArtifacts?.kernelCandidateIndex == 0)
+        #expect(full.bootArtifacts?.initrdCandidateIndices == [0])
         #expect(full.transportPreference == .httpRecommended)
         #expect(full.iconSuggestion == .arch)
         #expect(full.subtitle == "Arch-based Linux · x86-64")
@@ -249,15 +249,19 @@ struct GemmaEvidenceClassifierTests {
         let raw = GemmaEvidenceVerdict(
             family: .unknown,
             architecture: .unknown,
-            kernelCandidate: "casper/vmlinuz",
-            initrdCandidate: "/etc/passwd",
+            bootArtifacts: GemmaBootArtifacts(
+                kernelCandidateIndex: 0,
+                initrdCandidateIndices: [99], // Out of bounds
+                confidence: 0.8,
+                evidenceIDs: ["ev_volume_label"]
+            ),
             confidence: 0.8
         )
         let validated = GemmaEvidenceVerdictValidator.validate(raw, against: bundle)
-        // The kernel candidate is in the extractor's own list and survives;
-        // the invented initrd path is dropped.
-        #expect(validated.kernelCandidate == "casper/vmlinuz")
-        #expect(validated.initrdCandidate == nil)
+        // The kernel candidate index 0 is valid and resolves;
+        // the out-of-bounds initrd index 99 is dropped.
+        #expect(validated.resolvedKernelCandidate(from: bundle) == "casper/vmlinuz")
+        #expect(validated.resolvedInitrdCandidates(from: bundle).isEmpty)
     }
 
     @Test func failureInterpreterBoundsPromptsAndCapsVerdicts() throws {
@@ -615,5 +619,67 @@ struct GemmaEvidenceClassifierTests {
         await #expect(throws: GemmaClassificationError.self) {
             _ = try await garbageClassifier.classify(failingBundle)
         }
+    }
+
+    // MARK: - Adversarial & Trust Boundary Tests
+
+    @Test func adversarialCandidateIndicesAndFakeEvidenceAreRejected() {
+        let bundle = Self.makeBundle(
+            kernelCandidates: ["/casper/vmlinuz"],
+            initrdCandidates: ["/casper/initrd"]
+        )
+
+        let maliciousVerdict = GemmaEvidenceVerdict(
+            family: .ubuntu,
+            architecture: .x86_64,
+            bootArtifacts: GemmaBootArtifacts(
+                kernelCandidateIndex: 999, // Out of bounds
+                initrdCandidateIndices: [-1, 0, 42], // -1 and 42 out of bounds
+                confidence: 5.0, // Out of bounds
+                evidenceIDs: ["ev_volume_label", "ev_fake_injected_marker"]
+            ),
+            confidence: -2.0, // Malformed negative confidence
+            evidenceIDs: ["ev_filename", "ev_hacked_root"]
+        )
+
+        let validated = GemmaEvidenceVerdictValidator.validate(maliciousVerdict, against: bundle)
+
+        // Confidence clamped to finite [0, 1]
+        #expect(validated.confidence == 0.0)
+        #expect(validated.bootArtifacts?.confidence == 1.0)
+
+        // Out-of-bounds kernel index dropped to nil
+        #expect(validated.bootArtifacts?.kernelCandidateIndex == nil)
+
+        // Out-of-bounds initrd indices filtered out, valid index 0 retained
+        #expect(validated.bootArtifacts?.initrdCandidateIndices == [0])
+
+        // Fake evidence IDs stripped
+        #expect(validated.bootArtifacts?.evidenceIDs == ["ev_volume_label"])
+        #expect(validated.evidenceIDs == ["ev_filename"])
+
+        // Host-computed review requirement
+        #expect(validated.requiresUserReview == true)
+    }
+
+    @Test func capabilitySpecificConfidenceTiersAndRemediationDescriptions() {
+        // Subtitle/Icon threshold is 0.75
+        #expect(GemmaConfidenceTier.tier(for: 0.78, target: .subtitleAndIcon) == .highConfidence)
+        #expect(GemmaConfidenceTier.tier(for: 0.78, target: .recommendedProfile) == .probable)
+
+        // Boot profile threshold is 0.90
+        #expect(GemmaConfidenceTier.tier(for: 0.92, target: .recommendedProfile) == .highConfidence)
+        #expect(GemmaConfidenceTier.tier(for: 0.88, target: .recommendedProfile) == .probable)
+        #expect(GemmaConfidenceTier.tier(for: 0.65, target: .recommendedProfile) == .ambiguous)
+        #expect(GemmaConfidenceTier.tier(for: 0.30, target: .recommendedProfile) == .belowThreshold)
+
+        // Non-finite confidence handling
+        #expect(GemmaConfidenceTier.tier(for: Double.nan) == .belowThreshold)
+        #expect(GemmaConfidenceTier.tier(for: Double.infinity) == .belowThreshold)
+
+        // Remediation descriptions derived from typed enum
+        let remediation = GemmaRankedRemediation(action: .verifyHTTPRootfsURL, confidence: 0.95)
+        #expect(remediation.description == "Verify that the HTTP root filesystem URL is reachable by the client.")
+        #expect(GemmaRemediationAction.reviewSecureBootCompatibility.userFacingDescription.contains("Secure Boot"))
     }
 }

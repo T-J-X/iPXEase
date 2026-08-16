@@ -23,8 +23,8 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
     public var interestingFiles: [String: String]
     public var observedStrings: [String]
     /// Deterministic kernel/initrd candidate paths discovered by the
-    /// extractor's bounded directory walk. The model may cite one of these;
-    /// the policy layer re-verifies existence at serve time.
+    /// extractor's bounded directory walk. The model may only reference indices
+    /// into these lists; arbitrary paths are never accepted.
     public var kernelCandidates: [String]
     public var initrdCandidates: [String]
 
@@ -48,5 +48,19 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
         self.observedStrings = observedStrings
         self.kernelCandidates = kernelCandidates
         self.initrdCandidates = initrdCandidates
+    }
+
+    /// Set of deterministic, ground-truth evidence IDs present in this bundle.
+    /// The model's cited `evidenceIDs` are strictly validated against this set.
+    public var validEvidenceIDs: Set<String> {
+        var ids: Set<String> = ["ev_volume_label", "ev_filename"]
+        if elTorito.bios { ids.insert("ev_eltorito_bios") }
+        if elTorito.uefi { ids.insert("ev_eltorito_uefi") }
+        for file in efiFiles { ids.insert("ev_efi_\(file)") }
+        for (file, _) in interestingFiles { ids.insert("ev_file_\(file)") }
+        for (i, _) in kernelCandidates.enumerated() { ids.insert("ev_kernel_\(i)") }
+        for (i, _) in initrdCandidates.enumerated() { ids.insert("ev_initrd_\(i)") }
+        for (i, _) in observedStrings.enumerated() { ids.insert("ev_str_\(i)") }
+        return ids
     }
 }

@@ -7,6 +7,7 @@ public enum FieldAuthority: String, Codable, CaseIterable, Hashable, Sendable {
 }
 
 /// Provenance and authority tracking for an individual evidence or classification field.
+/// Strictly populated by the PXEase host merge engine; never decodable from model output.
 public struct FieldProvenance: Codable, Hashable, Sendable, Equatable {
     public var source: String
     public var authority: FieldAuthority
@@ -39,31 +40,39 @@ public enum GemmaDecision<T: Codable & Hashable & Sendable>: Codable, Hashable, 
     }
 }
 
-/// Central confidence gating policy defining UI behavior per threshold.
-public enum GemmaConfidenceTier: String, Codable, CaseIterable, Hashable, Sendable {
-    case highConfidence     // 0.90 - 1.00: Show normally as AI-enriched metadata
-    case probable           // 0.75 - 0.89: Show as "Suggested"
-    case ambiguous          // 0.50 - 0.74: Surface alternatives / require review
-    case belowThreshold     // < 0.50: Do not auto-apply; display "Possible match" or "Unknown"
-
-    public static func tier(for confidence: Double) -> GemmaConfidenceTier {
-        if confidence >= 0.90 { return .highConfidence }
-        if confidence >= 0.75 { return .probable }
-        if confidence >= 0.50 { return .ambiguous }
-        return .belowThreshold
-    }
+/// Specific capability target for confidence policy evaluation.
+public enum GemmaCapabilityTarget: String, Codable, CaseIterable, Sendable {
+    case subtitleAndIcon
+    case distroAndLineage
+    case recommendedProfile
+    case bootArtifactPair
 }
 
-/// Specific piece of evidence supporting an inference.
-public struct GemmaInferenceEvidence: Codable, Hashable, Sendable, Equatable {
-    public var source: String     // e.g. "treeinfo", "volumeLabel", "grub.cfg", "filesystemMarker", "wimMetadata"
-    public var value: String      // e.g. "Fedora", "Bazzite", "ostree", "IoTEnterpriseS"
-    public var detail: String?
+/// Central capability-differentiated confidence gating policy.
+public enum GemmaConfidenceTier: String, Codable, CaseIterable, Hashable, Sendable {
+    case highConfidence     // Show normally as AI-enriched metadata
+    case probable           // Show as "Suggested"
+    case ambiguous          // Surface alternatives / require user review
+    case belowThreshold     // Do not auto-apply; display "Possible match" or "Unknown"
 
-    public init(source: String, value: String, detail: String? = nil) {
-        self.source = source
-        self.value = value
-        self.detail = detail
+    public static func threshold(for target: GemmaCapabilityTarget) -> Double {
+        switch target {
+        case .subtitleAndIcon: return 0.75
+        case .distroAndLineage: return 0.85
+        case .recommendedProfile: return 0.90
+        case .bootArtifactPair: return 0.95
+        }
+    }
+
+    public static func tier(for confidence: Double, target: GemmaCapabilityTarget = .recommendedProfile) -> GemmaConfidenceTier {
+        guard confidence.isFinite, confidence >= 0.0, confidence <= 1.0 else {
+            return .belowThreshold
+        }
+        let required = threshold(for: target)
+        if confidence >= required { return .highConfidence }
+        if confidence >= required - 0.15 { return .probable }
+        if confidence >= required - 0.35 { return .ambiguous }
+        return .belowThreshold
     }
 }
 
@@ -151,23 +160,24 @@ public enum GemmaBootStage: String, Codable, CaseIterable, Hashable, Sendable {
     case postInstallReboot
 }
 
-/// Candidate pair selection referencing scanner candidate indices.
+/// Candidate pair selection referencing scanner candidate indices only.
+/// Gemma cannot return arbitrary file paths.
 public struct GemmaBootArtifacts: Codable, Hashable, Sendable, Equatable {
     public var kernelCandidateIndex: Int?
     public var initrdCandidateIndices: [Int]
     public var confidence: Double
-    public var reasoningEvidence: [GemmaInferenceEvidence]
+    public var evidenceIDs: [String]
 
     public init(
         kernelCandidateIndex: Int? = nil,
         initrdCandidateIndices: [Int] = [],
         confidence: Double = 0.0,
-        reasoningEvidence: [GemmaInferenceEvidence] = []
+        evidenceIDs: [String] = []
     ) {
         self.kernelCandidateIndex = kernelCandidateIndex
         self.initrdCandidateIndices = initrdCandidateIndices
         self.confidence = confidence
-        self.reasoningEvidence = reasoningEvidence
+        self.evidenceIDs = evidenceIDs
     }
 }
 
@@ -176,7 +186,7 @@ public enum GemmaRemediationAction: String, Codable, CaseIterable, Hashable, Sen
     case verifyHTTPRootfsURL
     case compareFedoraAtomicProfile
     case increaseInitrdTimeout
-    case disableSecureBootShim
+    case reviewSecureBootCompatibility
     case forceTextInstallerMode
     case switchTransportToHTTP
     case switchTransportToTFTP
@@ -184,30 +194,55 @@ public enum GemmaRemediationAction: String, Codable, CaseIterable, Hashable, Sen
     case addNomodesetKernelArg
     case verifyClientArchitectureMatch
     case customUserReviewRequired
+
+    public var userFacingDescription: String {
+        switch self {
+        case .verifyHTTPRootfsURL:
+            return "Verify that the HTTP root filesystem URL is reachable by the client."
+        case .compareFedoraAtomicProfile:
+            return "Compare boot arguments with the validated Fedora Atomic profile template."
+        case .increaseInitrdTimeout:
+            return "Increase the initramfs / dracut queue settlement timeout."
+        case .reviewSecureBootCompatibility:
+            return "Review client Secure Boot enrollment and Microsoft UEFI CA validation."
+        case .forceTextInstallerMode:
+            return "Append text-mode installer parameters to bypass GPU framebuffer issues."
+        case .switchTransportToHTTP:
+            return "Switch network transport from TFTP to high-throughput HTTP."
+        case .switchTransportToTFTP:
+            return "Fallback transport to TFTP for legacy network interfaces."
+        case .selectAlternativeKernelPair:
+            return "Select alternative kernel/initrd candidate pair from scanned media."
+        case .addNomodesetKernelArg:
+            return "Add 'nomodeset' kernel argument to prevent early DRM display lockups."
+        case .verifyClientArchitectureMatch:
+            return "Verify that client machine CPU architecture matches image architecture."
+        case .customUserReviewRequired:
+            return "Inspect full boot console logs and review recipe configuration."
+        }
+    }
 }
 
 /// A ranked remediation proposal with confidence.
 public struct GemmaRankedRemediation: Codable, Hashable, Sendable, Equatable {
     public var action: GemmaRemediationAction
-    public var description: String
     public var confidence: Double
 
-    public init(action: GemmaRemediationAction, description: String, confidence: Double) {
+    public var description: String {
+        action.userFacingDescription
+    }
+
+    public init(action: GemmaRemediationAction, confidence: Double) {
         self.action = action
-        self.description = description
         self.confidence = confidence
     }
 }
 
 /// The on-device Gemma tier's evidence verdict (design 13c/13d output spec).
 ///
-/// The verdict is produced from an `ISOEvidenceBundle` (the parser stays the
-/// fact boundary) and is always validated against the deterministic rules
-/// before use: kernel arguments must be safe renderable tokens, boot modes
-/// must be supported by the observed El Torito / EFI facts, and every
-/// suggested path must exist in the bundle's own file evidence. A verdict
-/// never bypasses the deterministic classifier or grants publication
-/// eligibility by itself.
+/// The verdict is produced from an `ISOEvidenceBundle` and is always validated
+/// against deterministic rules before use. A verdict never bypasses the
+/// deterministic classifier or grants publication eligibility by itself.
 public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
     public var family: OperatingSystemFamily
     public var lineage: String?
@@ -218,8 +253,6 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
     public var deploymentStyle: GemmaDeploymentStyle
     public var bootModes: Set<FirmwareMode>
     public var bootFramework: GemmaBootFramework
-    public var kernelCandidate: String?
-    public var initrdCandidate: String?
     public var bootArtifacts: GemmaBootArtifacts?
     public var transportPreference: GemmaTransportPreference
     public var iconSuggestion: GemmaIconSuggestion
@@ -232,13 +265,11 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
     public var kernelArguments: [String]
     public var explanation: String?
     public var evidence: String?
-    public var inferenceEvidence: [GemmaInferenceEvidence]
+    public var evidenceIDs: [String]
     public var secureBootExplanation: String?
     public var clientCompatibilityExplanation: String?
     public var wimMetadataSummary: String?
     public var relatedImageGroupID: String?
-    public var requiresUserReview: Bool
-    public var provenance: [String: FieldProvenance]?
 
     public init(
         family: OperatingSystemFamily = .unknown,
@@ -250,8 +281,6 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         deploymentStyle: GemmaDeploymentStyle = .unknown,
         bootModes: Set<FirmwareMode> = [],
         bootFramework: GemmaBootFramework = .unknown,
-        kernelCandidate: String? = nil,
-        initrdCandidate: String? = nil,
         bootArtifacts: GemmaBootArtifacts? = nil,
         transportPreference: GemmaTransportPreference = .unknown,
         iconSuggestion: GemmaIconSuggestion = .unknown,
@@ -264,13 +293,11 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         kernelArguments: [String] = [],
         explanation: String? = nil,
         evidence: String? = nil,
-        inferenceEvidence: [GemmaInferenceEvidence] = [],
+        evidenceIDs: [String] = [],
         secureBootExplanation: String? = nil,
         clientCompatibilityExplanation: String? = nil,
         wimMetadataSummary: String? = nil,
-        relatedImageGroupID: String? = nil,
-        requiresUserReview: Bool = false,
-        provenance: [String: FieldProvenance]? = nil
+        relatedImageGroupID: String? = nil
     ) {
         self.family = family
         self.lineage = lineage
@@ -281,8 +308,6 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         self.deploymentStyle = deploymentStyle
         self.bootModes = bootModes
         self.bootFramework = bootFramework
-        self.kernelCandidate = kernelCandidate
-        self.initrdCandidate = initrdCandidate
         self.bootArtifacts = bootArtifacts
         self.transportPreference = transportPreference
         self.iconSuggestion = iconSuggestion
@@ -295,23 +320,29 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         self.kernelArguments = kernelArguments
         self.explanation = explanation
         self.evidence = evidence
-        self.inferenceEvidence = inferenceEvidence
+        self.evidenceIDs = evidenceIDs
         self.secureBootExplanation = secureBootExplanation
         self.clientCompatibilityExplanation = clientCompatibilityExplanation
         self.wimMetadataSummary = wimMetadataSummary
         self.relatedImageGroupID = relatedImageGroupID
-        self.requiresUserReview = requiresUserReview
-        self.provenance = provenance
+    }
+
+    /// Host-calculated determination of whether user review is required.
+    /// Never decodable or controllable by the model.
+    public var requiresUserReview: Bool {
+        GemmaConfidenceTier.tier(for: confidence, target: .recommendedProfile) != .highConfidence
+            || profileCompatibility != .high
+            || family == .unknown
     }
 
     private enum CodingKeys: String, CodingKey {
         case family, lineage, vendor, edition, editionHints, architecture
-        case deploymentStyle, bootModes, bootFramework, kernelCandidate
-        case initrdCandidate, bootArtifacts, transportPreference, iconSuggestion, subtitle
+        case deploymentStyle, bootModes, bootFramework, bootArtifacts
+        case transportPreference, iconSuggestion, subtitle
         case profileCompatibility, recommendedProfile, profileDifferences
         case confidence, profileSuggestion, kernelArguments, explanation, evidence
-        case inferenceEvidence, secureBootExplanation, clientCompatibilityExplanation
-        case wimMetadataSummary, relatedImageGroupID, requiresUserReview, provenance
+        case evidenceIDs, secureBootExplanation, clientCompatibilityExplanation
+        case wimMetadataSummary, relatedImageGroupID
     }
 
     /// Tolerant decode: family, architecture, bootModes, and confidence are
@@ -328,8 +359,6 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         editionHints = try values.decodeIfPresent([String].self, forKey: .editionHints) ?? []
         deploymentStyle = try values.decodeIfPresent(GemmaDeploymentStyle.self, forKey: .deploymentStyle) ?? .unknown
         bootFramework = try values.decodeIfPresent(GemmaBootFramework.self, forKey: .bootFramework) ?? .unknown
-        kernelCandidate = try values.decodeIfPresent(String.self, forKey: .kernelCandidate)
-        initrdCandidate = try values.decodeIfPresent(String.self, forKey: .initrdCandidate)
         bootArtifacts = try values.decodeIfPresent(GemmaBootArtifacts.self, forKey: .bootArtifacts)
         transportPreference = try values.decodeIfPresent(GemmaTransportPreference.self, forKey: .transportPreference) ?? .unknown
         iconSuggestion = try values.decodeIfPresent(GemmaIconSuggestion.self, forKey: .iconSuggestion) ?? .unknown
@@ -341,19 +370,31 @@ public struct GemmaEvidenceVerdict: Codable, Hashable, Sendable, Equatable {
         kernelArguments = try values.decodeIfPresent([String].self, forKey: .kernelArguments) ?? []
         explanation = try values.decodeIfPresent(String.self, forKey: .explanation)
         evidence = try values.decodeIfPresent(String.self, forKey: .evidence)
-        inferenceEvidence = try values.decodeIfPresent([GemmaInferenceEvidence].self, forKey: .inferenceEvidence) ?? []
+        evidenceIDs = try values.decodeIfPresent([String].self, forKey: .evidenceIDs) ?? []
         secureBootExplanation = try values.decodeIfPresent(String.self, forKey: .secureBootExplanation)
         clientCompatibilityExplanation = try values.decodeIfPresent(String.self, forKey: .clientCompatibilityExplanation)
         wimMetadataSummary = try values.decodeIfPresent(String.self, forKey: .wimMetadataSummary)
         relatedImageGroupID = try values.decodeIfPresent(String.self, forKey: .relatedImageGroupID)
-        requiresUserReview = try values.decodeIfPresent(Bool.self, forKey: .requiresUserReview) ?? (confidence < 0.75)
-        provenance = try values.decodeIfPresent([String: FieldProvenance].self, forKey: .provenance)
+    }
+
+    /// Resolves the model-selected kernel candidate path safely from the deterministic bundle.
+    public func resolvedKernelCandidate(from bundle: ISOEvidenceBundle) -> String? {
+        guard let index = bootArtifacts?.kernelCandidateIndex,
+              bundle.kernelCandidates.indices.contains(index) else { return nil }
+        return bundle.kernelCandidates[index]
+    }
+
+    /// Resolves the model-selected initrd candidate paths safely from the deterministic bundle.
+    public func resolvedInitrdCandidates(from bundle: ISOEvidenceBundle) -> [String] {
+        guard let indices = bootArtifacts?.initrdCandidateIndices else { return [] }
+        return indices.compactMap { index in
+            bundle.initrdCandidates.indices.contains(index) ? bundle.initrdCandidates[index] : nil
+        }
     }
 }
 
 /// Boot-failure interpretation (design 13c, troubleshooting tier). The input
-/// is bounded client-session failure evidence (stage reached, kernel/initrd
-/// output excerpts); the output is a structured, plain-language diagnosis.
+/// is bounded client-session failure evidence; the output is a structured diagnosis.
 public struct GemmaFailureVerdict: Codable, Hashable, Sendable, Equatable {
     public var stage: GemmaBootStage
     public var failureClass: String?
@@ -413,30 +454,45 @@ public struct GemmaFailureVerdict: Codable, Hashable, Sendable, Equatable {
     }
 }
 
-/// Versioned envelope for model outputs with structural caching support.
+/// Versioned envelope for model outputs with full structural caching support.
 public struct GemmaEnrichmentEnvelope: Codable, Hashable, Sendable, Equatable {
     public static let currentSchemaVersion = 2
+    public static let currentScannerSchemaVersion = 1
+    public static let currentPromptVersion = 2
+    public static let currentPolicyVersion = 1
 
     public var schemaVersion: Int
+    public var scannerSchemaVersion: Int
+    public var promptVersion: Int
+    public var policyVersion: Int
     public var modelIdentifier: String
     public var modelVersion: String
-    public var generatedAt: Date
+    public var modelSHA256: String
     public var isoFingerprint: String
+    public var generatedAt: Date
     public var verdict: GemmaEvidenceVerdict
 
     public init(
         schemaVersion: Int = currentSchemaVersion,
+        scannerSchemaVersion: Int = currentScannerSchemaVersion,
+        promptVersion: Int = currentPromptVersion,
+        policyVersion: Int = currentPolicyVersion,
         modelIdentifier: String = "google/gemma-3-270m-it",
         modelVersion: String = "1.0",
-        generatedAt: Date = Date(),
+        modelSHA256: String = "",
         isoFingerprint: String,
+        generatedAt: Date = Date(),
         verdict: GemmaEvidenceVerdict
     ) {
         self.schemaVersion = schemaVersion
+        self.scannerSchemaVersion = scannerSchemaVersion
+        self.promptVersion = promptVersion
+        self.policyVersion = policyVersion
         self.modelIdentifier = modelIdentifier
         self.modelVersion = modelVersion
-        self.generatedAt = generatedAt
+        self.modelSHA256 = modelSHA256
         self.isoFingerprint = isoFingerprint
+        self.generatedAt = generatedAt
         self.verdict = verdict
     }
 }
