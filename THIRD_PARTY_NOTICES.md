@@ -30,6 +30,14 @@ The release archive and boot-critical file hashes are in `manifest.json`. iPXE b
 - Included text: `wimboot-LICENSE.txt`
 - Local changes: none; the official x86 hybrid release binary is redistributed unmodified
 
+## Gemma 3 270M (bundled on-device classification tier)
+
+- Copyright: Google LLC and the Gemma authors
+- License: Gemma Terms of Use (`https://ai.google.dev/gemma/terms`) and the Gemma license terms referenced therein; the coremltools conversion tooling is BSD-3-Clause (Apple Inc. and contributors)
+- Upstream model: `https://huggingface.co/google/gemma-3-270m-it` (exact revision pinned in `Scripts/convert-gemma-classifier.sh`)
+- Included text: the Gemma terms text must accompany the converted payload when it is distributed; the payload's `model-manifest.json` records the pinned revision and input hashes
+- Local changes: the checkpoint weights are converted to a Core ML `.mlmodelc` at build time by `Scripts/convert-gemma-classifier.sh` (float16 with 4-bit weight palettization, stateful generation contract). The weights are never committed to this repository; the script, its pins, and the emitted hash manifest are the tracked provenance
+
 ## SwiftNIO 2.101.3
 
 - Copyright: Apple Inc. and SwiftNIO project authors

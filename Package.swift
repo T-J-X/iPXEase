@@ -41,7 +41,8 @@ let package = Package(
                 .linkedLibrary("sqlite3"),
                 .linkedFramework("Security"),
                 .linkedFramework("ServiceManagement"),
-                .linkedFramework("SystemConfiguration")
+                .linkedFramework("SystemConfiguration"),
+                .linkedFramework("CoreML")
             ]
         ),
         .executableTarget(

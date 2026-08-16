@@ -65,6 +65,7 @@ targets:
       - sdk: Security.framework
       - sdk: ServiceManagement.framework
       - sdk: SystemConfiguration.framework
+      - sdk: CoreML.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.servicekit
