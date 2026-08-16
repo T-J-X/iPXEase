@@ -2,17 +2,6 @@ import Foundation
 import PXECore
 import PXEServiceKit
 
-/// Fail-closed error for in-process control-plane paths that still depend on
-/// the privileged source-observation lease machinery (Phase A transition;
-/// ported in Phase B with the data root).
-enum InProcessStudioServiceError: LocalizedError {
-    case sourceObservationUnavailable
-
-    var errorDescription: String? {
-        "Source-observation reconciliation is not yet available on the in-process lane (Phase A)."
-    }
-}
-
 /// Phase A in-process control plane (in-app architecture). Hosts the daemon's
 /// control-plane runtime directly in the app process over the transport-agnostic
 /// `executeInProcess` entry; the privileged data-plane lifecycle (start/stop/
@@ -649,14 +638,70 @@ final class InProcessStudioService: StudioServiceFacade {
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
-        throw InProcessStudioServiceError.sourceObservationUnavailable
+        try await performLibrarySourceObservationReconciliation(
+            source: source,
+            observation: observation,
+            intent: .verifyOnly,
+            admissionEvidence: nil
+        )
     }
 
     func addLibrarySourceObservationAsReference(
         source: StudioLibrarySource,
         observation: StudioDiscoveredLibraryImage
     ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
-        throw InProcessStudioServiceError.sourceObservationUnavailable
+        guard let identity = observation.identity,
+              identity.state == .verifiedUnmatched else {
+            throw StudioServiceError.invalidImage
+        }
+        return try await performLibrarySourceObservationReconciliation(
+            source: source,
+            observation: observation,
+            intent: .addReference,
+            admissionEvidence: .init(identity: identity)
+        )
+    }
+
+    private func performLibrarySourceObservationReconciliation(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        intent: PXECore.LibrarySourceObservationReconciliationIntent,
+        admissionEvidence: PXECore.LibrarySourceObservationAdmissionEvidence?
+    ) async throws -> PXECore.LibrarySourceObservationReconciliationResult {
+        guard source.id == observation.sourceID,
+              source.isEnabled,
+              observation.availability == .available || observation.availability == .changed else {
+            throw StudioServiceError.invalidImage
+        }
+        return try await withReadOnlySourceObservation(source: source, observation: observation) { access in
+            let payload = PXECore.LibrarySourceObservationReconciliationRequest(
+                sourceID: source.id,
+                observationID: observation.id,
+                expectedSourceRevision: source.revision,
+                bookmarkData: access.bookmarkData,
+                intent: intent,
+                admissionEvidence: admissionEvidence,
+                sourceLease: access.sourceLease
+            )
+            try payload.validate()
+            let request = DaemonXPCRequest(
+                commandID: UUID(),
+                correlationID: UUID(),
+                issuedAt: Date(),
+                deadline: Date().addingTimeInterval(60),
+                payload: .reconcileLibrarySourceObservation(payload)
+            )
+            let response = await runtime.reconcileLibrarySourceObservation(
+                request,
+                readOnlyFileHandle: access.fileHandle,
+                client: inProcessIdentity
+            )
+            let resultPayload = try response.successPayload(for: request)
+            guard case .librarySourceObservationReconciled(let result) = resultPayload else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return result
+        }
     }
 
     func prepareReferencedImage(
@@ -666,7 +711,150 @@ final class InProcessStudioService: StudioServiceFacade {
         referencedLocationID: UUID,
         expectedCatalogRevision: UInt64
     ) async throws -> PXECore.ReferencedImagePreparationResult {
-        throw InProcessStudioServiceError.sourceObservationUnavailable
+        guard source.id == observation.sourceID,
+              source.isEnabled,
+              source.isHealthy,
+              !source.bookmarkIsStale,
+              observation.availability == .available,
+              let identity = observation.identity,
+              identity.state == .attached,
+              identity.canonicalImageID == imageID,
+              identity.imageLocationID == referencedLocationID,
+              identity.verifiedByteCount == observation.byteCount else {
+            throw StudioServiceError.invalidImage
+        }
+        return try await withReadOnlySourceObservation(source: source, observation: observation) { access in
+            let payload = PXECore.ReferencedImagePreparationRequest(
+                imageID: imageID,
+                referencedLocationID: referencedLocationID,
+                expectedCatalogRevision: expectedCatalogRevision,
+                sourceID: source.id,
+                observationID: observation.id,
+                expectedSourceRevision: source.revision,
+                observationFingerprintSHA256: identity.observationFingerprintSHA256,
+                expectedSHA256: identity.contentSHA256,
+                expectedByteCount: identity.verifiedByteCount,
+                createInitialProfile: true,
+                preferredDisplayName: nil,
+                sourceLease: access.sourceLease
+            )
+            try payload.validate()
+            let request = DaemonXPCRequest(
+                commandID: UUID(),
+                correlationID: UUID(),
+                issuedAt: Date(),
+                deadline: Date().addingTimeInterval(60),
+                payload: .prepareReferencedImage(payload)
+            )
+            let response = await runtime.prepareReferencedImage(
+                request,
+                readOnlyFileHandle: access.fileHandle,
+                client: inProcessIdentity
+            )
+            let resultPayload = try response.successPayload(for: request)
+            guard case .referencedImagePrepared(let result) = resultPayload else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return result
+        }
+    }
+
+    private struct ReadOnlySourceObservationAccess {
+        let fileHandle: FileHandle
+        let bookmarkData: Data
+        let sourceLease: PXECore.LibrarySourceLease
+    }
+
+    private func withReadOnlySourceObservation<Result>(
+        source: StudioLibrarySource,
+        observation: StudioDiscoveredLibraryImage,
+        operation: @MainActor (ReadOnlySourceObservationAccess) async throws -> Result
+    ) async throws -> Result {
+        let coreSource = source.asCore()
+        let scopedAccess = try FoundationLibrarySourceAccessResolver().resolve(coreSource)
+        defer { scopedAccess.close() }
+        let relativePath = try ManagedRelativePath(observation.relativePath)
+        guard relativePath.lastComponent == observation.filename,
+              observation.filename.lowercased().hasSuffix(".iso") else {
+            throw StudioServiceError.invalidImage
+        }
+        var candidateURL = scopedAccess.rootURL
+        for component in relativePath.components {
+            candidateURL.appendPathComponent(component, isDirectory: false)
+        }
+        let bookmark = try candidateURL.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: [
+                .fileResourceIdentifierKey,
+                .volumeIdentifierKey,
+                .contentModificationDateKey,
+                .fileSizeKey,
+            ],
+            relativeTo: nil
+        )
+        let handle = try Self.openReadOnlyObservation(
+            relativePath,
+            beneath: scopedAccess.rootURL,
+            expectedByteCount: observation.byteCount
+        )
+        defer { try? handle.close() }
+        let lease = try PXECore.LibrarySourceLease.issue(
+            source: coreSource,
+            observationID: observation.id,
+            observationFingerprintSHA256: observation.observationFingerprintSHA256,
+            contentSHA256: observation.identity?.contentSHA256,
+            verifiedByteCount: observation.byteCount,
+            bookmarkSHA256: PXECore.OpaqueBookmarkGrant.digest(bookmark),
+            generation: source.revision
+        )
+        return try await operation(ReadOnlySourceObservationAccess(
+            fileHandle: handle,
+            bookmarkData: bookmark,
+            sourceLease: lease
+        ))
+    }
+
+    private nonisolated static func openReadOnlyObservation(
+        _ relativePath: ManagedRelativePath,
+        beneath rootURL: URL,
+        expectedByteCount: Int64
+    ) throws -> FileHandle {
+        var currentDescriptor = Darwin.open(
+            rootURL.path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard currentDescriptor >= 0 else { throw StudioServiceError.invalidImage }
+        defer {
+            if currentDescriptor >= 0 { _ = Darwin.close(currentDescriptor) }
+        }
+        for component in relativePath.components.dropLast() {
+            let nextDescriptor = component.withCString {
+                Darwin.openat(
+                    currentDescriptor,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+                )
+            }
+            guard nextDescriptor >= 0 else { throw StudioServiceError.invalidImage }
+            _ = Darwin.close(currentDescriptor)
+            currentDescriptor = nextDescriptor
+        }
+        guard let filename = relativePath.components.last else {
+            throw StudioServiceError.invalidImage
+        }
+        let fileDescriptor = filename.withCString {
+            Darwin.openat(currentDescriptor, $0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        }
+        guard fileDescriptor >= 0 else { throw StudioServiceError.invalidImage }
+        var metadata = stat()
+        guard fstat(fileDescriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              fcntl(fileDescriptor, F_GETFL) & O_ACCMODE == O_RDONLY,
+              Int64(metadata.st_size) == expectedByteCount else {
+            _ = Darwin.close(fileDescriptor)
+            throw StudioServiceError.invalidImage
+        }
+        return FileHandle(fileDescriptor: fileDescriptor, closeOnDealloc: true)
     }
 
     func upsertImageCategory(_ category: PXECore.ImageCategory) async throws -> StudioLibraryTaxonomy {

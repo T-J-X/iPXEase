@@ -70,9 +70,11 @@ struct InProcessStudioServiceTests {
         #expect(snapshot.phase == .offline)
     }
 
-    @Test("source-observation paths fail closed on the in-process lane")
-    func sourceObservationPathsFailClosed() async throws {
+    @Test("source-observation paths reject invalid source state")
+    func sourceObservationPathsRejectInvalidState() async throws {
         let (service, _) = try makeService()
+        // An empty bookmark cannot be resolved: the path validates the source
+        // state first and fails closed with the invalid-image error.
         let source = StudioLibrarySource(
             name: "Test source",
             isEnabled: true,
@@ -103,7 +105,7 @@ struct InProcessStudioServiceTests {
             core: coreObservation,
             sourceName: source.name
         )
-        await #expect(throws: InProcessStudioServiceError.self) {
+        await #expect(throws: LibrarySourceAccessError.self) {
             try await service.reconcileLibrarySourceObservation(
                 source: source,
                 observation: observation
