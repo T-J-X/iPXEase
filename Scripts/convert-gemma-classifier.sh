@@ -61,7 +61,7 @@ PINNED_INPUT_SHA256_tokenizer_config=""
 echo "Creating conversion environment..."
 python3 -m venv "$work_dir/venv"
 "$work_dir/venv/bin/pip" install --quiet --disable-pip-version-check \
-  "coremltools==$COREMLTOOLS_VERSION" "sentencepiece==$SENTENCEPIECE_VERSION"
+  "coremltools==$COREMLTOOLS_VERSION" "sentencepiece==$SENTENCEPIECE_VERSION" "huggingface_hub" "torch" "transformers"
 
 cat > "$work_dir/convert.py" <<'PYTHON'
 import hashlib
