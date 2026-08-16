@@ -37,16 +37,23 @@ Rules (unchanged, read them carefully):
 | `3a87df4` | **Live-fix: eliminate MiniTFTP stop-rebind race** (loop cancellation/error exit + await stop completion) + rollback runner on failed Start. |
 | `0ba43e5` (chain `5f115dc`→`0ba43e5`) | **G: Gemma payload landed** — the coremltools frontend override chain (eager attention, `diff`/`new_ones`/`and`/`or`/`int`/`float`/`bool` MIL ops) unblocked the conversion lane; the operator run bundled the payload (129 MiB `GemmaClassifier.mlmodelc`, vocab, test vectors, hash manifest) at `Resources/App/ThirdParty/gemma-classifier/`. See `changes/2026-08-16_G_GemmaModelLanded.md`. |
 | `333b8a5`, `07fb1cf`, `28e71fb` | **H: Gemma enrichment seam + tokenizer conformance** — admission enrichment seam (`GemmaVerdictEnrichment` merge engine + `GemmaEnrichmentCache`, injectable via `ManagedLibrary(root:classifier:mounter:gemmaClassifier:)`); BPE-conformant tokenizer (the bundled model is sentencepiece BPE, not unigram; verified against the real `tokenizer.model`); generation cancellation; prompt/schema alignment. See `changes/2026-08-16_H_GemmaSeamAndTokenizer.md`. |
+| `c456531` | chore(xcode): regenerate project to include phase H Gemma sources. |
+| `d67eca2` | **I: ISO-tab crash fix** — clicking the Image Library tab could flip the inspector presentation and fit state synchronously inside the layout pass until the window threw NSGenericException ("more Update Constraints in Window passes than there are views in the window", SIGABRT; reports 18:38/18:50/19:52). The presentation binding now uses a deferred mirror and all layout-affecting mutation runs on a coalesced MainActor tick; a forced dismissal latches (clears the persisted intent) so a width bounce can't oscillate. |
+| `d3cc7dd` | **I: universal-build fix** — `Double(Float16(...))` has no initializer on the x86_64 slice of the beta toolchain, silently breaking any non-arm64 build of `GemmaEvidenceClassifier.argmax` (only arm64 had ever been built). Replaced with an arch-independent IEEE 754 half-precision bit decoder. |
+| `7bd025e` | **I: on-device assessment persists + surfaces** — `GemmaAssessmentSummary` (PXECore) rides `ISOClassification`/`BootImage` with legacy decode tolerance; the merge engine tracks the fields it actually filled; the image inspector shows an "On-device assessment" block with an AI-suggested badge, confidence, framework/style, needs-review notice, and payload identity. See `changes/2026-08-16_I_InspectorCrashFixAndAssessmentUI.md`. |
 
 Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 `changes/2026-08-16_B_AdmissionWiring.md` (incl. hotfix), `changes/2026-08-16_C_UserLevelDataPlane.md`,
 `changes/2026-08-16_D1_MiniTFTPCore.md`, `changes/2026-08-16_D2_RunnerTFTPInstall.md` (incl. hotfixes),
-`changes/2026-08-16_GemmaSpecExtension.md`.
+`changes/2026-08-16_GemmaSpecExtension.md`, `changes/2026-08-16_I_InspectorCrashFixAndAssessmentUI.md`.
 
 ## 2. Live state (the operator's machine)
 
-- Installed candidate at handover time: `142746Z` (app `489d1907…`, helper `29f0b650…`).
-  The **no-ping candidate is building now**; it is the next install gate.
+- Installed candidate at handover time: `T184150Z` (app CDHash `82e43ff3…`,
+  helper `99e233f7…`) — first build to include the Gemma payload AND the
+  phase H seam sources. It crashed with NSGenericException on the Image
+  Library tab (19:52); the fix (`d67eca2`) is committed and awaiting the next
+  install gate.
 - Live Start has failed three times with three REAL bugs, all now fixed in-tree:
   1. EACCES staging undionly.kpxe (rename over sealed files) — `edc04ae`.
   2. PXEHTTPServer EPERM bind (missing network.server) — `8159af1`.
@@ -140,6 +147,12 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
    model — verified against the conformance vectors and the actual `tokenizer.model`).
    Next: the operator's live benchmark gate, feedback-dataset capture, D3 legacy
    cleanup.
+8. **I (ISO-tab crash fix + assessment surfacing — COMPLETED)**: the Image Library
+   tab crash (NSGenericException constraint loop) fixed by deferring all inspector
+   presentation and fit mutation out of layout passes with a dismissal latch; the
+   universal-build float16 break fixed; the on-device assessment now persists on
+   image records and renders in the inspector under an AI-suggested label. Next
+   gate: rebuild + install, re-verify the tab, and the Gemma live benchmark.
 
 ## 5. Session discipline
 

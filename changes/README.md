@@ -14,6 +14,7 @@ and the human gates / follow-ups that remain.
 | Gemma spec | `2026-08-16_GemmaSpecExtension.md` | Full ISO-intelligence contract (lineage, boot frameworks, kernel/initrd candidates, transport/icon/metadata, failure interpretation) behind the deterministic policy layer. |
 | G | `2026-08-16_G_GemmaModelLanded.md` | Conversion lane unblocked (coremltools override chain); the 129 MiB payload landed (mlmodelc + vocab + vectors + manifest). |
 | H | `2026-08-16_H_GemmaSeamAndTokenizer.md` | Admission enrichment seam (verdict merge engine + bounded cache), tokenizer conformance fix (the model is BPE, not unigram), trust-boundary audit. |
+| I | `2026-08-16_I_InspectorCrashFixAndAssessmentUI.md` | ISO-tab NSGenericException constraint-loop crash fixed (deferred inspector presentation + dismissal latch); universal-build float16 fix; on-device assessment persisted and surfaced in the image inspector. |
 
 ## Session conventions (operator-driven)
 
