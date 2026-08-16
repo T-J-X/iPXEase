@@ -21,6 +21,16 @@ public protocol GemmaEvidenceClassifying: Sendable {
     /// Returns a validated verdict, or nil when the bundled model is absent
     /// (the deterministic-only tier; callers proceed without enrichment).
     func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict?
+
+    /// Stable identity of the model weights backing this classifier (the
+    /// bundled payload's tree-manifest digest). Enrichment caches key on it
+    /// so a model swap invalidates cached verdicts. Nil disables caching
+    /// (absent payload or a test double).
+    var modelIdentity: String? { get }
+}
+
+public extension GemmaEvidenceClassifying {
+    var modelIdentity: String? { nil }
 }
 
 // MARK: - Prompt
@@ -39,9 +49,9 @@ public enum GemmaEvidencePrompt {
 
     static let instruction = "Classify this ISO evidence. Reply with one JSON object only: "
         + "{family,lineage,vendor,edition,editionHints,architecture,deploymentStyle,"
-        + "bootModes,bootFramework,kernelCandidate,initrdCandidate,transportPreference,"
-        + "iconSuggestion,subtitle,profileCompatibility,recommendedProfile,"
-        + "profileDifferences,confidence,profileSuggestion,kernelArguments,explanation,evidence}\n"
+        + "bootModes,bootFramework,bootArtifacts{kernelCandidateIndex,initrdCandidateIndices},"
+        + "subtitle,profileCompatibility,recommendedProfile,transportPreference,confidence,"
+        + "profileSuggestion,kernelArguments,explanation,evidence,evidenceIDs}\n"
 
     public static func makePrompt(for bundle: ISOEvidenceBundle) -> String {
         var interesting: [(path: String, prefix: String)] = []
@@ -567,9 +577,6 @@ public protocol GemmaGenerationEngine: Sendable {
 /// bounded; the conversion script emits test vectors for conformance when
 /// the model lands.
 public struct GemmaTokenizer: Sendable {
-    public static let maximumPieceBytes = 64
-    public static let unknownPiecePenalty = -10.0
-
     private struct VocabularyFile: Decodable {
         struct Piece: Decodable {
             let id: Int
@@ -583,49 +590,15 @@ public struct GemmaTokenizer: Sendable {
         let pieces: [Piece]
     }
 
-    private final class PieceTrie: @unchecked Sendable {
-        struct Node {
-            var children: [UInt8: Int] = [:]
-            var pieceID: Int?
-            var score: Double = 0
-        }
-        var nodes: [Node] = [Node()]
-
-        func insert(piece: String, id: Int, score: Double) {
-            var index = 0
-            for byte in piece.utf8 {
-                if let next = nodes[index].children[byte] {
-                    index = next
-                } else {
-                    nodes.append(Node())
-                    nodes[index].children[byte] = nodes.count - 1
-                    index = nodes.count - 1
-                }
-            }
-            nodes[index].pieceID = id
-            nodes[index].score = score
-        }
-
-        func walk(from startIndex: Int, over bytes: [UInt8], limit: Int) -> [(end: Int, id: Int, score: Double)] {
-            var results: [(end: Int, id: Int, score: Double)] = []
-            var index = 0
-            var position = startIndex
-            while position < bytes.count, position - startIndex < limit {
-                guard let next = nodes[index].children[bytes[position]] else { break }
-                index = next
-                position += 1
-                if let pieceID = nodes[index].pieceID {
-                    results.append((position, pieceID, nodes[index].score))
-                }
-            }
-            return results
-        }
-    }
-
-    private let trie: PieceTrie
+    /// Exact piece text -> id (merge lookups; first entry wins).
+    private let pieceIDByText: [String: Int]
+    /// Piece id -> text (decode lookups).
     private let pieceTextByID: [Int: String]
+    /// Piece id -> score (merge priority; higher merges first).
+    private let pieceScoreByID: [Int: Double]
+    /// Byte value -> `<0xXX>` piece id (last-resort fallback for characters
+    /// no vocabulary piece covers).
     private let bytePieceIDs: [UInt8: Int]
-    private let bytePieceScores: [UInt8: Double]
     public let unkID: Int
     public let bosID: Int
     public let eosID: Int
@@ -655,27 +628,27 @@ public struct GemmaTokenizer: Sendable {
         guard !file.pieces.isEmpty else {
             throw GemmaClassificationError.vocabularyCorrupt("The Gemma vocabulary is empty.")
         }
-        let trie = PieceTrie()
+        var pieceIDByText: [String: Int] = [:]
         var pieceTextByID: [Int: String] = [:]
+        var pieceScoreByID: [Int: Double] = [:]
         var bytePieceIDs: [UInt8: Int] = [:]
-        var bytePieceScores: [UInt8: Double] = [:]
         for entry in file.pieces {
-            guard pieceTextByID[entry.id] == nil else {
+            guard pieceScoreByID[entry.id] == nil else {
                 throw GemmaClassificationError.vocabularyCorrupt(
                     "The Gemma vocabulary contains a duplicate piece id."
                 )
             }
+            pieceIDByText[entry.piece] = entry.id
             pieceTextByID[entry.id] = entry.piece
-            trie.insert(piece: entry.piece, id: entry.id, score: entry.score)
+            pieceScoreByID[entry.id] = entry.score
             if let byte = Self.byteFallbackValue(entry.piece) {
                 bytePieceIDs[byte] = entry.id
-                bytePieceScores[byte] = entry.score
             }
         }
-        self.trie = trie
+        self.pieceIDByText = pieceIDByText
         self.pieceTextByID = pieceTextByID
+        self.pieceScoreByID = pieceScoreByID
         self.bytePieceIDs = bytePieceIDs
-        self.bytePieceScores = bytePieceScores
         self.unkID = file.unkId
         self.bosID = file.bosId
         self.eosID = file.eosId
@@ -690,63 +663,148 @@ public struct GemmaTokenizer: Sendable {
         return UInt8(piece[start..<end], radix: 16)
     }
 
-    /// Normalizes and encodes text into token ids. Whitespace runs collapse to
-    /// single spaces, spaces become the SentencePiece `▁` marker, and a dummy
-    /// prefix is prepended when the text does not start with one - matching
-    /// the tokenizer contract the conversion script's test vectors validate.
-    public func encode(_ text: String) -> [Int] {
-        let collapsed = text
-            .split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
-            .joined(separator: " ")
-        guard !collapsed.isEmpty else { return [] }
-        var normalized = collapsed.replacingOccurrences(of: " ", with: "▁")
-        if !normalized.hasPrefix("▁") {
-            normalized = "▁" + normalized
-        }
-        return viterbi(Array(normalized.utf8))
+    private static func isASCIIDigit(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first,
+              character.unicodeScalars.count == 1 else { return false }
+        return scalar.value >= 0x30 && scalar.value <= 0x39
     }
 
-    private func viterbi(_ bytes: [UInt8]) -> [Int] {
-        let count = bytes.count
-        var bestScore = [Double](repeating: -.infinity, count: count + 1)
-        var previous = [Int](repeating: -1, count: count + 1)
-        var chosenPiece = [Int](repeating: -1, count: count + 1)
-        bestScore[0] = 0
+    /// Encodes text exactly like the bundled sentencepiece BPE model
+    /// (bpe_model.cc SampleEncode with alpha 0): spaces become the `▁`
+    /// marker without collapsing or a dummy prefix, digits are frozen
+    /// (split_digits), and adjacent pieces merge by descending piece score.
+    /// Characters no vocabulary piece covers fall back to `<0xXX>` byte
+    /// pieces. The conversion script's test vectors validate this contract.
+    public func encode(_ text: String) -> [Int] {
+        let normalized = text.replacingOccurrences(of: " ", with: "▁")
+        guard !normalized.isEmpty else { return [] }
+        return bpeEncode(Array(normalized))
+    }
+
+    private func bpeEncode(_ characters: [Character]) -> [Int] {
+        // Initial symbols: one per Unicode character, digits frozen so they
+        // never participate in merges.
+        var symbolBytes: [[UInt8]] = []
+        var frozen: [Bool] = []
+        symbolBytes.reserveCapacity(characters.count)
+        for character in characters {
+            symbolBytes.append(Array(character.utf8))
+            frozen.append(Self.isASCIIDigit(character))
+        }
+        let count = symbolBytes.count
+        var prev: [Int] = []
+        var next: [Int] = []
+        prev.reserveCapacity(count)
+        next.reserveCapacity(count)
         for index in 0..<count {
-            guard bestScore[index] != -.infinity else { continue }
-            for candidate in trie.walk(from: index, over: bytes, limit: Self.maximumPieceBytes) {
-                let candidateScore = bestScore[index] + candidate.score
-                if candidateScore > bestScore[candidate.end] {
-                    bestScore[candidate.end] = candidateScore
-                    previous[candidate.end] = index
-                    chosenPiece[candidate.end] = candidate.id
-                }
-            }
-            if let byteID = bytePieceIDs[bytes[index]] {
-                let candidateScore = bestScore[index] + (bytePieceScores[bytes[index]] ?? 0)
-                if candidateScore > bestScore[index + 1] {
-                    bestScore[index + 1] = candidateScore
-                    previous[index + 1] = index
-                    chosenPiece[index + 1] = byteID
-                }
-            } else {
-                let candidateScore = bestScore[index] + Self.unknownPiecePenalty
-                if candidateScore > bestScore[index + 1] {
-                    bestScore[index + 1] = candidateScore
-                    previous[index + 1] = index
-                    chosenPiece[index + 1] = unkID
-                }
-            }
+            prev.append(index - 1)
+            next.append(index + 1 < count ? index + 1 : -1)
         }
+
+        var heap = PairHeap()
+        func maybeAdd(left: Int, right: Int) {
+            guard left >= 0, right >= 0, left < count, right < count else { return }
+            guard !frozen[left], !frozen[right] else { return }
+            var joined = symbolBytes[left]
+            joined.append(contentsOf: symbolBytes[right])
+            guard let id = pieceIDByText[String(decoding: joined, as: UTF8.self)],
+                  id != unkID else { return }
+            heap.push(negScore: -(pieceScoreByID[id] ?? 0), left: left, right: right, size: joined.count)
+        }
+
+        for left in 0..<(count - 1) {
+            maybeAdd(left: left, right: left + 1)
+        }
+
+        while let pair = heap.pop() {
+            guard !symbolBytes[pair.left].isEmpty, !symbolBytes[pair.right].isEmpty else { continue }
+            guard symbolBytes[pair.left].count + symbolBytes[pair.right].count == pair.size else { continue }
+            symbolBytes[pair.left].append(contentsOf: symbolBytes[pair.right])
+            next[pair.left] = next[pair.right]
+            if next[pair.right] >= 0 {
+                prev[next[pair.right]] = pair.left
+            }
+            symbolBytes[pair.right] = []
+            maybeAdd(left: prev[pair.left], right: pair.left)
+            maybeAdd(left: pair.left, right: next[pair.left])
+        }
+
         var ids: [Int] = []
-        var cursor = count
-        while cursor > 0 {
-            let piece = chosenPiece[cursor]
-            guard piece >= 0 else { break }
-            ids.append(piece)
-            cursor = previous[cursor]
+        var index = 0
+        while index != -1 {
+            let symbol = symbolBytes[index]
+            if !symbol.isEmpty {
+                if let id = pieceIDByText[String(decoding: symbol, as: UTF8.self)] {
+                    ids.append(id)
+                } else {
+                    for byte in symbol {
+                        ids.append(bytePieceIDs[byte] ?? unkID)
+                    }
+                }
+            }
+            index = next[index]
         }
-        return ids.reversed()
+        return ids
+    }
+
+    /// Min-heap over `(negScore, left)` matching sentencepiece's
+    /// SymbolPairComparator: highest piece score first, ties by smaller
+    /// left index.
+    private struct PairHeap {
+        private struct Entry {
+            var negScore: Double
+            var left: Int
+            var right: Int
+            var size: Int
+        }
+
+        private var storage: [Entry] = []
+
+        var isEmpty: Bool { storage.isEmpty }
+
+        mutating func push(negScore: Double, left: Int, right: Int, size: Int) {
+            var index = storage.count
+            storage.append(Entry(negScore: negScore, left: left, right: right, size: size))
+            while index > 0 {
+                let parent = (index - 1) / 2
+                if Self.isHigher(storage[index], than: storage[parent]) {
+                    storage.swapAt(index, parent)
+                    index = parent
+                } else {
+                    break
+                }
+            }
+        }
+
+        mutating func pop() -> (negScore: Double, left: Int, right: Int, size: Int)? {
+            guard !storage.isEmpty else { return nil }
+            let top = storage[0]
+            let last = storage.removeLast()
+            if !storage.isEmpty {
+                storage[0] = last
+                var index = 0
+                while true {
+                    let leftChild = index * 2 + 1
+                    guard leftChild < storage.count else { break }
+                    let rightChild = leftChild + 1
+                    var best = index
+                    if Self.isHigher(storage[leftChild], than: storage[best]) {
+                        best = leftChild
+                    }
+                    if rightChild < storage.count, Self.isHigher(storage[rightChild], than: storage[best]) {
+                        best = rightChild
+                    }
+                    if best == index { break }
+                    storage.swapAt(index, best)
+                    index = best
+                }
+            }
+            return (top.negScore, top.left, top.right, top.size)
+        }
+
+        private static func isHigher(_ a: Entry, than b: Entry) -> Bool {
+            a.negScore < b.negScore || (a.negScore == b.negScore && a.left < b.left)
+        }
     }
 
     public func decode(_ ids: [Int]) -> String {
@@ -818,6 +876,9 @@ public final class CoreMLGemmaGenerationEngine: GemmaGenerationEngine, @unchecke
         var sequenceLength = promptIDs.count
         let budget = max(1, maxNewTokens)
         for _ in 0..<budget {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
             let stepInput = generated.isEmpty ? promptIDs : [generated[generated.count - 1]]
             let nextID = try await predictNext(inputIDs: stepInput)
             if nextID == tokenizer.eosID { break }
@@ -974,5 +1035,13 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
         let response = try await engine.generate(prompt: prompt, maxNewTokens: maximumNewTokens)
         let verdict = try GemmaEvidenceVerdictDecoder.decode(from: response)
         return GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
+    }
+
+    public nonisolated var modelIdentity: String? {
+        guard let payload = try? locator.locate(),
+              let digest = try? GemmaModelLocator.treeManifestSHA256(of: payload.modelDirectory) else {
+            return nil
+        }
+        return digest
     }
 }

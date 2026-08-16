@@ -361,15 +361,16 @@ struct GemmaEvidenceClassifierTests {
         let vocabURL = try Self.writeTokenizerVocabulary(at: directory)
         let tokenizer = try GemmaTokenizer(contentsOf: vocabURL)
 
-        // "the cat is A": every word is a known ▁-prefixed piece; "A" is a
-        // single-char piece preferred over the <0x41> byte fallback.
+        // "the cat is A": no dummy prefix; characters and BPE merges (he, at)
+        // produce the piece ids; "A" is a single-char piece preferred over
+        // the <0x41> byte fallback.
         let ids = tokenizer.encode("the cat is A")
-        #expect(ids == [4, 8, 12, 5, 16])
+        #expect(ids == [6, 7, 5, 9, 11, 5, 13, 14, 5, 16])
         #expect(tokenizer.decode(ids) == "the cat is A")
 
         // Non-ASCII input without a piece falls back to UTF-8 byte pieces.
         let accentIDs = tokenizer.encode("é")
-        #expect(accentIDs == [5, 17, 18])
+        #expect(accentIDs == [17, 18])
         #expect(tokenizer.decode(accentIDs) == "é")
 
         // Empty input encodes to nothing.
