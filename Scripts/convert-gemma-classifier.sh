@@ -113,6 +113,7 @@ model = transformers.AutoModelForCausalLM.from_pretrained(
     str(inputs_dir),
     torch_dtype=torch.float16,
     low_cpu_mem_usage=True,
+    attn_implementation="eager",
 )
 model.eval()
 
