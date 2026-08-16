@@ -4087,11 +4087,11 @@ public actor CatalogStore {
             .lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = filenameStem.isEmpty ? observation.filename : filenameStem
-        // Family-aware admission: the mounted-evidence classification records
-        // the family verdict, but a referenced-only card stays actionRequired
-        // (schema 13: referenced-only images must not claim bootability until
-        // preparation creates the managed primary). The pending content
-        // verification is surfaced honestly in the status message.
+        // Schema 13 admission gate: the referenced card is persisted with no
+        // identity binding yet, so only the reference and display name are
+        // recorded; boot claims are withheld until the identity-backed
+        // verification upgrade. The pending content verification is surfaced
+        // honestly in the status message.
         let pendingVerification = contentSHA256 == nil
         let classification = admissionClassification(
             classification,
@@ -4128,11 +4128,50 @@ public actor CatalogStore {
         return (canonicalImageID, locationID)
     }
 
+    /// Schema 13 admission gate: the referenced card is persisted with no
+    /// identity binding yet (the identity row lands later in this same
+    /// transaction), so the persisted shape carries no boot claims — family,
+    /// architecture, firmware, kernel arguments, recipe, and integrity
+    /// fields stay unknown/absent; only the reference and display name are
+    /// recorded. The in-session assessment is unaffected; the identity-backed
+    /// verification upgrade re-persists the mounted-evidence classification.
     private func admissionClassification(
         _ classification: ISOClassification,
         displayName fallbackDisplayName: String,
         sourceName: String,
         pendingVerification: Bool
+    ) -> ISOClassification {
+        ISOClassification(
+            family: .unknown,
+            displayName: classification.displayName.isEmpty
+                ? fallbackDisplayName
+                : classification.displayName,
+            version: nil,
+            architecture: .unknown,
+            supportedFirmware: [],
+            observedFirmware: nil,
+            requiredRelativePaths: [],
+            recommendation: pendingVerification
+                ? "Added from \(sourceName). Full content verification is pending; the reference is attached from the folder metadata."
+                : classification.recommendation,
+            recipeID: nil,
+            kernelArguments: nil,
+            recipePackID: nil,
+            recipePackVersion: nil,
+            recipePackManifestSHA256: nil,
+            windowsMedia: nil,
+            partitionLayout: nil
+        )
+    }
+
+    /// Identity-backed claim persistence: the verification upgrade binds the
+    /// exact digest to the pending card, so the mounted-evidence
+    /// classification may be persisted — schema 13 permits boot claims once
+    /// a pendingVerification/attached identity is bound to the card (the
+    /// identity row commits in the same transaction).
+    private func upgradeClassification(
+        _ classification: ISOClassification,
+        displayName fallbackDisplayName: String
     ) -> ISOClassification {
         ISOClassification(
             family: classification.family,
@@ -4144,9 +4183,7 @@ public actor CatalogStore {
             supportedFirmware: classification.supportedFirmware,
             observedFirmware: classification.observedFirmware,
             requiredRelativePaths: classification.requiredRelativePaths,
-            recommendation: pendingVerification
-                ? "Added from \(sourceName). Full content verification is pending; the reference is attached from the folder metadata."
-                : classification.recommendation,
+            recommendation: classification.recommendation,
             recipeID: classification.recipeID,
             kernelArguments: classification.kernelArguments,
             recipePackID: classification.recipePackID,
@@ -4249,11 +4286,9 @@ public actor CatalogStore {
             .lastPathComponent
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = filenameStem.isEmpty ? observation.filename : filenameStem
-        let effectiveClassification = admissionClassification(
+        let effectiveClassification = upgradeClassification(
             classification,
-            displayName: displayName,
-            sourceName: source.name,
-            pendingVerification: false
+            displayName: displayName
         )
         let image = ManagedBootImage(
             id: pendingImageID,
@@ -8164,6 +8199,159 @@ public actor CatalogStore {
         }
     }
 
+    private static let referencedOnlyClaimViolationSQL = """
+        SELECT count(*)
+        FROM canonical_image AS image
+        JOIN image_location AS location
+          ON location.canonical_image_id = image.id AND location.is_primary = 1
+        WHERE location.ownership = 'referenced'
+          AND NOT EXISTS (
+            SELECT 1 FROM source_observation_identity AS identity
+            WHERE identity.matched_canonical_image_id = image.id
+              AND identity.state IN ('pendingVerification', 'attached')
+          )
+          AND (
+            image.state != 'actionRequired'
+            OR image.os_family != 'unknown'
+            OR image.architecture != 'unknown'
+            OR image.recipe_id IS NOT NULL
+            OR image.recipe_pack_id IS NOT NULL
+            OR image.recipe_pack_version IS NOT NULL
+            OR image.recipe_pack_manifest_sha256 IS NOT NULL
+            OR image.windows_media_json IS NOT NULL
+            OR image.partition_layout IS NOT NULL
+            OR image.source_integrity_state IS NOT NULL
+            OR image.source_integrity_byte_count IS NOT NULL
+            OR image.source_integrity_sha256 IS NOT NULL
+            OR image.source_integrity_verified_at IS NOT NULL
+            OR image.extracted_integrity_state IS NOT NULL
+            OR image.extracted_integrity_present != 0
+            OR image.kernel_arguments_present != 0
+            OR EXISTS (SELECT 1 FROM image_firmware WHERE canonical_image_id = image.id)
+            OR EXISTS (SELECT 1 FROM image_observed_firmware WHERE canonical_image_id = image.id)
+            OR EXISTS (SELECT 1 FROM image_required_path WHERE canonical_image_id = image.id)
+            OR EXISTS (SELECT 1 FROM image_kernel_argument WHERE canonical_image_id = image.id)
+            OR EXISTS (SELECT 1 FROM image_asset_integrity WHERE canonical_image_id = image.id)
+            OR EXISTS (SELECT 1 FROM boot_profile WHERE canonical_image_id = image.id)
+          )
+        """
+
+    private func referencedOnlyClaimViolationCount(in database: OpaquePointer) throws -> Int32 {
+        try scalarInt32(
+            Self.referencedOnlyClaimViolationSQL,
+            on: database,
+            operation: .read
+        )
+    }
+
+    /// Schema 13 self-healing: referenced-only cards with no active
+    /// (pendingVerification/attached) identity binding may not carry boot
+    /// claims. Orphaned claims are downgraded to the legal minimal shape —
+    /// display name + actionRequired — so the catalog loads instead of
+    /// surfacing catalogCorrupt; the identity-backed verification upgrade or
+    /// preparation re-records the classification later.
+    @discardableResult
+    private func downgradeUnidentifiedReferencedImageClaims(
+        in database: OpaquePointer
+    ) throws -> Int {
+        let offendingIDsSQL = Self.referencedOnlyClaimViolationSQL.replacingOccurrences(
+            of: "SELECT count(*)",
+            with: "SELECT image.id"
+        )
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, offendingIDsSQL, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare unidentified referenced-claim downgrade",
+                operation: .read
+            )
+        }
+        var offendingIDs: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let id = text(at: 0, from: statement) {
+                offendingIDs.append(id)
+            }
+        }
+        sqlite3_finalize(statement)
+        guard !offendingIDs.isEmpty else { return 0 }
+
+        var committed = false
+        try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+        defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+        let now = Date().timeIntervalSince1970
+        let updateSQL = """
+            UPDATE canonical_image
+            SET os_family = 'unknown',
+                architecture = 'unknown',
+                recipe_id = NULL,
+                recipe_pack_id = NULL,
+                recipe_pack_version = NULL,
+                recipe_pack_manifest_sha256 = NULL,
+                windows_media_json = NULL,
+                partition_layout = NULL,
+                source_integrity_state = NULL,
+                source_integrity_byte_count = NULL,
+                source_integrity_sha256 = NULL,
+                source_integrity_verified_at = NULL,
+                extracted_integrity_state = NULL,
+                extracted_integrity_present = 0,
+                kernel_arguments_present = 0,
+                updated_at = ?
+            WHERE id = ?
+            """
+        for imageID in offendingIDs {
+            try prepareBindStep(
+                updateSQL,
+                binding: { handle in
+                    sqlite3_bind_double(handle, 1, now) == SQLITE_OK
+                        && sqlite3_bind_text(handle, 2, imageID, -1, sqliteTransient) == SQLITE_OK
+                },
+                context: "downgrade unidentified referenced-image claims",
+                in: database
+            )
+        }
+        for table in [
+            "image_firmware",
+            "image_observed_firmware",
+            "image_required_path",
+            "image_kernel_argument",
+            "image_asset_integrity",
+            "boot_profile",
+        ] {
+            for imageID in offendingIDs {
+                try prepareBindStep(
+                    "DELETE FROM \(table) WHERE canonical_image_id = ?",
+                    binding: { handle in
+                        sqlite3_bind_text(handle, 1, imageID, -1, sqliteTransient) == SQLITE_OK
+                    },
+                    context: "remove unidentified referenced-image claim children",
+                    in: database
+                )
+            }
+        }
+        try execute("COMMIT", on: database, operation: .write)
+        committed = true
+        return offendingIDs.count
+    }
+
+    private func prepareBindStep(
+        _ sql: String,
+        binding: (OpaquePointer) -> Bool,
+        context: String,
+        in database: OpaquePointer
+    ) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(database, context: "prepare \(context)", operation: .write)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard binding(statement), sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: context, operation: .write)
+        }
+    }
+
     private func verifyExpectedSchema(in database: OpaquePointer) throws {
         let expectedColumns: [String: Set<String>] = [
             "catalog_metadata": ["singleton", "document_schema_version", "revision", "updated_at"],
@@ -8367,46 +8555,17 @@ public actor CatalogStore {
         ) == 0 else {
             throw ServiceError.catalogCorrupt("SQLite schema 13 contains an invalid image-location ownership shape.")
         }
-        guard try scalarInt32(
-            """
-            SELECT count(*)
-            FROM canonical_image AS image
-            JOIN image_location AS location
-              ON location.canonical_image_id = image.id AND location.is_primary = 1
-            WHERE location.ownership = 'referenced'
-              AND NOT EXISTS (
-                SELECT 1 FROM source_observation_identity AS identity
-                WHERE identity.matched_canonical_image_id = image.id
-                  AND identity.state IN ('pendingVerification', 'attached')
-              )
-              AND (
-                image.state != 'actionRequired'
-                OR image.os_family != 'unknown'
-                OR image.architecture != 'unknown'
-                OR image.recipe_id IS NOT NULL
-                OR image.recipe_pack_id IS NOT NULL
-                OR image.recipe_pack_version IS NOT NULL
-                OR image.recipe_pack_manifest_sha256 IS NOT NULL
-                OR image.windows_media_json IS NOT NULL
-                OR image.partition_layout IS NOT NULL
-                OR image.source_integrity_state IS NOT NULL
-                OR image.source_integrity_byte_count IS NOT NULL
-                OR image.source_integrity_sha256 IS NOT NULL
-                OR image.source_integrity_verified_at IS NOT NULL
-                OR image.extracted_integrity_state IS NOT NULL
-                OR image.extracted_integrity_present != 0
-                OR image.kernel_arguments_present != 0
-                OR EXISTS (SELECT 1 FROM image_firmware WHERE canonical_image_id = image.id)
-                OR EXISTS (SELECT 1 FROM image_observed_firmware WHERE canonical_image_id = image.id)
-                OR EXISTS (SELECT 1 FROM image_required_path WHERE canonical_image_id = image.id)
-                OR EXISTS (SELECT 1 FROM image_kernel_argument WHERE canonical_image_id = image.id)
-                OR EXISTS (SELECT 1 FROM image_asset_integrity WHERE canonical_image_id = image.id)
-                OR EXISTS (SELECT 1 FROM boot_profile WHERE canonical_image_id = image.id)
-              )
-            """,
-            on: database,
-            operation: .read
-        ) == 0 else {
+        // Schema 13: referenced-only cards may not carry boot claims without
+        // an active (pendingVerification/attached) identity binding. Orphaned
+        // claims — left behind by source removal (the observation cascade),
+        // legacy migration, or save round-trips — self-heal to the legal
+        // minimal shape (display name + actionRequired) instead of blocking
+        // every load with catalogCorrupt. Anything the downgrade cannot
+        // clear still fails closed.
+        if try referencedOnlyClaimViolationCount(in: database) != 0 {
+            try downgradeUnidentifiedReferencedImageClaims(in: database)
+        }
+        guard try referencedOnlyClaimViolationCount(in: database) == 0 else {
             throw ServiceError.catalogCorrupt(
                 "SQLite schema 13 contains boot claims for a referenced-only canonical image."
             )

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import PXECore
 import Testing
@@ -251,12 +250,13 @@ struct SourceObservationMountedClassificationTests {
         let imageID = try #require(admittedResult.result.canonicalImageID)
         let store = CatalogStore(catalogURL: fixture.catalogURL)
         let image = try #require(try await store.load().images.first { $0.id == imageID })
-        #expect(image.classification.family == .ubuntu)
-        // Schema 13: a referenced-only card stays actionRequired until
-        // preparation creates the managed primary; the family verdict is
-        // recorded and ready to prepare.
+        // Schema 13 admission gate: the referenced card is persisted with no
+        // identity binding yet, so only the reference and display name are
+        // recorded; the mounted-evidence family verdict is withheld until
+        // the identity-backed verification upgrade.
+        #expect(image.classification.family == .unknown)
         #expect(image.state == .actionRequired)
-        #expect(image.classification.supportedFirmware == [.uefiX64, .bios])
+        #expect(image.classification.supportedFirmware.isEmpty)
 
         // The source-inspection ledger is clean after both mounts.
         let sourceLedgerURL = fixture.libraryRoot
@@ -340,7 +340,7 @@ struct SourceObservationMountedClassificationTests {
         #expect(classifier.filenameOnlyCalls == 0)
     }
 
-    @Test("a family-known metadata-fast card survives the catalog save round-trip")
+    @Test("a metadata-fast admission persists a claim-free referenced card; the verification upgrade records the claims")
     func familyKnownFastCardSurvivesSaveRoundTrip() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
@@ -352,8 +352,9 @@ struct SourceObservationMountedClassificationTests {
             classifier: classifier,
             mounter: StubSourceMounting(mountPoint: mountPoint)
         )
-        // Metadata-fast admission records the filename-known family verdict
-        // (CachyOS -> custom) on the referenced card with a pending identity.
+        // Metadata-fast admission persists only the reference and display
+        // name: the filename-known family verdict (CachyOS -> custom) is
+        // withheld from the pending card (schema 13 admission gate).
         var request = try makeReconciliationRequest(
             fixture: fixture,
             intent: .addReference,
@@ -384,17 +385,142 @@ struct SourceObservationMountedClassificationTests {
         let store = CatalogStore(catalogURL: fixture.catalogURL)
         var catalog = try await store.load()
         let image = try #require(catalog.images.first { $0.id == admitted.result.canonicalImageID })
-        #expect(image.classification.family == .custom)
+        #expect(image.classification.family == .unknown)
         #expect(image.state == .actionRequired)
 
         // The whole-catalog save round-trip (reconcile/import paths) must
-        // accept the identity-backed family verdict.
+        // accept and preserve the claim-free referenced card.
         catalog.revision += 1
         try await store.save(catalog)
         let reloaded = try await store.load()
         let reloadedImage = try #require(reloaded.images.first { $0.id == image.id })
-        #expect(reloadedImage.classification.family == .custom)
+        #expect(reloadedImage.classification.family == .unknown)
         #expect(reloadedImage.classification.displayName == "CachyOS")
+
+        // The full verification upgrade binds the digest and persists the
+        // mounted-evidence classification: claims are legal once the card is
+        // identity-backed.
+        var upgradeRequest = try makeReconciliationRequest(fixture: fixture)
+        upgradeRequest.expectedSourceRevision = admitted.result.sourceRevision
+        upgradeRequest.sourceLease = try sourceObservationRuntimeLease(
+            for: upgradeRequest,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        let upgradePreparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: upgradeRequest,
+            commandID: UUID()
+        )
+        guard case .verified(let upgradeVerification) = upgradePreparation else {
+            Issue.record("The upgrade preparation was not verified")
+            return
+        }
+        let upgraded = try await library.commitLibrarySourceObservationReconciliation(
+            upgradeVerification,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        #expect(upgraded.result.disposition == .upgradedVerification)
+        let upgradedImage = try #require(try await store.load().images.first { $0.id == image.id })
+        #expect(upgradedImage.classification.family == .custom)
+        #expect(upgradedImage.classification.supportedFirmware == [.uefiX64])
+    }
+
+    @Test("the self-healing validator downgrades orphaned referenced-card claims on load")
+    func selfHealingValidatorDowngradesOrphanedClaims() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let classifier = FilenameAwareClassifier()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let library = try Self.makeLibrary(
+            fixture: fixture,
+            classifier: classifier,
+            mounter: StubSourceMounting(mountPoint: mountPoint)
+        )
+
+        // 1. Metadata-fast admission -> claim-free pending card.
+        var fastRequest = try makeReconciliationRequest(
+            fixture: fixture,
+            intent: .addReference,
+            admissionEvidence: .init(
+                observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+                contentSHA256: nil,
+                verifiedByteCount: fixture.observation.byteCount
+            )
+        )
+        fastRequest.preferMetadataVerification = true
+        let fastPreparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: fastRequest,
+            commandID: UUID()
+        )
+        guard case .verified(let fastVerified) = fastPreparation else {
+            Issue.record("The metadata-fast preparation was not verified")
+            return
+        }
+        let fastAdmitted = try await library.commitLibrarySourceObservationReconciliation(
+            fastVerified,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        #expect(fastAdmitted.result.disposition == .admittedReferenced)
+        let imageID = try #require(fastAdmitted.result.canonicalImageID)
+
+        // 2. The full verification upgrade binds the digest and persists the
+        // identity-backed classification (family + firmware claims).
+        var upgradeRequest = try makeReconciliationRequest(fixture: fixture)
+        upgradeRequest.expectedSourceRevision = fastAdmitted.result.sourceRevision
+        upgradeRequest.sourceLease = try sourceObservationRuntimeLease(
+            for: upgradeRequest,
+            observationFingerprintSHA256: fixture.observation.observationFingerprintSHA256,
+            contentSHA256: nil,
+            byteCount: fixture.observation.byteCount
+        )
+        let upgradePreparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: upgradeRequest,
+            commandID: UUID()
+        )
+        guard case .verified(let upgradeVerified) = upgradePreparation else {
+            Issue.record("The upgrade preparation was not verified")
+            return
+        }
+        let upgraded = try await library.commitLibrarySourceObservationReconciliation(
+            upgradeVerified,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        #expect(upgraded.result.disposition == .upgradedVerification)
+        let store = CatalogStore(catalogURL: fixture.catalogURL)
+        let claimedImage = try #require(try await store.load().images.first { $0.id == imageID })
+        #expect(claimedImage.classification.family == .custom)
+
+        // 3. Removing the source cascades its observations and identity rows
+        // away, orphaning the card's claims (the live-catalog failure shape).
+        let source = try #require(try await store.listLibrarySources().first)
+        let removed = try await store.removeLibrarySource(
+            id: source.id,
+            expectedRevision: source.revision
+        )
+        #expect(removed)
+
+        // 4. The next load self-heals: the orphaned claims downgrade to the
+        // legal minimal shape instead of surfacing catalogCorrupt, and a
+        // subsequent load stays stable.
+        let healed = try await store.load()
+        let healedImage = try #require(healed.images.first { $0.id == imageID })
+        #expect(healedImage.classification.family == .unknown)
+        #expect(healedImage.classification.supportedFirmware.isEmpty)
+        #expect(healedImage.classification.kernelArguments == nil)
+        #expect(healedImage.state == .actionRequired)
+        let again = try await store.load()
+        #expect(again.images.first { $0.id == imageID }?.classification.family == .unknown)
     }
 
     @Test("a stale observation downgrades orphaned referenced-card claims")
