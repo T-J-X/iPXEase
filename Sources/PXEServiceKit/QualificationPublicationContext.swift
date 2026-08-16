@@ -75,7 +75,7 @@ public struct QualificationPublicationContext: Sendable, Equatable {
                 secureBoot = true
             }
             return PXECore.QualificationEvidenceDimensions(
-                imageSHA256: image.sha256,
+                imageSHA256: image.sha256 ?? "",
                 imageByteCount: image.byteCount,
                 providerID: providerID,
                 providerManifestSHA256: providerManifestSHA256,

@@ -26,7 +26,7 @@ struct BootPublicationTests {
         )
         let generationID = UUID()
         let dimensions = PXECore.QualificationEvidenceDimensions(
-            imageSHA256: image.sha256,
+            imageSHA256: image.sha256 ?? "",
             imageByteCount: image.byteCount,
             recipeID: image.classification.recipeID,
             recipeManifestSHA256: String(repeating: "a", count: 64),

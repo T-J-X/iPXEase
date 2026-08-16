@@ -99,10 +99,11 @@ struct ReadinessTests {
 
         var legacy = fixture.image
         legacy.byteCount = Int64(header.count)
-        legacy.sha256 = readinessSHA256(header)
+        let legacySHA256 = readinessSHA256(header)
+        legacy.sha256 = legacySHA256
         legacy.sourceIntegrity = SourceIntegrityRecord(
             byteCount: Int64(header.count),
-            sha256: legacy.sha256
+            sha256: legacySHA256
         )
         legacy.classification.partitionLayout = nil
 

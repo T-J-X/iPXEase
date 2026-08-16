@@ -158,6 +158,7 @@ struct SourceObservationIdentityModelTests {
             "bookmarkData",
             "bookmarkSHA256",
             "intent",
+            "preferMetadataVerification",
         ]))
         let json = String(decoding: encoded, as: UTF8.self)
         #expect(!json.contains("absolutePath"))

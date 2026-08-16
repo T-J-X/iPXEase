@@ -693,15 +693,19 @@ public actor DaemonServiceRuntime {
         var sourceSHA256 = ""
         for source in sourceFiles {
             guard fileManager.fileExists(atPath: source.path) else { continue }
-            let suffixes = source.pathExtension == "sqlite3" ? ["", "-wal", "-shm"] : [""]
-            for suffix in suffixes {
-                let candidate = source.appendingPathExtension(suffix)
-                guard fileManager.fileExists(atPath: candidate.path) else { continue }
-                let destination = payload.targetRoot
-                    .appendingPathComponent(candidate.lastPathComponent)
-                try fileManager.copyItem(at: candidate, to: destination)
+            // SQLite peer files use hyphen separators (catalog.sqlite3-wal).
+            let candidates = [source.path, source.path + "-wal", source.path + "-shm"]
+            for candidatePath in candidates {
+                guard fileManager.fileExists(atPath: candidatePath) else { continue }
+                let relative = String(candidatePath.dropFirst(baseRoot.path.count + 1))
+                let destination = payload.targetRoot.appendingPathComponent(relative)
+                try fileManager.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try fileManager.copyItem(atPath: candidatePath, toPath: destination.path)
                 try Self.adoptOwnership(of: destination, uid: payload.targetUserIdentifier)
-                copied.append(destination.lastPathComponent)
+                copied.append(relative)
             }
             if source.lastPathComponent == "catalog.sqlite3" {
                 sourceSHA256 = Self.sha256Digest(of: source) ?? ""
@@ -3654,7 +3658,7 @@ public actor DaemonServiceRuntime {
             id: image.id,
             displayName: image.classification.displayName,
             sourceFilename: image.originalFilename,
-            sha256: image.sha256,
+            sha256: image.sha256 ?? "",
             byteCount: image.byteCount,
             importedAt: image.importedAt,
             updatedAt: image.importedAt,

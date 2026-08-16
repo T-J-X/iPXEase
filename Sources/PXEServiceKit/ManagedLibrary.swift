@@ -29,7 +29,7 @@ struct VerifiedLibrarySourceObservation: Equatable, Sendable {
     let observation: PXECore.DiscoveredLibraryImage
     let authoritySeal: ReadOnlyISODescriptorVerifier.Seal
     let observationFingerprintSHA256: String
-    let contentSHA256: String
+    let contentSHA256: String?
     let verifiedByteCount: Int64
     let verifiedAt: Date
 }
@@ -1663,6 +1663,30 @@ public actor ManagedLibrary {
                 contentSHA256: observation.identity?.contentSHA256
             )
         }
+        if request.preferMetadataVerification,
+           request.admissionEvidence?.contentSHA256 == nil {
+            // Folder-source fast path: attach the reference from the folder
+            // metadata (authority seal + byte count). The full content hash
+            // upgrades the observation later; nothing here hashes the ISO.
+            let metadataVerification = try ReadOnlyISODescriptorVerifier
+                .verifySourceObservationMetadata(
+                    descriptor: input.fileDescriptor,
+                    source: source,
+                    observation: observation,
+                    fileBookmarkData: request.bookmarkData,
+                    label: "source-observed ISO"
+                )
+            return .verified(VerifiedLibrarySourceObservation(
+                request: request,
+                source: source,
+                observation: observation,
+                authoritySeal: metadataVerification.seal,
+                observationFingerprintSHA256: observationFingerprintSHA256,
+                contentSHA256: nil,
+                verifiedByteCount: metadataVerification.byteCount,
+                verifiedAt: Self.durableMillisecondDate(Date())
+            ))
+        }
         let verification = try await ReadOnlyISODescriptorVerifier.verifySourceObservation(
             descriptor: input.fileDescriptor,
             source: source,
@@ -1948,11 +1972,16 @@ public actor ManagedLibrary {
                 "The referenced publication source size no longer matches its lease."
             )
         }
+        guard let expectedSHA256 = request.expectedSHA256 else {
+            throw ServiceError.invalidConfiguration(
+                "A pending-verification image cannot be published to the boot menu."
+            )
+        }
         let key = try OnDemandMediaCacheKey(
             sourceID: lease.sourceID,
             generation: lease.generation,
             relativePath: "publication/\(request.imageID.uuidString.lowercased()).iso",
-            contentSHA256: request.expectedSHA256
+            contentSHA256: expectedSHA256
         )
         let reservation = try await onDemandMediaCache.reserve(
             key: key,
@@ -2011,11 +2040,16 @@ public actor ManagedLibrary {
               sourceMetadata.st_size == image.byteCount else {
             throw ServiceError.invalidConfiguration("The managed publication source changed size or type.")
         }
+        guard let contentSHA256 = image.sha256 else {
+            throw ServiceError.invalidConfiguration(
+                "A pending-verification image cannot be published to the boot menu."
+            )
+        }
         let key = try OnDemandMediaCacheKey(
             sourceID: lease.sourceID,
             generation: lease.generation,
             relativePath: "publication/\(image.id.uuidString.lowercased()).iso",
-            contentSHA256: image.sha256
+            contentSHA256: contentSHA256
         )
         let reservation = try await onDemandMediaCache.reserve(
             key: key,
@@ -2792,12 +2826,17 @@ public actor ManagedLibrary {
                 )
             }
             do {
+                guard let imageSHA256 = image.sha256 else {
+                    throw ServiceError.invalidConfiguration(
+                        "A pending-verification image cannot be selectively verified."
+                    )
+                }
                 let seal = try await verifyManagedPrimaryCandidate(
                     filename,
                     matches: CanonicalImageContentIdentity(
                         id: image.id,
                         byteCount: image.byteCount,
-                        sha256: image.sha256
+                        sha256: imageSHA256
                     )
                 )
                 retainedPrimary = RetainedManagedPrimarySnapshot(
@@ -3507,6 +3546,11 @@ public actor ManagedLibrary {
                 "A prepared canonical image is missing its managed ISO filename."
             )
         }
+        guard let imageSHA256 = image.sha256 else {
+            throw ServiceError.invalidConfiguration(
+                "A pending-verification image cannot produce a preparation result."
+            )
+        }
         let result = PXECore.ReferencedImagePreparationResult(
             commandID: operationID,
             imageID: request.imageID,
@@ -3516,7 +3560,7 @@ public actor ManagedLibrary {
             observationID: request.observationID,
             sourceRevision: request.expectedSourceRevision,
             observationFingerprintSHA256: request.observationFingerprintSHA256,
-            contentSHA256: image.sha256,
+            contentSHA256: imageSHA256,
             verifiedByteCount: image.byteCount,
             storedFilename: storedFilename,
             catalogRevision: catalogRevision,

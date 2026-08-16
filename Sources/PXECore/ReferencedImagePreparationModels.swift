@@ -26,7 +26,9 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
     public var observationID: UUID
     public var expectedSourceRevision: UInt64
     public var observationFingerprintSHA256: String
-    public var expectedSHA256: String
+    /// Nil only for a pending-verification identity (metadata-fast admission);
+    /// the full hash must exist before preparation proceeds.
+    public var expectedSHA256: String?
     public var expectedByteCount: Int64
     public var createInitialProfile: Bool
     public var preferredDisplayName: String?
@@ -40,7 +42,7 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
         observationID: UUID,
         expectedSourceRevision: UInt64,
         observationFingerprintSHA256: String,
-        expectedSHA256: String,
+        expectedSHA256: String?,
         expectedByteCount: Int64,
         createInitialProfile: Bool = true,
         preferredDisplayName: String? = nil,
@@ -84,10 +86,12 @@ public struct ReferencedImagePreparationRequest: Codable, Hashable, Sendable {
             observationFingerprintSHA256,
             field: "source-observation fingerprint"
         )
-        try validateReferencedImagePreparationDigest(
-            expectedSHA256,
-            field: "expected content digest"
-        )
+        if let expectedSHA256 {
+            try validateReferencedImagePreparationDigest(
+                expectedSHA256,
+                field: "expected content digest"
+            )
+        }
         guard expectedByteCount > 0 else {
             throw ReferencedImagePreparationContractError.invalid(
                 "The referenced-image preparation byte count is invalid."
@@ -160,7 +164,8 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
     public var observationID: UUID
     public var sourceRevision: UInt64
     public var observationFingerprintSHA256: String
-    public var contentSHA256: String
+    /// Nil only for a pending-verification identity (metadata-fast admission).
+    public var contentSHA256: String?
     public var verifiedByteCount: Int64
     public var storedFilename: String
     public var catalogRevision: UInt64
@@ -177,7 +182,7 @@ public struct ReferencedImagePreparationResult: Codable, Hashable, Sendable {
         observationID: UUID,
         sourceRevision: UInt64,
         observationFingerprintSHA256: String,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64,
         storedFilename: String,
         catalogRevision: UInt64,

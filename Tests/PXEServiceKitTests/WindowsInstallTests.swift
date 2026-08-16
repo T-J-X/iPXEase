@@ -714,7 +714,7 @@ struct WindowsInstallTests {
         image.sha256 = windowsDigest(Data("qualified-test-iso".utf8))
         image.classification = fixture.qualification.classification()
         let qualification = WindowsMediaQualification(
-            isoSHA256: image.sha256,
+            isoSHA256: image.sha256 ?? "",
             isoByteCount: image.byteCount,
             displayName: "Test Windows",
             metadata: testWindowsMetadata(),
@@ -972,7 +972,7 @@ private func makeWindowsManager(
     image.sha256 = windowsDigest(sourceData)
     image.classification = fixture.qualification.classification()
     let qualification = WindowsMediaQualification(
-        isoSHA256: image.sha256,
+        isoSHA256: image.sha256 ?? "",
         isoByteCount: image.byteCount,
         displayName: "Test Windows",
         metadata: testWindowsMetadata(),

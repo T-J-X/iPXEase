@@ -3,6 +3,9 @@ import Foundation
 
 public enum LibrarySourceObservationIdentityState: String, Codable, CaseIterable, Hashable, Sendable {
     case verifiedUnmatched
+    /// Metadata-fast admission: the reference is attached from the folder
+    /// metadata; the full content hash upgrades the state to `.attached`.
+    case pendingVerification
     case attached
     case stale
 }
@@ -10,7 +13,8 @@ public enum LibrarySourceObservationIdentityState: String, Codable, CaseIterable
 public struct LibrarySourceObservationIdentity: Codable, Hashable, Sendable {
     public var state: LibrarySourceObservationIdentityState
     public var observationFingerprintSHA256: String
-    public var contentSHA256: String
+    /// Nil only for the metadata-fast pending-verification state.
+    public var contentSHA256: String?
     public var verifiedByteCount: Int64
     public var verifiedAt: Date
     public var canonicalImageID: UUID?
@@ -19,7 +23,7 @@ public struct LibrarySourceObservationIdentity: Codable, Hashable, Sendable {
     public init(
         state: LibrarySourceObservationIdentityState,
         observationFingerprintSHA256: String,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
         canonicalImageID: UUID? = nil,
@@ -39,7 +43,9 @@ public struct LibrarySourceObservationIdentity: Codable, Hashable, Sendable {
             observationFingerprintSHA256,
             field: "observation fingerprint"
         )
-        try validateLibrarySourceObservationSHA256(contentSHA256, field: "content digest")
+        if let contentSHA256 {
+            try validateLibrarySourceObservationSHA256(contentSHA256, field: "content digest")
+        }
         guard verifiedByteCount > 0,
               verifiedAt.timeIntervalSinceReferenceDate.isFinite,
               canonicalImageID != librarySourceObservationNilUUID,
@@ -56,7 +62,7 @@ public struct LibrarySourceObservationIdentity: Codable, Hashable, Sendable {
                     "An unmatched source observation cannot identify a catalog image or location."
                 )
             }
-        case .attached:
+        case .pendingVerification, .attached:
             guard canonicalImageID != nil, imageLocationID != nil else {
                 throw LibrarySourceContractError.invalid(
                     "An attached source observation must identify its catalog image and location."
@@ -101,12 +107,15 @@ public enum LibrarySourceObservationReconciliationIntent: String, Codable, CaseI
 
 public struct LibrarySourceObservationAdmissionEvidence: Codable, Hashable, Sendable {
     public var observationFingerprintSHA256: String
-    public var contentSHA256: String
+    /// Content digest of the exact ISO bytes. Nil only for the metadata-fast
+    /// admission path (`preferMetadataVerification`): the reference attaches
+    /// from the folder metadata and the full hash upgrades it later.
+    public var contentSHA256: String?
     public var verifiedByteCount: Int64
 
     public init(
         observationFingerprintSHA256: String,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64
     ) {
         self.observationFingerprintSHA256 = observationFingerprintSHA256
@@ -127,10 +136,12 @@ public struct LibrarySourceObservationAdmissionEvidence: Codable, Hashable, Send
             observationFingerprintSHA256,
             field: "admission observation fingerprint"
         )
-        try validateLibrarySourceObservationSHA256(
-            contentSHA256,
-            field: "admission content digest"
-        )
+        if let contentSHA256 {
+            try validateLibrarySourceObservationSHA256(
+                contentSHA256,
+                field: "admission content digest"
+            )
+        }
         guard verifiedByteCount > 0 else {
             throw LibrarySourceContractError.invalid(
                 "The source-observation admission byte count is invalid."
@@ -153,6 +164,11 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
     /// Optional for compatibility with older clients; production source
     /// observation handoffs issue this short-lived descriptor-bound lease.
     public var sourceLease: LibrarySourceLease?
+    /// Metadata-fast admission: attach the referenced image from the folder
+    /// metadata (authority seal + byte count) without the multi-gigabyte
+    /// content hash. The observation commits as pendingVerification and the
+    /// full hash upgrades it later.
+    public var preferMetadataVerification: Bool
 
     public init(
         sourceID: UUID,
@@ -162,7 +178,8 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
         bookmarkSHA256: String? = nil,
         intent: LibrarySourceObservationReconciliationIntent = .verifyOnly,
         admissionEvidence: LibrarySourceObservationAdmissionEvidence? = nil,
-        sourceLease: LibrarySourceLease? = nil
+        sourceLease: LibrarySourceLease? = nil,
+        preferMetadataVerification: Bool = false
     ) {
         self.sourceID = sourceID
         self.observationID = observationID
@@ -172,6 +189,32 @@ public struct LibrarySourceObservationReconciliationRequest: Codable, Hashable, 
         self.intent = intent
         self.admissionEvidence = admissionEvidence
         self.sourceLease = sourceLease
+        self.preferMetadataVerification = preferMetadataVerification
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sourceID, observationID, expectedSourceRevision, bookmarkData
+        case bookmarkSHA256, intent, admissionEvidence, sourceLease
+        case preferMetadataVerification
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourceID = try container.decode(UUID.self, forKey: .sourceID)
+        observationID = try container.decode(UUID.self, forKey: .observationID)
+        expectedSourceRevision = try container.decode(UInt64.self, forKey: .expectedSourceRevision)
+        bookmarkData = try container.decode(Data.self, forKey: .bookmarkData)
+        bookmarkSHA256 = try container.decodeIfPresent(String.self, forKey: .bookmarkSHA256)
+            ?? OpaqueBookmarkGrant.digest(bookmarkData)
+        intent = try container.decodeIfPresent(LibrarySourceObservationReconciliationIntent.self, forKey: .intent)
+            ?? .verifyOnly
+        admissionEvidence = try container.decodeIfPresent(
+            LibrarySourceObservationAdmissionEvidence.self,
+            forKey: .admissionEvidence
+        )
+        sourceLease = try container.decodeIfPresent(LibrarySourceLease.self, forKey: .sourceLease)
+        preferMetadataVerification = try container.decodeIfPresent(Bool.self, forKey: .preferMetadataVerification)
+            ?? false
     }
 
     public func validate() throws {
@@ -245,7 +288,8 @@ public struct LibrarySourceObservationReconciliationResult: Codable, Hashable, S
     public var observationID: UUID
     public var sourceRevision: UInt64
     public var observationFingerprintSHA256: String
-    public var contentSHA256: String
+    /// Nil only for the metadata-fast admission (pendingVerification).
+    public var contentSHA256: String?
     public var verifiedByteCount: Int64
     public var verifiedAt: Date
     public var disposition: LibrarySourceObservationReconciliationDisposition
@@ -259,7 +303,7 @@ public struct LibrarySourceObservationReconciliationResult: Codable, Hashable, S
         observationID: UUID,
         sourceRevision: UInt64,
         observationFingerprintSHA256: String,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
         disposition: LibrarySourceObservationReconciliationDisposition,

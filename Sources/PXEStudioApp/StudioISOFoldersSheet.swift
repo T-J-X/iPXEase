@@ -234,6 +234,8 @@ private extension StudioDiscoveredLibraryImage {
         switch identity?.state {
         case .attached:
             ("Linked to canonical image", "link.circle.fill", StudioPalette.mint)
+        case .pendingVerification:
+            ("Added · verification pending", "clock.badge.checkmark.fill", StudioPalette.mint)
         case .verifiedUnmatched:
             ("Verified · no existing match", "checkmark.shield.fill", StudioPalette.amber)
         case .stale:

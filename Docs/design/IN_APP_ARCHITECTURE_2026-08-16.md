@@ -167,6 +167,48 @@ SHA-256 becomes a background/optional upgrade, not a gate.
   (no verify gate); the cards show immediately; verify remains available as
   the assurance upgrade.
 
+## 13b. Client-aware profile & serving model (operator-directed)
+
+The program reads the client and deals with it; the user never picks firmware
+details:
+
+- **Per-image defaults** (at admission): family-classified from the ISO
+  (display name, supported firmware evidence, kernel arguments; first profile
+  becomes default). Examples: CachyOS/Arch-class -> Arch firmware evidence;
+  Ubuntu -> ubuntu; Windows builds -> Windows installer chain.
+- **Per-client serving** (at boot time): the menu/serving layer reads the
+  client session's firmware, architecture, and Secure-Boot state from the
+  handshake and routes automatically: Windows images -> wimboot chain;
+  Linux -> iPXE kernel/initrd (UEFI via ipxe.efi/shim, BIOS via
+  undionly.kpxe); Secure-Boot-capable clients -> the shim/grub path.
+  "Secure Boot on or off" never changes what the user configures - the
+  program selects the NBP from the client's actual state.
+- The client session tracking (firmware/architecture from the proxyDHCP/HTTP
+  handshake) is the input; the retained menu renderer is the output; the
+  per-image profiles carry the family defaults; nothing else needs user input.
+
+## 13c. On-device intelligence tier (optional, operator-directed)
+
+A very small on-device LLM (0.5-1.5B, 4-bit, ~1GB; e.g. Qwen2.5-1.5B
+Apache-2.0 or Llama-3.2-1B) as an optional enrichment layer, downloaded on
+demand in Advanced mode:
+
+- **Classification enhancement** - the deterministic classifier stays the
+  authority; the model refines edge cases (CachyOS -> Arch, Bazzite ->
+  Fedora-Atomic, Nobara -> Fedora, Windows IoT editions) from the volume
+  label + a fast sampled excerpt read in place (first MBs, no full-file
+  work), with confidence scores.
+- **Boot-profile suggestions** - suggested kernel arguments/install modes,
+  always validated by the existing safety rules (safe-kernel-argument and
+  profile persistence validation); suggestions never bypass the rules.
+- **Never**: client routing/NBP selection (deterministic table from the
+  handshake - code, not a model), menu script generation (scripts are
+  executed by clients - the retained hash-bound renderer is the only
+  producer), or anything in the serving path (latency/determinism).
+- Integration: MLX/CoreML on Apple Silicon; a first-party package under the
+  operator's identity; the deterministic core works with zero model
+  dependency.
+
 ## 14. Constraints / risks (original)
 
 - macOS app sandbox: needs `com.apple.security.network.server` (bind 4011/8080) +

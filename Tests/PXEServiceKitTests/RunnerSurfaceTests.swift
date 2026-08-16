@@ -75,12 +75,21 @@ struct DataRootMigrationTests {
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
+        // A SQLite WAL peer uses a hyphen separator, not a dot.
+        let walPeer = catalogURL.path + "-wal"
+        try Data("wal-peer".utf8).write(to: URL(fileURLWithPath: walPeer))
     }
 
     @Test("migration copies the catalog and writes the marker once")
     func migrationCopiesCatalogAndWritesMarker() async throws {
         let source = try makeRoot("source")
         try seedLegacyCatalog(at: source)
+        try FileManager.default.createDirectory(
+            at: source.appendingPathComponent("State", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        let managementURL = source.appendingPathComponent("State/management.sqlite3")
+        try Data("management-peer".utf8).write(to: managementURL)
         let target = try makeRoot("target")
         let runtime = DaemonServiceRuntime(baseRoot: source)
 
@@ -95,12 +104,23 @@ struct DataRootMigrationTests {
             )
         )
         #expect(result.copiedFiles.contains("catalog.sqlite3"))
+        #expect(result.copiedFiles.contains("catalog.sqlite3-wal"))
+        // Relative paths are preserved: the State file lands in State/.
+        #expect(result.copiedFiles.contains("State/management.sqlite3"))
         #expect(!result.sourceSHA256.isEmpty)
 
         let catalogExists = FileManager.default.fileExists(
             atPath: target.appendingPathComponent("catalog.sqlite3").path
         )
         #expect(catalogExists)
+        let walExists = FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("catalog.sqlite3-wal").path
+        )
+        #expect(walExists)
+        let managementExists = FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("State/management.sqlite3").path
+        )
+        #expect(managementExists)
         let markerExists = FileManager.default.fileExists(
             atPath: target.appendingPathComponent("State/data-root-migration.json").path
         )

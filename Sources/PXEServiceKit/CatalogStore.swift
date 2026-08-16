@@ -2292,7 +2292,7 @@ public actor CatalogStore {
         _ request: PXECore.LibrarySourceObservationReconciliationRequest,
         commandID: UUID,
         observationFingerprintSHA256: String,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
         deadline: Date = .distantFuture,
@@ -2301,10 +2301,16 @@ public actor CatalogStore {
     ) throws -> LibrarySourceObservationReconciliationReplay {
         try request.validate()
         guard Self.isLowercaseSHA256(observationFingerprintSHA256),
-              Self.isLowercaseSHA256(contentSHA256),
+              contentSHA256 == nil || Self.isLowercaseSHA256(contentSHA256!),
               verifiedByteCount > 0,
               verifiedAt.timeIntervalSinceReferenceDate.isFinite,
               deadline.timeIntervalSinceReferenceDate.isFinite else {
+            throw ServiceError.invalidConfiguration(
+                "The verified source-observation evidence is invalid."
+            )
+        }
+        // A missing content digest is only legal on the metadata-fast path.
+        guard contentSHA256 != nil || request.preferMetadataVerification else {
             throw ServiceError.invalidConfiguration(
                 "The verified source-observation evidence is invalid."
             )
@@ -2353,11 +2359,13 @@ public actor CatalogStore {
                 )
             }
 
-            var canonicalImageID = try matchingCanonicalImageID(
-                contentSHA256: contentSHA256,
-                byteCount: verifiedByteCount,
-                in: database
-            )
+            var canonicalImageID = contentSHA256.flatMap {
+                try? matchingCanonicalImageID(
+                    contentSHA256: $0,
+                    byteCount: verifiedByteCount,
+                    in: database
+                )
+            }
             let disposition: PXECore.LibrarySourceObservationReconciliationDisposition
             let imageLocationID: UUID?
             if let canonicalImageID {
@@ -2371,7 +2379,7 @@ public actor CatalogStore {
                 )
                 try persistObservationIdentity(
                     observationID: observation.id,
-                    state: .attached,
+                    state: contentSHA256 == nil ? .pendingVerification : .attached,
                     observationFingerprintSHA256: observationFingerprintSHA256,
                     contentSHA256: contentSHA256,
                     verifiedByteCount: verifiedByteCount,
@@ -2409,7 +2417,7 @@ public actor CatalogStore {
                 canonicalImageID = admitted.canonicalImageID
                 try persistObservationIdentity(
                     observationID: observation.id,
-                    state: .attached,
+                    state: contentSHA256 == nil ? .pendingVerification : .attached,
                     observationFingerprintSHA256: observationFingerprintSHA256,
                     contentSHA256: contentSHA256,
                     verifiedByteCount: verifiedByteCount,
@@ -4004,7 +4012,7 @@ public actor CatalogStore {
         observation: PXECore.DiscoveredLibraryImage,
         source: PXECore.LibrarySource,
         request: PXECore.LibrarySourceObservationReconciliationRequest,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
         in database: OpaquePointer
@@ -4284,7 +4292,7 @@ public actor CatalogStore {
         observationID: UUID,
         state: PXECore.LibrarySourceObservationIdentityState,
         observationFingerprintSHA256: String,
-        contentSHA256: String,
+        contentSHA256: String?,
         verifiedByteCount: Int64,
         verifiedAt: Date,
         canonicalImageID: UUID?,
@@ -6771,7 +6779,11 @@ public actor CatalogStore {
         var groups: [String: [ManagedBootImage]] = [:]
         var hashOrder: [String] = []
         for image in catalog.images {
-            let digest = image.sha256.lowercased()
+            guard let digest = image.sha256?.lowercased() else {
+                // Pending-verification images are not yet publishable and
+                // carry no canonical digest to group on.
+                continue
+            }
             if groups[digest] == nil { hashOrder.append(digest) }
             groups[digest, default: []].append(image)
         }
@@ -6835,7 +6847,7 @@ public actor CatalogStore {
         var digests = Set<String>()
         var normalizedRecordCount = 0
         for image in catalog.images {
-            let digest = image.sha256.lowercased()
+            let digest = image.sha256?.lowercased()
             let managedFilenameIsValid: Bool
             if let storedFilename = image.storedFilename {
                 managedFilenameIsValid = !storedFilename.isEmpty
@@ -6876,15 +6888,15 @@ public actor CatalogStore {
             normalizedRecordCount += imageRecordCount
             guard ids.insert(image.id).inserted,
                   image.byteCount > 0,
-                  digest.count == 64,
-                  digest.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }),
+                  digest.map({ $0.count == 64 && $0.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) }) != false,
                   !image.originalFilename.isEmpty, image.originalFilename.utf8.count <= 255,
                   managedFilenameIsValid,
                   !image.classification.displayName.isEmpty,
                   image.classification.displayName.utf8.count <= 255 else {
                 throw ServiceError.importFailed("The catalog contains invalid canonical image metadata.")
             }
-            if !allowDuplicateContent, !digests.insert(digest).inserted {
+            if !allowDuplicateContent, let digest,
+               !digests.insert(digest).inserted {
                 throw ServiceError.importFailed("The catalog contains duplicate canonical image content.")
             }
             guard validRecipePackBinding(
@@ -7024,7 +7036,7 @@ public actor CatalogStore {
         let sourceIntegrity = image.sourceIntegrity
         let windowsMediaJSON = try image.classification.windowsMedia.map { try encoder.encode($0) }
         guard sqlite3_bind_text(statement, 1, image.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
-              sqlite3_bind_text(statement, 2, image.sha256.lowercased(), -1, sqliteTransient) == SQLITE_OK,
+              bind(image.sha256?.lowercased(), at: 2, to: statement) == SQLITE_OK,
               sqlite3_bind_text(statement, 3, image.originalFilename, -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_int64(statement, 4, image.byteCount) == SQLITE_OK,
               sqlite3_bind_int64(statement, 5, Int64(sortOrder)) == SQLITE_OK,
@@ -7309,7 +7321,7 @@ public actor CatalogStore {
               sqlite3_bind_double(statement, 3, image.importedAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_bind_text(statement, 4, image.originalFilename, -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_text(statement, 5, storedFilename, -1, sqliteTransient) == SQLITE_OK,
-              sqlite3_bind_text(statement, 6, image.sha256.lowercased(), -1, sqliteTransient) == SQLITE_OK,
+              bind(image.sha256?.lowercased(), at: 6, to: statement) == SQLITE_OK,
               sqlite3_bind_int64(statement, 7, image.byteCount) == SQLITE_OK,
               sqlite3_bind_text(statement, 8, image.state.rawValue, -1, sqliteTransient) == SQLITE_OK,
               bind(image.statusMessage, at: 9, to: statement) == SQLITE_OK,

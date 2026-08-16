@@ -22,7 +22,10 @@ nonisolated struct ReadOnlyISODescriptorVerifier: Sendable {
     }
 
     struct Verification: Equatable, Sendable {
-        let sha256: String
+        /// Nil only for the metadata-fast verification path
+        /// (`verifySourceObservationMetadata`): the reference attaches from
+        /// the folder metadata and the full hash upgrades it later.
+        let sha256: String?
         let byteCount: Int64
         let seal: Seal
     }
@@ -256,6 +259,51 @@ nonisolated struct ReadOnlyISODescriptorVerifier: Sendable {
             )
         }
         return verification
+    }
+
+    /// Metadata-fast verification (folder-source fast path): proves the
+    /// descriptor's authority seal and byte count only - no multi-gigabyte
+    /// content hash. The returned verification carries a nil digest; the full
+    /// hash upgrades the observation later.
+    static func verifySourceObservationMetadata(
+        descriptor: Int32,
+        source: PXECore.LibrarySource,
+        observation: PXECore.DiscoveredLibraryImage,
+        fileBookmarkData: Data,
+        label: String = "source-observed ISO"
+    ) throws -> Verification {
+        let initialSnapshot = try sourceObservationAuthoritySnapshot(
+            descriptor: descriptor,
+            source: source,
+            observation: observation,
+            fileBookmarkData: fileBookmarkData,
+            label: label
+        )
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              Int64(metadata.st_size) == observation.byteCount else {
+            throw ServiceError.importFailed(
+                "The source-observed ISO is not the exact regular file the folder scan recorded."
+            )
+        }
+        let finalSnapshot = try sourceObservationAuthoritySnapshot(
+            descriptor: descriptor,
+            source: source,
+            observation: observation,
+            fileBookmarkData: fileBookmarkData,
+            label: label
+        )
+        guard finalSnapshot == initialSnapshot else {
+            throw ServiceError.importFailed(
+                "The source-observed ISO changed identity or metadata while it was being inspected."
+            )
+        }
+        return Verification(
+            sha256: nil,
+            byteCount: observation.byteCount,
+            seal: initialSnapshot.seal
+        )
     }
 
     /// Reopens every persisted authority and compares it with the descriptor

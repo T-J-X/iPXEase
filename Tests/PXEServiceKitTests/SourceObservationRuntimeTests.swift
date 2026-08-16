@@ -420,7 +420,7 @@ struct SourceObservationRuntimeTests {
             sourceID: revokedLease.sourceID,
             generation: revokedLease.generation,
             relativePath: "publication/\(imageID.uuidString.lowercased()).iso",
-            contentSHA256: preparation.expectedSHA256
+            contentSHA256: preparation.expectedSHA256 ?? ""
         )
         let revokedReadError = await #expect(throws: OnDemandMediaCacheError.self) {
             try await reopenedAfterRevoke.readSourceDerivedMedia(

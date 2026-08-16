@@ -301,7 +301,9 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
     /// for bytes beneath Library/Images.
     public var storedFilename: String?
     public var byteCount: Int64
-    public var sha256: String
+    /// Nil only for the metadata-fast referenced admission (pendingVerification);
+    /// the full content hash upgrades it later.
+    public var sha256: String?
     public var importedAt: Date
     public var classification: ISOClassification
     public var state: ManagedImageState
@@ -318,7 +320,7 @@ public struct ManagedBootImage: Codable, Identifiable, Sendable, Equatable {
         originalFilename: String,
         storedFilename: String?,
         byteCount: Int64,
-        sha256: String,
+        sha256: String?,
         importedAt: Date,
         classification: ISOClassification,
         state: ManagedImageState,

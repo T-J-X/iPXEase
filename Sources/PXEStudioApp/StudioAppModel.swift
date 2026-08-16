@@ -612,9 +612,10 @@ final class StudioAppModel {
                   identity.canonicalImageID == imageID,
                   identity.imageLocationID == primary.id,
                   identity.verifiedByteCount == observation.byteCount,
-                  identity.contentSHA256.lowercased() == normalizedImageDigest,
+                  let contentSHA256 = identity.contentSHA256,
+                  contentSHA256.lowercased() == normalizedImageDigest,
                   identity.observationFingerprintSHA256.count == 64,
-                  identity.contentSHA256.count == 64,
+                  contentSHA256.count == 64,
                   (try? identity.validateForPersistence()) != nil else { continue }
             if let current = matchingObservation {
                 let currentVerifiedAt = current.identity?.verifiedAt ?? .distantPast

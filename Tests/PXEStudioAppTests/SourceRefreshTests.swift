@@ -725,7 +725,7 @@ struct SourceRefreshTests {
         refreshedSnapshot.generatedAt = model.snapshot.generatedAt.addingTimeInterval(1)
         refreshedSnapshot.images = [makeReferencedImage(
             id: canonicalImageID,
-            checksum: priorIdentity.contentSHA256,
+            checksum: priorIdentity.contentSHA256 ?? "",
             importedAt: result.verifiedAt
         )]
         service.refreshSnapshotResults = [.success(refreshedSnapshot)]

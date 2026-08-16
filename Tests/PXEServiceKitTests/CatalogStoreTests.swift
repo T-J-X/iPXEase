@@ -793,7 +793,10 @@ func catalogSchemaElevenIdentityConstraintsRejectInvalidRows() async throws {
         createdAt: Date(timeIntervalSince1970: 1_860_000_004)
     )
     _ = try await store.attachImageLocation(referenced, expectedRevision: 1)
-    let digest = canonical.sha256
+    guard let digest = canonical.sha256 else {
+        Issue.record("The schema-11 fixture image must carry a canonical digest.")
+        return
+    }
 
     expectSQLiteRejection {
         try SQLiteCatalogProbe.execute(
@@ -1136,7 +1139,7 @@ func referencedImagePreparationPromotesExactlyAndRetainsReference() async throws
         referencedLocationID: fixture.request.referencedLocationID,
         managedLocationID: managedLocationID,
         storedFilename: try #require(prepared.storedFilename),
-        sha256: prepared.sha256,
+        sha256: prepared.sha256 ?? "",
         byteCount: prepared.byteCount,
         minimumCatalogRevision: commit.catalog.revision
     ))
@@ -1145,7 +1148,7 @@ func referencedImagePreparationPromotesExactlyAndRetainsReference() async throws
         referencedLocationID: fixture.request.referencedLocationID,
         managedLocationID: managedLocationID,
         storedFilename: "different.iso",
-        sha256: prepared.sha256,
+        sha256: prepared.sha256 ?? "",
         byteCount: prepared.byteCount,
         minimumCatalogRevision: commit.catalog.revision
     )))
@@ -1381,7 +1384,7 @@ func imageLocationPrimarySurvivesCatalogSave() async throws {
     let secondary = catalogTestImage(
         id: UUID(uuidString: "110B3A0C-9B1C-483F-BD34-85082BDF87A9")!,
         storedFilename: "alternate-managed.iso",
-        sha256: image.sha256
+        sha256: image.sha256 ?? ""
     )
     try createExactCatalogSchemaTwo(
         at: databaseURL,
@@ -2559,7 +2562,7 @@ private func preparedCatalogImage(from admitted: ManagedBootImage) -> ManagedBoo
     image.sourceIntegrityState = .verified
     image.sourceIntegrity = SourceIntegrityRecord(
         byteCount: admitted.byteCount,
-        sha256: admitted.sha256,
+        sha256: admitted.sha256 ?? "",
         verifiedAt: Date(timeIntervalSince1970: 1_880_000_004)
     )
     image.extractedAssetIntegrityState = .verified
