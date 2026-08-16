@@ -94,6 +94,43 @@ struct ServiceIdentityTests {
         #expect(try owner(of: bootstrap).gid == identity.groupID)
     }
 
+    @Test("a root-ensure that creates the data root adopts it to the operator account")
+    func filesystemPolicyAdoptsCreatedRootsToOperator() throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try currentTestIdentity()
+        let policy = ServiceFilesystemPolicy(baseRoot: root, identity: identity)
+        // The daemon created the root on the operator's behalf: the
+        // operator-visible roots are adopted to the operator account with
+        // the service group (phase-C semantics), and the boundary modes stay.
+        try policy.prepareRoots(operatorUserID: geteuid())
+        for url in [policy.layout.baseRoot, policy.layout.libraryRoot, policy.layout.stateRoot] {
+            let adopted = try owner(of: url)
+            let mode = try mode(of: url)
+            #expect(adopted.uid == geteuid())
+            #expect(adopted.gid == identity.groupID)
+            #expect(mode == 0o710 || mode == 0o700)
+        }
+        // A repeated prepare never steals a pre-existing root: ownership and
+        // boundary modes are stable.
+        try policy.prepareRoots(operatorUserID: geteuid())
+        #expect(try mode(of: policy.layout.baseRoot) == 0o710)
+        #expect(try owner(of: policy.layout.baseRoot).uid == geteuid())
+    }
+
+    @Test("operator adoption fails closed when the lane lacks the privilege")
+    func filesystemPolicyOperatorAdoptionFailsClosedWithoutPrivilege() throws {
+        guard geteuid() != 0 else { return }
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ServiceFilesystemPolicy(baseRoot: root, identity: try currentTestIdentity())
+        // A non-root lane cannot adopt a created root to another account; it
+        // must fail closed rather than silently leave the root daemon-owned.
+        #expect(throws: ServiceError.self) {
+            try policy.prepareRoots(operatorUserID: 42_001)
+        }
+    }
+
     @Test("managed library bootstrap preserves the group-traversable boundary modes")
     func managedLibraryBootstrapPreservesBoundaryModes() async throws {
         let root = try temporaryIdentityDirectory()

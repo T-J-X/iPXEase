@@ -754,10 +754,20 @@ public actor DaemonServiceRuntime {
         guard !fileManager.fileExists(atPath: markerURL.path) else {
             throw ServiceError.invalidConfiguration("The data root has already been migrated.")
         }
+        let targetWasAbsent = !fileManager.fileExists(atPath: payload.targetRoot.path)
+        let stateURL = payload.targetRoot.appendingPathComponent("State", isDirectory: true)
         try fileManager.createDirectory(
-            at: payload.targetRoot.appendingPathComponent("State", isDirectory: true),
+            at: stateURL,
             withIntermediateDirectories: true
         )
+        // Phase-C ownership: the daemon created the data root on the
+        // operator's behalf, so the created root and its State directory
+        // belong to the operator account — a root-created root breaks the
+        // user-privilege write lane (EACCES on the operator's next save).
+        if targetWasAbsent {
+            try Self.adoptOwnership(of: payload.targetRoot, uid: payload.targetUserIdentifier)
+        }
+        try Self.adoptOwnership(of: stateURL, uid: payload.targetUserIdentifier)
         let sourceFiles = [
             baseRoot.appendingPathComponent("catalog.sqlite3"),
             baseRoot.appendingPathComponent("State/management.sqlite3"),
@@ -1429,7 +1439,10 @@ public actor DaemonServiceRuntime {
         let binding = try interfaceResolver.resolve(interfaceName: payload.interfaceName, address: payload.address)
         let serviceIdentity = try serviceIdentityResolver.resolve()
         let filesystem = ServiceFilesystemPolicy(baseRoot: baseRoot, identity: serviceIdentity)
-        try filesystem.prepareRoots()
+        // Phase-C ownership: a data root created by the daemon on the
+        // operator's behalf belongs to the operator account, not the daemon
+        // process (a root-created root breaks the user-privilege write lane).
+        try filesystem.prepareRoots(operatorUserID: client.effectiveUserIdentifier)
         let libraryRoot = filesystem.layout.libraryRoot
         let tftpRoot = filesystem.layout.tftpRoot
         let stateRoot = filesystem.layout.stateRoot

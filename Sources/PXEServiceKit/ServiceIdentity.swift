@@ -225,7 +225,14 @@ public struct ServiceFilesystemPolicy: Sendable {
 
     /// Creates only the stable ownership boundary. State and Logs remain
     /// daemon-private; Images and Assets are never capabilities of data-plane children.
-    public func prepareRoots() throws {
+    /// When the daemon creates the data root on the operator's behalf
+    /// (`operatorUserID`, phase-C semantics), the created operator-visible
+    /// roots are adopted to the operator account instead of remaining owned
+    /// by the daemon process — a root-created root breaks the user-privilege
+    /// write lane (EACCES). Pre-existing roots are never re-adopted here;
+    /// the one-shot migration lane is the recovery path for legacy roots.
+    public func prepareRoots(operatorUserID: uid_t? = nil) throws {
+        let createdRoots = try createdOperatorVisibleRoots()
         try secureDirectory(layout.baseRoot, owner: geteuid(), group: identity.groupID, mode: 0o710)
         try secureDirectory(layout.libraryRoot, owner: geteuid(), group: identity.groupID, mode: 0o710)
         try secureDirectory(layout.imagesRoot, owner: geteuid(), group: getegid(), mode: 0o700)
@@ -252,6 +259,25 @@ public struct ServiceFilesystemPolicy: Sendable {
             directoryMode: 0o700,
             rootOwner: identity.userID
         )
+        if let operatorUserID, operatorUserID > 0, operatorUserID != geteuid() {
+            for root in createdRoots {
+                guard chown(root.path, operatorUserID, identity.groupID) == 0 else {
+                    throw filesystemFailure("adopt created data root", root)
+                }
+            }
+        }
+    }
+
+    /// The operator-visible roots this invocation is about to create: the
+    /// data root, its library, and its state directory. Adoption applies
+    /// only to what the daemon creates, never to pre-existing state.
+    private func createdOperatorVisibleRoots() throws -> [URL] {
+        let candidates = [
+            layout.baseRoot,
+            layout.libraryRoot,
+            layout.stateRoot,
+        ]
+        return candidates.filter { !FileManager.default.fileExists(atPath: $0.path) }
     }
 
     public func sealTFTPRoot(allowedFilenames: Set<String>) throws {

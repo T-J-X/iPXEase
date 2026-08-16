@@ -161,4 +161,51 @@ struct DataRootMigrationTests {
             )
         }
     }
+
+    @Test("migration adopts the data root it creates to the operator account")
+    func migrationAdoptsCreatedRootToOperator() async throws {
+        let source = try makeRoot("ownership-source")
+        try seedLegacyCatalog(at: source)
+        let parent = try makeRoot("ownership-parent")
+        // The parent deliberately carries a foreign group (admin) so a root
+        // created with the daemon-process defaults is distinguishable from
+        // the adopted phase-C shape: the migration must adopt the root it
+        // creates to the operator account.
+        let chgrp = Process()
+        chgrp.executableURL = URL(fileURLWithPath: "/usr/bin/chgrp")
+        chgrp.arguments = ["admin", parent.path]
+        try chgrp.run()
+        chgrp.waitUntilExit()
+        #expect(chgrp.terminationStatus == 0)
+        let target = parent.appendingPathComponent("PXEase", isDirectory: true)
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+
+        let result = try await runtime.migrateDataRoot(
+            DaemonDataRootMigrationPayload(
+                targetRoot: target,
+                targetUserIdentifier: geteuid()
+            ),
+            client: DaemonXPCClientIdentity(
+                processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                effectiveUserIdentifier: geteuid()
+            )
+        )
+        #expect(result.copiedFiles.contains("catalog.sqlite3"))
+        // The created data root and its State directory belong to the
+        // operator account with the phase-C group (staff), not to the
+        // daemon-process defaults.
+        let staffGID = getgrnam("staff")?.pointee.gr_gid ?? 20
+        for url in [target, target.appendingPathComponent("State", isDirectory: true)] {
+            var metadata = stat()
+            #expect(lstat(url.path, &metadata) == 0)
+            #expect(metadata.st_uid == geteuid())
+            #expect(metadata.st_gid == staffGID)
+        }
+        // The operator-visible marker follows the same adoption.
+        let marker = target.appendingPathComponent("State/data-root-migration.json")
+        var markerMetadata = stat()
+        #expect(lstat(marker.path, &markerMetadata) == 0)
+        #expect(markerMetadata.st_uid == geteuid())
+    }
 }
