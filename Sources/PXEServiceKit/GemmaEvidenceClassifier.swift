@@ -38,8 +38,10 @@ public enum GemmaEvidencePrompt {
     public static let maximumEFIFileCount = 8
 
     static let instruction = "Classify this ISO evidence. Reply with one JSON object only: "
-        + "{family,edition,architecture,deploymentStyle,bootModes,confidence,"
-        + "profileSuggestion,kernelArguments,evidence}\n"
+        + "{family,lineage,vendor,edition,editionHints,architecture,deploymentStyle,"
+        + "bootModes,bootFramework,kernelCandidate,initrdCandidate,transportPreference,"
+        + "iconSuggestion,subtitle,profileCompatibility,recommendedProfile,"
+        + "profileDifferences,confidence,profileSuggestion,kernelArguments,explanation,evidence}\n"
 
     public static func makePrompt(for bundle: ISOEvidenceBundle) -> String {
         var interesting: [(path: String, prefix: String)] = []
@@ -71,6 +73,14 @@ public enum GemmaEvidencePrompt {
         json += ",\"filename\":" + jsonString(bundle.filename)
         json += ",\"elTorito\":{\"bios\":\(bundle.elTorito.bios),\"uefi\":\(bundle.elTorito.uefi)}"
         json += ",\"efiFiles\":[" + Array(bundle.efiFiles.prefix(maximumEFIFileCount))
+            .map(jsonString)
+            .joined(separator: ",") + "]"
+        json += ",\"kernelCandidates\":[" + bundle.kernelCandidates
+            .prefix(8)
+            .map(jsonString)
+            .joined(separator: ",") + "]"
+        json += ",\"initrdCandidates\":[" + bundle.initrdCandidates
+            .prefix(8)
             .map(jsonString)
             .joined(separator: ",") + "]"
         json += ",\"iso9660\":\(bundle.iso9660)"
@@ -175,17 +185,136 @@ public enum GemmaEvidenceVerdictValidator {
             bootModes.remove(.uefiX64)
         }
         result.bootModes = bootModes
+        // Suggested kernel/initrd paths must exist in the extractor's own
+        // deterministic candidate lists; anything else is dropped (the
+        // policy layer re-verifies existence again at serve time).
+        if let kernel = result.kernelCandidate,
+           !bundle.kernelCandidates.contains(kernel) {
+            result.kernelCandidate = nil
+        }
+        if let initrd = result.initrdCandidate,
+           !bundle.initrdCandidates.contains(initrd) {
+            result.initrdCandidate = nil
+        }
         result.edition = capped(verdict.edition)
         result.evidence = capped(verdict.evidence)
+        result.lineage = capped(verdict.lineage)
+        result.vendor = capped(verdict.vendor)
+        result.subtitle = capped(verdict.subtitle)
+        result.recommendedProfile = capped(verdict.recommendedProfile)
+        result.explanation = capped(verdict.explanation, limit: 1_024)
+        result.editionHints = Array(verdict.editionHints.prefix(8)).map {
+            String($0.prefix(maximumTextLength))
+        }
+        result.profileDifferences = Array(verdict.profileDifferences.prefix(16)).map {
+            String($0.prefix(maximumTextLength))
+        }
         result.profileSuggestion = capped(verdict.profileSuggestion)?
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
         return result
     }
 
-    private static func capped(_ text: String?) -> String? {
+    private static func capped(_ text: String?, limit: Int = maximumTextLength) -> String? {
         guard let text else { return nil }
-        return String(text.prefix(maximumTextLength))
+        return String(text.prefix(limit))
+    }
+}
+
+/// Boot-failure evidence prompt + decoder (design 13c troubleshooting tier).
+/// The input is the bounded client-session failure summary: the stage the
+/// boot reached, the error messages, and the kernel/initrd output excerpts.
+/// The verdict never changes boot decisions.
+public enum GemmaFailureInterpreter {
+    public static let maximumPromptCharacters = 1_280
+    public static let maximumFailureClassLength = 160
+    public static let maximumExplanationLength = 2_048
+
+    public static func makePrompt(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) -> String {
+        var json = "{"
+        json += "\"stageReached\":" + quote(stageReached ?? "")
+        json += ",\"errorDescriptions\":[" + errorDescriptions
+            .prefix(8)
+            .map { quote(String($0.prefix(256))) }
+            .joined(separator: ",") + "]"
+        json += ",\"kernelOutputExcerpt\":" + quote(String((kernelOutputExcerpt ?? "").prefix(512)))
+        json += ",\"initrdOutputExcerpt\":" + quote(String((initrdOutputExcerpt ?? "").prefix(512)))
+        json += ",\"profileDisplayName\":" + quote(String((profileDisplayName ?? "").prefix(120)))
+        json += "}"
+        let instruction = "Interpret this PXE boot failure evidence. Reply with one JSON "
+            + "object only: {failureClass,probableCause,suggestion,confidence,explanation}\n"
+        let combined = instruction + json
+        return combined.count > maximumPromptCharacters
+            ? String(combined.prefix(maximumPromptCharacters))
+            : combined
+    }
+
+    public static func decode(from text: String) throws -> GemmaFailureVerdict {
+        var candidate = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if candidate.hasPrefix("```") {
+            if let firstNewline = candidate.firstIndex(of: "\n") {
+                candidate = String(candidate[candidate.index(after: firstNewline)...])
+            }
+        }
+        if candidate.hasSuffix("```") {
+            candidate = String(candidate.dropLast(3))
+        }
+        guard let firstBrace = candidate.firstIndex(of: "{"),
+              let lastBrace = candidate.lastIndex(of: "}"),
+              firstBrace <= lastBrace,
+              let data = String(candidate[firstBrace...lastBrace]).data(using: .utf8) else {
+            throw GemmaClassificationError.invalidModelOutput(
+                "The failure-interpretation response contains no JSON object."
+            )
+        }
+        do {
+            var verdict = try JSONDecoder().decode(GemmaFailureVerdict.self, from: data)
+            verdict.confidence = min(max(verdict.confidence, 0), 1)
+            verdict.failureClass = verdict.failureClass.map {
+                String($0.prefix(maximumFailureClassLength))
+            }
+            verdict.probableCause = verdict.probableCause.map {
+                String($0.prefix(maximumExplanationLength))
+            }
+            verdict.suggestion = verdict.suggestion.map {
+                String($0.prefix(maximumExplanationLength))
+            }
+            verdict.explanation = verdict.explanation.map {
+                String($0.prefix(maximumExplanationLength))
+            }
+            return verdict
+        } catch {
+            throw GemmaClassificationError.invalidModelOutput(
+                "The failure-interpretation JSON does not decode."
+            )
+        }
+    }
+
+    private static func quote(_ text: String) -> String {
+        var result = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": result += "\\\""
+            case "\\": result += "\\\\"
+            case "\n": result += "\\n"
+            case "\r": result += "\\r"
+            case "\t": result += "\\t"
+            default:
+                if scalar.value < 0x20 {
+                    result += String(format: "\\u%04x", scalar.value)
+                } else {
+                    result.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        result += "\""
+        return result
     }
 }
 

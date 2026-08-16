@@ -14,7 +14,9 @@ struct GemmaEvidenceClassifierTests {
         uefi: Bool = true,
         efiFiles: [String] = ["EFI/BOOT/BOOTX64.EFI"],
         interestingFiles: [String: String] = ["grub.cfg": "set timeout=5"],
-        observedStrings: [String] = ["casper", "vmlinuz", "initrd"]
+        observedStrings: [String] = ["casper", "vmlinuz", "initrd"],
+        kernelCandidates: [String] = [],
+        initrdCandidates: [String] = []
     ) -> ISOEvidenceBundle {
         ISOEvidenceBundle(
             filename: filename,
@@ -23,7 +25,9 @@ struct GemmaEvidenceClassifierTests {
             elTorito: .init(bios: bios, uefi: uefi),
             efiFiles: efiFiles,
             interestingFiles: interestingFiles,
-            observedStrings: observedStrings
+            observedStrings: observedStrings,
+            kernelCandidates: kernelCandidates,
+            initrdCandidates: initrdCandidates
         )
     }
 
@@ -194,6 +198,90 @@ struct GemmaEvidenceClassifierTests {
                 from: #"{"family":"ubuntu","confidence":0.5}"#
             )
         }
+    }
+
+    @Test func decoderToleratesMinimalAndFullSpecJSON() throws {
+        let minimal = try GemmaEvidenceVerdictDecoder.decode(
+            from: #"{"family":"custom","architecture":"x86_64","bootModes":[],"confidence":0.4}"#
+        )
+        #expect(minimal.lineage == nil)
+        #expect(minimal.editionHints.isEmpty)
+        #expect(minimal.bootFramework == .unknown)
+        #expect(minimal.transportPreference == .unknown)
+        #expect(minimal.iconSuggestion == .unknown)
+        #expect(minimal.profileCompatibility == .none)
+        #expect(minimal.profileDifferences.isEmpty)
+        #expect(minimal.kernelArguments.isEmpty)
+
+        let full = try GemmaEvidenceVerdictDecoder.decode(from: """
+        {"family":"custom","lineage":"Arch Linux","vendor":null,"edition":"KDE",
+        "editionHints":["CachyOS","archiso"],"architecture":"x86_64",
+        "deploymentStyle":"live","bootModes":["uefiX64"],
+        "bootFramework":"archISO","kernelCandidate":"arch/boot/x86_64/vmlinuz-linux",
+        "initrdCandidate":"arch/boot/x86_64/initramfs-linux.img",
+        "transportPreference":"httpRecommended","iconSuggestion":"arch",
+        "subtitle":"Arch-based Linux · x86-64","profileCompatibility":"high",
+        "recommendedProfile":"arch-live","profileDifferences":[],
+        "confidence":0.99,"profileSuggestion":"Use the arch-live profile",
+        "kernelArguments":["ip=dhcp"],"explanation":"CachyOS is an Arch derivative.",
+        "evidence":"volume label"}
+        """)
+        #expect(full.lineage == "Arch Linux")
+        #expect(full.edition == "KDE")
+        #expect(full.editionHints == ["CachyOS", "archiso"])
+        #expect(full.bootFramework == .archISO)
+        #expect(full.kernelCandidate == "arch/boot/x86_64/vmlinuz-linux")
+        #expect(full.initrdCandidate == "arch/boot/x86_64/initramfs-linux.img")
+        #expect(full.transportPreference == .httpRecommended)
+        #expect(full.iconSuggestion == .arch)
+        #expect(full.subtitle == "Arch-based Linux · x86-64")
+        #expect(full.profileCompatibility == .high)
+        #expect(full.recommendedProfile == "arch-live")
+        #expect(full.kernelArguments == ["ip=dhcp"])
+        #expect(full.explanation == "CachyOS is an Arch derivative.")
+    }
+
+    @Test func validatorRequiresCandidateExistenceInTheBundle() {
+        let bundle = Self.makeBundle(
+            kernelCandidates: ["casper/vmlinuz"],
+            initrdCandidates: ["casper/initrd"]
+        )
+        let raw = GemmaEvidenceVerdict(
+            family: .unknown,
+            architecture: .unknown,
+            kernelCandidate: "casper/vmlinuz",
+            initrdCandidate: "/etc/passwd",
+            confidence: 0.8
+        )
+        let validated = GemmaEvidenceVerdictValidator.validate(raw, against: bundle)
+        // The kernel candidate is in the extractor's own list and survives;
+        // the invented initrd path is dropped.
+        #expect(validated.kernelCandidate == "casper/vmlinuz")
+        #expect(validated.initrdCandidate == nil)
+    }
+
+    @Test func failureInterpreterBoundsPromptsAndCapsVerdicts() throws {
+        let prompt = GemmaFailureInterpreter.makePrompt(
+            stageReached: "kernelHandoff",
+            errorDescriptions: [String(repeating: "e", count: 4_000)],
+            kernelOutputExcerpt: String(repeating: "k", count: 4_000),
+            initrdOutputExcerpt: nil,
+            profileDisplayName: "Ubuntu Server 24.04"
+        )
+        #expect(prompt.count <= GemmaFailureInterpreter.maximumPromptCharacters)
+        #expect(prompt.contains("kernelHandoff"))
+        #expect(!prompt.contains(String(repeating: "e", count: 4_000)))
+
+        let verdict = try GemmaFailureInterpreter.decode(from: """
+        {"failureClass":"rootfs-not-found",
+        "probableCause":"missing live image URL",
+        "suggestion":"check rd.live.image / inst.stage2 URL",
+        "confidence":0.86,
+        "explanation":"The kernel and initrd loaded, but the installer could not locate its root filesystem."}
+        """)
+        #expect(verdict.failureClass == "rootfs-not-found")
+        #expect(verdict.confidence == 0.86)
+        #expect(verdict.probableCause?.contains("live image URL") == true)
     }
 
     // MARK: - Validation

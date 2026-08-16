@@ -22,6 +22,11 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
     public var efiFiles: [String]
     public var interestingFiles: [String: String]
     public var observedStrings: [String]
+    /// Deterministic kernel/initrd candidate paths discovered by the
+    /// extractor's bounded directory walk. The model may cite one of these;
+    /// the policy layer re-verifies existence at serve time.
+    public var kernelCandidates: [String]
+    public var initrdCandidates: [String]
 
     public init(
         filename: String,
@@ -30,7 +35,9 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
         elTorito: ElToritoEvidence,
         efiFiles: [String],
         interestingFiles: [String: String],
-        observedStrings: [String]
+        observedStrings: [String],
+        kernelCandidates: [String] = [],
+        initrdCandidates: [String] = []
     ) {
         self.filename = filename
         self.volumeLabel = volumeLabel
@@ -39,5 +46,7 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
         self.efiFiles = efiFiles
         self.interestingFiles = interestingFiles
         self.observedStrings = observedStrings
+        self.kernelCandidates = kernelCandidates
+        self.initrdCandidates = initrdCandidates
     }
 }

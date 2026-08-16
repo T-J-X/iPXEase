@@ -54,6 +54,8 @@ public enum ISOEvidenceBundleExtractor {
         var efiFiles: [String] = []
         var interestingFiles: [String: String] = [:]
         var observedStrings = observedTokens(in: header)
+        var kernelCandidates: [String] = []
+        var initrdCandidates: [String] = []
         try scanDirectoryTree(
             header: header,
             pathTable: pathTable,
@@ -62,7 +64,9 @@ public enum ISOEvidenceBundleExtractor {
             byteCount: byteCount,
             efiFiles: &efiFiles,
             interestingFiles: &interestingFiles,
-            observedStrings: &observedStrings
+            observedStrings: &observedStrings,
+            kernelCandidates: &kernelCandidates,
+            initrdCandidates: &initrdCandidates
         )
         observedStrings = Array(observedStrings.prefix(maximumObservedStrings))
 
@@ -73,7 +77,9 @@ public enum ISOEvidenceBundleExtractor {
             elTorito: elToritoEvidence(in: header),
             efiFiles: efiFiles.sorted(),
             interestingFiles: interestingFiles,
-            observedStrings: observedStrings
+            observedStrings: observedStrings,
+            kernelCandidates: kernelCandidates,
+            initrdCandidates: initrdCandidates
         )
     }
 
@@ -280,7 +286,9 @@ public enum ISOEvidenceBundleExtractor {
         byteCount: Int64,
         efiFiles: inout [String],
         interestingFiles: inout [String: String],
-        observedStrings: inout [String]
+        observedStrings: inout [String],
+        kernelCandidates: inout [String],
+        initrdCandidates: inout [String]
     ) throws {
         // Directory records in the root's first sector carry the root children;
         // deeper directories resolve through the path table's extents.
@@ -303,8 +311,14 @@ public enum ISOEvidenceBundleExtractor {
                     || relative.uppercased() == "EFI/BOOT/BOOTAA64.EFI" {
                     efiFiles.append(relative)
                 }
+                let lowered = relative.lowercased()
+                if kernelCandidates.count < 8, isKernelFilename(lowered) {
+                    kernelCandidates.append(relative)
+                } else if initrdCandidates.count < 8, isInitrdFilename(lowered) {
+                    initrdCandidates.append(relative)
+                }
                 if interestingFilenames.contains(relative)
-                    || interestingFilenames.contains(relative.lowercased())
+                    || interestingFilenames.contains(lowered)
                     || (relative.hasSuffix(".treeinfo") && relative.split(separator: "/").count == 2) {
                     let prefix = try read(
                         handle,
@@ -319,6 +333,19 @@ public enum ISOEvidenceBundleExtractor {
                 }
             }
         }
+    }
+
+    private static func isKernelFilename(_ loweredName: String) -> Bool {
+        let last = loweredName.split(separator: "/").last.map(String.init) ?? loweredName
+        return last.hasPrefix("vmlinuz")
+            || last.hasPrefix("kernel")
+            || last.hasPrefix("bzimage")
+    }
+
+    private static func isInitrdFilename(_ loweredName: String) -> Bool {
+        let last = loweredName.split(separator: "/").last.map(String.init) ?? loweredName
+        return last.hasPrefix("initrd")
+            || last.hasPrefix("initramfs")
     }
 
     // MARK: - Tokens
