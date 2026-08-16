@@ -29,7 +29,8 @@ Rules (unchanged, read them carefully):
 | `98fafeb` | Gemma spec extension: full ISO-intelligence contract (lineage, boot frameworks, kernel/initrd candidates from the extractor, transport/icon/metadata, failure interpretation) behind the deterministic policy layer. |
 | `ca714d9`, `edc04ae`, `780e8bc` | D2 docs/build facts + **live-fix: idempotent bootstrap staging** (never rename over sealed TFTP files — the first live Start's EACCES). |
 | `8159af1` | **Live-fix: sandbox entitlements** — `com.apple.security.network.server` + `network.client` added to both app entitlement files (the in-process data plane could not bind; PXEHTTPServer died with NIOCore.IOError 1 / EPERM). |
-| `aa264c4` | **Live-fix: `no-ping` in the sandboxed dnsmasq lane** (dnsmasq's ICMP raw socket is denied under the app sandbox; proxyDHCP doesn't need it). Candidate rebuilding at handover time. |
+| `aa264c4` | **Live-fix: `no-ping` in the sandboxed dnsmasq lane** (dnsmasq's ICMP raw socket is denied under the app sandbox; proxyDHCP doesn't need it). |
+| `d883ec7` | **Live-fix: two-lane data plane** — dnsmasq ALSO needs a **BPF socket** (denied under the sandbox, no entitlement exists), so the split is now: HTTP in-app (`proxyDHCPHostedByRunner: true` skips the dnsmasq supervisor in the hosted runtime) + proxyDHCP on the privileged runner (`hostsProxyDHCPForUserAccount` — dnsmasq runs as root and drops to the operator's account via `user=`/`group=`, no TFTP, no-ping). The user-level data-plane semantic (children run as the user, no `_pxestudio`) is preserved; only the spawn site moved. Candidate rebuilding at handover time. |
 
 Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 `changes/2026-08-16_B_AdmissionWiring.md` (incl. hotfix), `changes/2026-08-16_C_UserLevelDataPlane.md`,
@@ -54,11 +55,15 @@ Handover docs per phase: `changes/2026-08-16_A_NEXT_GemmaEvidenceClassifier.md`,
 
 ## 3. Engineering facts (do not rediscover)
 
-- **The in-process lane owns the data plane.** Start = `InProcessStudioService.start` →
-  hosted `DaemonServiceRuntime` (`executeInProcess(.start)`) → dnsmasq (proxyDHCP 4011,
-  user lane: no user/group, no enable-tftp, **no-ping**) + PXEHTTPServer (8080), both as
-  the current user; then the sealed mini-TFTP payload installs on the RUNNER (daemon,
-  UDP 69). Stop mirrors this and clears the payload.
+- **The two-lane data plane.** Start = `InProcessStudioService.start` →
+  hosted `DaemonServiceRuntime` (`executeInProcess(.start)` with
+  `proxyDHCPHostedByRunner: true`) → PXEHTTPServer (8080) in-process as the
+  user; then the RUNNER starts dnsmasq (proxyDHCP 4011) with
+  `hostsProxyDHCPForUserAccount` — as root, dropping to the operator's
+  account (config `user=`/`group=`, no TFTP, `no-ping`); then the sealed
+  mini-TFTP payload installs on the runner (UDP 69). Stop mirrors this.
+  **Why**: the sandbox denies dnsmasq's BPF + ICMP raw sockets (no
+  entitlements exist for either); HTTP binds fine in-app.
 - **Ports**: 4011/8080/9090 unprivileged; 67/69 privileged (runner).
 - **Mini-TFTP**: serve boundary = the MANIFEST (not the directory); the runner verifies
   every byte at install; per-request hash check at serve. RRQ-only, RFC 2347 OACK/blksize.
