@@ -674,6 +674,27 @@ func unqualifiedUbuntuIsNotPublished() async throws {
     }
 }
 
+@Test("bootstrap staging is idempotent over sealed destinations")
+func bootstrapStagingIsIdempotent() async throws {
+    let thirdParty = bundledThirdPartyTestFixture()
+    let locator = try BundledComponentLocator(thirdPartyRoot: thirdParty)
+    let tftp = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: tftp) }
+    try await locator.stageBootstraps(in: tftp)
+    // Seal like the runtime does, then stage again: the second staging must
+    // succeed without rewriting anything (the rename-over-sealed failure the
+    // app sandbox hit on live Start).
+    for url in try FileManager.default.contentsOfDirectory(at: tftp, includingPropertiesForKeys: nil) {
+        try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: url.path)
+    }
+    let before = try FileManager.default.contentsOfDirectory(at: tftp, includingPropertiesForKeys: nil)
+        .map { ($0.lastPathComponent, try Data(contentsOf: $0)) }
+    try await locator.stageBootstraps(in: tftp)
+    for (name, data) in before {
+        #expect(try Data(contentsOf: tftp.appendingPathComponent(name)) == data)
+    }
+}
+
 @Test("bundled Secure Boot shim stages only its signed sibling as ipxe.efi")
 func secureBootStagingNames() async throws {
     let thirdParty = bundledThirdPartyTestFixture()
