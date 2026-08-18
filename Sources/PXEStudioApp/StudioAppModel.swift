@@ -172,6 +172,7 @@ final class StudioAppModel {
     @ObservationIgnored private var legacyOperationID: UUID?
     @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
     @ObservationIgnored private var didProcessQualificationCaptureArguments = false
+    @ObservationIgnored private var didProcessImportArguments = false
     @ObservationIgnored private var qualificationCaptureActive = false
     private static let updateAdmissionLifetime: TimeInterval = 30
     private static let maximumRetiredServiceInstances = 16
@@ -405,6 +406,7 @@ final class StudioAppModel {
             try await self.preparePrivilegedServiceForMaintenance()
         }
         startQualificationCaptureIfRequested()
+        startImportedISOIfRequested()
     }
 
     var serviceModeDescription: String { service.modeDescription }
@@ -1204,6 +1206,26 @@ final class StudioAppModel {
         FileHandle.standardError.write(
             Data("qualification-capture: \(message)\n".utf8)
         )
+    }
+
+    /// Launch-argument import hook (-PXEaseImportISO <path>): imports the
+    /// exact ISO unattended on launch. This is the deterministic entry the
+    /// qualification lanes use instead of driving the file panel, so a
+    /// candidate image can be admitted reproducibly without UI automation.
+    private func startImportedISOIfRequested() {
+        guard !didProcessImportArguments else { return }
+        didProcessImportArguments = true
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let marker = arguments.firstIndex(of: "-PXEaseImportISO"),
+              arguments.count > marker + 1 else { return }
+        let url = URL(fileURLWithPath: arguments[marker + 1]).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: url.path),
+              url.pathExtension.lowercased() == "iso" else { return }
+        Task { @MainActor in
+            // Let the initial snapshot settle before starting the import.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            importImages(at: [url])
+        }
     }
 
     func handleImportResult(_ result: Result<[URL], any Error>) {
