@@ -10,6 +10,11 @@ struct StudioImageLocationsSheet: View {
     @State private var pickerError: String?
     @State private var pendingDetachment: PXECore.ImageLocationDisclosure?
     @State private var pendingPreparation: StudioImagePreparationCandidate?
+    /// Snapshot-tick-stable copy of the preparation candidate. The live
+    /// derivation reads the per-tick library snapshot; caching it here keeps
+    /// the sheet body from re-deriving and re-laying out on every snapshot
+    /// revision, which previously churned the window's constraint pass.
+    @State private var preparationCandidate: StudioImagePreparationCandidate?
 
     private var state: StudioLoadableState<PXECore.ImageLocationDisclosureListing?> {
         model.imageLocationState(for: image.id)
@@ -110,7 +115,13 @@ struct StudioImageLocationsSheet: View {
         ) { candidate in
             Button("Prepare for PXE") {
                 pendingPreparation = nil
-                model.prepareReferencedImage(for: candidate.imageID)
+                // Dismiss the dialog first, then start the operation in a
+                // later runloop turn so the dismissal transaction and the
+                // sheet's progress-content swap never share a layout pass.
+                Task { @MainActor in
+                    await Task.yield()
+                    model.prepareReferencedImage(for: candidate.imageID)
+                }
             }
             Button("Cancel", role: .cancel) { pendingPreparation = nil }
         } message: { candidate in
@@ -130,9 +141,18 @@ struct StudioImageLocationsSheet: View {
             Text(pickerError ?? "The ISO selection could not be read.")
         }
         .onAppear {
+            preparationCandidate = model.imagePreparationCandidate(for: image.id)
             if listing == nil, model.canManageImageLocations {
                 model.refreshImageLocations(for: image.id)
             }
+        }
+        .onChange(of: state.phase) {
+            // Re-derive the candidate after each explicit refresh settles so
+            // availability changes are reflected exactly once per operation.
+            preparationCandidate = model.imagePreparationCandidate(for: image.id)
+        }
+        .onChange(of: model.imagePreparationState(for: image.id)) {
+            preparationCandidate = model.imagePreparationCandidate(for: image.id)
         }
         .accessibilityIdentifier("images.locations.sheet")
     }
@@ -165,7 +185,6 @@ struct StudioImageLocationsSheet: View {
     ) -> some View {
         let managedLocations = listing.locations.filter(\.hasManagedCopy)
         let referencedLocations = listing.locations.filter(\.hasReferencedFile)
-        let preparationCandidate = model.imagePreparationCandidate(for: image.id)
         return List {
             Section("Summary") {
                 LabeledContent("Image", value: listing.canonicalDisplayName)
@@ -279,16 +298,13 @@ struct StudioImageLocationsSheet: View {
                 preparationPrompt(candidate)
             }
         case .running:
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.medium) {
-                    preparationProgress
-                    Spacer(minLength: StudioSpacing.medium)
-                    cancelPreparationButton
-                }
-                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                    preparationProgress
-                    cancelPreparationButton
-                }
+            // Stable single-layout composition: ViewThatFits re-proposes its
+            // candidates during the window constraint pass, which destabilizes
+            // the sheet while progress state ticks.
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                preparationProgress
+                Spacer(minLength: StudioSpacing.medium)
+                cancelPreparationButton
             }
             .accessibilityIdentifier("images.locations.prepare.progress")
         case .ready:
@@ -332,16 +348,11 @@ struct StudioImageLocationsSheet: View {
     private func preparationPrompt(
         _ candidate: StudioImagePreparationCandidate
     ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                preparationPromptText(candidate)
-                Spacer(minLength: StudioSpacing.medium)
-                prepareButton(candidate)
-            }
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                preparationPromptText(candidate)
-                prepareButton(candidate)
-            }
+        // Stable single-layout composition (see imagePreparationContent).
+        HStack(alignment: .top, spacing: StudioSpacing.medium) {
+            preparationPromptText(candidate)
+            Spacer(minLength: StudioSpacing.medium)
+            prepareButton(candidate)
         }
         .accessibilityIdentifier("images.locations.prepare.prompt")
     }
@@ -421,19 +432,11 @@ struct StudioImageLocationsSheet: View {
     ) -> some View {
         Group {
             if hasLocationActions(location) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                        locationIdentity(location)
-                        Spacer(minLength: StudioSpacing.small)
-                        locationActions(location)
-                    }
-                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                        locationIdentity(location)
-                        HStack {
-                            Spacer(minLength: 0)
-                            locationActions(location)
-                        }
-                    }
+                // Stable single-layout composition (see imagePreparationContent).
+                HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                    locationIdentity(location)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    locationActions(location)
                 }
             } else {
                 locationIdentity(location)

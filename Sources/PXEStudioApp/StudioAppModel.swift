@@ -1504,7 +1504,13 @@ final class StudioAppModel {
         managedCopyRemovalConfirmation = nil
         imageLocationManagerImageID = imageID
         guard canManageImageLocations else { return }
-        Task { await refreshImageLocations(for: imageID) }
+        // Yield once so the sheet's presentation transaction settles before
+        // the refresh mutates shared state; mutating during the presentation
+        // transaction destabilizes the window's constraint pass.
+        Task { @MainActor in
+            await Task.yield()
+            await refreshImageLocations(for: imageID)
+        }
     }
 
     func closeImageLocationManager() {

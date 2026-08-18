@@ -39,6 +39,30 @@ struct ImagePreparationPresentationTests {
         #expect(fixture.model.imagePreparationCandidate(for: fixture.imageID) == nil)
     }
 
+    @Test("preparation candidate derivation is stable across repeated reads of an unchanged snapshot")
+    func candidateStabilityAcrossRepeatedReads() async throws {
+        let fixture = makeFixture()
+        fixture.service.imageLocationListingResults = [.success(fixture.listing)]
+        await fixture.model.refreshImageLocations(for: fixture.imageID)
+
+        let first = try #require(fixture.model.imagePreparationCandidate(for: fixture.imageID))
+        for _ in 0..<5 {
+            let again = fixture.model.imagePreparationCandidate(for: fixture.imageID)
+            #expect(again == first)
+        }
+    }
+
+    @Test("opening the location manager anchors the sheet synchronously and refreshes exactly once")
+    func openImageLocationManagerAnchorsThenRefreshes() async throws {
+        let fixture = makeFixture()
+        fixture.model.openImageLocationManager(for: fixture.imageID)
+        #expect(fixture.model.imageLocationManagerImageID == fixture.imageID)
+        await waitUntil {
+            fixture.service.imageLocationListingCalls.count == 1
+        }
+        #expect(fixture.service.imageLocationListingCalls == [fixture.imageID])
+    }
+
     @Test("an unavailable referenced primary never exposes preparation")
     func unavailablePrimaryIsNotCandidate() async {
         let fixture = makeFixture(primaryAvailability: .offline)
