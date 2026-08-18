@@ -166,6 +166,9 @@ capture_console_user=""
 capture_console_uid=""
 capture_started=0
 capture_owned_pids=""
+# The in-process lane spawns PXEHTTPServer as a child of the capture app; the
+# launcher reaps any survivor of that executable as part of the owned set.
+capture_http_child_executable="/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEHTTPServer"
 
 menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
@@ -174,13 +177,14 @@ menu_contains_boot_entry() {
 
 capture_process_pids() {
   [[ -n "${capture_executable:-}" && -n "${capture_console_uid:-}" ]] || return 0
-  "$project_root/Scripts/q0-capture-process-pids.sh" "$capture_executable" "$capture_console_uid"
+  "$project_root/Scripts/q0-capture-process-pids.sh" \
+    "$capture_executable" "$capture_console_uid" "$capture_http_child_executable"
 }
 
 capture_pid_is_owned() {
   local pid="$1" executable="$2" uid="$3"
   [[ "$pid" =~ '^[0-9]+$' ]] || return 1
-  "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid" |
+  "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid" "$capture_http_child_executable" |
     /usr/bin/awk -v expected_pid="$pid" '$1 == expected_pid { found = 1 } END { exit(found ? 0 : 1) }'
 }
 
