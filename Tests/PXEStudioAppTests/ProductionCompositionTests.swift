@@ -94,8 +94,8 @@ struct ProductionCompositionTests {
         #expect(presented.diagnostics.first(where: { $0.id == "fullPreflight-router-dhcp" }) == nil)
     }
 
-    @Test("all ordinary environment variants select the production service")
-    func ordinaryCompositionIsAlwaysProduction() {
+    @Test("all ordinary environment variants select the in-process service")
+    func ordinaryCompositionIsAlwaysInProcess() {
         let environments = [
             [String: String](),
             ["PXE_STUDIO_DEMO_MODE": "1"],
@@ -106,8 +106,8 @@ struct ProductionCompositionTests {
 
         for environment in environments {
             let service = StudioServiceEnvironment.makeDefault(environment: environment)
-            #expect(service is ProductionStudioService)
-            #expect(service.requiresEnabledHelper)
+            #expect(service is InProcessStudioService)
+            #expect(!service.requiresEnabledHelper)
             #expect(service.initialSnapshot.images.isEmpty)
             #expect(service.initialSnapshot.sessions.isEmpty)
             #expect(service.initialSnapshot.throughput.isEmpty)

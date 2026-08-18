@@ -275,6 +275,10 @@ public actor DaemonServiceRuntime {
     private var telemetryTFTPRoot: URL?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
+    /// Phase-C ownership: the start client's account owns the daemon-created
+    /// data root. The daemon's library directories validate against this
+    /// operator account instead of the daemon process's euid.
+    private var dataRootOperatorUserID: uid_t?
     private var downloadManager: DownloadManager?
     private var publisher: BootScriptPublisher?
     private var qualificationCaptureTask: Task<Void, Never>?
@@ -1432,6 +1436,7 @@ public actor DaemonServiceRuntime {
         // Reserve ownership before the first launch-related await. Concurrent XPC
         // starts wait on the mutation token and can never overwrite this session.
         owner = client
+        dataRootOperatorUserID = client.effectiveUserIdentifier
         do {
         guard client.effectiveUserIdentifier > 0 else {
             throw ServiceError.invalidConfiguration("A non-root client account is required to own the service lease.")
@@ -2685,9 +2690,28 @@ public actor DaemonServiceRuntime {
         // invisible to those children.
         try createManagedDirectory(baseRoot, mode: 0o710)
         try createManagedDirectory(libraryRoot, mode: 0o710)
-        let library = try ManagedLibrary(root: libraryRoot)
+        let library = try ManagedLibrary(
+            root: libraryRoot,
+            expectedOwnerUID: resolvedLibraryOwnerUID(libraryRoot: libraryRoot),
+            alternateOwnerUID: geteuid()
+        )
         self.library = library
         return library
+    }
+
+    /// Phase-C ownership: the library root belongs to the operator once a
+    /// start client has been admitted. Before the first start the root may
+    /// already carry an operator-adopted owner, so requests that touch the
+    /// library outside a start (snapshots, listings) resolve the expected
+    /// owner from the root itself instead of assuming the daemon's euid.
+    private func resolvedLibraryOwnerUID(libraryRoot: URL) -> uid_t? {
+        if let dataRootOperatorUserID { return dataRootOperatorUserID }
+        var metadata = stat()
+        guard lstat(libraryRoot.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR else {
+            return nil
+        }
+        return metadata.st_uid
     }
 
     private func ensureDownloadManager() throws -> DownloadManager {
@@ -4123,7 +4147,11 @@ public actor DaemonServiceRuntime {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: libraryRoot.path, isDirectory: &isDirectory),
               isDirectory.boolValue else { return nil }
-        let library = try ManagedLibrary(root: libraryRoot)
+        let library = try ManagedLibrary(
+            root: libraryRoot,
+            expectedOwnerUID: resolvedLibraryOwnerUID(libraryRoot: libraryRoot),
+            alternateOwnerUID: geteuid()
+        )
         self.library = library
         return library
     }

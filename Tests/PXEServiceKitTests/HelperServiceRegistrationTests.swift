@@ -60,6 +60,27 @@ struct HelperServiceRegistrationTests {
 
         #expect(HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
 
+        // The installer contract permits exactly one extra argument,
+        // --runner-only, for the data-plane runner lane.
+        var runnerPlist = try PropertyListSerialization.propertyList(
+            from: Data(contentsOf: plistURL),
+            options: [],
+            format: nil
+        ) as! [String: Any]
+        runnerPlist["ProgramArguments"] = [
+            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            "--runner-only",
+        ]
+        try writePlist(runnerPlist, to: plistURL)
+        #expect(HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+
+        runnerPlist["ProgramArguments"] = [
+            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            "--unexpected",
+        ]
+        try writePlist(runnerPlist, to: plistURL)
+        #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+
         var altered = try PropertyListSerialization.propertyList(
             from: Data(contentsOf: plistURL),
             options: [],
@@ -68,6 +89,14 @@ struct HelperServiceRegistrationTests {
         altered["ProgramArguments"] = ["/tmp/PXEStudioDaemon"]
         try writePlist(altered, to: plistURL)
         #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+    }
+
+    @Test("launchd load probing rejects an unknown legacy job label")
+    @MainActor
+    func legacyLaunchDaemonLoadProbe() {
+        #expect(!HelperServiceRegistration.legacyLaunchDaemonIsLoaded(
+            label: "dev.pxestudio.daemon.does-not-exist-\(UUID().uuidString)"
+        ))
     }
 
     @Test("only the exact in-bundle launch daemon layout is retryable")

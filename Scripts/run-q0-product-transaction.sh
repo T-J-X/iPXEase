@@ -322,16 +322,21 @@ fi
 menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
 health_url="http://${server_address}:${http_port}/healthz"
 ready=0
-for attempt in {1..60}; do
+# The guest's iPXE performs its ProxyDHCP exchange immediately after the
+# address DHCP, so the launcher must not start QEMU until the PXEase
+# ProxyDHCP listener (UDP 4011) is actually bound. The HTTP menu alone
+# becomes reachable before the runner's dnsmasq is up and races the guest.
+for attempt in {1..90}; do
   if curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
-    && menu_contains_boot_entry; then
+    && menu_contains_boot_entry \
+    && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1; then
     ready=1
     break
   fi
   sleep 1
 done
-(( ready )) || fail "PXEase did not expose a bootable menu within the bounded startup window"
+(( ready )) || fail "PXEase did not expose a bootable menu and ProxyDHCP listener within the bounded startup window"
 
 # Fail closed when another transaction already owns this client MAC on the
 # bridge: concurrent same-MAC guests corrupt each other's DHCP/ARP state and
@@ -570,6 +575,13 @@ screenshot_dir = os.path.join(os.path.dirname(out_path), "screenshots")
 os.makedirs(screenshot_dir, exist_ok=True)
 sock.settimeout(10.0)
 for _ in range(60):
+    # End the capture promptly once the QEMU client exits; otherwise a
+    # vanished peer would keep this loop sleeping for the full 15-minute
+    # bound and stall the launcher's cleanup.
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        break
     time.sleep(15.0)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     shot_path = os.path.join(screenshot_dir, "qemu-" + stamp + ".png")
@@ -585,6 +597,8 @@ for _ in range(60):
     try:
         stream.flush()
         read_response(stream)
+    except (BrokenPipeError, ConnectionResetError):
+        break
     except OSError:
         continue
     except RuntimeError:

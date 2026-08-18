@@ -59,13 +59,36 @@ public final class HelperServiceRegistration: HelperServiceManaging {
     }
 
     public var status: HelperRegistrationStatus {
-        Self.projectedStatus(
-            service.status,
-            legacyStatus: legacyServiceCandidateIsPresent
-                ? SMAppService.statusForLegacyPlist(at: Self.legacyServiceURL)
-                : nil,
-            embeddedServiceCandidateIsPresent: embeddedServiceCandidateIsPresent
-        )
+        guard legacyServiceCandidateIsPresent else {
+            return Self.projectedStatus(
+                service.status,
+                legacyStatus: nil,
+                embeddedServiceCandidateIsPresent: embeddedServiceCandidateIsPresent
+            )
+        }
+        // Installer-managed lane: the administrator-approved local package owns
+        // the legacy LaunchDaemon lifecycle. statusForLegacyPlist does not
+        // track launchctl-bootstrapped jobs, so readiness derives from launchd
+        // directly; the XPC peer pairing still gates every request.
+        return Self.legacyLaunchDaemonIsLoaded() ? .enabled : .notRegistered
+    }
+
+    static func legacyLaunchDaemonIsLoaded(
+        label: String = expectedLabel,
+        launchctlURL: URL = URL(fileURLWithPath: "/bin/launchctl")
+    ) -> Bool {
+        let process = Process()
+        process.executableURL = launchctlURL
+        process.arguments = ["print", "system/\(label)"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     static func projectedStatus(
@@ -154,7 +177,9 @@ public final class HelperServiceRegistration: HelperServiceManaging {
               ) as? [String: Any],
               plist["Label"] as? String == expectedLabel,
               let arguments = plist["ProgramArguments"] as? [String],
-              arguments == [expectedLegacyProgram],
+              arguments.first == expectedLegacyProgram,
+              arguments.count <= 2,
+              arguments.count == 1 || arguments[1] == "--runner-only",
               let machServices = plist["MachServices"] as? [String: Any],
               machServices[expectedLabel] as? Bool == true,
               fileManager.isReadableFile(atPath: plistURL.path) else {

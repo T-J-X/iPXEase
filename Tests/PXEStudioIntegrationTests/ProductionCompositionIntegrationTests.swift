@@ -6,7 +6,9 @@ import Testing
 struct ProductionCompositionIntegrationTests {
     @Test("legacy environment switches cannot select fixture composition")
     func legacyEnvironmentSwitchesAreIgnored() {
-        let environments = [
+        // Phase A/B flip: the in-process control plane is the default lane;
+        // only the explicit PXEASE_XPC_LANE=1 opt-out selects the XPC lane.
+        let inProcessEnvironments = [
             [String: String](),
             ["PXE_STUDIO_DEMO_MODE": "1"],
             ["PXE_STUDIO_SERVICE_MODE": "local"],
@@ -15,13 +17,19 @@ struct ProductionCompositionIntegrationTests {
             ["CONFIGURATION": "Release"],
         ]
 
-        for environment in environments {
+        for environment in inProcessEnvironments {
             let service = StudioServiceEnvironment.makeDefault(environment: environment)
-            #expect(service is ProductionStudioService)
-            #expect(service.requiresEnabledHelper)
+            #expect(service is InProcessStudioService)
+            #expect(!service.requiresEnabledHelper)
             #expect(service.initialSnapshot.images.isEmpty)
             #expect(service.initialSnapshot.sessions.isEmpty)
             #expect(service.initialSnapshot.throughput.isEmpty)
         }
+
+        let xpcService = StudioServiceEnvironment.makeDefault(
+            environment: [StudioServiceEnvironment.xpcLaneEnvironmentKey: "1"]
+        )
+        #expect(xpcService is ProductionStudioService)
+        #expect(xpcService.requiresEnabledHelper)
     }
 }

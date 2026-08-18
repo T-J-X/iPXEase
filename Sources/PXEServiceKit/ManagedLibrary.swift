@@ -66,6 +66,13 @@ public actor ManagedLibrary {
     public let supportDirectory: URL
     public let recipePacksDirectory: URL
     public let operationJournalURL: URL
+    /// The account that owns this library's directories. The in-process lane
+    /// and the daemon's operator-adopted roots (Phase-C ownership) validate
+    /// against the operator account rather than the calling process's euid.
+    private let expectedOwnerUID: uid_t
+    /// A second legitimate owner for the daemon lane: roots the daemon itself
+    /// re-secures (geteuid()) remain valid alongside operator-adopted roots.
+    private let alternateOwnerUID: uid_t?
     private let catalogStore: CatalogStore
     private let operationJournal: LibraryOperationJournal
     private let onDemandMediaCache: OnDemandMediaCache
@@ -124,7 +131,9 @@ public actor ManagedLibrary {
         gemmaClassifier: (any GemmaEvidenceClassifying)? = CoreMLGemmaEvidenceClassifier(),
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         recipePackTrustStore: RecipePackTrustStore = .init(),
-        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!,
+        expectedOwnerUID: uid_t? = nil,
+        alternateOwnerUID: uid_t? = nil
     ) throws {
         try self.init(
             root: root,
@@ -134,7 +143,9 @@ public actor ManagedLibrary {
             faultInjector: faultInjector,
             availableCapacity: Self.volumeAvailableCapacity,
             recipePackTrustStore: recipePackTrustStore,
-            appVersion: appVersion
+            appVersion: appVersion,
+            expectedOwnerUID: expectedOwnerUID,
+            alternateOwnerUID: alternateOwnerUID
         )
     }
 
@@ -146,11 +157,15 @@ public actor ManagedLibrary {
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         availableCapacity: @escaping @Sendable (URL) throws -> Int64?,
         recipePackTrustStore: RecipePackTrustStore = .init(),
-        appVersion: SemanticVersion = SemanticVersion("0.1.0")!
+        appVersion: SemanticVersion = SemanticVersion("0.1.0")!,
+        expectedOwnerUID: uid_t? = nil,
+        alternateOwnerUID: uid_t? = nil
     ) throws {
         guard root.isFileURL, root.path.hasPrefix("/") else {
             throw ServiceError.invalidConfiguration("The managed library requires an absolute local path.")
         }
+        let expectedOwner = expectedOwnerUID ?? geteuid()
+        let alternateOwner = alternateOwnerUID
         let canonicalRoot = root.standardizedFileURL
         let canonicalImages = canonicalRoot.appendingPathComponent("Images", isDirectory: true)
         let canonicalAssets = canonicalRoot.appendingPathComponent("Assets", isDirectory: true)
@@ -158,13 +173,15 @@ public actor ManagedLibrary {
         let canonicalSupport = canonicalRoot.appendingPathComponent("Support", isDirectory: true)
         let canonicalRecipePacks = canonicalSupport.appendingPathComponent("Packs", isDirectory: true)
         let canonicalState = canonicalRoot.deletingLastPathComponent().appendingPathComponent("State", isDirectory: true)
-        try Self.createOrValidateManagedDirectory(canonicalRoot)
-        try Self.createOrValidateManagedDirectory(canonicalImages)
-        try Self.createOrValidateManagedDirectory(canonicalAssets)
-        try Self.createOrValidateManagedDirectory(canonicalSourceCache)
-        try Self.createOrValidateManagedDirectory(canonicalSupport)
-        try Self.createOrValidateManagedDirectory(canonicalRecipePacks)
-        try Self.createOrValidateManagedDirectory(canonicalState)
+        try Self.createOrValidateManagedDirectory(canonicalRoot, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        try Self.createOrValidateManagedDirectory(canonicalImages, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        try Self.createOrValidateManagedDirectory(canonicalAssets, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        try Self.createOrValidateManagedDirectory(canonicalSourceCache, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        try Self.createOrValidateManagedDirectory(canonicalSupport, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        try Self.createOrValidateManagedDirectory(canonicalRecipePacks, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        try Self.createOrValidateManagedDirectory(canonicalState, expectedOwner: expectedOwner, alternateOwner: alternateOwner)
+        self.expectedOwnerUID = expectedOwner
+        self.alternateOwnerUID = alternateOwner
         self.root = canonicalRoot
         self.imagesDirectory = canonicalImages
         self.assetsDirectory = canonicalAssets
@@ -686,7 +703,7 @@ public actor ManagedLibrary {
             ".staging-\(commandID.uuidString.lowercased())-\(UUID().uuidString.lowercased())",
             isDirectory: true
         )
-        try Self.createOrValidateManagedDirectory(packRoot)
+        try Self.createOrValidateManagedDirectory(packRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
         var committedNewFiles = false
         do {
             if FileManager.default.fileExists(atPath: destination.path) {
@@ -729,7 +746,7 @@ public actor ManagedLibrary {
             )
         }
         let assetsRoot = staging.appendingPathComponent("Assets", isDirectory: true)
-        try Self.createOrValidateManagedDirectory(assetsRoot)
+        try Self.createOrValidateManagedDirectory(assetsRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
         let manifestURL = staging.appendingPathComponent("manifest.json")
         let digestURL = staging.appendingPathComponent("manifest.sha256")
         let signatureURL = staging.appendingPathComponent("signature.bin")
@@ -1985,7 +2002,7 @@ public actor ManagedLibrary {
         guard sourceRoot.deletingLastPathComponent() == sourceCacheDirectory.standardizedFileURL else {
             throw ServiceError.unsafePath("The derived-cache source namespace escaped its managed root.")
         }
-        try Self.createOrValidateManagedDirectory(sourceRoot)
+        try Self.createOrValidateManagedDirectory(sourceRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
         let manifest = LibrarySourceDerivedCacheManifest(
             version: LibrarySourceDerivedCacheManifest.currentVersion,
             sourceID: result.sourceID,
@@ -3930,8 +3947,8 @@ public actor ManagedLibrary {
                 "A removal staging target escaped the managed staging root."
             )
         }
-        try Self.createOrValidateManagedDirectory(stagingParent)
-        try Self.createOrValidateManagedDirectory(stagingRoot)
+        try Self.createOrValidateManagedDirectory(stagingParent, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
+        try Self.createOrValidateManagedDirectory(stagingRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
         try synchronizeDirectory(at: stagingRoot.deletingLastPathComponent())
         for target in targets {
             let original = URL(fileURLWithPath: target.originalPath)
@@ -4270,9 +4287,9 @@ public actor ManagedLibrary {
         guard importStagingRoot == root.appendingPathComponent(".ImportStaging", isDirectory: true).standardizedFileURL else {
             throw ServiceError.unsafePath("The import extraction staging path escaped its managed root.")
         }
-        try Self.createOrValidateManagedDirectory(importStagingRoot)
-        try Self.createOrValidateManagedDirectory(operationStagingRoot)
-        try Self.createOrValidateManagedDirectory(destinationRoot)
+        try Self.createOrValidateManagedDirectory(importStagingRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
+        try Self.createOrValidateManagedDirectory(operationStagingRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
+        try Self.createOrValidateManagedDirectory(destinationRoot, expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
         do {
             var totalAssetBytes: Int64 = 0
             var sources: [(path: String, url: URL)] = []
@@ -4504,7 +4521,11 @@ public actor ManagedLibrary {
         }
     }
 
-    private static func createOrValidateManagedDirectory(_ url: URL) throws {
+    nonisolated private static func createOrValidateManagedDirectory(
+        _ url: URL,
+        expectedOwner: uid_t,
+        alternateOwner: uid_t? = nil
+    ) throws {
         var before = stat()
         if lstat(url.path, &before) != 0 {
             guard errno == ENOENT else {
@@ -4516,12 +4537,15 @@ public actor ManagedLibrary {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
         var metadata = stat()
+        let owns = { candidate in metadata.st_uid == candidate }
         guard lstat(url.path, &metadata) == 0,
               metadata.st_mode & S_IFMT == S_IFDIR,
-              metadata.st_uid == geteuid(),
+              owns(expectedOwner) || alternateOwner.map(owns) == true,
               metadata.st_mode & mode_t(0o022) == 0 else {
             throw ServiceError.invalidConfiguration(
-                "The managed library requires owner-controlled, non-symlink directories that are not group/world writable."
+                "The managed library requires owner-controlled, non-symlink directories that are not group/world writable: " +
+                "\(url.path) (owner \(metadata.st_uid), mode \(String(metadata.st_mode, radix: 8)), expected \(expectedOwner)" +
+                (alternateOwner.map { " or \($0)" } ?? "") + ")"
             )
         }
     }

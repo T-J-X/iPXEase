@@ -281,14 +281,40 @@ final class InProcessStudioService: StudioServiceFacade {
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int
     ) async throws -> StudioSnapshot {
-        let result = try await runner.startQualificationCapture(
-            configuration: configuration,
-            imageID: imageID,
-            firmware: firmware,
-            durationSeconds: durationSeconds
-        )
-        snapshot = result
-        return result
+        // The capture validates the exact Ready Ubuntu image against the
+        // user-owned in-process catalog (the same lane that imported it),
+        // then hosts HTTP in-process. The privileged runner hosts only
+        // proxyDHCP (user-drop) and the sealed mini-TFTP payload.
+        _ = try await runtime.executeInProcess(DaemonXPCRequest(
+            payload: .start(DaemonStartPayload(
+                interfaceName: configuration.interfaceName,
+                address: configuration.address,
+                httpPort: configuration.httpPort,
+                proxyModeOnly: configuration.proxyModeOnly,
+                qualificationCapture: DaemonQualificationCapturePayload(
+                    imageID: imageID,
+                    firmware: firmware,
+                    durationSeconds: durationSeconds
+                ),
+                proxyDHCPHostedByRunner: true
+            ))
+        ))
+        do {
+            _ = try await runner.start(
+                configuration: configuration,
+                hostsProxyDHCPForUserAccount: Self.currentUserAccount()
+            )
+            try await installMiniTFTPPayload()
+        } catch {
+            _ = try? await runtime.executeInProcess(DaemonXPCRequest(
+                payload: .stop(DaemonStopPayload(reason: "runnerStartFailed", gracePeriod: 0))
+            ))
+            _ = try? await runner.stop()
+            _ = try? await runner.clearMiniTFTPPayload()
+            throw error
+        }
+        snapshot = try await refresh()
+        return snapshot
     }
 
     func stop() async throws -> StudioSnapshot {
