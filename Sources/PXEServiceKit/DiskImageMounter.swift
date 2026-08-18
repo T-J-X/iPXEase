@@ -666,7 +666,15 @@ public actor SystemDiskImageMounter: DiskImageMounting {
         cd9660MountURL: URL = URL(fileURLWithPath: "/sbin/mount_cd9660"),
         udfMountURL: URL = URL(fileURLWithPath: "/sbin/mount_udf"),
         unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
-        stagingRoot: URL = URL(fileURLWithPath: "/private/var/run/PXEStudio/ISOInspection", isDirectory: true)
+        // The mount staging root must be writable by the calling lane. The
+        // sandboxed in-process lane cannot write to the historical
+        // /private/var/run/PXEStudio/ISOInspection path (root-owned), which
+        // made every mounted ISO classification fail with a sandbox write
+        // denial and left imports permanently "unsupported". FileManager's
+        // temporary directory resolves inside the app container (writable)
+        // and to a root-writable location for the privileged runner.
+        stagingRoot: URL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEase/ISOInspection", isDirectory: true)
     ) {
         self.runner = runner
         self.diskutilURL = diskutilURL
