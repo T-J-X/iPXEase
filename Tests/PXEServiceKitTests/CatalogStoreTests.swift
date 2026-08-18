@@ -1132,6 +1132,164 @@ func referencedAdmissionIsAtomicPathlessAndReplayable() async throws {
     }
 }
 
+@Test("a fresh verification promotes the reconciled reference over a stale referenced primary")
+func freshVerificationPromotesReconciledPrimary() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+    let source = LibrarySource(
+        id: UUID(uuidString: "C3000000-0000-0000-0000-000000000001")!,
+        name: "First generation",
+        bookmarkData: Data("first-generation-bookmark".utf8),
+        folderDisplayHint: "/Volumes/First Generation",
+        createdAt: Date(timeIntervalSince1970: 1_870_000_000),
+        updatedAt: Date(timeIntervalSince1970: 1_870_000_000)
+    )
+    let observation = DiscoveredLibraryImage(
+        id: UUID(uuidString: "C3000000-0000-0000-0000-000000000002")!,
+        sourceID: source.id,
+        relativePath: "Linux/Unmanaged.iso",
+        filename: "Unmanaged.iso",
+        byteCount: 8_192,
+        modificationDate: Date(timeIntervalSince1970: 1_870_000_001),
+        discoveredAt: Date(timeIntervalSince1970: 1_870_000_002)
+    )
+    let scanTime = Date(timeIntervalSince1970: 1_870_000_003)
+    try await store.upsertLibrarySource(source)
+    try await store.commitLibrarySourceScan(.init(
+        sourceID: source.id,
+        startedAt: scanTime,
+        completedAt: scanTime,
+        outcome: .completed,
+        availability: .available,
+        images: [observation]
+    ))
+
+    let bookmark = Data("referenced-iso-bookmark".utf8)
+    let digest = String(repeating: "c", count: 64)
+    let verificationRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: source.id,
+        observationID: observation.id,
+        expectedSourceRevision: 2,
+        bookmarkData: bookmark
+    )
+    let verificationCommandID = UUID(uuidString: "C3000000-0000-0000-0000-000000000003")!
+    guard case .verify(_, _, let fingerprint) = try await store
+        .librarySourceObservationReconciliationPreflight(
+            verificationRequest,
+            commandID: verificationCommandID
+        ) else {
+        Issue.record("The initial verification unexpectedly replayed a receipt")
+        return
+    }
+    let verified = try await store.commitLibrarySourceObservationReconciliation(
+        verificationRequest,
+        commandID: verificationCommandID,
+        observationFingerprintSHA256: fingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: observation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(1)
+    )
+    let admissionRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: source.id,
+        observationID: observation.id,
+        expectedSourceRevision: verified.result.sourceRevision,
+        bookmarkData: bookmark,
+        intent: .addReference,
+        admissionEvidence: .init(identity: verified.result.identity)
+    )
+    let admissionCommandID = UUID(uuidString: "C3000000-0000-0000-0000-000000000004")!
+    guard case .verify = try await store.librarySourceObservationReconciliationPreflight(
+        admissionRequest,
+        commandID: admissionCommandID
+    ) else {
+        Issue.record("The initial admission unexpectedly replayed a receipt")
+        return
+    }
+    let admitted = try await store.commitLibrarySourceObservationReconciliation(
+        admissionRequest,
+        commandID: admissionCommandID,
+        observationFingerprintSHA256: fingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: observation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(3)
+    )
+    #expect(admitted.result.disposition == .admittedReferenced)
+    let imageID = try #require(admitted.result.canonicalImageID)
+    let locationID = try #require(admitted.result.imageLocationID)
+
+    // A second source generation re-observes the same bytes with a new
+    // bookmark. The reconciled verification attaches to a NEW location that
+    // must become primary: the old primary reference was verified earlier and
+    // would otherwise block referenced-image preparation forever.
+    let secondSource = LibrarySource(
+        id: UUID(uuidString: "C3000000-0000-0000-0000-000000000010")!,
+        name: "Second generation",
+        bookmarkData: Data("second-generation-bookmark".utf8),
+        folderDisplayHint: "/Volumes/Second Generation",
+        createdAt: Date(timeIntervalSince1970: 1_870_000_100),
+        updatedAt: Date(timeIntervalSince1970: 1_870_000_100)
+    )
+    let secondObservation = DiscoveredLibraryImage(
+        id: UUID(uuidString: "C3000000-0000-0000-0000-000000000011")!,
+        sourceID: secondSource.id,
+        relativePath: "Linux/Unmanaged.iso",
+        filename: "Unmanaged.iso",
+        byteCount: 8_192,
+        modificationDate: Date(timeIntervalSince1970: 1_870_000_101),
+        discoveredAt: Date(timeIntervalSince1970: 1_870_000_102)
+    )
+    try await store.upsertLibrarySource(secondSource)
+    try await store.commitLibrarySourceScan(.init(
+        sourceID: secondSource.id,
+        startedAt: scanTime.addingTimeInterval(100),
+        completedAt: scanTime.addingTimeInterval(100),
+        outcome: .completed,
+        availability: .available,
+        images: [secondObservation]
+    ))
+    let secondRequest = LibrarySourceObservationReconciliationRequest(
+        sourceID: secondSource.id,
+        observationID: secondObservation.id,
+        expectedSourceRevision: 2,
+        bookmarkData: Data("second-generation-iso-bookmark".utf8)
+    )
+    let secondCommandID = UUID(uuidString: "C3000000-0000-0000-0000-000000000012")!
+    guard case .verify(_, _, let secondFingerprint) = try await store
+        .librarySourceObservationReconciliationPreflight(
+            secondRequest,
+            commandID: secondCommandID
+        ) else {
+        Issue.record("The second-generation verification unexpectedly replayed a receipt")
+        return
+    }
+    let attached = try await store.commitLibrarySourceObservationReconciliation(
+        secondRequest,
+        commandID: secondCommandID,
+        observationFingerprintSHA256: secondFingerprint,
+        contentSHA256: digest,
+        verifiedByteCount: secondObservation.byteCount,
+        verifiedAt: scanTime.addingTimeInterval(200)
+    )
+    #expect(attached.result.disposition == .attached)
+    let freshLocationID = try #require(attached.result.imageLocationID)
+    #expect(freshLocationID != locationID)
+
+    let listing = try await store.listImageLocations(for: imageID)
+    #expect(listing.locations.count == 2)
+    let fresh = try #require(listing.locations.first { $0.id == freshLocationID })
+    #expect(fresh.isPrimary)
+    #expect(fresh.availability == .available)
+    let stale = try #require(listing.locations.first { $0.id == locationID })
+    #expect(!stale.isPrimary)
+    #expect(stale.availability == .available)
+    let attachedObservation = try #require(
+        try await store.listDiscoveredLibraryImages(sourceID: secondSource.id).first
+    )
+    #expect(attachedObservation.identity?.imageLocationID == freshLocationID)
+}
+
 @Test("referenced-image preparation promotes exactly once and retains user-owned authority")
 func referencedImagePreparationPromotesExactlyAndRetainsReference() async throws {
     let root = try makeCatalogTestDirectory()

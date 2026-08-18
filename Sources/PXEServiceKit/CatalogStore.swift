@@ -4390,6 +4390,12 @@ public actor CatalogStore {
                     operation: .write
                 )
             }
+            try promoteReconciledReferencedPrimaryIfNeeded(
+                locationID: reusableID,
+                canonicalImageID: canonicalImageID,
+                verifiedAt: verifiedAt,
+                in: database
+            )
             return reusableID
         }
 
@@ -4411,7 +4417,92 @@ public actor CatalogStore {
             createdAt: verifiedAt,
             into: database
         )
+        try promoteReconciledReferencedPrimaryIfNeeded(
+            locationID: locationID,
+            canonicalImageID: canonicalImageID,
+            verifiedAt: verifiedAt,
+            in: database
+        )
         return locationID
+    }
+
+    /// A reconciled verification must become the primary reference when the
+    /// current primary is a referenced location that is unavailable or was
+    /// verified earlier (for example it belongs to a previous source
+    /// generation). The referenced-image preparation flow requires the
+    /// observation's location to be the primary, so a stale referenced
+    /// primary would otherwise block readiness forever with no UI to promote
+    /// it. Managed primaries are never demoted by reconciliation and demoted
+    /// references are retained for audit.
+    private func promoteReconciledReferencedPrimaryIfNeeded(
+        locationID: UUID,
+        canonicalImageID: UUID,
+        verifiedAt: Date,
+        in database: OpaquePointer
+    ) throws {
+        var statement: OpaquePointer?
+        let sql = """
+            SELECT id, ownership, availability, verified_at
+            FROM image_location
+            WHERE canonical_image_id = ? AND is_primary = 1
+            """
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(database, context: "read the reconciled primary", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(canonicalImageID.uuidString, at: 1, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind the reconciled primary", operation: .read)
+        }
+        let status = sqlite3_step(statement)
+        guard status == SQLITE_DONE || status == SQLITE_ROW else {
+            throw currentSQLiteError(database, context: "read the reconciled primary", operation: .read)
+        }
+        var shouldPromote = false
+        if status == SQLITE_ROW {
+            let primaryID = sqlite3_column_text(statement, 0).map { String(cString: $0) }
+            let ownership = sqlite3_column_text(statement, 1).map { String(cString: $0) }
+            let availability = sqlite3_column_text(statement, 2).map { String(cString: $0) }
+            let primaryVerifiedAt = sqlite3_column_double(statement, 3)
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("The canonical image has more than one primary location.")
+            }
+            guard primaryID != locationID.uuidString else { return }
+            shouldPromote = ownership == "referenced"
+                && (availability != "available"
+                    || primaryVerifiedAt < verifiedAt.timeIntervalSince1970)
+        }
+        guard shouldPromote else { return }
+        var unset: OpaquePointer?
+        let unsetSQL = """
+            UPDATE image_location SET is_primary = 0
+            WHERE canonical_image_id = ? AND is_primary = 1
+            """
+        guard sqlite3_prepare_v2(database, unsetSQL, -1, &unset, nil) == SQLITE_OK,
+              let unset else {
+            throw currentSQLiteError(database, context: "unset the stale reconciled primary", operation: .write)
+        }
+        defer { sqlite3_finalize(unset) }
+        guard bind(canonicalImageID.uuidString, at: 1, to: unset) == SQLITE_OK,
+              sqlite3_step(unset) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "unset the stale reconciled primary", operation: .write)
+        }
+
+        var set: OpaquePointer?
+        let setSQL = """
+            UPDATE image_location SET is_primary = 1
+            WHERE id = ? AND canonical_image_id = ?
+            """
+        guard sqlite3_prepare_v2(database, setSQL, -1, &set, nil) == SQLITE_OK,
+              let set else {
+            throw currentSQLiteError(database, context: "promote the reconciled primary", operation: .write)
+        }
+        defer { sqlite3_finalize(set) }
+        guard bind(locationID.uuidString, at: 1, to: set) == SQLITE_OK,
+              bind(canonicalImageID.uuidString, at: 2, to: set) == SQLITE_OK,
+              sqlite3_step(set) == SQLITE_DONE else {
+            throw currentSQLiteError(database, context: "promote the reconciled primary", operation: .write)
+        }
     }
 
     private func insertReferencedLocation(
