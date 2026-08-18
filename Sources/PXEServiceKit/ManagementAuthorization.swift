@@ -121,9 +121,12 @@ public struct AuthorizationServicesManagementVerifier: ManagementAuthorizationVe
 /// grant after the suspension so an explicit owner transfer revokes queued work.
 public struct ManagementAuthorizationGrant: Sendable, Equatable {
     public let accountIdentifier: UUID
-    public let ownerEstablishedAt: Date
+    /// The stored owner generation that authorized a privileged request, or
+    /// nil when the grant was issued under local-user authority (no stored
+    /// management owner exists).
+    public let ownerEstablishedAt: Date?
 
-    public init(accountIdentifier: UUID, ownerEstablishedAt: Date) {
+    public init(accountIdentifier: UUID, ownerEstablishedAt: Date?) {
         self.accountIdentifier = accountIdentifier
         self.ownerEstablishedAt = ownerEstablishedAt
     }
@@ -464,13 +467,16 @@ public actor ManagementOwnerPolicy {
 
     /// Authorizes sensitive read-only control-plane data without generating a
     /// privileged-mutation audit row for every UI refresh.
+    ///
+    /// Local-user authority (D3 management-owner removal): without a stored
+    /// management owner the authenticated caller's stable local account
+    /// identity is the ordinary authority. A stored owner, when present,
+    /// still must match.
     public func authorizeSensitiveRead(client: DaemonXPCClientIdentity) async throws {
-        guard let owner = try await store.loadOwner() else {
-            throw ServiceError.managementAuthorizationRequired
-        }
         let callerAccountIdentifier = try accountResolver.accountIdentifier(
             for: client.effectiveUserIdentifier
         )
+        guard let owner = try await store.loadOwner() else { return }
         guard let approvedAccountIdentifier = owner.accountIdentifier,
               approvedAccountIdentifier == callerAccountIdentifier else {
             throw ServiceError.managementOwnerMismatch
@@ -606,17 +612,6 @@ public actor ManagementOwnerPolicy {
         target: String,
         client: DaemonXPCClientIdentity
     ) async throws -> ManagementAuthorizationGrant {
-        guard let owner = try await store.loadOwner() else {
-            try await audit(
-                operationID: operationID,
-                operation: operation,
-                client: client,
-                target: target,
-                decision: .denied,
-                detail: "No management owner has been established."
-            )
-            throw ServiceError.managementAuthorizationRequired
-        }
         let callerAccountIdentifier: UUID
         do {
             callerAccountIdentifier = try accountResolver.accountIdentifier(
@@ -633,29 +628,47 @@ public actor ManagementOwnerPolicy {
             )
             throw ServiceError.managementOwnerMismatch
         }
-        guard let approvedAccountIdentifier = owner.accountIdentifier,
-              approvedAccountIdentifier == callerAccountIdentifier else {
+        if let owner = try await store.loadOwner() {
+            guard let approvedAccountIdentifier = owner.accountIdentifier,
+                  approvedAccountIdentifier == callerAccountIdentifier else {
+                try await audit(
+                    operationID: operationID,
+                    operation: operation,
+                    client: client,
+                    target: target,
+                    decision: .denied,
+                    detail: "The caller's stable account identity does not match the approved management owner."
+                )
+                throw ServiceError.managementOwnerMismatch
+            }
             try await audit(
                 operationID: operationID,
                 operation: operation,
                 client: client,
                 target: target,
-                decision: .denied,
-                detail: "The caller's stable account identity does not match the approved management owner."
+                decision: .allowed,
+                detail: "The caller's stable account identity matches the approved management owner."
             )
-            throw ServiceError.managementOwnerMismatch
+            return ManagementAuthorizationGrant(
+                accountIdentifier: approvedAccountIdentifier,
+                ownerEstablishedAt: owner.establishedAt
+            )
         }
+        // Local-user authority (D3 management-owner removal): without a stored
+        // management owner, the authenticated caller's stable local account
+        // identity is the ordinary authority. The XPC layer has already
+        // verified the exact app↔runner code-signing identity.
         try await audit(
             operationID: operationID,
             operation: operation,
             client: client,
             target: target,
             decision: .allowed,
-            detail: "The caller's stable account identity matches the approved management owner."
+            detail: "No stored management owner; local-user authority granted to the authenticated caller's stable account identity."
         )
         return ManagementAuthorizationGrant(
-            accountIdentifier: approvedAccountIdentifier,
-            ownerEstablishedAt: owner.establishedAt
+            accountIdentifier: callerAccountIdentifier,
+            ownerEstablishedAt: nil
         )
     }
 
@@ -666,9 +679,6 @@ public actor ManagementOwnerPolicy {
         _ grant: ManagementAuthorizationGrant,
         client: DaemonXPCClientIdentity
     ) async throws {
-        guard let owner = try await store.loadOwner() else {
-            throw ServiceError.managementAuthorizationRequired
-        }
         let callerAccountIdentifier: UUID
         do {
             callerAccountIdentifier = try accountResolver.accountIdentifier(
@@ -677,10 +687,18 @@ public actor ManagementOwnerPolicy {
         } catch {
             throw ServiceError.managementOwnerMismatch
         }
-        guard let approvedAccountIdentifier = owner.accountIdentifier,
-              approvedAccountIdentifier == callerAccountIdentifier,
-              approvedAccountIdentifier == grant.accountIdentifier,
-              owner.establishedAt == grant.ownerEstablishedAt else {
+        if let owner = try await store.loadOwner() {
+            guard let approvedAccountIdentifier = owner.accountIdentifier,
+                  approvedAccountIdentifier == callerAccountIdentifier,
+                  approvedAccountIdentifier == grant.accountIdentifier,
+                  grant.ownerEstablishedAt == owner.establishedAt else {
+                throw ServiceError.managementOwnerMismatch
+            }
+            return
+        }
+        // Local-user authority: the same stable account identity must still
+        // resolve; account removal or UID reuse fails closed.
+        guard callerAccountIdentifier == grant.accountIdentifier else {
             throw ServiceError.managementOwnerMismatch
         }
     }

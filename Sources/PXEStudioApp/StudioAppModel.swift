@@ -2999,10 +2999,8 @@ final class StudioAppModel {
         }
         if let responseError = error as? PXECore.ServiceErrorDTO {
             switch responseError.code {
-            case "authorizationRequired":
-                return "Management-owner authorization is required before you can \(action). Open Security and claim the management owner with administrator approval."
             case "managementOwnerMismatch":
-                return "The current local user is not the approved management owner. Claim ownership as the approved user first."
+                return "The authenticated local account is not authorized for this operation."
             case "busy":
                 if let retry = responseError.retryAfterMilliseconds {
                     return "PXEase is busy. Retry in \(max(retry, 1)) ms."
@@ -3014,12 +3012,9 @@ final class StudioAppModel {
         }
         if let serviceError = error as? ServiceError {
             switch serviceError {
-            case .managementAuthorizationRequired:
-                hasManagementOwner = false
-                return "Management-owner authorization is required before you can \(action). Open Security and claim the management owner with administrator approval."
             case .managementOwnerMismatch:
                 hasManagementOwner = false
-                return "The current local user is not the approved management owner. Claim ownership as the approved user first."
+                return "The authenticated local account is not authorized for this operation."
             case .catalogCorrupt(let message):
                 return "The catalog database is invalid: \(message)"
             case .busy(let retryAfterMilliseconds):
@@ -3030,10 +3025,6 @@ final class StudioAppModel {
         }
 
         let localized = error.localizedDescription
-        if localized.localizedCaseInsensitiveContains("management owner") {
-            hasManagementOwner = false
-            return "Management ownership must be established before \(action). Open Security settings to claim the management owner."
-        }
         if localized.localizedCaseInsensitiveContains("administrat") {
             hasManagementOwner = false
             return "Administrator authorization is required for \(action)."
@@ -3044,7 +3035,7 @@ final class StudioAppModel {
     private func classifyPrivilegedServiceFailure(_ error: Error) -> PrivilegedServiceFailureKind {
         if let responseError = error as? PXECore.ServiceErrorDTO {
             switch responseError.code {
-            case "authorizationRequired", "managementOwnerMismatch":
+            case "managementOwnerMismatch":
                 return .authorization
             case "helperUnavailable", "connectionInvalidated", "connectionUnavailable":
                 return .unavailable
@@ -3064,7 +3055,7 @@ final class StudioAppModel {
         }
         if let serviceError = error as? ServiceError {
             switch serviceError {
-            case .managementAuthorizationRequired, .managementOwnerMismatch:
+            case .managementOwnerMismatch:
                 return .authorization
             case .invalidConfiguration(let message)
                 where message.localizedCaseInsensitiveContains("helper")

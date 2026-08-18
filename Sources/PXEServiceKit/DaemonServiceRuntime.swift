@@ -4632,8 +4632,6 @@ public actor DaemonServiceRuntime {
                     message: service.localizedDescription,
                     retryAfterMilliseconds: retryAfterMilliseconds
                 )
-            case .managementAuthorizationRequired:
-                return PXECore.ServiceErrorDTO(code: "authorizationRequired", message: service.localizedDescription)
             case .managementOwnerMismatch:
                 return PXECore.ServiceErrorDTO(code: "managementOwnerMismatch", message: service.localizedDescription)
             case .leaseRejected:

@@ -9,7 +9,6 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
     case serviceAlreadyRunning
     case serviceNotRunning
     case leaseRejected
-    case managementAuthorizationRequired
     case managementOwnerMismatch
     case busy(retryAfterMilliseconds: Int)
     case importFailed(String)
@@ -25,10 +24,8 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
         case .serviceAlreadyRunning: "The PXE service is already running."
         case .serviceNotRunning: "The PXE service is not running."
         case .leaseRejected: "The service lease is missing, expired, or does not match."
-        case .managementAuthorizationRequired:
-            "An approved management owner must be established before this machine-wide operation."
         case .managementOwnerMismatch:
-            "This local user is not the approved PXEase management owner."
+            "The authenticated local account is not authorized for this operation."
         case .busy(let retryAfterMilliseconds):
             "PXEase is busy; retry after \(max(retryAfterMilliseconds, 1)) ms."
         case .importFailed(let message): message

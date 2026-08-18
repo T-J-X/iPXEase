@@ -171,7 +171,7 @@ struct ManagementAuthorizationTests {
         #expect(try await store.auditLog().count == baseAuditCount)
     }
 
-    @Test("image-removal operations remain owner-gated at runtime")
+    @Test("image-removal operations fail closed without a library and reject a non-matching stored owner")
     func imageRemovalRuntimeAuthorizationGate() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -192,11 +192,13 @@ struct ManagementAuthorizationTests {
         )))
         let executePayload = DaemonXPCRequest(payload: .removeImage(.init(confirmationToken: UUID())))
 
+        // Local-user authority: without a stored owner, removal proceeds to
+        // the library boundary and fails closed there before any mutation.
         let ownerlessPreflight = await runtime.handle(preflightPayload, client: owner)
-        #expect(ownerlessPreflight.failure?.code == "authorizationRequired")
+        #expect(ownerlessPreflight.failure?.code == "invalidRequest")
 
         let ownerlessExecute = await runtime.handle(executePayload, client: owner)
-        #expect(ownerlessExecute.failure?.code == "authorizationRequired")
+        #expect(ownerlessExecute.failure?.code == "invalidRequest")
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
@@ -269,29 +271,58 @@ struct ManagementAuthorizationTests {
         })
     }
 
-    @Test("mutations fail closed before an owner is established")
-    func requiresInitialOwner() async throws {
+    @Test("authorize grants local-user authority when no stored owner exists")
+    func localUserAuthorityWithoutStoredOwner() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("management.sqlite3"))
+        let store = ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3"))
         let policy = ManagementOwnerPolicy(
             store: store,
             verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
             accountResolver: FixedLocalAccountResolver.standard
         )
         let client = DaemonXPCClientIdentity(processIdentifier: 70, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 71, effectiveUserIdentifier: 502)
 
-        await #expect(throws: ServiceError.managementAuthorizationRequired) {
-            try await policy.authorize(
-                operationID: UUID(),
-                operation: .importImage,
-                target: "import:test.iso",
-                client: client
-            )
+        // No stored management owner: the authenticated caller's stable local
+        // account identity is the ordinary authority (D3 removal). No owner
+        // row is created and the grant survives revalidation.
+        let grant = try await policy.authorize(
+            operationID: UUID(),
+            operation: .startServer,
+            target: "server:en7",
+            client: client
+        )
+        #expect(grant.accountIdentifier == FixedLocalAccountResolver.firstIdentity)
+        #expect(grant.ownerEstablishedAt == nil)
+        #expect(try await store.loadOwner() == nil)
+
+        try await policy.revalidate(grant, client: client)
+        await #expect(throws: ServiceError.managementOwnerMismatch) {
+            try await policy.revalidate(grant, client: other)
         }
-        let audit = try #require(try await store.auditLog().first)
-        #expect(audit.callerUserIdentifier == 501)
-        #expect(audit.decision == .denied)
+
+        // A different resolvable account also receives its own local-user
+        // grant while no stored owner exists; the grant remains bound to that
+        // account and cannot be revalidated by the first caller.
+        let otherGrant = try await policy.authorize(
+            operationID: UUID(),
+            operation: .stopServer,
+            target: "server",
+            client: other
+        )
+        #expect(otherGrant.accountIdentifier == FixedLocalAccountResolver.secondIdentity)
+        #expect(otherGrant.ownerEstablishedAt == nil)
+        try await policy.revalidate(otherGrant, client: other)
+        await #expect(throws: ServiceError.managementOwnerMismatch) {
+            try await policy.revalidate(otherGrant, client: client)
+        }
+
+        let audit = try #require(try await store.auditLog().first(where: {
+            $0.callerUserIdentifier == 501 && $0.operation == .startServer
+        }))
+        #expect(audit.decision == .allowed)
+        #expect(audit.detail.localizedCaseInsensitiveContains("local-user authority") == true)
     }
 
     @Test("a replacement process for the same approved account may stop the server")
@@ -405,14 +436,18 @@ struct ManagementAuthorizationTests {
             client: first
         )
         #expect(try await store.loadOwner() == nil)
-        await #expect(throws: ServiceError.managementAuthorizationRequired) {
-            try await policy.authorize(
-                operationID: UUID(),
-                operation: .startServer,
-                target: "server",
-                client: second
-            )
-        }
+        // After a reset, authorization falls back to local-user authority:
+        // the stored row is no longer a prerequisite and no row is recreated.
+        let localUserGrant = try await policy.authorize(
+            operationID: UUID(),
+            operation: .startServer,
+            target: "server",
+            client: second
+        )
+        #expect(localUserGrant.accountIdentifier == FixedLocalAccountResolver.secondIdentity)
+        #expect(localUserGrant.ownerEstablishedAt == nil)
+        #expect(try await store.loadOwner() == nil)
+        try await policy.revalidate(localUserGrant, client: second)
     }
 
     @Test("owner transfer revokes an authorization grant before a queued mutation resumes")
@@ -640,7 +675,7 @@ struct ManagementAuthorizationTests {
         #expect(snapshotResponse.failure == nil)
     }
 
-    @Test("daemon owner claim gates start before interface or listener work")
+    @Test("start uses local-user authority without a stored owner and rejects a non-matching owner")
     func daemonMutationGate() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -660,8 +695,11 @@ struct ManagementAuthorizationTests {
             ))
         )
 
+        // Local-user authority: without a stored owner, start proceeds past
+        // authorization and fails at the interface boundary before any
+        // listener work.
         let beforeClaim = await runtime.handle(start, client: owner)
-        #expect(beforeClaim.failure?.message.contains("management owner") == true)
+        #expect(beforeClaim.failure?.message.contains("not active") == true)
 
         let claim = DaemonXPCRequest(
             payload: .claimManagementOwner(ManagementOwnerClaim(
@@ -675,7 +713,7 @@ struct ManagementAuthorizationTests {
             payload: start.payload
         )
         let rejectedOther = await runtime.handle(otherStart, client: other)
-        #expect(rejectedOther.failure?.message.contains("not the approved") == true)
+        #expect(rejectedOther.failure?.code == "managementOwnerMismatch")
 
         let ownerStart = DaemonXPCRequest(
             payload: start.payload
@@ -685,7 +723,7 @@ struct ManagementAuthorizationTests {
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("TFTP").path))
     }
 
-    @Test("sensitive telemetry reads require the stable management owner")
+    @Test("sensitive telemetry reads use local-user authority and reject a non-matching owner")
     func sensitiveTelemetryReadGate() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -702,7 +740,9 @@ struct ManagementAuthorizationTests {
             DaemonXPCRequest(payload: .snapshot(.init())),
             client: owner
         )
-        #expect(ownerlessSnapshot.failure?.code == "authorizationRequired")
+        // Local-user authority: without a stored owner, sensitive reads by
+        // the authenticated caller succeed.
+        #expect(ownerlessSnapshot.failure == nil)
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
@@ -726,7 +766,7 @@ struct ManagementAuthorizationTests {
         }
     }
 
-    @Test("diagnostics requests require the stable management owner")
+    @Test("diagnostics requests use local-user authority and reject a non-matching owner")
     func diagnosticsRequestRequiresStableOwner() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -748,7 +788,7 @@ struct ManagementAuthorizationTests {
             DaemonXPCRequest(payload: .diagnostics(diagnosticsPayload)),
             client: owner
         )
-        #expect(ownerless.failure?.code == "authorizationRequired")
+        #expect(ownerless.failure == nil)
 
         let claimed = await runtime.handle(
             DaemonXPCRequest(
@@ -805,8 +845,14 @@ struct ManagementAuthorizationTests {
             DaemonXPCRequest(payload: upsertPayload),
             client: owner
         )
-        #expect(beforeClaim.failure?.message.contains("management owner") == true)
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Library").path))
+        // Local-user authority: without a stored owner the authenticated
+        // caller may configure library sources; the library root is created
+        // and the source persists.
+        #expect(beforeClaim.failure == nil)
+        guard case .success(.librarySourceUpserted) = beforeClaim.result else {
+            Issue.record("Expected a local-user library-source upsert response")
+            return
+        }
 
         _ = await runtime.handle(
             DaemonXPCRequest(
@@ -820,26 +866,25 @@ struct ManagementAuthorizationTests {
             DaemonXPCRequest(payload: upsertPayload),
             client: other
         )
-        #expect(rejectedOther.failure?.message.contains("not the approved") == true)
+        #expect(rejectedOther.failure?.code == "managementOwnerMismatch")
 
         let accepted = await runtime.handle(
             DaemonXPCRequest(payload: upsertPayload),
             client: owner
         )
         #expect(accepted.failure == nil)
-        guard case .success(.librarySourceUpserted(let acceptedListing)) = accepted.result else {
+        guard case .success(.librarySourceUpserted(let acceptedListing)) = accepted.result,
+              let persistedSource = acceptedListing.sources.first else {
             Issue.record("Expected a typed library-source upsert response")
             return
         }
-        var persistedSource = source
-        persistedSource.sortOrder = 0
-        #expect(acceptedListing.sources == [persistedSource])
+        #expect(persistedSource.name == source.name)
 
         let listed = await runtime.handle(
             DaemonXPCRequest(payload: .listLibrarySources(.init())),
             client: other
         )
-        #expect(listed.failure?.message.contains("not the approved") == true)
+        #expect(listed.failure?.code == "managementOwnerMismatch")
 
         let ownerListingResponse = await runtime.handle(
             DaemonXPCRequest(payload: .listLibrarySources(.init())),
@@ -858,10 +903,10 @@ struct ManagementAuthorizationTests {
             ),
             client: other
         )
-        #expect(rejectedRemoval.failure?.message.contains("not the approved") == true)
+        #expect(rejectedRemoval.failure?.code == "managementOwnerMismatch")
     }
 
-    @Test("every recipe-pack lifecycle operation requires the stable management owner")
+    @Test("recipe-pack lifecycle uses local-user authority and rejects a non-matching stored owner")
     func recipePackLifecycleGate() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -889,11 +934,21 @@ struct ManagementAuthorizationTests {
             .removeRecipePack(.init(packID: "org.example.pack", version: version, expectedRevision: 0)),
         ]
 
-        for payload in operations {
+        // Local-user authority: without a stored owner, recipe-pack work is
+        // authorized for the authenticated caller. The listing succeeds and
+        // catalogue state may be created; mutation requests fail on their own
+        // validation, never on a missing management owner.
+        let ownerlessListing = await runtime.handle(
+            DaemonXPCRequest(payload: .listRecipePacks(.init())),
+            client: owner
+        )
+        #expect(ownerlessListing.failure == nil)
+
+        for payload in operations.dropFirst() {
             let response = await runtime.handle(DaemonXPCRequest(payload: payload), client: owner)
-            #expect(response.failure?.code == "authorizationRequired")
+            #expect(response.failure?.code != "authorizationRequired")
+            #expect(response.failure?.code != "managementOwnerMismatch")
         }
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Library").path))
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
@@ -993,7 +1048,16 @@ struct ManagementAuthorizationTests {
             DaemonXPCRequest(payload: mutationPayload),
             client: owner
         )
-        #expect(beforeClaim.failure?.message.contains("management owner") == true)
+        // Local-user authority: without a stored owner the authenticated
+        // caller may mutate catalog metadata; the mutation is applied.
+        guard case .success(.catalogMetadataMutated(let mutated)) = beforeClaim.result else {
+            Issue.record("Expected a local-user catalog metadata mutation response")
+            return
+        }
+        #expect(mutated.kind == .profiles)
+        #expect(mutated.recordIdentifier == profile.id.uuidString)
+        #expect(mutated.action == .upsert)
+        profile.revision += 1
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(
@@ -1014,19 +1078,6 @@ struct ManagementAuthorizationTests {
         )
         #expect(rejectedSystemMutation.failure?.code == "invalidRequest")
         #expect(rejectedSystemMutation.failure?.message.contains("daemon-owned") == true)
-
-        let accepted = await runtime.handle(
-            DaemonXPCRequest(payload: mutationPayload),
-            client: owner
-        )
-        guard case .success(.catalogMetadataMutated(let mutated)) = accepted.result else {
-            Issue.record("Expected a typed catalog metadata mutation response")
-            return
-        }
-        #expect(mutated.kind == .profiles)
-        #expect(mutated.recordIdentifier == profile.id.uuidString)
-        #expect(mutated.action == .upsert)
-        profile.revision += 1
 
         let category = ImageCategory(name: "Gaming", createdAt: importedAt, updatedAt: importedAt)
         let tag = ImageTag(name: "Lab", createdAt: importedAt, updatedAt: importedAt)
@@ -1117,7 +1168,7 @@ struct ManagementAuthorizationTests {
         #expect(tagMemberships.map(\.tagID) == [tag.id])
     }
 
-    @Test("official download listing and job creation are owner-gated and audited")
+    @Test("official download listing and job creation use local-user authority and reject a non-matching owner")
     func downloadRuntimeGate() async throws {
         let root = try temporaryPolicyDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1136,11 +1187,13 @@ struct ManagementAuthorizationTests {
         let owner = DaemonXPCClientIdentity(processIdentifier: 120, effectiveUserIdentifier: 501)
         let other = DaemonXPCClientIdentity(processIdentifier: 121, effectiveUserIdentifier: 502)
 
+        // Local-user authority: without a stored owner, the authenticated
+        // caller may list official downloads.
         let ownerless = await runtime.handle(
             DaemonXPCRequest(payload: .listDownloads(.init())),
             client: owner
         )
-        #expect(ownerless.failure?.code == "authorizationRequired")
+        #expect(ownerless.failure == nil)
 
         _ = await runtime.handle(
             DaemonXPCRequest(payload: .claimManagementOwner(.init(

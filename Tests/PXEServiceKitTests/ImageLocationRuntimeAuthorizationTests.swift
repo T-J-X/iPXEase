@@ -7,7 +7,7 @@ import Testing
 
 @Suite("Image-location runtime authorization")
 struct ImageLocationRuntimeAuthorizationTests {
-    @Test("ownerless and different-account location requests fail before creating a library")
+    @Test("ownerless requests use local-user authority and still fail closed before creating a library")
     func unauthorizedRequestsDoNotCreateLibraryRoot() async throws {
         let parentRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
             "PXEImageLocationRuntimeAuthorizationTests-\(UUID().uuidString)",
@@ -41,7 +41,10 @@ struct ImageLocationRuntimeAuthorizationTests {
             descriptorURL: descriptorURL
         )
         #expect(ownerlessResponses.count == 4)
-        #expect(ownerlessResponses.allSatisfy { $0.failure?.code == "authorizationRequired" })
+        // Local-user authority: without a stored owner the requests proceed
+        // past authorization and fail closed at the missing-library boundary;
+        // the library root is still not created.
+        #expect(ownerlessResponses.allSatisfy { $0.failure?.code == "invalidRequest" })
         #expect(!FileManager.default.fileExists(atPath: libraryRoot.path))
 
         _ = try await policy.claimInitialOwner(
