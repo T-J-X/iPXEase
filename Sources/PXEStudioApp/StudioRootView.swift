@@ -147,8 +147,16 @@ struct StudioRootView: View {
                 // the window throws NSGenericException. The presentation
                 // binding still controls whether the column is shown; the
                 // fallback only keeps the hosted view's type/size stable.
+                // The inspector column uses a FIXED width: a min/ideal/max
+                // range makes SplitViewChildController update the child's
+                // min/max size constraints whenever the inspector content
+                // changes on a snapshot tick, and that size update re-enters
+                // the window constraint cycle until AppKit aborts with
+                // NSGenericException ('more Update Constraints in Window
+                // passes than there are views in the window') on macOS 27
+                // beta 5. A fixed width removes the per-tick size re-negotiation.
                 StudioInspectorView(content: model.inspectorContent ?? .server)
-                    .inspectorColumnWidth(min: 260, ideal: 310, max: 420)
+                    .inspectorColumnWidth(310)
             }
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
