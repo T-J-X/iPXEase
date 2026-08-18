@@ -3871,17 +3871,6 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
-    /// Never replay persisted window state: a restored split-view/inspector
-    /// topology re-enters the AppKit constraint cycle on macOS 27 beta (see
-    /// StudioRootView) and can abort the process right after launch.
-    func applicationShouldRestoreState(_ app: NSApplication) -> Bool {
-        false
-    }
-
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
-        false
-    }
-
     private func registerForPowerNotifications() {
         guard !isObservingPowerEvents else { return }
         let center = NSWorkspace.shared.notificationCenter
