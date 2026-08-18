@@ -10,6 +10,8 @@ enum StudioImageLibraryImportSelection {
 
 struct StudioImageLibraryView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @State private var searchQuery = ""
     @State private var layout: StudioImageLibraryLayout = .grid
     @State private var filter: StudioImageLibraryFilter = .all
@@ -199,13 +201,11 @@ struct StudioImageLibraryView: View {
             StudioISOFoldersSheet()
                 .environment(model)
         }
-        .sheet(isPresented: Binding(
-            get: { model.imageLocationManagerImageID != nil },
-            set: { if !$0 { model.closeImageLocationManager() } }
-        )) {
-            if let image = model.imageLocationManagerImage {
-                StudioImageLocationsSheet(image: image)
-                    .environment(model)
+        .onChange(of: model.imageLocationManagerImageID) { _, newValue in
+            if newValue != nil {
+                openWindow(id: "image-locations")
+            } else {
+                dismissWindow(id: "image-locations")
             }
         }
     }

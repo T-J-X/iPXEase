@@ -106,6 +106,17 @@ struct PXEaseApp: App {
         }
         .menuBarExtraStyle(.window)
 
+        // The image-location manager is presented in its own window instead of
+        // an attached sheet: sheets participate in the parent window's
+        // constraint display cycle, which AppKit's pass counter eventually
+        // aborts (NSGenericException 'more Update Constraints in Window
+        // passes than there are views in the window') on long-running
+        // snapshot-tick churn. A standalone window has its own cycle.
+        Window("Image Locations", id: "image-locations") {
+            StudioImageLocationsWindowContent()
+                .environment(model)
+        }
+
         Settings {
             StudioSettingsView()
                 .environment(model)

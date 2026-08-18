@@ -2,6 +2,34 @@ import Foundation
 import PXECore
 import SwiftUI
 
+/// Hosts the image-location manager inside the dedicated `image-locations`
+/// window scene. The manager is intentionally not presented as a sheet: see
+/// the comment in PXEaseApp for the AppKit constraint-cycle failure mode.
+struct StudioImageLocationsWindowContent: View {
+    @Environment(StudioAppModel.self) private var model
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        Group {
+            if let image = model.imageLocationManagerImage {
+                StudioImageLocationsSheet(image: image)
+                    .environment(model)
+            } else {
+                ContentUnavailableView {
+                    Label("Image Locations", systemImage: "externaldrive.badge.exclamationmark")
+                } description: {
+                    Text("Select an image in the library to manage its locations.")
+                }
+            }
+        }
+        .onChange(of: model.imageLocationManagerImageID) { _, newValue in
+            if newValue == nil {
+                dismissWindow(id: "image-locations")
+            }
+        }
+    }
+}
+
 struct StudioImageLocationsSheet: View {
     @Environment(StudioAppModel.self) private var model
     let image: StudioBootImage
