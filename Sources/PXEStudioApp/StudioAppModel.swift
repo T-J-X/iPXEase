@@ -1219,11 +1219,17 @@ final class StudioAppModel {
         guard let marker = arguments.firstIndex(of: "-PXEaseImportISO"),
               arguments.count > marker + 1 else { return }
         let url = URL(fileURLWithPath: arguments[marker + 1]).standardizedFileURL
+        FileHandle.standardError.write(Data("import-hook: requested \(url.path)\n".utf8))
         guard FileManager.default.fileExists(atPath: url.path),
-              url.pathExtension.lowercased() == "iso" else { return }
+              url.pathExtension.lowercased() == "iso" else {
+            FileHandle.standardError.write(Data("import-hook: invalid path or extension\n".utf8))
+            return
+        }
         Task { @MainActor in
+            FileHandle.standardError.write(Data("import-hook: task scheduled\n".utf8))
             // Let the initial snapshot settle before starting the import.
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            FileHandle.standardError.write(Data("import-hook: invoking importImages\n".utf8))
             importImages(at: [url])
         }
     }
@@ -1251,11 +1257,28 @@ final class StudioAppModel {
             guard !result.contains(where: { $0.standardizedFileURL == normalized }) else { return }
             result.append(url)
         }
-        guard !uniqueURLs.isEmpty else { return }
-        guard admitPrivilegedOperation("import an image"),
-              canBeginPrivilegedOperation,
-              admitPrivilegedMutationPrerequisites("import an image"),
-              let operationID = beginOperation(.imageImport, label: "Importing image…") else { return }
+        guard !uniqueURLs.isEmpty else {
+            FileHandle.standardError.write(Data("import-hook: guard uniqueURLs failed\n".utf8))
+            return
+        }
+        FileHandle.standardError.write(Data("import-hook: guards begin\n".utf8))
+        guard admitPrivilegedOperation("import an image") else {
+            FileHandle.standardError.write(Data("import-hook: guard admitPrivilegedOperation failed\n".utf8))
+            return
+        }
+        guard canBeginPrivilegedOperation else {
+            FileHandle.standardError.write(Data("import-hook: guard canBeginPrivilegedOperation failed\n".utf8))
+            return
+        }
+        guard admitPrivilegedMutationPrerequisites("import an image") else {
+            FileHandle.standardError.write(Data("import-hook: guard admitPrivilegedMutationPrerequisites failed\n".utf8))
+            return
+        }
+        guard let operationID = beginOperation(.imageImport, label: "Importing image…") else {
+            FileHandle.standardError.write(Data("import-hook: guard beginOperation failed\n".utf8))
+            return
+        }
+        FileHandle.standardError.write(Data("import-hook: guards passed\n".utf8))
         destination = .images
         importBatchTotal = uniqueURLs.count
         importBatchCompleted = 0
@@ -1284,14 +1307,21 @@ final class StudioAppModel {
                         if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
                     }
                     do {
+                        FileHandle.standardError.write(Data("import-hook: refresh authority\n".utf8))
                         try await refreshPrivilegedAuthorityBeforeMutation(action: "import an image")
+                        FileHandle.standardError.write(Data("import-hook: calling service.importImage\n".utf8))
                         if applySnapshot(try await service.importImage(from: url)) {
+                            FileHandle.standardError.write(Data("import-hook: import succeeded\n".utf8))
                             importedCount += 1
                             selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                        } else {
+                            FileHandle.standardError.write(Data("import-hook: import returned without snapshot change\n".utf8))
                         }
                     } catch is CancellationError {
+                        FileHandle.standardError.write(Data("import-hook: cancelled\n".utf8))
                         throw CancellationError()
                     } catch {
+                        FileHandle.standardError.write(Data("import-hook: FAILED \(error.localizedDescription)\n".utf8))
                         failures.append("\(url.lastPathComponent): \(mapServiceError(error, action: "import image"))")
                     }
                 }
