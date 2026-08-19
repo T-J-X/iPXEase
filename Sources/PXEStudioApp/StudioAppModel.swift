@@ -310,7 +310,7 @@ final class StudioAppModel {
     var isRefreshingDownloads: Bool { downloadState.phase.isLoading }
     var downloadFailure: String?
     var isClaimingManagementOwner: Bool { operations.isActive(.managementOwner) }
-    var hasManagementOwner = true
+    var hasManagementOwner = false
 
     var availableInterfaces: [StudioNetworkInterface]
     var interfaceName: String {
@@ -2243,7 +2243,18 @@ final class StudioAppModel {
     }
 
     func claimManagementOwner() {
-        hasManagementOwner = true
+        guard let operationID = beginOperation(.managementOwner, label: "Authorizing administrator access…") else { return }
+        Task {
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(.managementOwner, id: operationID, outcome: outcome) }
+            do {
+                try await service.claimManagementOwner(proof: Data())
+                hasManagementOwner = true
+            } catch {
+                outcome = .failed(error.localizedDescription)
+                presentedError = mapServiceError(error, action: "administrator authorization")
+            }
+        }
     }
 
     func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {

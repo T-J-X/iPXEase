@@ -23,7 +23,9 @@ public final class UnattendedSessionManager: @unchecked Sendable {
         }
         
         // Set secure permissions
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDir.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sessionDir.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("meta-data").path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("user-data").path)
         
         Task { [weak self] in
             let nanoseconds = UInt64(bundle.expirySeconds * 1_000_000_000)

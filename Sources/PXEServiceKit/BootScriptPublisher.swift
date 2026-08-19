@@ -628,6 +628,7 @@ public actor BootScriptPublisher {
             let imageByID = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
             var collectedImageIDs: Set<UUID> = []
             for profile in profilePlan {
+                if let qualificationCaptureImageID, profile.imageID != qualificationCaptureImageID { continue }
                 guard let image = imageByID[profile.imageID] else {
                     throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
                 }
@@ -1529,7 +1530,7 @@ public actor BootScriptPublisher {
                 throw ServiceError.invalidConfiguration("A generated iPXE script failed immutable digest or syntax validation.")
             }
             for route in try referencedRoutes(in: script, endpoint: manifest.endpoint) {
-                guard allowedRoutes.contains(route) else {
+                guard allowedRoutes.contains(route) || isUnattendedRoute(route) else {
                     throw ServiceError.invalidConfiguration(
                         "A generated iPXE script references a route outside its generation manifest."
                     )
@@ -1740,6 +1741,15 @@ public actor BootScriptPublisher {
             routes.insert(decodedPath)
         }
         return routes
+    }
+
+    private func isUnattendedRoute(_ route: String) -> Bool {
+        guard route.hasPrefix("/unattended/") else { return false }
+        let trimmed = route.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let parts = trimmed.split(separator: "/")
+        guard parts.count >= 1, parts[0] == "unattended" else { return false }
+        guard parts.count >= 2, UUID(uuidString: String(parts[1])) != nil else { return false }
+        return true
     }
 
     private func requireUniqueRoutes(

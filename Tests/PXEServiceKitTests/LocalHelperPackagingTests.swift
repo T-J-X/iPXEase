@@ -56,7 +56,7 @@ struct LocalHelperPackagingTests {
         #expect(localBuild.contains("pkgbuild_raw_log=\"$output_root/pkgbuild-${timestamp}.raw.log\""))
         #expect(localBuild.contains("known_pkgbuild_permission_lines"))
         #expect(localBuild.contains("unexpected_pkgbuild_permission_lines"))
-        #expect(localBuild.contains("pkgbuild: classified 4 non-fatal BOM AppleDouble com.apple.provenance write diagnostics"))
+        #expect(localBuild.contains("pkgbuild: classified $known_pkgbuild_permission_lines non-fatal BOM AppleDouble com.apple.provenance write diagnostics"))
         #expect(localBuild.contains("pkgbuild emitted an unexpected permission diagnostic"))
         #expect(!localBuild.contains("/usr/bin/pkgbuild --root \"$payload_root\" --install-location / --ownership preserve"))
 
@@ -84,6 +84,7 @@ struct LocalHelperPackagingTests {
         #expect(localLegacyPlist["Label"] as? String == "dev.pxestudio.daemon")
         #expect((localLegacyPlist["ProgramArguments"] as? [String]) == [
             "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            "--runner-only",
         ])
         #expect(uninstall.contains("local_pair_root=\"/Library/Application Support/PXEase\""))
         #expect(uninstall.contains("local_component_receipt=\"dev.pxestudio.local-helper.component\""))

@@ -1554,7 +1554,10 @@ public actor DaemonServiceRuntime {
             catalog: catalog,
             profiles: qualificationCapture == nil
                 ? try await library.catalogMetadataSnapshot().profiles
-                : nil,
+                : {
+                    let profiles = (try? await library.catalogMetadataSnapshot().profiles.filter { $0.isEnabled && $0.imageID == qualificationCapture!.imageID }) ?? []
+                    return profiles.isEmpty ? nil : profiles
+                }(),
             operationID: operationID,
             serverAddress: payload.address,
             httpPort: payload.httpPort,

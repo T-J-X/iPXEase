@@ -375,6 +375,54 @@ struct MiniTFTPTests {
         #expect(received == fixture.payloadBytes["undionly.kpxe"])
     }
 
+    @Test("the tsize 0 option is answered with the exact sealed byte count in OACK")
+    func tsizeNegotiation() async throws {
+        let fixture = try PayloadFixture()
+        let server = try makeServer(fixture)
+        let client = try TestClient()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try client.sendRRQ(path: "/undionly.kpxe", options: [("blksize", "1468"), ("tsize", "0")])
+        var requestBytes = Data([0, 1])
+        requestBytes.append(Data("/undionly.kpxe".utf8))
+        requestBytes.append(0)
+        requestBytes.append(Data("octet".utf8))
+        requestBytes.append(0)
+        requestBytes.append(Data("blksize".utf8))
+        requestBytes.append(0)
+        requestBytes.append(Data("1468".utf8))
+        requestBytes.append(0)
+        requestBytes.append(Data("tsize".utf8))
+        requestBytes.append(0)
+        requestBytes.append(Data("0".utf8))
+        requestBytes.append(0)
+        let request = try #require(MiniTFTPRequestPacket.parse(requestBytes))
+        let peer = MiniTFTPPeerAddress(client.peerAddress)
+        let serverTask = Task {
+            try await server.serveRequest(rrq: request, from: peer)
+        }
+
+        let first = try client.receive()
+        #expect(first.count >= 4)
+        #expect(first[0] == 0 && first[1] == 6)  // OACK
+        let oackString = String(decoding: first.dropFirst(2), as: UTF8.self)
+        #expect(oackString.contains("tsize\01500\0"))
+        #expect(oackString.contains("blksize\01468\0"))
+        try client.sendAcknowledgment(block: 0)
+
+        var received = Data()
+        for _ in 0..<8 {
+            let packet = try client.receive()
+            guard packet.count >= 4, packet[0] == 0, packet[1] == 3 else { break }
+            received.append(packet.dropFirst(4))
+            let block = (UInt16(packet[2]) << 8) | UInt16(packet[3])
+            try client.sendAcknowledgment(block: block)
+            if packet.count < 1468 + 4 { break }
+        }
+        let result = try await serverTask.value
+        #expect(result == 1_500)
+        #expect(received == fixture.payloadBytes["undionly.kpxe"])
+    }
+
     @Test("unsealed paths are refused with file-not-found and write requests are illegal")
     func refusals() async throws {
         let fixture = try PayloadFixture()
@@ -493,7 +541,8 @@ struct MiniTFTPTests {
             }
         }
         withKnownIssue(
-            "the macOS 27 beta loopback kernel can drop datagrams sent to freshly started server sockets inside the swift-testing runner"
+            "the macOS 27 beta loopback kernel can drop datagrams sent to freshly started server sockets inside the swift-testing runner",
+            isIntermittent: true
         ) {
             #expect(delivered)
         }

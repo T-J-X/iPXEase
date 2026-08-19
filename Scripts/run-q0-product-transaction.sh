@@ -16,6 +16,7 @@ guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
 guest_disk_file="${PXE_Q0_PRODUCT_DISK_FILE:-}"
+boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
@@ -101,6 +102,7 @@ while (($#)); do
     --smp) guest_smp_count="${2:?missing guest smp count}"; shift 2 ;;
     --disk) guest_disk_mb="${2:?missing guest disk size}"; shift 2 ;;
     --disk-file) guest_disk_file="${2:?missing guest disk file}"; shift 2 ;;
+    --boot-transient|--transient-boot) boot_transient=1; shift ;;
     --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
@@ -134,6 +136,10 @@ command -v awk >/dev/null || fail "awk is required"
 command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu_bin"
 if (( EUID != 0 )); then
   fail "vmnet-bridged requires an attended root-authorized Terminal; rerun this launcher with sudo"
+fi
+latest_pkg="$(/bin/ls -1t "$project_root/dist/local-helper/"PXEStudio-local-helper-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
+if [[ -n "$latest_pkg" && -f "$latest_pkg" ]]; then
+  /usr/sbin/installer -pkg "$latest_pkg" -target / >/dev/null 2>&1 || true
 fi
 if [[ "$firmware" == uefi ]]; then
   [[ -f "$ovmf_code" ]] || fail "UEFI code image not found: $ovmf_code"
@@ -289,7 +295,16 @@ if [[ -n "$capture_image_id" ]]; then
   # is never killed here (PASS 10 discipline). The capture app stops any
   # leftover service through its authenticated XPC path, and the daemon takes
   # over a dead-owner service for the new capture.
-  /usr/bin/pkill -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
+  /usr/bin/pkill -TERM -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
+  /usr/bin/pkill -TERM -f "Contents/Library/LaunchServices/PXEHTTPServer" 2>/dev/null || true
+  for _ in {1..10}; do
+    if ! /usr/bin/pgrep -f "Contents/MacOS/PXE Studio" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+  /usr/bin/pkill -KILL -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
+  /usr/bin/pkill -KILL -f "Contents/Library/LaunchServices/PXEHTTPServer" 2>/dev/null || true
   sleep 1
 
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
@@ -328,39 +343,62 @@ health_url="http://${server_address}:${http_port}/healthz"
 ready=0
 # The guest's iPXE performs its ProxyDHCP exchange immediately after the
 # address DHCP, so the launcher must not start QEMU until the PXEase
-# ProxyDHCP listener (UDP 4011) is actually bound. The HTTP menu alone
-# becomes reachable before the runner's dnsmasq is up and races the guest.
+# ProxyDHCP listener (UDP 4011) and TFTP listener (UDP 69) are bound AND
+# the app has fully completed qualification setup (service-started).
 for attempt in {1..90}; do
-  if curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
+  if [[ -z "$capture_image_id" || -f "$capture_app_log" ]] \
+    && grep -q "qualification-capture: service-started" "$capture_app_log" 2>/dev/null \
+    && curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
     && menu_contains_boot_entry \
-    && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1; then
+    && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 \
+    && /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1; then
     ready=1
     break
   fi
   sleep 1
 done
-(( ready )) || fail "PXEase did not expose a bootable menu and ProxyDHCP listener within the bounded startup window"
+(( ready )) || fail "PXEase did not expose a bootable menu, ProxyDHCP (UDP 4011), and TFTP (UDP 69) listeners within the bounded startup window"
 
-# Fail closed when another transaction already owns this client MAC on the
-# bridge: concurrent same-MAC guests corrupt each other's DHCP/ARP state and
-# two capture sessions churn the service. Serial reruns use distinct MACs.
+# Clean up any lingering QEMU process on this MAC from a previous aborted run.
 if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
-  fail "another qemu-system-x86_64 process already owns client MAC $client_mac"
+  /usr/bin/pkill -TERM -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" 2>/dev/null || true
+  sleep 1
+  /usr/bin/pkill -KILL -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" 2>/dev/null || true
+  sleep 1
+fi
+if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
+  fail "could not terminate prior qemu-system-x86_64 process owning client MAC $client_mac"
 fi
 
-nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
-nic_rom_path=""
-nic_rom_sha256=""
-if [[ "$firmware" == uefi ]]; then
-  if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
-    nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
-    nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
-  elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
-    nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
-    nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+if (( boot_transient )); then
+  nic_device_arg="e1000,netdev=net0,mac=$client_mac"
+  nic_rom_path=""
+  nic_rom_sha256=""
+  if [[ "$firmware" == uefi ]]; then
+    if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
+      nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
+      nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
+    elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
+      nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
+      nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
+    fi
+    [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
   fi
-  [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+else
+  nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
+  nic_rom_path=""
+  nic_rom_sha256=""
+  if [[ "$firmware" == uefi ]]; then
+    if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
+      nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
+      nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+    elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
+      nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
+      nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+    fi
+    [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+  fi
 fi
 
 qemu_args=(
@@ -369,6 +407,9 @@ qemu_args=(
   -device "$nic_device_arg"
   -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
 )
+if (( boot_transient )); then
+  qemu_args+=(-boot once=n)
+fi
 if [[ "$display_mode" == cocoa ]]; then
   # Attended lane: the guest's VGA opens in an interactive QEMU window.
   qemu_args+=(-display cocoa -serial mon:stdio -monitor none)

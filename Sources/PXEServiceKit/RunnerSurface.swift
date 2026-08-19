@@ -12,6 +12,7 @@ public enum RunnerSurface {
         .start,
         .stop,
         .heartbeat,
+        .snapshot,
         .launchTestClient,
         .stopTestClient,
         .testClientStatus,

@@ -287,31 +287,49 @@ public actor MiniTFTPServer {
         }
         var negotiatedBlockSize = blockSize
         if !options.isEmpty {
-            // RFC 2347 option acknowledgment before the first DATA block.
-            let optionList = options.orderedKeys.map { "\($0)\0\(options.values[$0] ?? "")\0" }.joined()
-            let oack = Data([0, 6]) + Data(optionList.utf8)
-            var acknowledged = false
-            for _ in 0...configuration.retransmitCount {
-                try Self.send(oack, to: peer, from: socket)
-                if try await Self.expectAcknowledgment(
-                    forBlock: 0,
-                    peer: peer,
-                    socket: socket,
-                    timeoutNanoseconds: configuration.retransmitIntervalNanoseconds
-                ) {
-                    acknowledged = true
+            // RFC 2347 / 2348 / 2349 option acknowledgment before the first DATA block.
+            var oackKeyValues: [(String, String)] = []
+            for key in options.orderedKeys {
+                switch key {
+                case "blksize":
+                    let negotiated = self.negotiatedBlockSize(options)
+                    negotiatedBlockSize = negotiated
+                    oackKeyValues.append(("blksize", "\(negotiated)"))
+                case "tsize":
+                    oackKeyValues.append(("tsize", "\(data.count)"))
+                case "timeout":
+                    if let timeout = options.values["timeout"] {
+                        oackKeyValues.append(("timeout", timeout))
+                    }
+                default:
                     break
                 }
             }
-            guard acknowledged else {
-                throw MiniTFTPServerError.transferTimedOut
+            if !oackKeyValues.isEmpty {
+                let optionList = oackKeyValues.map { "\($0.0)\0\($0.1)\0" }.joined()
+                let oack = Data([0, 6]) + Data(optionList.utf8)
+                var acknowledged = false
+                for _ in 0...configuration.retransmitCount {
+                    try Self.send(oack, to: peer, from: socket)
+                    if try await Self.expectAcknowledgment(
+                        forBlock: 0,
+                        peer: peer,
+                        socket: socket,
+                        timeoutNanoseconds: configuration.retransmitIntervalNanoseconds
+                    ) {
+                        acknowledged = true
+                        break
+                    }
+                }
+                guard acknowledged else {
+                    throw MiniTFTPServerError.transferTimedOut
+                }
             }
-            negotiatedBlockSize = min(blockSize, configuration.maximumBlockSize)
         }
         var block: UInt16 = 1
         var offset = 0
         var transferred: Int64 = 0
-        while offset < data.count || offset == 0 {
+        while offset <= data.count {
             let end = min(offset + negotiatedBlockSize, data.count)
             let chunk = data.subdata(in: offset..<end)
             var packet = Data([0, 3])
@@ -335,7 +353,7 @@ public actor MiniTFTPServer {
                 throw MiniTFTPServerError.transferTimedOut
             }
             transferred += Int64(chunk.count)
-            if chunk.count < negotiatedBlockSize || offset + chunk.count >= data.count {
+            if chunk.count < negotiatedBlockSize {
                 break
             }
             offset += chunk.count
@@ -358,6 +376,7 @@ public actor MiniTFTPServer {
         }
         var reuse: Int32 = 1
         Darwin.setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        Darwin.setsockopt(socket, SOL_SOCKET, SO_REUSEPORT, &reuse, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
@@ -539,7 +558,13 @@ public struct MiniTFTPRequestPacket: Sendable {
             return MiniTFTPRequestPacket(opcode: .write(path: path))
         }
         var options = MiniTFTPRequestOptions()
-        var index = 1
+        var index = 2
+        if fields.count >= 3 {
+            let candidateKey = fields[1].lowercased()
+            if candidateKey == "blksize" || candidateKey == "tsize" || candidateKey == "timeout" || candidateKey == "windowsize" {
+                index = 1
+            }
+        }
         while index + 1 < fields.count {
             options.set(name: fields[index], value: fields[index + 1])
             index += 2

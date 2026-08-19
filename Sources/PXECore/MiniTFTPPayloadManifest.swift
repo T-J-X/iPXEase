@@ -49,7 +49,13 @@ public struct MiniTFTPPayloadManifest: Codable, Hashable, Sendable {
     }
 
     public func entry(forPath path: String) -> Entry? {
-        entries.first { $0.relativePath == path }
+        var clean = path
+        while clean.hasPrefix("/") || clean.hasPrefix("\\") {
+            clean.removeFirst()
+        }
+        return entries.first {
+            $0.relativePath == path || $0.relativePath == clean || $0.relativePath.caseInsensitiveCompare(clean) == .orderedSame
+        }
     }
 
     public var totalPayloadBytes: Int64 {
