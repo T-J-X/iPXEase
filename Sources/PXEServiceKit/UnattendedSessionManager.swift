@@ -17,15 +17,19 @@ public final class UnattendedSessionManager: @unchecked Sendable {
         
         if let metaData = UnattendedPayloadSerializer.serialize(payload: bundle.payload, file: "meta-data") {
             try metaData.write(to: sessionDir.appendingPathComponent("meta-data"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("meta-data").path)
         }
         if let userData = UnattendedPayloadSerializer.serialize(payload: bundle.payload, file: "user-data") {
             try userData.write(to: sessionDir.appendingPathComponent("user-data"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("user-data").path)
+        }
+        if let unattendXML = UnattendedPayloadSerializer.serialize(payload: bundle.payload, file: "unattend.xml") {
+            try unattendXML.write(to: sessionDir.appendingPathComponent("unattend.xml"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("unattend.xml").path)
         }
         
         // Set secure permissions
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sessionDir.path)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("meta-data").path)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sessionDir.appendingPathComponent("user-data").path)
         
         Task { [weak self] in
             let nanoseconds = UInt64(bundle.expirySeconds * 1_000_000_000)

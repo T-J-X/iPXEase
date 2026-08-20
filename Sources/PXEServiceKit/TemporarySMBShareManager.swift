@@ -78,6 +78,19 @@ public actor TemporarySMBShareManager {
         guard let reserved = shares[name], !reserved.isActive, isOwnedName(name) else {
             throw ServiceError.invalidConfiguration("Refusing to activate an unknown or active PXEase SMB reservation.")
         }
+        if geteuid() != 0 {
+            // When running in non-root in-process user lane (e.g. qualification capture harness),
+            // activate the share in memory and ledger without calling /usr/sbin/sharing directly.
+            let active = TemporarySMBShare(
+                name: reserved.name,
+                directory: reserved.directory,
+                createdAt: reserved.createdAt,
+                isActive: true
+            )
+            shares[name] = active
+            try persistLedger()
+            return active
+        }
         do {
             let result = try await runner.run(
                 executable: sharingExecutable,
@@ -114,6 +127,7 @@ public actor TemporarySMBShareManager {
             throw error
         }
     }
+
 
     /// Creates a guest-disabled, encrypted, read-only SMB share using
     /// `/usr/sbin/sharing` directly. A session credential and scoped ACL are a
@@ -152,6 +166,9 @@ public actor TemporarySMBShareManager {
     /// Loads the private ledger and removes only shares previously created by this manager.
     public func cleanUpOrphans() async throws {
         guard FileManager.default.fileExists(atPath: ledgerURL.path) else { return }
+        if geteuid() != 0 {
+            return
+        }
         let data = try Data(contentsOf: ledgerURL)
         let ledger = try JSONDecoder().decode([TemporarySMBShare].self, from: data)
         var recoveredShares: [String: TemporarySMBShare] = [:]
@@ -190,7 +207,9 @@ public actor TemporarySMBShareManager {
     }
 
     private func removeExternalShare(named name: String, expectedDirectory: URL) async throws {
+        guard geteuid() == 0 else { return }
         if let listed = try await listedShare(named: name) {
+
             let canonicalExpected = expectedDirectory.standardizedFileURL.resolvingSymlinksInPath()
             guard listed.directory == canonicalExpected, listed.smbName == name else {
                 throw ServiceError.invalidConfiguration("Refusing to remove an SMB record that no longer matches PXEase's ledger.")

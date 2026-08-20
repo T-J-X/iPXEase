@@ -290,7 +290,17 @@ public actor BootScriptPublisher {
             )
         }
         let active = try store.snapshot(for: activeID)
-        try validateManifestRoutes(active.manifest)
+        do {
+            try validateManifestRoutes(active.manifest)
+        } catch {
+            return PXECore.BootMenuPublicationSnapshot(
+                state: .unavailable,
+                generationID: active.manifest.generationID,
+                catalogRevision: active.manifest.catalogRevision,
+                observedAt: observedAt,
+                reason: "The Active generation failed route validation."
+            )
+        }
         guard active.manifest.schemaVersion == BootGenerationManifest.currentSchemaVersion,
               let menuEntries = active.manifest.menuEntries,
               let timeoutMilliseconds = active.manifest.menuTimeoutMilliseconds else {
@@ -614,11 +624,15 @@ public actor BootScriptPublisher {
         var timeoutMilliseconds = 8_000
 
         if let profiles {
-            let profilePlan = try validatedProfilePlan(
+            var activeProfiles = try validatedProfilePlan(
                 profiles,
                 catalog: catalog,
                 generationID: generationID
             )
+            if let qualificationCaptureImageID {
+                activeProfiles = activeProfiles.filter { $0.imageID == qualificationCaptureImageID }
+            }
+            let profilePlan = activeProfiles
             profileIDs = profilePlan.map(\.id)
             if !profilePlan.isEmpty {
                 try createPrivateDirectory(
@@ -628,7 +642,6 @@ public actor BootScriptPublisher {
             let imageByID = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
             var collectedImageIDs: Set<UUID> = []
             for profile in profilePlan {
-                if let qualificationCaptureImageID, profile.imageID != qualificationCaptureImageID { continue }
                 guard let image = imageByID[profile.imageID] else {
                     throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
                 }
@@ -910,7 +923,7 @@ public actor BootScriptPublisher {
         generationID: UUID
     ) -> PXECore.BootClientPublicationBlockReason? {
         let family = image.classification.family.coreFamily
-        if qualificationCaptureImageID == image.id, family == .ubuntu {
+        if qualificationCaptureImageID == image.id, (family == .ubuntu || family == .windows) {
             return nil
         }
         guard let staticReason = publicationBlockReasonForFamily(family) else { return nil }
@@ -1159,6 +1172,14 @@ public actor BootScriptPublisher {
             relativePath: "\(prefix)/session/winpeshl.ini",
             generationRoot: generationRoot
         ))
+        if let unattend = context.unattendConfiguration, !unattend.isEmpty {
+            assets.append(try writeGeneratedAsset(
+                unattend,
+                route: "/assets/\(image.id.uuidString)/session/unattend.xml",
+                relativePath: "\(prefix)/session/unattend.xml",
+                generationRoot: generationRoot
+            ))
+        }
         return assets
     }
 

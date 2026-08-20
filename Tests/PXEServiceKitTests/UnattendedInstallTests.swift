@@ -51,4 +51,89 @@ struct UnattendedInstallTests {
         manager.revokeSession(id: bundle.id, libraryRoot: root)
         #expect(!FileManager.default.fileExists(atPath: sessionDir.path))
     }
+
+    @Test("Test Windows Unattended Answer File Serialization")
+    func testWindowsUnattendSerialization() throws {
+        let overrides = WindowsCompatibilityOverrides(
+            bypassTPMCheck: true,
+            bypassSecureBootCheck: true,
+            bypassRAMCheck: true,
+            bypassStorageCheck: false,
+            bypassCPUCheck: false,
+            preventDeviceEncryption: true
+        )
+        let config = WindowsUnattendConfiguration(
+            locale: "en-US",
+            inputLocale: "0409:00000409",
+            systemLocale: "en-US",
+            userLocale: "en-US",
+            uiLanguage: "en-US",
+            timezone: "UTC",
+            computerName: "WIN11-PXE",
+            storageIntent: .wipeAllAndInstall,
+            targetDiskID: 0,
+            targetPartitionID: 3,
+            imageName: "Windows 11 IoT Enterprise LTSC 2024",
+            localAccountUsername: "Admin",
+            localAccountFullName: "Local Administrator",
+            localAccountPassword: "PXEasePassword2026!",
+            hideEULAPage: true,
+            hideLocalAccountScreen: true,
+            hideOnlineAccountScreens: true,
+            hideWirelessSetupInOOBE: true,
+            protectYourPC: 3,
+            autoLogon: true,
+            compatibilityOverrides: overrides,
+            firstLogonCommands: ["cmd /c echo PXE_INSTALL_SUCCESS > C:\\pxease-installed.txt"]
+        )
+        let payload = UnattendedInstallPayload.windowsUnattend(config)
+
+        let xmlData = try #require(UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"))
+        let xmlString = try #require(String(data: xmlData, encoding: .utf8))
+
+        #expect(xmlString.contains("<unattend xmlns=\"urn:schemas-microsoft-com:unattend\">"))
+        #expect(xmlString.contains("<UILanguage>en-US</UILanguage>"))
+        #expect(xmlString.contains("<InputLocale>0409:00000409</InputLocale>"))
+        #expect(xmlString.contains("<DiskID>0</DiskID>"))
+        #expect(xmlString.contains("<WillWipeDisk>true</WillWipeDisk>"))
+        #expect(xmlString.contains("<Value>Windows 11 IoT Enterprise LTSC 2024</Value>"))
+        #expect(xmlString.contains("<ComputerName>WIN11-PXE</ComputerName>"))
+        #expect(xmlString.contains("<TimeZone>UTC</TimeZone>"))
+        #expect(xmlString.contains("<Name>Admin</Name>"))
+        #expect(xmlString.contains("<Value>PXEasePassword2026!</Value>"))
+        #expect(xmlString.contains("<HideEULAPage>true</HideEULAPage>"))
+        #expect(xmlString.contains("<HideOnlineAccountScreens>true</HideOnlineAccountScreens>"))
+        #expect(xmlString.contains("BypassTPMCheck"))
+        #expect(xmlString.contains("BypassSecureBootCheck"))
+        #expect(xmlString.contains("BypassRAMCheck"))
+        #expect(xmlString.contains("PreventDeviceEncryption"))
+        #expect(xmlString.contains("PXE_INSTALL_SUCCESS"))
+
+        // Also test AutoUnattend.xml
+        let autoXmlData = try #require(UnattendedPayloadSerializer.serialize(payload: payload, file: "AutoUnattend.xml"))
+        #expect(autoXmlData == xmlData)
+    }
+
+    @Test("Test Windows Unattended Session Storage in UnattendedSessionManager")
+    func testWindowsSessionStorage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let manager = UnattendedSessionManager()
+        let config = WindowsUnattendConfiguration()
+        let payload = UnattendedInstallPayload.windowsUnattend(config)
+
+        let bundle = UnattendedInstallBundle(id: UUID(), payload: payload, expirySeconds: 3600)
+        try manager.registerSession(bundle, libraryRoot: root)
+
+        let sessionDir = root.appendingPathComponent("Unattended").appendingPathComponent(bundle.id.uuidString)
+        #expect(FileManager.default.fileExists(atPath: sessionDir.appendingPathComponent("unattend.xml").path))
+
+        let retrieved = manager.retrievePayload(id: bundle.id)
+        #expect(retrieved == payload)
+
+        manager.revokeSession(id: bundle.id, libraryRoot: root)
+        #expect(!FileManager.default.fileExists(atPath: sessionDir.path))
+    }
 }

@@ -10,6 +10,7 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
     public var expiresAt: Date
     public var installScript: Data
     public var winpeshlConfiguration: Data
+    public var unattendConfiguration: Data?
 
     public init(
         imageID: UUID,
@@ -19,7 +20,8 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
         createdAt: Date,
         expiresAt: Date,
         installScript: Data,
-        winpeshlConfiguration: Data
+        winpeshlConfiguration: Data,
+        unattendConfiguration: Data? = nil
     ) {
         self.imageID = imageID
         self.shareName = shareName
@@ -29,6 +31,7 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
         self.expiresAt = expiresAt
         self.installScript = installScript
         self.winpeshlConfiguration = winpeshlConfiguration
+        self.unattendConfiguration = unattendConfiguration
     }
 }
 
@@ -690,7 +693,11 @@ public actor WindowsInstallSessionManager {
             "wpeutil reboot",
             "exit /b 2",
             ":launch_setup",
-            "Z:\\setup.exe",
+            "if exist unattend.xml (",
+            "  Z:\\setup.exe /unattend:unattend.xml",
+            ") else (",
+            "  Z:\\setup.exe",
+            ")",
             "if errorlevel 1 (",
             "  echo Windows Setup exited with error %errorlevel%.",
             "  pause",

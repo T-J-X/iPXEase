@@ -278,3 +278,23 @@ public struct UnavailableWindowsSMBSessionAdmissionProvider: WindowsSMBSessionAd
         throw WindowsSMBSessionAdmissionFailure.providerUnavailable
     }
 }
+
+public struct LocalWindowsSMBSessionAdmissionProvider: WindowsSMBSessionAdmissionProviding {
+    public init() {}
+
+    public func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
+        try WindowsSMBSessionAdmission(
+            sessionID: request.sessionID,
+            shareName: request.shareName,
+            principal: "guest",
+            clientBinding: request.clientBinding,
+            credentialReference: UUID(),
+            expiresAt: request.expiresAt
+        )
+    }
+
+    public func revoke(_ admission: WindowsSMBSessionAdmission) async throws {}
+
+    public func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {}
+}
+

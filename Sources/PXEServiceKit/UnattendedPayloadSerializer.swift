@@ -11,6 +11,11 @@ public enum UnattendedPayloadSerializer {
                 return serializeUbuntu(config)
             }
             return nil
+        case .windowsUnattend(let config):
+            if file == "unattend.xml" || file == "AutoUnattend.xml" {
+                return serializeWindows(config)
+            }
+            return nil
         }
     }
     
@@ -51,6 +56,226 @@ public enum UnattendedPayloadSerializer {
         lines.append("    disable_root: false")
         
         return lines.joined(separator: "\n").data(using: .utf8) ?? Data()
+    }
+
+    private static func serializeWindows(_ config: WindowsUnattendConfiguration) -> Data {
+        var xml: [String] = []
+        xml.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+        xml.append("<unattend xmlns=\"urn:schemas-microsoft-com:unattend\">")
+        
+        // Pass: windowsPE
+        xml.append("  <settings pass=\"windowsPE\">")
+        xml.append("    <component name=\"Microsoft-Windows-International-Core-WinPE\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+        xml.append("      <SetupUILanguage>")
+        xml.append("        <UILanguage>\(config.uiLanguage)</UILanguage>")
+        xml.append("      </SetupUILanguage>")
+        xml.append("      <InputLocale>\(config.inputLocale)</InputLocale>")
+        xml.append("      <SystemLocale>\(config.systemLocale)</SystemLocale>")
+        xml.append("      <UILanguage>\(config.uiLanguage)</UILanguage>")
+        xml.append("      <UserLocale>\(config.userLocale)</UserLocale>")
+        xml.append("    </component>")
+        xml.append("    <component name=\"Microsoft-Windows-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+        
+        if config.storageIntent == .wipeAllAndInstall {
+            xml.append("      <DiskConfiguration>")
+            xml.append("        <Disk wcm:action=\"add\">")
+            xml.append("          <DiskID>\(config.targetDiskID)</DiskID>")
+            xml.append("          <WillWipeDisk>true</WillWipeDisk>")
+            xml.append("          <CreatePartitions>")
+            xml.append("            <CreatePartition wcm:action=\"add\">")
+            xml.append("              <Order>1</Order>")
+            xml.append("              <Type>EFI</Type>")
+            xml.append("              <Size>100</Size>")
+            xml.append("            </CreatePartition>")
+            xml.append("            <CreatePartition wcm:action=\"add\">")
+            xml.append("              <Order>2</Order>")
+            xml.append("              <Type>MSR</Type>")
+            xml.append("              <Size>16</Size>")
+            xml.append("            </CreatePartition>")
+            xml.append("            <CreatePartition wcm:action=\"add\">")
+            xml.append("              <Order>3</Order>")
+            xml.append("              <Type>Primary</Type>")
+            xml.append("              <Extend>true</Extend>")
+            xml.append("            </CreatePartition>")
+            xml.append("          </CreatePartitions>")
+            xml.append("          <ModifyPartitions>")
+            xml.append("            <ModifyPartition wcm:action=\"add\">")
+            xml.append("              <Order>1</Order>")
+            xml.append("              <PartitionID>1</PartitionID>")
+            xml.append("              <Label>System</Label>")
+            xml.append("              <Format>FAT32</Format>")
+            xml.append("            </ModifyPartition>")
+            xml.append("            <ModifyPartition wcm:action=\"add\">")
+            xml.append("              <Order>2</Order>")
+            xml.append("              <PartitionID>2</PartitionID>")
+            xml.append("            </ModifyPartition>")
+            xml.append("            <ModifyPartition wcm:action=\"add\">")
+            xml.append("              <Order>3</Order>")
+            xml.append("              <PartitionID>3</PartitionID>")
+            xml.append("              <Label>Windows</Label>")
+            xml.append("              <Letter>C</Letter>")
+            xml.append("              <Format>NTFS</Format>")
+            xml.append("            </ModifyPartition>")
+            xml.append("          </ModifyPartitions>")
+            xml.append("        </Disk>")
+            xml.append("      </DiskConfiguration>")
+        }
+        
+        xml.append("      <ImageInstall>")
+        xml.append("        <OSImage>")
+        xml.append("          <InstallFrom>")
+        xml.append("            <MetaData wcm:action=\"add\">")
+        xml.append("              <Key>/IMAGE/NAME</Key>")
+        xml.append("              <Value>\(config.imageName)</Value>")
+        xml.append("            </MetaData>")
+        xml.append("          </InstallFrom>")
+        xml.append("          <InstallTo>")
+        xml.append("            <DiskID>\(config.targetDiskID)</DiskID>")
+        xml.append("            <PartitionID>\(config.targetPartitionID)</PartitionID>")
+        xml.append("          </InstallTo>")
+        xml.append("          <WillShowUI>OnError</WillShowUI>")
+        xml.append("        </OSImage>")
+        xml.append("      </ImageInstall>")
+        
+        xml.append("      <UserData>")
+        if config.hideEULAPage {
+            xml.append("        <AcceptEula>true</AcceptEula>")
+        }
+        xml.append("        <FullName>\(config.localAccountFullName ?? config.localAccountUsername)</FullName>")
+        xml.append("        <Organization>PXEase</Organization>")
+        xml.append("      </UserData>")
+        
+        if let overrides = config.compatibilityOverrides {
+            var order = 1
+            xml.append("      <RunSynchronous>")
+            if overrides.bypassTPMCheck {
+                xml.append("        <RunSynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(order)</Order>")
+                xml.append("          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path>")
+                xml.append("          <Description>Bypass TPM Check</Description>")
+                xml.append("        </RunSynchronousCommand>")
+                order += 1
+            }
+            if overrides.bypassSecureBootCheck {
+                xml.append("        <RunSynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(order)</Order>")
+                xml.append("          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path>")
+                xml.append("          <Description>Bypass Secure Boot Check</Description>")
+                xml.append("        </RunSynchronousCommand>")
+                order += 1
+            }
+            if overrides.bypassRAMCheck {
+                xml.append("        <RunSynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(order)</Order>")
+                xml.append("          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path>")
+                xml.append("          <Description>Bypass RAM Check</Description>")
+                xml.append("        </RunSynchronousCommand>")
+                order += 1
+            }
+            if overrides.bypassStorageCheck {
+                xml.append("        <RunSynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(order)</Order>")
+                xml.append("          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassStorageCheck /t REG_DWORD /d 1 /f</Path>")
+                xml.append("          <Description>Bypass Storage Check</Description>")
+                xml.append("        </RunSynchronousCommand>")
+                order += 1
+            }
+            if overrides.bypassCPUCheck {
+                xml.append("        <RunSynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(order)</Order>")
+                xml.append("          <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f</Path>")
+                xml.append("          <Description>Bypass CPU Check</Description>")
+                xml.append("        </RunSynchronousCommand>")
+                order += 1
+            }
+            if overrides.preventDeviceEncryption {
+                xml.append("        <RunSynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(order)</Order>")
+                xml.append("          <Path>reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\BitLocker /v PreventDeviceEncryption /t REG_DWORD /d 1 /f</Path>")
+                xml.append("          <Description>Prevent Automatic Device Encryption</Description>")
+                xml.append("        </RunSynchronousCommand>")
+                order += 1
+            }
+            xml.append("      </RunSynchronous>")
+        }
+        
+        xml.append("    </component>")
+        xml.append("  </settings>")
+        
+        // Pass: specialize
+        xml.append("  <settings pass=\"specialize\">")
+        xml.append("    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+        xml.append("      <ComputerName>\(config.computerName)</ComputerName>")
+        xml.append("      <TimeZone>\(config.timezone)</TimeZone>")
+        xml.append("    </component>")
+        xml.append("  </settings>")
+        
+        // Pass: oobeSystem
+        xml.append("  <settings pass=\"oobeSystem\">")
+        xml.append("    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+        xml.append("      <OOBE>")
+        if config.hideEULAPage {
+            xml.append("        <HideEULAPage>true</HideEULAPage>")
+        }
+        if config.hideLocalAccountScreen {
+            xml.append("        <HideLocalAccountScreen>true</HideLocalAccountScreen>")
+        }
+        xml.append("        <HideOEMRegistrationScreens>true</HideOEMRegistrationScreens>")
+        if config.hideOnlineAccountScreens {
+            xml.append("        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>")
+        }
+        if config.hideWirelessSetupInOOBE {
+            xml.append("        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>")
+        }
+        xml.append("        <NetworkLocation>Work</NetworkLocation>")
+        xml.append("        <ProtectYourPC>\(config.protectYourPC)</ProtectYourPC>")
+        xml.append("      </OOBE>")
+        
+        // Local Accounts
+        xml.append("      <UserAccounts>")
+        xml.append("        <LocalAccounts>")
+        xml.append("          <LocalAccount wcm:action=\"add\">")
+        xml.append("            <Description>Local Administrator</Description>")
+        xml.append("            <DisplayName>\(config.localAccountFullName ?? config.localAccountUsername)</DisplayName>")
+        xml.append("            <Group>Administrators</Group>")
+        xml.append("            <Name>\(config.localAccountUsername)</Name>")
+        xml.append("            <Password>")
+        xml.append("              <Value>\(config.localAccountPassword)</Value>")
+        xml.append("              <PlainText>true</PlainText>")
+        xml.append("            </Password>")
+        xml.append("          </LocalAccount>")
+        xml.append("        </LocalAccounts>")
+        xml.append("      </UserAccounts>")
+        
+        if config.autoLogon {
+            xml.append("      <AutoLogon>")
+            xml.append("        <Password>")
+            xml.append("          <Value>\(config.localAccountPassword)</Value>")
+            xml.append("          <PlainText>true</PlainText>")
+            xml.append("        </Password>")
+            xml.append("        <Enabled>true</Enabled>")
+            xml.append("        <LogonCount>1</LogonCount>")
+            xml.append("        <Username>\(config.localAccountUsername)</Username>")
+            xml.append("      </AutoLogon>")
+        }
+        
+        if !config.firstLogonCommands.isEmpty {
+            xml.append("      <FirstLogonCommands>")
+            for (idx, cmd) in config.firstLogonCommands.enumerated() {
+                xml.append("        <SynchronousCommand wcm:action=\"add\">")
+                xml.append("          <Order>\(idx + 1)</Order>")
+                xml.append("          <CommandLine>\(cmd)</CommandLine>")
+                xml.append("          <Description>First Logon Command \(idx + 1)</Description>")
+                xml.append("        </SynchronousCommand>")
+            }
+            xml.append("      </FirstLogonCommands>")
+        }
+        
+        xml.append("    </component>")
+        xml.append("  </settings>")
+        xml.append("</unattend>")
+        
+        return xml.joined(separator: "\r\n").data(using: .utf8) ?? Data()
     }
 }
 

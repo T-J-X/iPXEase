@@ -243,7 +243,6 @@
 		EC94A04F2D3362290A985CFC /* StudioDownloadJobRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C68213DB6C20354A897C95 /* StudioDownloadJobRow.swift */; };
 		ECA570BD10520B77A5E90F73 /* PXECore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; };
 		F04C93B95005BBA428F820F0 /* TemporarySMBShareManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEBB881236C13883B9BB0AE /* TemporarySMBShareManager.swift */; };
-		F188922B810A784C6518D13D /* HTTPContentPermissionEnforcer.swift.patch in Resources */ = {isa = PBXBuildFile; fileRef = 434D7961583E3207AAD576DF /* HTTPContentPermissionEnforcer.swift.patch */; };
 		F1C185DA337155971D9D712E /* ISOEvidenceBundleExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3372C29334D013F4EB78E3A3 /* ISOEvidenceBundleExtractor.swift */; };
 		F30B1B70A3F0121EE5C8E219 /* PXEServiceKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1009303763EBA4E2ECF1CAE5 /* PXEServiceKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F335F3F4B1531FFB132BD743 /* NIOFoundationCompat in Frameworks */ = {isa = PBXBuildFile; productRef = 714D40A8F05654386EF1EFF3 /* NIOFoundationCompat */; };
@@ -517,7 +516,6 @@
 		40F519D16F4C1B13AAEF9E41 /* ImageLocationPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLocationPresentationTests.swift; sourceTree = "<group>"; };
 		419F65068566FB2A3E6D52A8 /* DownloadTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadTransport.swift; sourceTree = "<group>"; };
 		42326B21D2454493C44A8FDA /* ManagementAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagementAuthorization.swift; sourceTree = "<group>"; };
-		434D7961583E3207AAD576DF /* HTTPContentPermissionEnforcer.swift.patch */ = {isa = PBXFileReference; path = HTTPContentPermissionEnforcer.swift.patch; sourceTree = "<group>"; };
 		435B3D0B48EA7F799656700A /* ImageRemovalAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageRemovalAdapterTests.swift; sourceTree = "<group>"; };
 		43C198AC0CB0306B9951CE17 /* GemmaEvidenceVerdictModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GemmaEvidenceVerdictModels.swift; sourceTree = "<group>"; };
 		43C8039A3F21DE02F6DFD507 /* ManagedLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedLibrary.swift; sourceTree = "<group>"; };
@@ -1091,7 +1089,6 @@
 				DC9681D297D5C1D1E0C0FC26 /* GemmaVerdictEnrichment.swift */,
 				855E779EFF99E82DDDBA7A3F /* HelperServiceRegistration.swift */,
 				7F1A5522FF28831856D98E6C /* HTTPAssetServer.swift */,
-				434D7961583E3207AAD576DF /* HTTPContentPermissionEnforcer.swift.patch */,
 				8E9E404AAE3D20A997D2CC5B /* ImageRemovalTargetProjection.swift */,
 				D7F880B5D4BB9138520D588C /* IPv4InterfaceResolver.swift */,
 				746EB58CDBEBD976B6D4FAED /* ISOClassifier.swift */,
@@ -1304,7 +1301,6 @@
 			buildConfigurationList = 62689CE8C87297207FAD4C6C /* Build configuration list for PBXNativeTarget "PXEServiceKit" */;
 			buildPhases = (
 				5BAF1915D1ABD256FA863423 /* Sources */,
-				8D53E089231AD481D31DE3D3 /* Resources */,
 				8D34CDDE416E8D222E4A0B82 /* Frameworks */,
 			);
 			buildRules = (
@@ -1471,14 +1467,6 @@
 			files = (
 				69920168E50F91B860F8C321 /* Assets.xcassets in Resources */,
 				E4B77D9C90FBC69F7996B05C /* ThirdParty in Resources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		8D53E089231AD481D31DE3D3 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				F188922B810A784C6518D13D /* HTTPContentPermissionEnforcer.swift.patch in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

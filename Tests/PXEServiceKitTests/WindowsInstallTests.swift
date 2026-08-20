@@ -574,6 +574,80 @@ struct WindowsInstallTests {
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
     }
 
+    @Test("Windows unattended publication asset sealing snapshots unattend.xml")
+    func windowsUnattendedAssetSealingSnapshotsUnattend() async throws {
+        var fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let assessment = fixture.validator.assess(
+            image: fixture.image,
+            libraryRoot: fixture.root,
+            endpoint: fixture.endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(assessment.isReady)
+        fixture.image.sourceIntegrity = assessment.sourceIntegrity
+        fixture.image.sourceIntegrityState = .verified
+        fixture.image.extractedAssetIntegrity = assessment.assetIntegrity
+        fixture.image.extractedAssetIntegrityState = .verified
+
+        let config = WindowsUnattendConfiguration()
+        let payload = UnattendedInstallPayload.windowsUnattend(config)
+        let unattendData = try #require(UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"))
+
+        let context = WindowsBootPublicationContext(
+            imageID: fixture.image.id,
+            shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            admission: try windowsAdmission(
+                sessionID: UUID(),
+                shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+                expiresAt: Date().addingTimeInterval(3_600)
+            ),
+            serverAddress: fixture.endpoint.address,
+            createdAt: Date(),
+            expiresAt: Date().addingTimeInterval(3_600),
+            installScript: Data("@echo off\r\nif exist unattend.xml ( Z:\\setup.exe /unattend:unattend.xml ) else ( Z:\\setup.exe )\r\n".utf8),
+            winpeshlConfiguration: Data("[LaunchApps]\r\ninstall.bat\r\n".utf8),
+            unattendConfiguration: unattendData
+        )
+        let wimboot = fixture.root.appendingPathComponent("wimboot")
+        try Data("verified-wimboot".utf8).write(to: wimboot)
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            windowsWimbootURL: wimboot,
+            windowsPublicationContexts: [fixture.image.id: context],
+            windowsMediaQualifications: [fixture.qualification]
+        )
+        let generation = fixture.root.appendingPathComponent("WindowsUnattendedAssetSealing", isDirectory: true)
+        try FileManager.default.createDirectory(at: generation, withIntermediateDirectories: true)
+        let assets = try await publisher.collectWindowsPublicationAssets(
+            for: fixture.image,
+            context: context,
+            generationRoot: generation
+        )
+        let sealedUnattend = try Data(contentsOf: generation.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/unattend.xml"
+        ))
+        #expect(sealedUnattend == unattendData)
+        #expect(assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/unattend.xml") })
+
+        // Check boot entry contains unattend.xml
+        let entry = try #require(try BootImageScriptFactory.makeBootEntry(
+            fixture.image,
+            endpoint: fixture.endpoint,
+            libraryRoot: fixture.root,
+            unattended: true
+        ))
+        guard case .windows(_, let files) = entry.payload else {
+            Issue.record("Expected .windows payload")
+            return
+        }
+        #expect(files.contains { $0.destinationName == "unattend.xml" })
+    }
+
     @Test("guest SMB admission fails closed before mounting or creating a share")
     func guestSMBAdmissionFailsClosed() async throws {
         let root = try windowsTemporaryDirectory()

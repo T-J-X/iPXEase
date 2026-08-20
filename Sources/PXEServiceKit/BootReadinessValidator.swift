@@ -293,7 +293,8 @@ enum BootImageScriptFactory {
         id: String? = nil,
         title: String? = nil,
         kernelArguments: [String]? = nil,
-        recipe suppliedRecipe: PXECore.BootRecipe? = nil
+        recipe suppliedRecipe: PXECore.BootRecipe? = nil,
+        unattended: Bool = false
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID else { return nil }
@@ -336,7 +337,7 @@ enum BootImageScriptFactory {
                   image.classification.windowsMedia != nil,
                   paths == ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
                   kernelArguments == nil || kernelArguments == [] else { return nil }
-            let files = try [
+            var files = try [
                 PXECore.WIMBootFile(
                     source: PXECore.ManagedRelativePath(assetPrefix + "boot/bcd"),
                     destinationName: "BCD"
@@ -358,6 +359,14 @@ enum BootImageScriptFactory {
                     destinationName: "winpeshl.ini"
                 ),
             ]
+            if unattended {
+                files.append(
+                    try PXECore.WIMBootFile(
+                        source: PXECore.ManagedRelativePath(assetPrefix + "session/unattend.xml"),
+                        destinationName: "unattend.xml"
+                    )
+                )
+            }
             return try PXECore.IPXEBootEntry(
                 id: id ?? "image-\(image.id.uuidString.lowercased())",
                 title: title ?? image.classification.displayName,

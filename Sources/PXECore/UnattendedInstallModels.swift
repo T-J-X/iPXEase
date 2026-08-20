@@ -61,8 +61,107 @@ public struct NoCloudUbuntuAutoinstall: Codable, Hashable, Sendable {
     }
 }
 
+public struct WindowsCompatibilityOverrides: Codable, Hashable, Sendable {
+    public var bypassTPMCheck: Bool
+    public var bypassSecureBootCheck: Bool
+    public var bypassRAMCheck: Bool
+    public var bypassStorageCheck: Bool
+    public var bypassCPUCheck: Bool
+    public var preventDeviceEncryption: Bool
+
+    public init(
+        bypassTPMCheck: Bool = false,
+        bypassSecureBootCheck: Bool = false,
+        bypassRAMCheck: Bool = false,
+        bypassStorageCheck: Bool = false,
+        bypassCPUCheck: Bool = false,
+        preventDeviceEncryption: Bool = false
+    ) {
+        self.bypassTPMCheck = bypassTPMCheck
+        self.bypassSecureBootCheck = bypassSecureBootCheck
+        self.bypassRAMCheck = bypassRAMCheck
+        self.bypassStorageCheck = bypassStorageCheck
+        self.bypassCPUCheck = bypassCPUCheck
+        self.preventDeviceEncryption = preventDeviceEncryption
+    }
+}
+
+public struct WindowsUnattendConfiguration: Codable, Hashable, Sendable {
+    public var locale: String
+    public var inputLocale: String
+    public var systemLocale: String
+    public var userLocale: String
+    public var uiLanguage: String
+    public var timezone: String
+    public var computerName: String
+    public var storageIntent: StorageIntent
+    public var targetDiskID: Int
+    public var targetPartitionID: Int
+    public var imageName: String
+    public var localAccountUsername: String
+    public var localAccountFullName: String?
+    public var localAccountPassword: String
+    public var hideEULAPage: Bool
+    public var hideLocalAccountScreen: Bool
+    public var hideOnlineAccountScreens: Bool
+    public var hideWirelessSetupInOOBE: Bool
+    public var protectYourPC: Int
+    public var autoLogon: Bool
+    public var compatibilityOverrides: WindowsCompatibilityOverrides?
+    public var firstLogonCommands: [String]
+
+    public init(
+        locale: String = "en-US",
+        inputLocale: String = "0409:00000409",
+        systemLocale: String = "en-US",
+        userLocale: String = "en-US",
+        uiLanguage: String = "en-US",
+        timezone: String = "UTC",
+        computerName: String = "WINDOWS-PXE",
+        storageIntent: StorageIntent = .wipeAllAndInstall,
+        targetDiskID: Int = 0,
+        targetPartitionID: Int = 3,
+        imageName: String = "Windows 11 IoT Enterprise LTSC 2024",
+        localAccountUsername: String = "Admin",
+        localAccountFullName: String? = "Administrator",
+        localAccountPassword: String = "PXEaseSetup2026!",
+        hideEULAPage: Bool = true,
+        hideLocalAccountScreen: Bool = true,
+        hideOnlineAccountScreens: Bool = true,
+        hideWirelessSetupInOOBE: Bool = true,
+        protectYourPC: Int = 3,
+        autoLogon: Bool = true,
+        compatibilityOverrides: WindowsCompatibilityOverrides? = nil,
+        firstLogonCommands: [String] = ["cmd /c echo PXE_INSTALL_SUCCESS > C:\\pxease-installed.txt"]
+    ) {
+        self.locale = locale
+        self.inputLocale = inputLocale
+        self.systemLocale = systemLocale
+        self.userLocale = userLocale
+        self.uiLanguage = uiLanguage
+        self.timezone = timezone
+        self.computerName = computerName
+        self.storageIntent = storageIntent
+        self.targetDiskID = targetDiskID
+        self.targetPartitionID = targetPartitionID
+        self.imageName = imageName
+        self.localAccountUsername = localAccountUsername
+        self.localAccountFullName = localAccountFullName
+        self.localAccountPassword = localAccountPassword
+        self.hideEULAPage = hideEULAPage
+        self.hideLocalAccountScreen = hideLocalAccountScreen
+        self.hideOnlineAccountScreens = hideOnlineAccountScreens
+        self.hideWirelessSetupInOOBE = hideWirelessSetupInOOBE
+        self.protectYourPC = protectYourPC
+        self.autoLogon = autoLogon
+        self.compatibilityOverrides = compatibilityOverrides
+        self.firstLogonCommands = firstLogonCommands
+    }
+}
+
 public enum UnattendedInstallPayload: Codable, Hashable, Sendable {
     case ubuntuNoCloud(NoCloudUbuntuAutoinstall)
+    case windowsUnattend(WindowsUnattendConfiguration)
 }
 
 public struct UnattendedInstallBundle: Codable, Hashable, Sendable {

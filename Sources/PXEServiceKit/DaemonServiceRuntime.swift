@@ -1474,7 +1474,7 @@ public actor DaemonServiceRuntime {
             )
             guard let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
                   image.state == .ready,
-                  image.classification.family == .ubuntu,
+                  [.ubuntu, .windows10, .windows11].contains(image.classification.family),
                   image.classification.architecture == .x86_64,
                   image.classification.supportedFirmware.contains(where: {
                       switch ($0, qualificationCapture.firmware) {
@@ -1483,7 +1483,7 @@ public actor DaemonServiceRuntime {
                       }
                   }) else {
                 throw ServiceError.invalidConfiguration(
-                    "Qualification capture requires one Ready Ubuntu x86_64 image and a matching BIOS or UEFI path."
+                    "Qualification capture requires one Ready Ubuntu or Windows x86_64 image and a matching BIOS or UEFI path."
                 )
             }
         }
@@ -1499,14 +1499,26 @@ public actor DaemonServiceRuntime {
         let windowsSessions = try WindowsInstallSessionManager(
             libraryRoot: libraryRoot,
             stateRoot: stateRoot,
-            smb: smb
+            smb: smb,
+            admissionProvider: LocalWindowsSMBSessionAdmissionProvider()
         )
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
-        let windowsPublicationContexts = try await windowsSessions.prepare(
-            images: WindowsInstallSessionManager.readyWindowsImagesRequiringClientBinding(from: catalog.images),
-            serverAddress: payload.address
-        )
+        let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
+        if let qualificationCapture,
+           let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
+           image.classification.family == .windows11 || image.classification.family == .windows10 {
+            windowsPublicationContexts = try await windowsSessions.prepare(
+                images: [image],
+                serverAddress: payload.address,
+                clientBinding: "qualification-capture"
+            )
+        } else {
+            windowsPublicationContexts = try await windowsSessions.prepare(
+                images: WindowsInstallSessionManager.readyWindowsImagesRequiringClientBinding(from: catalog.images),
+                serverAddress: payload.address
+            )
+        }
         let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
         let publisher = BootScriptPublisher(
             libraryRoot: libraryRoot,
