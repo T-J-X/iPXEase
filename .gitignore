@@ -20,3 +20,8 @@ PXE-Evidence/
 # The model weights are never committed; the script, its pins, and the emitted
 # hash manifest are the tracked provenance.
 Resources/App/ThirdParty/gemma-classifier/
+
+# Local PXEase runbook overlays and immutable handoff archives are evidence
+# artifacts, not product source. Keep them out of repository commits.
+/CODEX_LUNA_R0_RUNBOOK_V12/
+/CODEX_LUNA_R0_RUNBOOK_V12_*.zip
