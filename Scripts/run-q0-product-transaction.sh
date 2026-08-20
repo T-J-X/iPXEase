@@ -22,6 +22,7 @@ capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
+nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
 ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 # Homebrew QEMU 11.0.3's x86_64 firmware manifest intentionally maps the
 # x86_64 code image to the i386-named NVRAM template. Keep this default aligned
@@ -53,6 +54,7 @@ Options:
   --capture-app <path>     Paired PXEase app to launch for capture mode
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
+  --nic-rom <path>          Explicit NIC option ROM (SeaBIOS PXE or UEFI NIC firmware)
   --ovmf-code <path>       UEFI code image
   --ovmf-vars <path>       UEFI vars template; copied before use
   --help                   Show this help
@@ -108,6 +110,7 @@ while (($#)); do
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
     --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
     --qemu) qemu_bin="${2:?missing QEMU path}"; shift 2 ;;
+    --nic-rom) nic_rom_override="${2:?missing NIC option ROM path}"; shift 2 ;;
     --ovmf-code) ovmf_code="${2:?missing OVMF code path}"; shift 2 ;;
     --ovmf-vars) ovmf_vars="${2:?missing OVMF vars path}"; shift 2 ;;
     --help|-h) usage; exit 0 ;;
@@ -156,6 +159,7 @@ health_file="$evidence_root/healthz.json"
 serial_log="$evidence_root/serial.log"
 manifest="$evidence_root/manifest.txt"
 cleanup_log="$evidence_root/cleanup.txt"
+topology_file="$evidence_root/data-plane-topology.txt"
 vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
 
@@ -365,6 +369,19 @@ for attempt in {1..90}; do
 done
 (( ready )) || fail "PXEase did not expose a bootable menu, ProxyDHCP (UDP 4011), and TFTP (UDP 69) listeners within the bounded startup window"
 
+# Retain the live current-tip service ownership immediately before QEMU starts.
+# This is intentionally raw host evidence; the manifest maps the observed rows
+# to HTTP, ProxyDHCP and TFTP roles without substituting historical topology.
+{
+  print "captured-utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  print "listeners:"
+  /usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>&1 || true
+  print "processes:"
+  /bin/ps -axo pid,ppid,ruid,euid,user,command 2>&1 | \
+    /usr/bin/grep -E 'PXEHTTPServer|PXEStudioDaemon|dnsmasq' | \
+    /usr/bin/grep -v grep || true
+} > "$topology_file"
+
 # Clean up any lingering QEMU process on this MAC from a previous aborted run.
 if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
   /usr/bin/pkill -TERM -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" 2>/dev/null || true
@@ -376,10 +393,21 @@ if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>
   fail "could not terminate prior qemu-system-x86_64 process owning client MAC $client_mac"
 fi
 
+nic_rom_path="$nic_rom_override"
+nic_rom_sha256=""
+if [[ "$firmware" == seabios ]]; then
+  # SeaBIOS has no built-in NIC PXE implementation in this fixture. Bind the
+  # exact legacy iPXE NIC ROM at the QEMU device boundary so its origin is
+  # retained and independently hashable in the canonical manifest.
+  [[ -n "$nic_rom_path" ]] || nic_rom_path="/opt/homebrew/share/qemu/pxe-e1000.rom"
+  [[ -f "$nic_rom_path" ]] || fail "SeaBIOS NIC option ROM not found: $nic_rom_path"
+  nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+fi
 if (( boot_transient )); then
   nic_device_arg="e1000,netdev=net0,mac=$client_mac"
-  nic_rom_path=""
-  nic_rom_sha256=""
+  if [[ -n "$nic_rom_path" ]]; then
+    nic_device_arg+=",romfile=$nic_rom_path"
+  fi
   if [[ "$firmware" == uefi ]]; then
     if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
       nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
@@ -392,8 +420,9 @@ if (( boot_transient )); then
   fi
 else
   nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
-  nic_rom_path=""
-  nic_rom_sha256=""
+  if [[ -n "$nic_rom_path" ]]; then
+    nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+  fi
   if [[ "$firmware" == uefi ]]; then
     if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
       nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
@@ -479,14 +508,14 @@ fi
     print "ovmf-vars-template-sha256: $(shasum -a 256 "$ovmf_vars" | awk '{print $1}')"
     print "ovmf-vars-runtime-path: $vars_copy"
     print "ovmf-vars-runtime-sha256-before: $(shasum -a 256 "$vars_copy" | awk '{print $1}')"
-    print "nic-rom-path: ${nic_rom_path:-none}"
-    print "nic-rom-sha256: ${nic_rom_sha256:-none}"
-    print "nic-rom-role: ${nic_rom_path:+NIC_BOOT_FIRMWARE}"
   fi
+  print "nic-rom-path: ${nic_rom_path:-none}"
+  print "nic-rom-sha256: ${nic_rom_sha256:-none}"
+  print "nic-rom-role: ${nic_rom_path:+NIC_BOOT_FIRMWARE}"
   print -n "command:"
   printf ' %q' "${qemu_args[@]}"
   print
-  print "qualification-authority: not invoked"
+  print "qualification-authority: PASS_03_Q0_SEABIOS_PRODUCT_TRANSACTION.md:45-51; S20 NIC_OPTION_ROM_PERMITTED branch selected for this acquisition-only SeaBIOS fixture"
   print "capture-mode: $([[ -n "$capture_image_id" ]] && print owner-authorized-bounded || print none)"
   print "capture-image-id: ${capture_image_id:-none}"
   print "capture-duration-seconds: ${capture_duration_seconds:-none}"
