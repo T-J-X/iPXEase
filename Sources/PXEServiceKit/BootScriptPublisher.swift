@@ -848,7 +848,10 @@ public actor BootScriptPublisher {
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
             return $0.id.uuidString < $1.id.uuidString
         }
-        guard enabled.filter(\.isDefault).count == (enabled.isEmpty ? 0 : 1) else {
+        let configuredDefaultCount = enabled.filter(\.isDefault).count
+        let captureScoped = qualificationCaptureImageID != nil
+        guard configuredDefaultCount <= 1,
+              captureScoped || configuredDefaultCount == (enabled.isEmpty ? 0 : 1) else {
             throw ServiceError.invalidConfiguration(
                 "Enabled boot profiles must contain exactly one default entry."
             )

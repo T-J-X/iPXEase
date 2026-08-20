@@ -115,9 +115,15 @@ struct BootPublicationTests {
             qualificationCaptureImageID: image.id,
             qualificationCaptureFirmware: .legacyBIOS
         )
+        let captureProfile = PXECore.BootProfile(
+            name: "Ubuntu capture",
+            imageID: image.id,
+            allowedFirmware: [.legacyBIOS]
+        )
 
         let publication = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image, other]),
+            profiles: [captureProfile],
             serverAddress: "192.0.2.80",
             httpPort: 8080
         )
@@ -131,6 +137,8 @@ struct BootPublicationTests {
         let menuEntry = try #require(menuEntries.first)
         #expect(menuEntry.imageID == image.id)
         #expect(menuEntry.allowedFirmware == [.legacyBIOS])
+        #expect(generationManifest.profileIDs == [captureProfile.id])
+        #expect(generationManifest.menuDefaultEntryID == "profile-\(captureProfile.id.uuidString.lowercased())")
     }
 
     @Test("persistent profiles author exact menu order, default, timeout, and typed scripts")

@@ -229,6 +229,11 @@ cleanup() {
     cleanup_state="already-exited"
   fi
   if [[ "$capture_started" == 1 ]]; then
+    # PXEHTTPServer is spawned by the capture app after the initial identity
+    # snapshot. Refresh the exact owned set at teardown so a late child is
+    # terminated and retained cleanup evidence cannot report a survivor that
+    # the launcher never attempted to stop.
+    capture_owned_pids="$(capture_process_pids || true)"
     for capture_pid in ${(f)capture_owned_pids}; do
       [[ -n "$capture_pid" ]] || continue
       terminate_owned_process_pid "$capture_pid" "$capture_executable" "$capture_console_uid"
