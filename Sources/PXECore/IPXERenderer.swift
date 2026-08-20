@@ -178,6 +178,40 @@ public struct IPXEBootEntry: Codable, Hashable, Sendable, Identifiable {
 }
 
 public enum IPXEScriptRenderer {
+    /// Render a capture-scoped BIOS entry for legacy NIC ROMs that omit the
+    /// optional iPXE Menu/Choose command set. The first PXEase-owned object is
+    /// still acquired over HTTP; this mode simply follows the authoritative
+    /// capture default instead of pretending an interactive menu exists.
+    public static func renderLegacyCaptureMenu(
+        endpoint: HTTPServerEndpoint,
+        entries: [IPXEMenuEntry],
+        defaultEntryID: String?
+    ) throws -> String {
+        guard let defaultEntryID,
+              let entry = entries.first(where: { $0.id == defaultEntryID }) else {
+            let noProfileMessage = quote("PXEase: no compatible capture profile")
+            return [
+                "#!ipxe",
+                "",
+                "echo \(noProfileMessage)",
+                "exit 0",
+                "",
+            ].joined(separator: "\n")
+        }
+        let bootMessage = quote("PXEase: booting capture default")
+        return [
+            "#!ipxe",
+            "",
+            "echo \(bootMessage)",
+            "chain \(endpoint.url(for: entry.scriptPath)) || goto failed",
+            "",
+            ":failed",
+            "echo Boot failed: ${errno}",
+            "exit 1",
+            "",
+        ].joined(separator: "\n")
+    }
+
     public static func renderMenu(
         endpoint: HTTPServerEndpoint,
         entries: [IPXEMenuEntry],

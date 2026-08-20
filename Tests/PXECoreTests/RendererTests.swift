@@ -37,6 +37,25 @@ struct IPXERendererTests {
         #expect(script.contains(":local\nexit 0"))
     }
 
+    @Test("Legacy capture scripts avoid optional iPXE menu commands")
+    func legacyCaptureMenuScript() throws {
+        let entry = try IPXEMenuEntry(
+            id: "ubuntu",
+            title: "Ubuntu 26.04",
+            allowedFirmware: [.legacyBIOS],
+            scriptPath: ManagedRelativePath("boot/profile/ubuntu.ipxe")
+        )
+        let script = try IPXEScriptRenderer.renderLegacyCaptureMenu(
+            endpoint: endpoint,
+            entries: [entry],
+            defaultEntryID: "ubuntu"
+        )
+        #expect(script.contains("chain http://192.168.50.10:8080/boot/profile/ubuntu.ipxe"))
+        #expect(!script.contains("iseq "))
+        #expect(!script.contains("menu "))
+        #expect(!script.contains("choose "))
+    }
+
     @Test("Menu entries are advertised only to compatible BIOS or UEFI clients")
     func firmwareFilteredMenuScript() throws {
         let biosOnly = try IPXEMenuEntry(

@@ -765,13 +765,23 @@ public actor BootScriptPublisher {
             defaultEntryID = menuEntries.first?.id
         }
 
-        let menu = try PXECore.IPXEScriptRenderer.renderMenu(
-            endpoint: endpoint,
-            entries: menuEntries,
-            title: "PXEase",
-            defaultEntryID: defaultEntryID,
-            timeoutMilliseconds: timeoutMilliseconds
-        )
+        let menu: String
+        if qualificationCaptureImageID != nil,
+           qualificationCaptureFirmware == .legacyBIOS {
+            menu = try PXECore.IPXEScriptRenderer.renderLegacyCaptureMenu(
+                endpoint: endpoint,
+                entries: menuEntries,
+                defaultEntryID: defaultEntryID
+            )
+        } else {
+            menu = try PXECore.IPXEScriptRenderer.renderMenu(
+                endpoint: endpoint,
+                entries: menuEntries,
+                title: "PXEase",
+                defaultEntryID: defaultEntryID,
+                timeoutMilliseconds: timeoutMilliseconds
+            )
+        }
         scripts.append(try writeScript(
             menu,
             route: "/boot/menu.ipxe",
