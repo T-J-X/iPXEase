@@ -24,6 +24,7 @@ Resources/App/ThirdParty/gemma-classifier/
 # Local PXEase runbook overlays and immutable handoff archives are evidence
 # artifacts, not product source. Keep them out of repository commits.
 /CODEX_LUNA_R0_RUNBOOK_V11/
+/CODEX_LUNA_R0_RUNBOOK_V11.zip
 /CODEX_LUNA_R0_RUNBOOK_V11_*.zip
 /CODEX_LUNA_R0_RUNBOOK_V12/
 /CODEX_LUNA_R0_RUNBOOK_V12_*.zip
