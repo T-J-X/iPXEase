@@ -187,7 +187,7 @@ def main() -> int:
             "codex_agents_enabled": False, "codex_enabled_mcp_server_count": 0, "codex_ultra_selected": False,
         },
         "commands": [
-            {"command": "codex mcp list -c mcp_servers.node_repl.enabled=false -c mcp_servers.vibearound.enabled=false",
+            {"command": "codex mcp list -c mcp_servers.node_repl.enabled=false",
              "cwd": str(ROOT), "expected": "zero enabled MCP servers", "observed": "all configured MCP servers disabled",
              "exit_code": 0},
             {"command": "sudo ./Scripts/run-q0-product-transaction.sh --interface en7 --server 192.168.68.107 --http-port 9090 --firmware seabios --capture-image DC150B4A-26CA-4D34-885A-35379FBE5543 --capture-duration 120 --root %s" % root,
