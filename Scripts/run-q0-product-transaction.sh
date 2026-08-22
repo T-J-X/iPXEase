@@ -1162,12 +1162,10 @@ qemu_args=(
 if [[ "$firmware" == seabios ]]; then
   qemu_args+=(-bios "$seabios_code")
 fi
-# UEFI acquisition must enter the firmware's network path even when the
-# diskless S21 lane is not an attended-install replay. The OVMF template may
-# contain an EFI Internal Shell Boot#### entry; once=n makes the requested
-# network-first boundary explicit while leaving the persistent device policy
-# intact for the disk-backed install lane.
-if (( boot_transient )) || [[ "$firmware" == uefi ]]; then
+# Installation validation uses one QEMU boot-order mechanism only. Diskless
+# acquisition keeps the NIC bootindex assembled above; disk-backed runs remove
+# every device bootindex and use the one-shot firmware network order here.
+if (( boot_transient )); then
   qemu_args+=(-boot once=n)
 fi
 if [[ "$display_mode" == cocoa ]]; then
@@ -1192,19 +1190,20 @@ if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
     /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
       || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
   fi
-  disk_device_arg="virtio-blk-pci,drive=install,bootindex=1"
+  disk_device_arg="virtio-blk-pci,drive=install"
   qemu_args+=(
     -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
     -device "$disk_device_arg"
   )
 fi
-# Fail closed if the attended-install boot contract is ever regressed: the
-# first boot is one-time network PXE, while subsequent firmware resets prefer
-# the created local disk and the NIC has no persistent bootindex.
+# Fail closed if the attended-install boot contract is ever regressed. QEMU
+# forbids combining -boot once= with any device bootindex. The first boot is
+# one-time network PXE; after it expires, the installed UEFI entry/default disk
+# discovery must select the guest disk and that outcome is proved live.
 if (( has_install_disk )); then
   (( boot_transient )) || fail "attended install requires transient network boot"
   [[ "$nic_device_arg" != *bootindex=* ]] || fail "attended install NIC retains a persistent bootindex"
-  [[ "$disk_device_arg" == *bootindex=1* ]] || fail "attended install disk lacks persistent boot priority"
+  [[ "$disk_device_arg" != *bootindex=* ]] || fail "attended install disk retains a device bootindex"
 fi
 # Canonical S21: OVMF must acquire the first-stage NBP over the network.
 # No -kernel/-cdrom/loader shortcut is allowed here; the only firmware inputs
@@ -1229,18 +1228,16 @@ fi
   if (( has_install_disk )); then
     print "boot-policy: TRANSIENT_NETWORK_FIRST_THEN_LOCAL_DISK"
     print "boot-first: -boot once=n (network PXE only)"
-    print "boot-after-reboot: virtio-blk-pci bootindex=1; NIC has no bootindex"
+    print "boot-after-reboot: one-shot PXE expires; OVMF must select the installed disk without manual intervention"
+    print "bootindex-policy: none on NIC or disk; observed post-install boot source required"
     print "install-disk: $install_disk"
-  elif [[ "$firmware" == uefi ]]; then
-    print "boot-policy: UEFI_NETWORK_FIRST_NO_DISK"
+  elif (( boot_transient )); then
+    print "boot-policy: TRANSIENT_NETWORK_FIRST_NO_DISK"
     print "boot-first: -boot once=n (network PXE only)"
     print "boot-after-reboot: none (diskless acquisition lane)"
   else
-    if (( boot_transient )); then
-      print "boot-policy: TRANSIENT_NETWORK_FIRST_NO_DISK"
-    else
-      print "boot-policy: PERSISTENT_NIC_BOOT"
-    fi
+    print "boot-policy: PERSISTENT_NIC_BOOT"
+    print "boot-first: NIC bootindex=1; no -boot order/once"
   fi
   print "timeout-seconds: $timeout_seconds"
   print "helper-state: external PXEase server reported healthy via $health_url"
@@ -1289,7 +1286,13 @@ fi
   print -n "command:"
   printf ' %q' "${qemu_args[@]}"
   print
-  print "qualification-authority: PASS_03_Q0_SEABIOS_PRODUCT_TRANSACTION.md:45-51; S20 NIC_OPTION_ROM_PERMITTED branch selected for this acquisition-only SeaBIOS fixture"
+  if [[ "$firmware" == seabios ]]; then
+    print "qualification-authority: PASS_03_Q0_SEABIOS_PRODUCT_TRANSACTION.md:45-51; S20 NIC_OPTION_ROM_PERMITTED branch selected for this acquisition-only SeaBIOS fixture"
+  elif (( has_install_disk )); then
+    print "qualification-authority: PASS_04_Q0_UEFI_AND_Q1_LINUX_MANUAL.md; canonical S21 NETWORK_NBP plus S22 attended install/local-disk lifecycle"
+  else
+    print "qualification-authority: PASS_04_Q0_UEFI_AND_Q1_LINUX_MANUAL.md; canonical S21 NETWORK_NBP acquisition-only lane"
+  fi
   print "capture-mode: $([[ -n "$capture_image_id" ]] && print owner-authorized-bounded || print none)"
   print "capture-image-id: ${capture_image_id:-none}"
   print "capture-profile-id: ${capture_profile_id:-none}"
@@ -1340,18 +1343,19 @@ PYEOF
 # client runs. The query-option-roms list is populated by the firmware, so it
 # is retried briefly instead of racing the guest's option-ROM scan.
 (
-  /usr/bin/python3 - "$qmp_socket" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" <<'PYEOF'
+  /usr/bin/python3 - "$qmp_socket" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" "$timeout_seconds" <<'PYEOF'
 import datetime
 import json
 import socket
 import sys
 import time
 
-sock_path, out_path, pid, transaction_id = (
+sock_path, out_path, pid, transaction_id, timeout_seconds = (
     sys.argv[1],
     sys.argv[2],
     int(sys.argv[3]),
     sys.argv[4],
+    int(sys.argv[5]),
 )
 
 
@@ -1425,14 +1429,20 @@ with open(out_path, "w", encoding="utf-8") as handle:
 
 # Bounded periodic screendumps for terminal-outcome evidence while the guest
 # runs. The VGA console is present even with -display none. The loop ends when
-# the socket closes (QEMU exited) or after 60 captures (15s x 15min bound).
+# the socket closes (QEMU exited) or after the exact declared transaction
+# bound, including the full two-hour attended lane.
 # A slow QMP response under TCG load skips that interval instead of ending the
 # whole capture loop.
 import os
 screenshot_dir = os.path.join(os.path.dirname(out_path), "screenshots")
 os.makedirs(screenshot_dir, exist_ok=True)
+screenshot_interval_seconds = 15
+screenshot_count = max(
+    1,
+    (timeout_seconds + screenshot_interval_seconds - 1) // screenshot_interval_seconds,
+)
 sock.settimeout(10.0)
-for _ in range(60):
+for _ in range(screenshot_count):
     # End the capture promptly once the QEMU client exits; otherwise a
     # vanished peer would keep this loop sleeping for the full 15-minute
     # bound and stall the launcher's cleanup.
@@ -1440,7 +1450,7 @@ for _ in range(60):
         os.kill(pid, 0)
     except OSError:
         break
-    time.sleep(15.0)
+    time.sleep(float(screenshot_interval_seconds))
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     shot_path = os.path.join(screenshot_dir, "qemu-" + stamp + ".png")
     stream.write(
@@ -1465,13 +1475,20 @@ PYEOF
 ) &
 qmp_pid=$!
 
-sleep "$timeout_seconds"
+qemu_wait_elapsed=0
+while (( qemu_wait_elapsed < timeout_seconds )) && kill -0 "$qemu_pid" >/dev/null 2>&1; do
+  sleep 1
+  (( qemu_wait_elapsed += 1 ))
+done
 if kill -0 "$qemu_pid" >/dev/null 2>&1; then
   print "timeout-reached: stopping owned QEMU client"
-  cleanup
 else
   print "qemu-exited-before-timeout"
 fi
+# Seal transaction-only cleanup before post-run validation in both cases. A
+# guest shutdown or closed Cocoa window must not leave PXE listeners exposed
+# until the original two-hour deadline.
+cleanup
 
 qemu_status=0
 wait "$qemu_pid" || qemu_status=$?
@@ -1488,7 +1505,9 @@ fi
 /usr/bin/python3 - \
   "$evidence_root/qemu-runtime-qmp.json" "$evidence_root/qemu-effective-argv.json" \
   "$evidence_root/qmp-validation.json" "$transaction_id" "$qemu_pid" \
-  "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" "$qmp_socket" <<'PYEOF'
+  "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" "$qmp_socket" \
+  "$firmware" "$boot_transient" "$has_install_disk" "$display_mode" \
+  "$ovmf_code" "$vars_copy" "$install_disk" <<'PYEOF'
 import datetime
 import json
 import pathlib
@@ -1506,8 +1525,17 @@ import sys
     nic_rom_path,
     seabios_path,
     qmp_socket_path,
+    firmware,
+    boot_transient_raw,
+    has_install_disk_raw,
+    display_mode,
+    ovmf_code_path,
+    ovmf_vars_runtime_path,
+    install_disk_path,
 ) = sys.argv[1:]
 qemu_pid = int(qemu_pid)
+boot_transient = boot_transient_raw == "1"
+has_install_disk = has_install_disk_raw == "1"
 qmp = json.loads(pathlib.Path(qmp_path).read_text(encoding="utf-8"))
 effective = json.loads(pathlib.Path(argv_path).read_text(encoding="utf-8"))
 if qmp.get("capture_point") != "QEMU_RUNNING_QMP":
@@ -1534,6 +1562,121 @@ status = queries["query-status"]["return"]
 if status.get("status") != "running" or status.get("running") is not True:
     raise SystemExit("QMP query-status was not captured while the guest was running")
 
+argv = effective.get("argv")
+if not isinstance(argv, list) or not argv or argv[0] != qemu_executable:
+    raise SystemExit("effective QEMU argv does not start with the measured executable")
+
+
+def flag_values(flag):
+    values = []
+    for index, value in enumerate(argv):
+        if value == flag:
+            if index + 1 >= len(argv):
+                raise SystemExit("effective QEMU argv ends after " + flag)
+            values.append(argv[index + 1])
+    return values
+
+
+for prohibited in ("-kernel", "-initrd", "-append", "-cdrom", "-shim"):
+    if prohibited in argv:
+        raise SystemExit("effective QEMU argv contains prohibited host shortcut " + prohibited)
+semantic_argv = " ".join(argv).lower()
+for prohibited_fragment in (
+    "tftp=",
+    "bootfile=",
+    "media=cdrom",
+    "if=floppy",
+    "guest-loader",
+):
+    if prohibited_fragment in semantic_argv:
+        raise SystemExit("effective QEMU argv contains prohibited shortcut " + prohibited_fragment)
+
+if flag_values("-machine") != ["q35,accel=tcg"]:
+    raise SystemExit("effective QEMU argv does not bind q35 TCG")
+if flag_values("-netdev") != ["vmnet-bridged,id=net0,ifname=" + interface_name]:
+    raise SystemExit("effective QEMU argv does not bind the approved bridged interface")
+if "-nic" in argv:
+    raise SystemExit("effective QEMU argv contains an undeclared implicit NIC backend")
+if flag_values("-qmp") != ["unix:" + qmp_socket_path + ",server=on,wait=off"]:
+    raise SystemExit("effective QEMU argv does not bind the retained QMP transport")
+if flag_values("-display") != [display_mode]:
+    raise SystemExit("effective QEMU argv does not bind the declared display mode")
+if display_mode == "none" and "-nographic" not in argv:
+    raise SystemExit("headless display is missing -nographic")
+if display_mode == "cocoa" and "-nographic" in argv:
+    raise SystemExit("Cocoa display is mixed with -nographic")
+
+device_values = flag_values("-device")
+nic_devices = [
+    value
+    for value in device_values
+    if "netdev=net0" in value and "mac=" + client_mac in value
+]
+if len(nic_devices) != 1:
+    raise SystemExit("effective QEMU argv does not contain exactly one declared NIC")
+nic_device = nic_devices[0]
+if nic_rom_path and "romfile=" + nic_rom_path not in nic_device:
+    raise SystemExit("effective QEMU NIC argument does not bind the measured option ROM")
+if nic_device.startswith("e1000,"):
+    nic_model = "e1000"
+    expected_pci_vendor = 0x8086
+    expected_pci_device = 0x100E
+elif nic_device.startswith("virtio-net-pci,"):
+    nic_model = "virtio-net-pci"
+    expected_pci_vendor = 0x1AF4
+    expected_pci_device = 0x1000
+else:
+    raise SystemExit("effective QEMU argv contains an unsupported NIC model")
+if firmware == "seabios" and nic_model != "e1000":
+    raise SystemExit("SeaBIOS transaction does not use the declared e1000 NIC")
+
+boot_values = flag_values("-boot")
+if boot_transient:
+    if boot_values != ["once=n"]:
+        raise SystemExit("transient transaction does not use exactly -boot once=n")
+    if any("bootindex=" in value for value in argv):
+        raise SystemExit("transient transaction mixes -boot once=n with a device bootindex")
+else:
+    if boot_values:
+        raise SystemExit("acquisition-only transaction unexpectedly uses -boot order/once")
+    if "bootindex=1" not in nic_device:
+        raise SystemExit("acquisition-only NIC is missing bootindex=1")
+
+drive_values = flag_values("-drive")
+expected_install_drive = (
+    "if=none,id=install,format=raw,file=" + install_disk_path + ",cache=unsafe"
+)
+expected_install_device = "virtio-blk-pci,drive=install"
+if has_install_disk:
+    if not boot_transient:
+        raise SystemExit("install transaction does not use transient network priority")
+    if not install_disk_path:
+        raise SystemExit("install transaction has no retained target disk path")
+    if expected_install_drive not in drive_values:
+        raise SystemExit("effective QEMU argv does not bind the retained install disk")
+    if expected_install_device not in device_values:
+        raise SystemExit("effective QEMU argv does not bind the virtio install-disk device")
+else:
+    if any("id=install" in value or "drive=install" in value for value in argv):
+        raise SystemExit("diskless acquisition unexpectedly contains an install disk")
+
+if firmware == "seabios":
+    if flag_values("-bios") != [seabios_path]:
+        raise SystemExit("effective QEMU argv does not bind the measured SeaBIOS image")
+    if any("if=pflash" in value for value in drive_values):
+        raise SystemExit("SeaBIOS transaction unexpectedly contains pflash firmware")
+elif firmware == "uefi":
+    if "-bios" in argv:
+        raise SystemExit("UEFI transaction unexpectedly contains -bios")
+    expected_code_drive = (
+        "if=pflash,format=raw,file=" + ovmf_code_path + ",readonly=on"
+    )
+    expected_vars_drive = "if=pflash,format=raw,file=" + ovmf_vars_runtime_path
+    if expected_code_drive not in drive_values or expected_vars_drive not in drive_values:
+        raise SystemExit("effective QEMU argv does not bind the exact OVMF CODE/VARS pair")
+else:
+    raise SystemExit("unsupported firmware classification " + firmware)
+
 pci_buses = queries["query-pci"]["return"]
 pci_devices = [
     device
@@ -1542,44 +1685,40 @@ pci_devices = [
 ]
 if not any(
     device.get("class_info", {}).get("desc") == "Ethernet controller"
-    and device.get("id", {}).get("vendor") == 0x8086
-    and device.get("id", {}).get("device") == 0x100E
+    and device.get("id", {}).get("vendor") == expected_pci_vendor
+    and device.get("id", {}).get("device") == expected_pci_device
     for device in pci_devices
 ):
-    raise SystemExit("QMP PCI state does not contain the configured Intel e1000 NIC")
+    raise SystemExit("QMP PCI state does not contain the configured " + nic_model + " NIC")
+
+block_devices = queries["query-block"]["return"]
+block_files = []
+for block in block_devices:
+    inserted = block.get("inserted")
+    if block.get("removable") and inserted:
+        raise SystemExit("QMP block state contains attached removable media")
+    if not isinstance(inserted, dict):
+        continue
+    filename = inserted.get("file")
+    if not filename:
+        filename = inserted.get("image", {}).get("filename")
+    if filename:
+        block_files.append(filename)
+if firmware == "uefi":
+    if ovmf_code_path not in block_files or ovmf_vars_runtime_path not in block_files:
+        raise SystemExit("QMP block state does not bind the exact OVMF CODE/VARS pair")
+if has_install_disk and install_disk_path not in block_files:
+    raise SystemExit("QMP block state does not bind the retained install disk")
 
 rom_queries = [name for name in ("query-option-roms", "x-query-roms") if name in queries]
 if len(rom_queries) != 1 or "return" not in queries[rom_queries[0]]:
     raise SystemExit("QMP artifact does not retain a successful firmware ROM query")
 rom_state = json.dumps(queries[rom_queries[0]]["return"], sort_keys=True)
-if pathlib.Path(seabios_path).name not in rom_state:
+if firmware == "seabios" and pathlib.Path(seabios_path).name not in rom_state:
     raise SystemExit("QMP firmware ROM map does not identify the selected SeaBIOS image")
 
-argv = effective.get("argv")
-if not isinstance(argv, list) or not argv or argv[0] != qemu_executable:
-    raise SystemExit("effective QEMU argv does not start with the measured executable")
-for prohibited in ("-kernel", "-initrd", "-append", "-cdrom"):
-    if prohibited in argv:
-        raise SystemExit("effective QEMU argv contains prohibited host shortcut " + prohibited)
-if "-bios" not in argv or argv[argv.index("-bios") + 1] != seabios_path:
-    raise SystemExit("effective QEMU argv does not bind the measured SeaBIOS image")
-if "-machine" not in argv or argv[argv.index("-machine") + 1] != "q35,accel=tcg":
-    raise SystemExit("effective QEMU argv does not bind q35 TCG")
-if "-netdev" not in argv or argv[argv.index("-netdev") + 1] != "vmnet-bridged,id=net0,ifname=" + interface_name:
-    raise SystemExit("effective QEMU argv does not bind the approved bridged interface")
-if "-qmp" not in argv or argv[argv.index("-qmp") + 1] != "unix:" + qmp_socket_path + ",server=on,wait=off":
-    raise SystemExit("effective QEMU argv does not bind the retained QMP transport")
-if "-device" not in argv:
-    raise SystemExit("effective QEMU argv has no explicit NIC device")
-device = argv[argv.index("-device") + 1]
-for required in (
-    "e1000",
-    "netdev=net0",
-    "mac=" + client_mac,
-    "romfile=" + nic_rom_path,
-    "bootindex=1",
-):
-    if required not in device:
+for required in ("netdev=net0", "mac=" + client_mac):
+    if required not in nic_device:
         raise SystemExit("effective QEMU NIC argument is missing " + required)
 
 record = {
@@ -1587,10 +1726,26 @@ record = {
     "validated_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
     "transaction_id": transaction_id,
     "pid": qemu_pid,
+    "firmware": firmware,
     "query_status": status,
     "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", rom_queries[0]],
-    "e1000_pci_identity": {"vendor": "8086", "device": "100e"},
-    "seabios_rom_name": pathlib.Path(seabios_path).name,
+    "nic": {
+        "model": nic_model,
+        "pci_vendor": f"{expected_pci_vendor:04x}",
+        "pci_device": f"{expected_pci_device:04x}",
+        "rom_path": nic_rom_path or None,
+        "bootindex": None if boot_transient else 1,
+    },
+    "boot_priority": {
+        "mode": "TRANSIENT" if boot_transient else "PERSISTENT_NIC",
+        "mechanism": "-boot once=n" if boot_transient else "NIC bootindex=1",
+        "device_bootindex_present": any("bootindex=" in value for value in argv),
+    },
+    "destination_disk": install_disk_path if has_install_disk else None,
+    "display_mode": display_mode,
+    "seabios_rom_name": pathlib.Path(seabios_path).name if firmware == "seabios" else None,
+    "ovmf_code_path": ovmf_code_path if firmware == "uefi" else None,
+    "ovmf_vars_runtime_path": ovmf_vars_runtime_path if firmware == "uefi" else None,
     "qmp_transport": qmp["transport"],
     "qmp_socket_path_byte_count": len(qmp_socket_path.encode("utf-8")),
     "effective_argv_fail_closed": True,
