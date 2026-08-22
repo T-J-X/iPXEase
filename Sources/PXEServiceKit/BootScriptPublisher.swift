@@ -22,6 +22,7 @@ public actor BootScriptPublisher {
     private let qualificationGenerationID: UUID?
     private let qualificationDimensionsForImage: @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
     private let qualificationCaptureImageID: UUID?
+    private let qualificationCaptureProfileID: UUID?
     private let qualificationCaptureFirmware: PXECore.FirmwareMode?
     private var publicationSourceURLs: [UUID: URL] = [:]
 
@@ -40,6 +41,7 @@ public actor BootScriptPublisher {
         qualificationGenerationID: UUID? = nil,
         qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
         qualificationCaptureImageID: UUID? = nil,
+        qualificationCaptureProfileID: UUID? = nil,
         qualificationCaptureFirmware: PXECore.FirmwareMode? = nil
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
@@ -67,6 +69,7 @@ public actor BootScriptPublisher {
         self.qualificationGenerationID = qualificationGenerationID
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
         self.qualificationCaptureImageID = qualificationCaptureImageID
+        self.qualificationCaptureProfileID = qualificationCaptureProfileID
         self.qualificationCaptureFirmware = qualificationCaptureFirmware
     }
 
@@ -89,6 +92,7 @@ public actor BootScriptPublisher {
         qualificationGenerationID: UUID? = nil,
         qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
         qualificationCaptureImageID: UUID? = nil,
+        qualificationCaptureProfileID: UUID? = nil,
         qualificationCaptureFirmware: PXECore.FirmwareMode? = nil
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
@@ -109,6 +113,7 @@ public actor BootScriptPublisher {
         self.qualificationGenerationID = qualificationGenerationID
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
         self.qualificationCaptureImageID = qualificationCaptureImageID
+        self.qualificationCaptureProfileID = qualificationCaptureProfileID
         self.qualificationCaptureFirmware = qualificationCaptureFirmware
     }
 
@@ -631,7 +636,15 @@ public actor BootScriptPublisher {
             )
             if let qualificationCaptureImageID {
                 activeProfiles = activeProfiles.filter { $0.imageID == qualificationCaptureImageID }
-                if qualificationCaptureFirmware == .legacyBIOS {
+                if let qualificationCaptureProfileID {
+                    activeProfiles = activeProfiles.filter { $0.id == qualificationCaptureProfileID }
+                    guard activeProfiles.count == 1,
+                          qualificationCaptureFirmware.map({ activeProfiles[0].allowedFirmware.contains($0) }) ?? true else {
+                        throw ServiceError.invalidConfiguration(
+                            "Qualification capture profile is not exactly one enabled profile for the selected image and firmware."
+                        )
+                    }
+                } else if qualificationCaptureFirmware == .legacyBIOS {
                     // A SeaBIOS capture has no firmware menu-selection phase:
                     // the legacy capture menu chains one generated script.
                     // Publish only that temporary capture target so every

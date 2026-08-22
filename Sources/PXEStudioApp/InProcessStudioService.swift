@@ -313,6 +313,7 @@ final class InProcessStudioService: StudioServiceFacade {
     func startQualificationCapture(
         configuration: StudioServerConfiguration,
         imageID: UUID,
+        profileID: UUID?,
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int
     ) async throws -> StudioSnapshot {
@@ -329,7 +330,8 @@ final class InProcessStudioService: StudioServiceFacade {
                 qualificationCapture: DaemonQualificationCapturePayload(
                     imageID: imageID,
                     firmware: firmware,
-                    durationSeconds: durationSeconds
+                    durationSeconds: durationSeconds,
+                    profileID: profileID
                 ),
                 proxyDHCPHostedByRunner: true
             ))

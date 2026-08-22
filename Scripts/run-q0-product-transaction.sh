@@ -12,15 +12,16 @@ server_address="${PXE_Q0_PRODUCT_SERVER:-192.168.68.107}"
 http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9090}"
 client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
 firmware="seabios"
+capture_profile_id="${PXE_Q0_PRODUCT_PROFILE:-}"
 display_mode="none"
-timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-45}"
+timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-7200}"
 guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
 guest_disk_file="${PXE_Q0_PRODUCT_DISK_FILE:-}"
 boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
-capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-120}"
+capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-7200}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
@@ -45,17 +46,19 @@ Options:
   --http-port <port>       PXEase HTTP port (default: 9090)
   --mac <mac>              Unique QEMU client MAC address
   --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
+  --profile <uuid>          Exact qualification profile UUID (required for UEFI capture)
   --display <none|cocoa>  Guest presentation (default: none; cocoa opens the
                           interactive QEMU window for attended installs)
-  --timeout <seconds>      Bounded client runtime (default: 45)
+  --timeout <seconds>      Bounded QEMU runtime (default: 7200; two hours)
   --memory <megabytes>     Guest RAM (512..16384 MB; default: 1024)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --disk <megabytes>       Virtual install disk (sparse raw, retained with the
                           evidence; 0 = diskless PXE client; default: 0)
   --disk-file <path>       Reuse an existing install disk instead of creating
                           one (resume an interrupted attended install)
+  --boot-transient         Boot PXE once, then prefer the local install disk
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
-  --capture-duration <s>   Capture lifetime (5..7200 seconds; default: 120)
+  --capture-duration <s>   Capture lifetime (5..7200 seconds; default: 7200)
   --capture-app <path>     Paired PXEase app to launch for capture mode
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
@@ -75,7 +78,11 @@ Run it from an attended Terminal when vmnet authorization is required.
 EOF
 }
 
-fail() { print -u2 -- "q0-product-transaction: $*"; exit 64; }
+fail() {
+  transaction_failure_reason="$*"
+  print -u2 -- "q0-product-transaction: $*"
+  exit 64
+}
 
 validate_token() {
   local value="$1"
@@ -113,6 +120,7 @@ while (($#)); do
     --disk-file) guest_disk_file="${2:?missing guest disk file}"; shift 2 ;;
     --boot-transient|--transient-boot) boot_transient=1; shift ;;
     --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
+    --profile) capture_profile_id="${2:?missing profile UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
     --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
@@ -140,9 +148,22 @@ validate_mac "$client_mac"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
   [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 7200 )) || fail "capture duration must be 5..7200 seconds"
+  (( capture_duration_seconds >= timeout_seconds )) || fail "capture duration must cover the bounded QEMU runtime"
   [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
 fi
+if [[ -n "$capture_profile_id" ]]; then
+  [[ "$capture_profile_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture profile must be a UUID"
+fi
 [[ -n "$capture_image_id" ]] || fail "canonical Pass 03 requires --capture-image"
+if [[ "$firmware" == uefi ]]; then
+  [[ -n "$capture_profile_id" ]] || fail "UEFI qualification capture requires --profile"
+fi
+# An attended install must use PXE only for the first boot. The created disk
+# receives the persistent device priority so an installer reboot enters the
+# installed system instead of returning to the network loader.
+if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
+  boot_transient=1
+fi
 command -v curl >/dev/null || fail "curl is required"
 command -v shasum >/dev/null || fail "shasum is required"
 command -v awk >/dev/null || fail "awk is required"
@@ -180,12 +201,19 @@ mini_tftp_evidence_root="$evidence_root/mini-tftp-live"
 installed_identity_file="$evidence_root/installed-identities.txt"
 vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
+launcher_stderr="$evidence_root/launcher.stderr.log"
+
+# Retain launcher diagnostics from the first post-root failure onward while
+# still mirroring them to the attended terminal. The app's own stderr remains
+# separately captured in capture-app.log.
+exec 2> >(tee "$launcher_stderr" >&2)
 
 qemu_pid=""
 qmp_pid=""
 qmp_runtime_dir=""
 qmp_socket=""
 cleanup_done=0
+transaction_failure_reason=""
 capture_app_pid=""
 capture_app_pids=""
 capture_app_ruid=""
@@ -338,6 +366,9 @@ cleanup() {
     print "capture-launcher-pid: ${capture_launcher_pid:-none}"
     print "capture-console-user: ${capture_console_user:-none}"
     print "capture-console-uid: ${capture_console_uid:-none}"
+    print "capture-profile-id: ${capture_profile_id:-none}"
+    print "launcher-stderr: ${launcher_stderr:-none}"
+    print "failure-reason: ${transaction_failure_reason:-none}"
     if [[ "$firmware" == uefi ]]; then
       print "ovmf-vars-runtime-sha256-after: $(shasum -a 256 "$vars_copy" 2>/dev/null | awk '{print $1}')"
     fi
@@ -436,10 +467,13 @@ if [[ -n "$capture_image_id" ]]; then
     preflight
   print "qualification-capture: phase0-preflight-complete"
 
+  capture_launch_args=(
+    -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware"
+    "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds"
+  )
+  [[ -z "$capture_profile_id" ]] || capture_launch_args+=("$capture_profile_id")
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
-    "$capture_executable" \
-    -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
-    "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds" \
+    "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &
   capture_launcher_pid=$!
   capture_started=1
@@ -714,15 +748,26 @@ verification = {
 )
 PYEOF
 
-profile_urls="$(awk '$1 == "chain" && $2 ~ /^https?:\/\/[^[:space:]]+\/boot\/profile\/[0-9A-Fa-f-]+\.ipxe$/ { print $2 }' "$menu_file")"
+profile_urls="$(awk -v target="$capture_profile_id" '
+  $1 == "chain" && $2 ~ /^https?:\/\/[^[:space:]]+\/boot\/profile\/[0-9A-Fa-f-]+\.ipxe$/ {
+    profile = $2
+    sub(/^https?:\/\/[^\/]+\/boot\/profile\//, "", profile)
+    sub(/\.ipxe$/, "", profile)
+    if (target == "" || tolower(profile) == tolower(target)) print $2
+  }
+' "$menu_file")"
 profile_url_count="$(print -r -- "$profile_urls" | /usr/bin/awk 'NF { count++ } END { print count + 0 }')"
-(( profile_url_count == 1 )) || fail "live capture menu did not select exactly one generated profile script"
+if [[ -n "$capture_profile_id" ]]; then
+  (( profile_url_count == 1 )) || fail "live capture menu did not expose exact profile $capture_profile_id exactly once (matches=$profile_url_count)"
+else
+  (( profile_url_count == 1 )) || fail "live capture menu did not select exactly one generated profile script"
+fi
 profile_url="$profile_urls"
 curl --fail --silent --show-error --max-time 8 "$profile_url" > "$evidence_root/profile.ipxe"
 publication_active="$(dirname "$mini_tftp_root")/Library/Boot/Active"
 /usr/bin/python3 - \
   "$publication_active" "$menu_file" "$evidence_root/profile.ipxe" \
-  "$capture_image_id" "$server_address" "$http_port" \
+  "$capture_image_id" "$capture_profile_id" "$server_address" "$http_port" \
   "$evidence_root/publication-live" <<'PYEOF'
 import datetime
 import hashlib
@@ -733,7 +778,7 @@ import shutil
 import sys
 import urllib.parse
 
-active_path, menu_path, profile_path, image_id, server_address, http_port, output_path = sys.argv[1:]
+active_path, menu_path, profile_path, image_id, expected_profile_id, server_address, http_port, output_path = sys.argv[1:]
 active = pathlib.Path(active_path)
 menu = pathlib.Path(menu_path)
 profile = pathlib.Path(profile_path)
@@ -771,6 +816,8 @@ menu_entries = manifest.get("menuEntries", [])
 if len(menu_entries) != 1 or menu_entries[0].get("imageID") != image_id:
     raise SystemExit("live publication does not contain exactly one selected image entry")
 profile_id = menu_entries[0].get("profileID")
+if expected_profile_id and profile_id.lower() != expected_profile_id.lower():
+    raise SystemExit("live publication profile does not match the exact requested capture profile")
 published_menu = generation / "menu.ipxe"
 published_profile = generation / "Profiles" / (profile_id + ".ipxe")
 scripts = {item["route"]: item for item in manifest.get("scripts", [])}
@@ -1115,7 +1162,12 @@ qemu_args=(
 if [[ "$firmware" == seabios ]]; then
   qemu_args+=(-bios "$seabios_code")
 fi
-if (( boot_transient )); then
+# UEFI acquisition must enter the firmware's network path even when the
+# diskless S21 lane is not an attended-install replay. The OVMF template may
+# contain an EFI Internal Shell Boot#### entry; once=n makes the requested
+# network-first boundary explicit while leaving the persistent device policy
+# intact for the disk-backed install lane.
+if (( boot_transient )) || [[ "$firmware" == uefi ]]; then
   qemu_args+=(-boot once=n)
 fi
 if [[ "$display_mode" == cocoa ]]; then
@@ -1124,7 +1176,11 @@ if [[ "$display_mode" == cocoa ]]; then
 else
   qemu_args+=(-display none -nographic -serial mon:stdio -monitor none)
 fi
+install_disk=""
+disk_device_arg=""
+has_install_disk=0
 if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
+  has_install_disk=1
   # Attended installs need a target disk: a sparse raw image retained with
   # the evidence. The guest sees it as a plain virtio disk. --disk-file
   # reuses an existing image so an interrupted install can be resumed.
@@ -1136,10 +1192,19 @@ if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
     /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
       || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
   fi
+  disk_device_arg="virtio-blk-pci,drive=install,bootindex=1"
   qemu_args+=(
     -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
-    -device "virtio-blk-pci,drive=install"
+    -device "$disk_device_arg"
   )
+fi
+# Fail closed if the attended-install boot contract is ever regressed: the
+# first boot is one-time network PXE, while subsequent firmware resets prefer
+# the created local disk and the NIC has no persistent bootindex.
+if (( has_install_disk )); then
+  (( boot_transient )) || fail "attended install requires transient network boot"
+  [[ "$nic_device_arg" != *bootindex=* ]] || fail "attended install NIC retains a persistent bootindex"
+  [[ "$disk_device_arg" == *bootindex=1* ]] || fail "attended install disk lacks persistent boot priority"
 fi
 # Canonical S21: OVMF must acquire the first-stage NBP over the network.
 # No -kernel/-cdrom/loader shortcut is allowed here; the only firmware inputs
@@ -1161,6 +1226,22 @@ fi
   print "http-port: $http_port"
   print "firmware: $firmware"
   print "client-mac: $client_mac"
+  if (( has_install_disk )); then
+    print "boot-policy: TRANSIENT_NETWORK_FIRST_THEN_LOCAL_DISK"
+    print "boot-first: -boot once=n (network PXE only)"
+    print "boot-after-reboot: virtio-blk-pci bootindex=1; NIC has no bootindex"
+    print "install-disk: $install_disk"
+  elif [[ "$firmware" == uefi ]]; then
+    print "boot-policy: UEFI_NETWORK_FIRST_NO_DISK"
+    print "boot-first: -boot once=n (network PXE only)"
+    print "boot-after-reboot: none (diskless acquisition lane)"
+  else
+    if (( boot_transient )); then
+      print "boot-policy: TRANSIENT_NETWORK_FIRST_NO_DISK"
+    else
+      print "boot-policy: PERSISTENT_NIC_BOOT"
+    fi
+  fi
   print "timeout-seconds: $timeout_seconds"
   print "helper-state: external PXEase server reported healthy via $health_url"
   print "healthz-sha256: $(shasum -a 256 "$health_file" | awk '{print $1}')"
@@ -1211,6 +1292,7 @@ fi
   print "qualification-authority: PASS_03_Q0_SEABIOS_PRODUCT_TRANSACTION.md:45-51; S20 NIC_OPTION_ROM_PERMITTED branch selected for this acquisition-only SeaBIOS fixture"
   print "capture-mode: $([[ -n "$capture_image_id" ]] && print owner-authorized-bounded || print none)"
   print "capture-image-id: ${capture_image_id:-none}"
+  print "capture-profile-id: ${capture_profile_id:-none}"
   print "capture-duration-seconds: ${capture_duration_seconds:-none}"
   print "capture-app-pid: ${capture_app_pid:-none}"
   print "capture-app-ruid: ${capture_app_ruid:-none}"
@@ -1221,6 +1303,7 @@ fi
   print "capture-console-user: ${capture_console_user:-none}"
   print "capture-console-uid: ${capture_console_uid:-none}"
   print "capture-app-log: ${capture_app_log:-none}"
+  print "launcher-stderr: ${launcher_stderr:-none}"
 } > "$manifest"
 
 print "PXEase Slice J transaction: $firmware"

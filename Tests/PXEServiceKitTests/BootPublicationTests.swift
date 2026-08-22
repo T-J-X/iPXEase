@@ -149,6 +149,60 @@ struct BootPublicationTests {
         #expect(generationManifest.menuDefaultEntryID == "profile-\(captureProfile.id.uuidString.lowercased())")
     }
 
+    @Test("UEFI qualification capture binds the exact requested profile")
+    func qualificationCaptureBindsExactUEFIProfile() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var image = try fixture.makeReadyImage(name: "UEFI capture target")
+        image.classification.family = .ubuntu
+        image.classification.version = "24.04.4"
+        image.classification.recipeID = "org.pxestudio.ubuntu.lts"
+        let ubuntuRecipe = try #require(
+            PXECore.BootRecipeManifest.builtIn.recipes.first {
+                $0.id == "org.pxestudio.ubuntu.lts"
+            }
+        )
+        let manifest = PXECore.BootRecipeManifest(
+            recipes: [PublicationFixture.recipeManifest.recipes[0], ubuntuRecipe]
+        )
+        let targetProfile = PXECore.BootProfile(
+            name: "UEFI capture target",
+            imageID: image.id,
+            isDefault: false,
+            allowedFirmware: [.uefiX64]
+        )
+        let alternateProfile = PXECore.BootProfile(
+            name: "UEFI capture alternate",
+            imageID: image.id,
+            isDefault: false,
+            sortOrder: 1,
+            allowedFirmware: [.uefiX64]
+        )
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            recipeManifest: manifest,
+            publicationBlockReasonForFamily: { _ in .ubuntuQ0Q1EvidenceRequired },
+            qualificationCaptureImageID: image.id,
+            qualificationCaptureProfileID: targetProfile.id,
+            qualificationCaptureFirmware: .uefiX64
+        )
+
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            profiles: [targetProfile, alternateProfile],
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+        let generationManifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(generationManifest.profileIDs == [targetProfile.id])
+        #expect(generationManifest.menuEntries?.map(\.profileID) == [targetProfile.id])
+        #expect(generationManifest.menuEntries?.map(\.allowedFirmware) == [[.uefiX64]])
+    }
+
     @Test("persistent profiles author exact menu order, default, timeout, and typed scripts")
     func profileAuthoredPublication() async throws {
         let fixture = try PublicationFixture()

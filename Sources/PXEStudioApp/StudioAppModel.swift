@@ -59,6 +59,7 @@ enum StudioHelperOperationState: Equatable {
 
 struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     let imageID: UUID
+    let profileID: UUID?
     let firmware: PXECore.FirmwareMode
     let configuration: StudioServerConfiguration
     let durationSeconds: Int
@@ -74,6 +75,15 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
               (1...65_535).contains(httpPort) else {
             return nil
         }
+        let profileID: UUID?
+        if arguments.count > marker + 7 {
+            guard let parsedProfileID = UUID(uuidString: arguments[marker + 7]) else {
+                return nil
+            }
+            profileID = parsedProfileID
+        } else {
+            profileID = nil
+        }
         let configuration = StudioServerConfiguration(
             interfaceName: arguments[marker + 3],
             address: arguments[marker + 4],
@@ -84,6 +94,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
               !configuration.address.isEmpty else { return nil }
         return Self(
             imageID: imageID,
+            profileID: profileID,
             firmware: firmware,
             configuration: configuration,
             durationSeconds: durationSeconds
@@ -1187,7 +1198,7 @@ final class StudioAppModel {
         ) else { return }
         qualificationCaptureActive = true
         qualificationCaptureLog(
-            "request image=\(request.imageID.uuidString) firmware=\(request.firmware.rawValue) " +
+            "request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
             "interface=\(request.configuration.interfaceName) address=\(request.configuration.address) " +
             "port=\(request.configuration.httpPort) duration=\(request.durationSeconds)"
         )
@@ -1264,6 +1275,7 @@ final class StudioAppModel {
                 applySnapshot(try await service.startQualificationCapture(
                     configuration: request.configuration,
                     imageID: request.imageID,
+                    profileID: request.profileID,
                     firmware: request.firmware,
                     durationSeconds: request.durationSeconds
                 ))
@@ -3886,6 +3898,7 @@ final class StudioAppModel {
                 let startSnapshot = try await service.startQualificationCapture(
                     configuration: currentConfiguration,
                     imageID: image.id,
+                    profileID: nil,
                     firmware: firmware,
                     durationSeconds: 7200
                 )

@@ -8,6 +8,7 @@ struct QualificationCaptureLaunchTests {
     @Test("capture arguments parse into the exact bounded request")
     func parsesBoundedCaptureArguments() throws {
         let imageID = UUID()
+        let profileID = UUID()
         let request = try #require(QualificationCaptureLaunchRequest.parse(arguments: [
             "PXE Studio",
             "-PXEaseQualificationCapture",
@@ -16,9 +17,11 @@ struct QualificationCaptureLaunchTests {
             "en7",
             "192.168.68.107",
             "9091",
-            "120"
+            "120",
+            profileID.uuidString
         ]))
         #expect(request.imageID == imageID)
+        #expect(request.profileID == profileID)
         #expect(request.firmware == .legacyBIOS)
         #expect(request.configuration.interfaceName == "en7")
         #expect(request.configuration.address == "192.168.68.107")

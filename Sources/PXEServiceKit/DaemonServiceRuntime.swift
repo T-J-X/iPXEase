@@ -6,15 +6,21 @@ import PXECore
 
 public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
     public var imageID: UUID
+    /// Optional exact profile binding for current-product Q0/Q1 capture.
+    /// When supplied, the transient publication must contain only this
+    /// enabled profile and must retain its UUID through the HTTP boundary.
+    public var profileID: UUID?
     public var firmware: PXECore.FirmwareMode
     public var durationSeconds: Int
 
     public init(
         imageID: UUID,
         firmware: PXECore.FirmwareMode,
-        durationSeconds: Int = 120
+        durationSeconds: Int = 120,
+        profileID: UUID? = nil
     ) {
         self.imageID = imageID
+        self.profileID = profileID
         self.firmware = firmware
         self.durationSeconds = durationSeconds
     }
@@ -1498,7 +1504,7 @@ public actor DaemonServiceRuntime {
             _ = try await ensureManagementPolicy().authorize(
                 operationID: operationID,
                 operation: .manageQualificationEvidence,
-                target: "qualification-capture:\(qualificationCapture.imageID.uuidString):\(qualificationCapture.firmware.rawValue)",
+                target: "qualification-capture:\(qualificationCapture.imageID.uuidString):\(qualificationCapture.profileID?.uuidString ?? "none"):\(qualificationCapture.firmware.rawValue)",
                 client: client
             )
             guard let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
@@ -1562,6 +1568,7 @@ public actor DaemonServiceRuntime {
             qualificationRecords: qualificationRecords,
             qualificationDimensionsForImage: qualificationDimensionsProvider(),
             qualificationCaptureImageID: qualificationCapture?.imageID,
+            qualificationCaptureProfileID: qualificationCapture?.profileID,
             qualificationCaptureFirmware: qualificationCapture?.firmware
         )
         self.publisher = publisher
@@ -1590,15 +1597,33 @@ public actor DaemonServiceRuntime {
                 "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
             )
         }
+        let initialCaptureProfiles: [PXECore.BootProfile]?
+        if let qualificationCapture {
+            let enabledProfiles = (try? await library.catalogMetadataSnapshot().profiles.filter {
+                $0.isEnabled && $0.imageID == qualificationCapture.imageID
+            }) ?? []
+            if let profileID = qualificationCapture.profileID {
+                guard let exactProfile = enabledProfiles.first(where: {
+                    $0.id == profileID && $0.allowedFirmware.contains(qualificationCapture.firmware)
+                }) else {
+                    throw ServiceError.invalidConfiguration(
+                        "Qualification capture profile is not enabled for the selected image and firmware."
+                    )
+                }
+                initialCaptureProfiles = [exactProfile]
+            } else {
+                initialCaptureProfiles = enabledProfiles
+            }
+        } else {
+            initialCaptureProfiles = nil
+        }
+
         let initialPublication = try await Self.publishOperation(
             publisher: publisher,
             catalog: catalog,
             profiles: qualificationCapture == nil
                 ? try await library.catalogMetadataSnapshot().profiles
-                : {
-                    let profiles = (try? await library.catalogMetadataSnapshot().profiles.filter { $0.isEnabled && $0.imageID == qualificationCapture!.imageID }) ?? []
-                    return profiles.isEmpty ? nil : profiles
-                }(),
+                : initialCaptureProfiles?.isEmpty == false ? initialCaptureProfiles : nil,
             operationID: operationID,
             serverAddress: payload.address,
             httpPort: payload.httpPort,

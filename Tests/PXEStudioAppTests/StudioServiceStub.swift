@@ -114,6 +114,7 @@ final class StudioServiceStub: StudioServiceFacade {
     func startQualificationCapture(
         configuration _: StudioServerConfiguration,
         imageID _: UUID,
+        profileID _: UUID?,
         firmware _: PXECore.FirmwareMode,
         durationSeconds _: Int
     ) async throws -> StudioSnapshot { initialSnapshot }
