@@ -1,8 +1,10 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Slice J operator launcher. This script exercises only the already-running
-# PXEase data plane; it never enables a profile or creates qualification.
+# Slice J operator launcher. In canonical capture mode this script runs the
+# same-run preflight, asks the installed app for a bounded transient
+# qualification publication, waits for the full data plane, and only then
+# starts one firmware PXE client.
 project_root="${0:A:h:h}"
 evidence_base="${PXE_Q0_PRODUCT_EVIDENCE_BASE:-/Users/terry/Documents/PXE-Evidence}"
 interface_name="${PXE_Q0_PRODUCT_INTERFACE:-en7}"
@@ -23,6 +25,9 @@ capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
 nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
+seabios_code="${PXE_Q0_PRODUCT_SEABIOS_CODE:-/opt/homebrew/share/qemu/bios-256k.bin}"
+mini_tftp_root_override="${PXE_Q0_PRODUCT_MINI_TFTP_ROOT:-}"
+dnsmasq_config_live="${PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-/Library/Application Support/PXE Studio/State/dnsmasq.conf}"
 ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
 # Homebrew QEMU 11.0.3's x86_64 firmware manifest intentionally maps the
 # x86_64 code image to the i386-named NVRAM template. Keep this default aligned
@@ -37,7 +42,7 @@ Usage:
 Options:
   --interface <name>       Bridged interface (default: en7)
   --server <ipv4>          PXEase server address (default: 192.168.68.107)
-  --http-port <port>       PXEase HTTP port (default: 9091)
+  --http-port <port>       PXEase HTTP port (default: 9090)
   --mac <mac>              Unique QEMU client MAC address
   --firmware <seabios|uefi> Firmware path to exercise (default: seabios)
   --display <none|cocoa>  Guest presentation (default: none; cocoa opens the
@@ -50,18 +55,20 @@ Options:
   --disk-file <path>       Reuse an existing install disk instead of creating
                           one (resume an interrupted attended install)
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
-  --capture-duration <s>   Capture lifetime (5..2700 seconds; default: 120)
+  --capture-duration <s>   Capture lifetime (5..7200 seconds; default: 120)
   --capture-app <path>     Paired PXEase app to launch for capture mode
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
   --nic-rom <path>          Explicit NIC option ROM (SeaBIOS PXE or UEFI NIC firmware)
+  --seabios-code <path>     Explicit SeaBIOS firmware image
+  --mini-tftp-root <path>   Exact staged root used by the privileged mini-TFTP lane
   --ovmf-code <path>       UEFI code image
   --ovmf-vars <path>       UEFI vars template; copied before use
   --help                   Show this help
 
-Without --capture-image, the launcher requires an already-running PXEase server.
-With --capture-image, it launches the paired PXEase app in an explicit,
-owner-authorized bounded capture mode. It records the live menu, exact QEMU
+The canonical Pass 03 lane requires --capture-image. It launches the paired
+PXEase app in an explicit, owner-authorized bounded capture mode and records
+the live menu, exact QEMU
 command, serial output, process identity, and cleanup result. It does not
 accept qualification records or enable durable media publication.
 Run it from an attended Terminal when vmnet authorization is required.
@@ -111,6 +118,8 @@ while (($#)); do
     --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
     --qemu) qemu_bin="${2:?missing QEMU path}"; shift 2 ;;
     --nic-rom) nic_rom_override="${2:?missing NIC option ROM path}"; shift 2 ;;
+    --seabios-code) seabios_code="${2:?missing SeaBIOS firmware path}"; shift 2 ;;
+    --mini-tftp-root) mini_tftp_root_override="${2:?missing mini-TFTP root}"; shift 2 ;;
     --ovmf-code) ovmf_code="${2:?missing OVMF code path}"; shift 2 ;;
     --ovmf-vars) ovmf_vars="${2:?missing OVMF vars path}"; shift 2 ;;
     --help|-h) usage; exit 0 ;;
@@ -133,14 +142,21 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 7200 )) || fail "capture duration must be 5..7200 seconds"
   [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
 fi
+[[ -n "$capture_image_id" ]] || fail "canonical Pass 03 requires --capture-image"
 command -v curl >/dev/null || fail "curl is required"
 command -v shasum >/dev/null || fail "shasum is required"
 command -v awk >/dev/null || fail "awk is required"
+command -v python3 >/dev/null || fail "python3 is required"
 command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu_bin"
+qemu_bin="$(command -v "$qemu_bin")"
+qemu_bin="${qemu_bin:A}"
 if (( EUID != 0 )); then
   fail "vmnet-bridged requires an attended root-authorized Terminal; rerun this launcher with sudo"
 fi
 # Package installation is deliberately outside the Q0 transaction.
+if [[ "$firmware" == seabios ]]; then
+  [[ -f "$seabios_code" && ! -L "$seabios_code" ]] || fail "SeaBIOS firmware image is missing or symbolic: $seabios_code"
+fi
 if [[ "$firmware" == uefi ]]; then
   [[ -f "$ovmf_code" ]] || fail "UEFI code image not found: $ovmf_code"
   [[ -f "$ovmf_vars" ]] || fail "UEFI vars template not found: $ovmf_vars"
@@ -149,6 +165,7 @@ fi
 if [[ -z "$evidence_root" ]]; then
   evidence_root="$evidence_base/$(date -u +%Y-%m-%d)/q0-product-${firmware}-$(date -u +%Y%m%dT%H%M%SZ)"
 fi
+[[ ! -e "$evidence_root" ]] || fail "evidence root already exists; use one fresh unique destination: $evidence_root"
 mkdir -p "$evidence_root"
 evidence_root="${evidence_root:A}"
 menu_file="$evidence_root/menu.ipxe"
@@ -157,6 +174,10 @@ serial_log="$evidence_root/serial.log"
 manifest="$evidence_root/manifest.txt"
 cleanup_log="$evidence_root/cleanup.txt"
 topology_file="$evidence_root/data-plane-topology.txt"
+topology_json="$evidence_root/data-plane-topology.json"
+dnsmasq_config_evidence="$evidence_root/dnsmasq.conf"
+mini_tftp_evidence_root="$evidence_root/mini-tftp-live"
+installed_identity_file="$evidence_root/installed-identities.txt"
 vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
 
@@ -171,11 +192,12 @@ capture_app_user=""
 capture_launcher_pid=""
 capture_console_user=""
 capture_console_uid=""
+capture_console_gid=""
 capture_started=0
 capture_owned_pids=""
 # The in-process lane spawns PXEHTTPServer as a child of the capture app; the
 # launcher reaps any survivor of that executable as part of the owned set.
-capture_http_child_executable="/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEHTTPServer"
+capture_http_child_executable="$capture_app/Contents/Library/LaunchServices/PXEHTTPServer"
 phase0_preflight_root="$evidence_root/preflight"
 
 menu_contains_boot_entry() {
@@ -245,12 +267,28 @@ cleanup() {
       terminate_owned_process_pid "$capture_launcher_pid" "/bin/launchctl" "0"
     fi
   fi
+  local remaining_listeners=""
+  local remaining_capture_processes=""
+  local remaining_qemu_processes=""
+  for _ in {1..30}; do
+    remaining_listeners="$(/usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>/dev/null || true)"
+    remaining_capture_processes="$(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; fi)"
+    remaining_qemu_processes="$(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
+    if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && -z "$remaining_qemu_processes" ]]; then
+      break
+    fi
+    sleep 0.5
+  done
+  local transaction_cleanup_result="FAIL"
+  if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && -z "$remaining_qemu_processes" ]]; then
+    transaction_cleanup_result="PASS"
+  fi
   {
     print "ended-utc: $(date -u)"
     print "qemu-pid: ${qemu_pid:-none}"
     print "cleanup-status: $cleanup_state"
     print "owned-mac: $client_mac"
-    print "remaining-owned-processes: $(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
+    print "remaining-owned-processes: ${remaining_qemu_processes:-none}"
     print "capture-app-pid: ${capture_app_pid:-none}"
     print "capture-app-ruid: ${capture_app_ruid:-none}"
     print "capture-app-euid: ${capture_app_euid:-none}"
@@ -262,8 +300,23 @@ cleanup() {
     if [[ "$firmware" == uefi ]]; then
       print "ovmf-vars-runtime-sha256-after: $(shasum -a 256 "$vars_copy" 2>/dev/null | awk '{print $1}')"
     fi
-    print "remaining-capture-app-processes: $(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; else print none; fi)"
+    print "remaining-capture-app-processes: ${remaining_capture_processes:-none}"
+    print "remaining-transaction-listeners: ${remaining_listeners:-none}"
+    print "transaction-cleanup-result: $transaction_cleanup_result"
   } > "$cleanup_log"
+  {
+    print "captured-utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    print "transaction-listeners:"
+    print -r -- "${remaining_listeners:-none}"
+    print "transaction-processes:"
+    print -r -- "${remaining_capture_processes:-none}"
+    print -r -- "${remaining_qemu_processes:-none}"
+    print "persistent-helper:"
+    /bin/ps -axo pid,ppid,ruid,uid,user,command 2>&1 | \
+      /usr/bin/grep -F "PXEStudioDaemon --runner-only" | \
+      /usr/bin/grep -v grep || print none
+    print "result: $transaction_cleanup_result"
+  } > "$evidence_root/post-stop-topology.txt"
   # Service-side request evidence for the firmware acquisition leg. The daemon
   # log is root-only; the launcher is already root here.
   if [[ -r "/Library/Application Support/PXE Studio/Logs/dnsmasq.log" ]]; then
@@ -281,6 +334,18 @@ cleanup() {
         > "$evidence_root/service-events-${table_name}.tail" 2>/dev/null || true
     done
   fi
+  # The current app owns HTTP telemetry in its user data root. Retain that
+  # same-run ledger separately so exact menu/profile/kernel/initrd transfer
+  # observations are not confused with the runner's service-state ledger.
+  local app_events_db="${capture_home:-}/Library/Application Support/PXEase/State/service-events.sqlite3"
+  if [[ -n "${capture_home:-}" && -r "$app_events_db" ]] && command -v sqlite3 >/dev/null 2>&1; then
+    sqlite3 -readonly "$app_events_db" ".tables" > "$evidence_root/app-service-events.tables" 2>/dev/null || true
+    for table_name in $(sqlite3 -readonly "$app_events_db" ".tables" 2>/dev/null); do
+      sqlite3 -readonly "$app_events_db" \
+        "SELECT * FROM \"$table_name\" ORDER BY rowid DESC LIMIT 120;" \
+        > "$evidence_root/app-service-events-${table_name}.tail" 2>/dev/null || true
+    done
+  fi
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -295,24 +360,27 @@ if [[ -n "$capture_image_id" ]]; then
     fail "capture requires an active non-root console user"
   capture_console_uid="$(id -u "$capture_console_user" 2>/dev/null)" || \
     fail "could not resolve console user UID: $capture_console_user"
+  capture_console_gid="$(id -g "$capture_console_user" 2>/dev/null)" || \
+    fail "could not resolve console user GID: $capture_console_user"
   capture_home="$(dscl . -read "/Users/$capture_console_user" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
   [[ -n "$capture_home" && -d "$capture_home" ]] || fail "could not resolve console user home: $capture_console_user"
   [[ -x "$project_root/Scripts/q0-capture-process-pids.sh" ]] || fail "capture process matcher is unavailable"
 
-  # Close any prior user-facing app instance; the launchd-managed root helper
-  # is never killed here (PASS 10 discipline). The capture app stops any
-  # leftover service through its authenticated XPC path, and the daemon takes
-  # over a dead-owner service for the new capture.
-  /usr/bin/pkill -TERM -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
-  /usr/bin/pkill -TERM -f "Contents/Library/LaunchServices/PXEHTTPServer" 2>/dev/null || true
-  for _ in {1..10}; do
-    if ! /usr/bin/pgrep -f "Contents/MacOS/PXE Studio" >/dev/null 2>&1; then
-      break
-    fi
+  # Close only exact prior console-user app/HTTP processes selected by the
+  # reviewed matcher. The launchd-managed root helper is never killed here
+  # (PASS 10 discipline); its authenticated lease cleanup handles data-plane
+  # children after an app owner exits.
+  prior_capture_pids="$(capture_process_pids || true)"
+  for prior_capture_pid in ${(f)prior_capture_pids}; do
+    [[ -n "$prior_capture_pid" ]] || continue
+    terminate_owned_process_pid "$prior_capture_pid" "$capture_executable" "$capture_console_uid"
+  done
+  for _ in {1..20}; do
+    [[ -z "$(capture_process_pids || true)" ]] && break
     sleep 0.5
   done
-  /usr/bin/pkill -KILL -f "Contents/MacOS/PXE Studio" 2>/dev/null || true
-  /usr/bin/pkill -KILL -f "Contents/Library/LaunchServices/PXEHTTPServer" 2>/dev/null || true
+  [[ -z "$(capture_process_pids || true)" ]] || \
+    fail "an exact prior capture app/HTTP process survived bounded cleanup"
   sleep 1
 
   # Establish the same-transaction baseline only after prior user-facing
@@ -387,6 +455,353 @@ for attempt in {1..90}; do
 done
 (( ready )) || fail "PXEase did not expose a bootable menu, ProxyDHCP (UDP 4011), and TFTP (UDP 69) listeners within the bounded startup window"
 
+# Freeze the exact active ProxyDHCP configuration while its owning process is
+# still live. In the current split architecture this config must explicitly
+# omit dnsmasq TFTP; UDP 69 belongs to the privileged first-party mini-TFTP
+# server instead.
+[[ -f "$dnsmasq_config_live" && ! -L "$dnsmasq_config_live" ]] || \
+  fail "live dnsmasq configuration is missing or symbolic: $dnsmasq_config_live"
+cp -p "$dnsmasq_config_live" "$dnsmasq_config_evidence"
+/usr/bin/python3 - \
+  "$dnsmasq_config_live" "$dnsmasq_config_evidence" \
+  "$evidence_root/dnsmasq-config-validation.json" \
+  "$interface_name" "$server_address" "$http_port" <<'PYEOF'
+import datetime
+import hashlib
+import json
+import pathlib
+import sys
+
+live_path, captured_path, output_path, interface_name, server_address, http_port = sys.argv[1:]
+live = pathlib.Path(live_path)
+captured = pathlib.Path(captured_path)
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+live_digest = digest(live)
+captured_digest = digest(captured)
+if live_digest != captured_digest:
+    raise SystemExit("captured dnsmasq config does not match the live bytes")
+lines = [line.strip() for line in captured.read_text(encoding="utf-8").splitlines()]
+required = [
+    "interface=" + interface_name,
+    "dhcp-match=set:ipxe,175",
+    "dhcp-match=set:bios,option:client-arch,0",
+    "dhcp-boot=tag:ipxe,http://%s:%s/boot/menu.ipxe,,%s"
+    % (server_address, http_port, server_address),
+]
+missing = [line for line in required if line not in lines]
+if missing:
+    raise SystemExit("live dnsmasq config is missing required directives: " + ", ".join(missing))
+if not any(line.startswith("dhcp-range=") and ",proxy," in line for line in lines):
+    raise SystemExit("live dnsmasq config does not declare a proxy DHCP range")
+forbidden = [
+    line for line in lines
+    if line == "enable-tftp" or line.startswith("tftp-root=")
+]
+if forbidden:
+    raise SystemExit("dnsmasq unexpectedly owns TFTP: " + ", ".join(forbidden))
+record = {
+    "schema_version": "1.0",
+    "capture_point": "LIVE_SERVICE_READY_PRE_QEMU",
+    "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    "live_path": str(live),
+    "captured_path": captured.name,
+    "sha256": captured_digest,
+    "byte_count": captured.stat().st_size,
+    "required_directives_present": required,
+    "proxy_dhcp_range_present": True,
+    "dnsmasq_tftp_directives_absent": True,
+}
+pathlib.Path(output_path).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PYEOF
+
+# The app emits the exact manifest sent over authenticated XPC and the
+# privileged runner's post-bind receipt before service-started. Verify that
+# receipt against the same live root and copy those bytes while UDP 69 remains
+# owned by the runner. This is evidence of the actual serve allowlist, not a
+# post-Stop reconstruction from installed bundle expectations.
+mini_tftp_root="$mini_tftp_root_override"
+if [[ -z "$mini_tftp_root" && -n "${capture_home:-}" ]]; then
+  mini_tftp_root="$capture_home/Library/Application Support/PXEase/TFTP"
+fi
+[[ -n "$capture_image_id" ]] || fail "canonical mini-TFTP receipt capture requires --capture-image"
+[[ -n "$mini_tftp_root" ]] || fail "could not resolve the live mini-TFTP payload root"
+[[ -d "$mini_tftp_root" && ! -L "$mini_tftp_root" ]] || \
+  fail "live mini-TFTP payload root is missing or symbolic: $mini_tftp_root"
+/usr/bin/python3 - \
+  "$capture_app_log" "$mini_tftp_root" "$mini_tftp_evidence_root" \
+  "$project_root/Sources/PXECore/MiniTFTPPayloadManifest.swift" \
+  "$project_root/Sources/PXEServiceKit/MiniTFTP.swift" \
+  "$project_root/Sources/PXEStudioApp/InProcessStudioService.swift" <<'PYEOF'
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import stat
+import sys
+
+log_path = pathlib.Path(sys.argv[1])
+live_root = pathlib.Path(sys.argv[2])
+output_root = pathlib.Path(sys.argv[3])
+implementation_paths = [pathlib.Path(value) for value in sys.argv[4:]]
+marker = "qualification-capture: mini-tftp-installed="
+expected_names = {
+    "undionly.kpxe",
+    "snponly-unsigned.efi",
+    "ipxe-unsigned.efi",
+    "shimx64.efi",
+    "ipxe.efi",
+    "ipxe-signed.efi",
+    "wimboot",
+}
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+matches = [
+    line[len(marker):]
+    for line in log_path.read_text(encoding="utf-8", errors="strict").splitlines()
+    if line.startswith(marker)
+]
+if len(matches) != 1:
+    raise SystemExit("expected exactly one live mini-TFTP XPC receipt, found %d" % len(matches))
+receipt_record = json.loads(matches[0])
+if receipt_record.get("schemaVersion") != 1:
+    raise SystemExit("unsupported mini-TFTP evidence receipt schema")
+recorded_root = pathlib.Path(receipt_record.get("payloadRoot", ""))
+if recorded_root.resolve(strict=True) != live_root.resolve(strict=True):
+    raise SystemExit("mini-TFTP receipt payload root does not match the measured live root")
+manifest = receipt_record.get("manifest", {})
+receipt = receipt_record.get("receipt", {})
+if manifest.get("schemaVersion") != 1:
+    raise SystemExit("unsupported mini-TFTP payload manifest schema")
+entries = manifest.get("entries")
+if not isinstance(entries, list):
+    raise SystemExit("mini-TFTP receipt has no entry list")
+names = [entry.get("relativePath") for entry in entries]
+if len(names) != len(set(names)):
+    raise SystemExit("mini-TFTP manifest contains a duplicate path")
+if set(names) != expected_names:
+    raise SystemExit("mini-TFTP manifest does not equal the exact seven-file bootstrap allowlist")
+if receipt.get("boundPort") != 69:
+    raise SystemExit("mini-TFTP receipt did not bind UDP 69")
+if receipt.get("entryCount") != len(entries):
+    raise SystemExit("mini-TFTP receipt entry count does not match its manifest")
+observed_names = set(os.listdir(live_root))
+if observed_names != expected_names:
+    raise SystemExit("live mini-TFTP root contains missing or unexpected objects")
+
+payload_output = output_root / "payload"
+payload_output.mkdir(parents=True, exist_ok=False)
+verified_entries = []
+total_bytes = 0
+for entry in sorted(entries, key=lambda value: value["relativePath"]):
+    name = entry["relativePath"]
+    source = live_root / name
+    metadata = os.lstat(source)
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+        raise SystemExit("unsafe live mini-TFTP object: " + name)
+    byte_count = metadata.st_size
+    if byte_count <= 0 or byte_count > 16 * 1024 * 1024:
+        raise SystemExit("mini-TFTP object size is outside the sealed bound: " + name)
+    source_digest = digest(source)
+    if entry.get("byteCount") != byte_count or entry.get("sha256") != source_digest:
+        raise SystemExit("live mini-TFTP bytes do not match the XPC manifest: " + name)
+    destination = payload_output / name
+    shutil.copyfile(source, destination)
+    if destination.stat().st_size != byte_count or digest(destination) != source_digest:
+        raise SystemExit("retained mini-TFTP copy failed verification: " + name)
+    total_bytes += byte_count
+    verified_entries.append({
+        "relative_path": name,
+        "sha256": source_digest,
+        "byte_count": byte_count,
+        "live_uid": metadata.st_uid,
+        "live_gid": metadata.st_gid,
+        "live_mode": oct(stat.S_IMODE(metadata.st_mode)),
+        "live_link_count": metadata.st_nlink,
+    })
+if total_bytes > 64 * 1024 * 1024:
+    raise SystemExit("mini-TFTP payload exceeds the 64 MiB total bound")
+if receipt.get("totalPayloadBytes") != total_bytes:
+    raise SystemExit("mini-TFTP receipt byte total does not match the live payload")
+
+(output_root / "xpc-install-receipt.json").write_text(
+    json.dumps(receipt_record, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+verification = {
+    "schema_version": "1.0",
+    "capture_point": "LIVE_SERVICE_READY_PRE_QEMU",
+    "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    "source_root": str(live_root),
+    "receipt_log_artifact": log_path.name,
+    "bound_port": 69,
+    "entry_count": len(entries),
+    "total_payload_bytes": total_bytes,
+    "expected_allowlist": sorted(expected_names),
+    "observed_root_entries": sorted(observed_names),
+    "no_missing_files": True,
+    "no_unexpected_files": True,
+    "no_symbolic_or_multiply_linked_files": True,
+    "entries": verified_entries,
+    "serve_boundary_implementation": [
+        {"path": str(path), "sha256": digest(path), "byte_count": path.stat().st_size}
+        for path in implementation_paths
+    ],
+    "serve_boundary_basis": "The installed mini-TFTP implementation resolves only exact manifest entries and refuses writes/unknown paths; this record preserves the actual XPC manifest, runner receipt, live root, and retained bytes before QEMU launch.",
+}
+(output_root / "verification.json").write_text(
+    json.dumps(verification, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+PYEOF
+
+profile_urls="$(awk '$1 == "chain" && $2 ~ /^https?:\/\/[^[:space:]]+\/boot\/profile\/[0-9A-Fa-f-]+\.ipxe$/ { print $2 }' "$menu_file")"
+profile_url_count="$(print -r -- "$profile_urls" | /usr/bin/awk 'NF { count++ } END { print count + 0 }')"
+(( profile_url_count == 1 )) || fail "live capture menu did not select exactly one generated profile script"
+profile_url="$profile_urls"
+curl --fail --silent --show-error --max-time 8 "$profile_url" > "$evidence_root/profile.ipxe"
+publication_active="$(dirname "$mini_tftp_root")/Library/Boot/Active"
+/usr/bin/python3 - \
+  "$publication_active" "$menu_file" "$evidence_root/profile.ipxe" \
+  "$capture_image_id" "$server_address" "$http_port" \
+  "$evidence_root/publication-live" <<'PYEOF'
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import sys
+import urllib.parse
+
+active_path, menu_path, profile_path, image_id, server_address, http_port, output_path = sys.argv[1:]
+active = pathlib.Path(active_path)
+menu = pathlib.Path(menu_path)
+profile = pathlib.Path(profile_path)
+output = pathlib.Path(output_path)
+http_port = int(http_port)
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+if not active.is_symlink():
+    raise SystemExit("active publication is not an atomic generation symlink")
+generation = active.resolve(strict=True)
+if generation.parent.name != "Generations" or generation.parent.parent != active.parent:
+    raise SystemExit("active publication escapes the managed generation root")
+manifest_path = generation / "manifest.json"
+manifest_sha_path = generation / "manifest.sha256"
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+manifest_digest = digest(manifest_path)
+manifest_sha_fields = manifest_sha_path.read_text(encoding="utf-8").strip().split()
+if not manifest_sha_fields or manifest_sha_fields[0] != manifest_digest:
+    raise SystemExit("live publication manifest.sha256 does not authenticate manifest.json")
+if manifest.get("schemaVersion") != 3:
+    raise SystemExit("unsupported live publication manifest schema")
+if manifest.get("endpoint") != {"address": server_address, "port": http_port}:
+    raise SystemExit("live publication endpoint does not match the approved server")
+if manifest.get("imageIDs") != [image_id]:
+    raise SystemExit("live qualification publication is not scoped to the selected image")
+menu_entries = manifest.get("menuEntries", [])
+if len(menu_entries) != 1 or menu_entries[0].get("imageID") != image_id:
+    raise SystemExit("live publication does not contain exactly one selected image entry")
+profile_id = menu_entries[0].get("profileID")
+published_menu = generation / "menu.ipxe"
+published_profile = generation / "Profiles" / (profile_id + ".ipxe")
+scripts = {item["route"]: item for item in manifest.get("scripts", [])}
+expected_profile_route = "/boot/profile/" + profile_id + ".ipxe"
+for route, live_copy, published in (
+    ("/boot/menu.ipxe", menu, published_menu),
+    (expected_profile_route, profile, published_profile),
+):
+    expected = scripts.get(route)
+    if expected is None:
+        raise SystemExit("publication manifest omits generated script " + route)
+    for candidate in (live_copy, published):
+        if candidate.stat().st_size != expected["byteCount"] or digest(candidate) != expected["sha256"]:
+            raise SystemExit("generated script bytes do not match the live publication manifest: " + route)
+
+assets = []
+required_asset_suffixes = {"/casper/vmlinuz", "/casper/initrd"}
+observed_suffixes = set()
+for item in manifest.get("assets", []):
+    route = item.get("route", "")
+    if not route.startswith("/assets/" + image_id + "/"):
+        continue
+    source = generation / item["relativePath"]
+    row = {
+        "route": route,
+        "source_path": str(source),
+        "sha256": item["sha256"],
+        "byte_count": item["byteCount"],
+        "same_run_manifest_bound": True,
+        "live_bytes_rehashed": False,
+    }
+    if any(route.endswith(suffix) for suffix in required_asset_suffixes):
+        if source.stat().st_size != item["byteCount"] or digest(source) != item["sha256"]:
+            raise SystemExit("selected boot resource does not match the live publication manifest: " + route)
+        row["live_bytes_rehashed"] = True
+        observed_suffixes.add(next(suffix for suffix in required_asset_suffixes if route.endswith(suffix)))
+    assets.append(row)
+if observed_suffixes != required_asset_suffixes:
+    raise SystemExit("live publication omits the selected kernel or initrd")
+
+output.mkdir(parents=True, exist_ok=False)
+for source, destination in (
+    (manifest_path, output / "manifest.json"),
+    (manifest_sha_path, output / "manifest.sha256"),
+    (published_menu, output / "menu.ipxe"),
+    (published_profile, output / "profile.ipxe"),
+):
+    shutil.copyfile(source, destination)
+record = {
+    "schema_version": "1.0",
+    "capture_point": "LIVE_SERVICE_READY_PRE_QEMU",
+    "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    "active_symlink": str(active),
+    "generation_path": str(generation),
+    "generation_id": manifest.get("generationID"),
+    "operation_id": manifest.get("operationID"),
+    "catalog_revision": manifest.get("catalogRevision"),
+    "catalog_sha256": manifest.get("catalogSHA256"),
+    "image_id": image_id,
+    "profile_id": profile_id,
+    "endpoint": manifest["endpoint"],
+    "manifest_sha256": manifest_digest,
+    "menu_sha256": digest(output / "menu.ipxe"),
+    "profile_sha256": digest(output / "profile.ipxe"),
+    "assets": assets,
+}
+(output / "verification.json").write_text(
+    json.dumps(record, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+PYEOF
+
 # Retain the live current-tip service ownership immediately before QEMU starts.
 # This is intentionally raw host evidence; the manifest maps the observed rows
 # to HTTP, ProxyDHCP and TFTP roles without substituting historical topology.
@@ -395,10 +810,190 @@ done
   print "listeners:"
   /usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>&1 || true
   print "processes:"
-  /bin/ps -axo pid,ppid,ruid,euid,user,command 2>&1 | \
+  /bin/ps -axo pid,ppid,ruid,uid,user,command 2>&1 | \
     /usr/bin/grep -E 'PXEHTTPServer|PXEStudioDaemon|dnsmasq' | \
     /usr/bin/grep -v grep || true
 } > "$topology_file"
+
+http_listener_pid="$(/usr/sbin/lsof -nP -t -iTCP:"$http_port" -sTCP:LISTEN 2>/dev/null | \
+  /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
+  fail "HTTP listener did not resolve to exactly one live PID"
+proxydhcp_listener_pid="$(/usr/sbin/lsof -nP -t -iUDP:4011 2>/dev/null | \
+  /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
+  fail "ProxyDHCP listener did not resolve to exactly one live PID"
+tftp_listener_pid="$(/usr/sbin/lsof -nP -t -iUDP:69 2>/dev/null | \
+  /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
+  fail "mini-TFTP listener did not resolve to exactly one live PID"
+
+capture_helper_executable="$capture_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+capture_http_executable="$capture_app/Contents/Library/LaunchServices/PXEHTTPServer"
+capture_dnsmasq_executable="$capture_app/Contents/Resources/ThirdParty/dnsmasq"
+for required_executable in \
+  "$capture_executable" "$capture_helper_executable" \
+  "$capture_http_executable" "$capture_dnsmasq_executable"; do
+  [[ -x "$required_executable" && ! -L "$required_executable" ]] || \
+    fail "installed executable is missing or symbolic: $required_executable"
+done
+
+{
+  print "captured-utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  print "source-head: $(git -C "$project_root" rev-parse HEAD)"
+  /usr/bin/codesign -dv --verbose=4 "$capture_app" 2>&1 | \
+    /usr/bin/grep -E '^(Identifier|CDHash|TeamIdentifier)=' | \
+    /usr/bin/sed 's/^/app-/'
+  print "app-executable-sha256: $(shasum -a 256 "$capture_executable" | awk '{print $1}')"
+  /usr/bin/codesign -dv --verbose=4 "$capture_helper_executable" 2>&1 | \
+    /usr/bin/grep -E '^(Identifier|CDHash|TeamIdentifier)=' | \
+    /usr/bin/sed 's/^/helper-/'
+  print "helper-executable-sha256: $(shasum -a 256 "$capture_helper_executable" | awk '{print $1}')"
+  print "http-executable-sha256: $(shasum -a 256 "$capture_http_executable" | awk '{print $1}')"
+  print "dnsmasq-executable-sha256: $(shasum -a 256 "$capture_dnsmasq_executable" | awk '{print $1}')"
+  /usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>&1 | \
+    /usr/bin/sed 's/^/package-receipt-/'
+} > "$installed_identity_file"
+
+/usr/bin/python3 - \
+  "$topology_json" "$topology_file" "$interface_name" "$server_address" "$http_port" \
+  "$client_mac" "$http_listener_pid" "$proxydhcp_listener_pid" "$tftp_listener_pid" \
+  "$capture_app_pid" "$capture_console_uid" \
+  "$capture_http_executable" "$capture_dnsmasq_executable" "$capture_helper_executable" \
+  "$dnsmasq_config_live" "$dnsmasq_config_evidence" \
+  "$mini_tftp_evidence_root/xpc-install-receipt.json" <<'PYEOF'
+import datetime
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+
+(
+    output_path,
+    raw_topology_path,
+    interface_name,
+    server_address,
+    http_port,
+    client_mac,
+    http_pid,
+    proxy_pid,
+    tftp_pid,
+    app_pid,
+    console_uid,
+    http_executable,
+    proxy_executable,
+    helper_executable,
+    live_dnsmasq_config,
+    dnsmasq_config,
+    tftp_receipt,
+) = sys.argv[1:]
+http_port = int(http_port)
+http_pid, proxy_pid, tftp_pid, app_pid, console_uid = map(
+    int, (http_pid, proxy_pid, tftp_pid, app_pid, console_uid)
+)
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def process(pid, expected_executable, expected_uid):
+    output = subprocess.check_output(
+        [
+            "/bin/ps", "-p", str(pid),
+            "-o", "pid=,ppid=,ruid=,uid=,rgid=,gid=,user=,command=",
+        ],
+        text=True,
+    ).strip()
+    fields = output.split(None, 7)
+    if len(fields) != 8:
+        raise SystemExit("could not parse process identity for PID %d" % pid)
+    parsed = {
+        "pid": int(fields[0]),
+        "ppid": int(fields[1]),
+        "real_uid": int(fields[2]),
+        "effective_uid": int(fields[3]),
+        "real_gid": int(fields[4]),
+        "effective_gid": int(fields[5]),
+        "user": fields[6],
+        "command": fields[7],
+    }
+    if parsed["pid"] != pid or parsed["effective_uid"] != expected_uid:
+        raise SystemExit("unexpected credentials for PID %d" % pid)
+    if not (
+        parsed["command"] == expected_executable
+        or parsed["command"].startswith(expected_executable + " ")
+    ):
+        raise SystemExit("PID %d does not execute the expected installed binary" % pid)
+    parsed["executable"] = expected_executable
+    parsed["executable_sha256"] = digest(expected_executable)
+    return parsed
+
+
+http = process(http_pid, http_executable, console_uid)
+proxy = process(proxy_pid, proxy_executable, console_uid)
+tftp = process(tftp_pid, helper_executable, 0)
+if http["ppid"] != app_pid:
+    raise SystemExit("HTTP service is not a child of the exact capture app")
+if proxy["ppid"] != tftp_pid:
+    raise SystemExit("ProxyDHCP is not a child of the privileged runner")
+if "--conf-file=" + live_dnsmasq_config not in proxy["command"]:
+    raise SystemExit("ProxyDHCP command does not bind the measured dnsmasq config")
+if "--runner-only" not in tftp["command"]:
+    raise SystemExit("UDP 69 owner is not the launchd runner-only helper")
+
+config_sha = digest(dnsmasq_config)
+tftp_receipt_sha = digest(tftp_receipt)
+record = {
+    "schema_version": "1.0",
+    "capture_point": "LIVE_SERVICE_READY_PRE_QEMU",
+    "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    "interface": interface_name,
+    "server_address": server_address,
+    "client_mac": client_mac,
+    "raw_topology_artifact": pathlib.Path(raw_topology_path).name,
+    "services": [
+        {
+            "role": "HTTP",
+            "protocol": "TCP",
+            "address": server_address,
+            "port": http_port,
+            "owner_kind": "IN_PROCESS_USER_CHILD",
+            "spawn_boundary": "capture app -> PXEHTTPServer",
+            **http,
+            "config_sha256": None,
+        },
+        {
+            "role": "PROXY_DHCP",
+            "protocol": "UDP",
+            "address": "0.0.0.0",
+            "port": 4011,
+            "owner_kind": "RUNNER_SPAWNED_USER_CHILD",
+            "spawn_boundary": "launchd helper -> dnsmasq (drops to console user)",
+            **proxy,
+            "config_sha256": config_sha,
+            "config_artifact": pathlib.Path(dnsmasq_config).name,
+        },
+        {
+            "role": "TFTP",
+            "protocol": "UDP",
+            "address": "0.0.0.0",
+            "port": 69,
+            "owner_kind": "PRIVILEGED_RUNNER_IN_PROCESS",
+            "spawn_boundary": "launchd helper in-process MiniTFTPServer",
+            **tftp,
+            "config_sha256": tftp_receipt_sha,
+            "config_artifact": "mini-tftp-live/xpc-install-receipt.json",
+        },
+    ],
+}
+pathlib.Path(output_path).write_text(
+    json.dumps(record, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+PYEOF
 
 # Clean up any lingering QEMU process on this MAC from a previous aborted run.
 if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
@@ -413,6 +1008,7 @@ fi
 
 nic_rom_path="$nic_rom_override"
 nic_rom_sha256=""
+seabios_sha256=""
 if [[ "$firmware" == seabios ]]; then
   # SeaBIOS has no built-in NIC PXE implementation in this fixture. Bind the
   # exact legacy iPXE NIC ROM at the QEMU device boundary so its origin is
@@ -420,6 +1016,7 @@ if [[ "$firmware" == seabios ]]; then
   [[ -n "$nic_rom_path" ]] || nic_rom_path="/opt/homebrew/share/qemu/pxe-e1000.rom"
   [[ -f "$nic_rom_path" ]] || fail "SeaBIOS NIC option ROM not found: $nic_rom_path"
   nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+  seabios_sha256="$(shasum -a 256 "$seabios_code" | awk '{print $1}')"
 fi
 if (( boot_transient )); then
   nic_device_arg="e1000,netdev=net0,mac=$client_mac"
@@ -459,6 +1056,9 @@ qemu_args=(
   -device "$nic_device_arg"
   -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
 )
+if [[ "$firmware" == seabios ]]; then
+  qemu_args+=(-bios "$seabios_code")
+fi
 if (( boot_transient )); then
   qemu_args+=(-boot once=n)
 fi
@@ -510,6 +1110,10 @@ fi
   print "healthz-sha256: $(shasum -a 256 "$health_file" | awk '{print $1}')"
   print "menu-url: $menu_url"
   print "menu-sha256: $(shasum -a 256 "$menu_file" | awk '{print $1}')"
+  print "profile-url: $profile_url"
+  print "profile-sha256: $(shasum -a 256 "$evidence_root/profile.ipxe" | awk '{print $1}')"
+  print "publication-verification: $evidence_root/publication-live/verification.json"
+  print "publication-verification-sha256: $(shasum -a 256 "$evidence_root/publication-live/verification.json" | awk '{print $1}')"
   print "publication-generation: not exposed by the HTTP health/menu contract"
   if menu_contains_boot_entry; then
     print "menu-eligibility: at least one boot entry present"
@@ -519,7 +1123,11 @@ fi
   print "qemu-version: $("$qemu_bin" --version | head -n 1)"
   print "qemu-path: $(command -v "$qemu_bin")"
   print "qemu-sha256: $(shasum -a 256 "$(command -v "$qemu_bin")" | awk '{print $1}')"
-  if [[ "$firmware" == uefi ]]; then
+  if [[ "$firmware" == seabios ]]; then
+    print "seabios-code-path: $seabios_code"
+    print "seabios-code-sha256: $seabios_sha256"
+    print "seabios-code-byte-count: $(stat -f '%z' "$seabios_code")"
+  else
     print "ovmf-code-path: $ovmf_code"
     print "ovmf-code-sha256: $(shasum -a 256 "$ovmf_code" | awk '{print $1}')"
     print "ovmf-vars-template-path: $ovmf_vars"
@@ -530,6 +1138,15 @@ fi
   print "nic-rom-path: ${nic_rom_path:-none}"
   print "nic-rom-sha256: ${nic_rom_sha256:-none}"
   print "nic-rom-role: ${nic_rom_path:+NIC_BOOT_FIRMWARE}"
+  print "dnsmasq-config-live-path: $dnsmasq_config_live"
+  print "dnsmasq-config-artifact: $dnsmasq_config_evidence"
+  print "dnsmasq-config-sha256: $(shasum -a 256 "$dnsmasq_config_evidence" | awk '{print $1}')"
+  print "mini-tftp-xpc-receipt: $mini_tftp_evidence_root/xpc-install-receipt.json"
+  print "mini-tftp-xpc-receipt-sha256: $(shasum -a 256 "$mini_tftp_evidence_root/xpc-install-receipt.json" | awk '{print $1}')"
+  print "mini-tftp-verification: $mini_tftp_evidence_root/verification.json"
+  print "mini-tftp-verification-sha256: $(shasum -a 256 "$mini_tftp_evidence_root/verification.json" | awk '{print $1}')"
+  print "data-plane-topology-json: $topology_json"
+  print "data-plane-topology-json-sha256: $(shasum -a 256 "$topology_json" | awk '{print $1}')"
   print -n "command:"
   printf ' %q' "${qemu_args[@]}"
   print
@@ -584,6 +1201,7 @@ PYEOF
 # is retried briefly instead of racing the guest's option-ROM scan.
 (
   /usr/bin/python3 - "$evidence_root/qmp.sock" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" <<'PYEOF'
+import datetime
 import json
 import socket
 import sys
@@ -629,7 +1247,7 @@ stream.flush()
 read_response(stream)
 
 queries = {}
-for command in ("query-version", "query-block", "query-pci"):
+for command in ("query-status", "query-version", "query-block", "query-pci"):
     stream.write(json.dumps({"execute": command}).encode("utf-8") + b"\n")
     stream.flush()
     queries[command] = read_response(stream)
@@ -641,11 +1259,12 @@ for attempt in range(8):
     stream.flush()
     candidate = read_response(stream)
     returned = candidate.get("return")
-    if isinstance(returned, list) and returned:
+    if returned not in (None, {}, [], ""):
         rom_response = candidate
         break
     if "error" in candidate:
         rom_command = "x-query-roms"
+        continue
     time.sleep(2.0)
 queries[rom_command] = rom_response if rom_response is not None else candidate
 
@@ -654,6 +1273,7 @@ with open(out_path, "w", encoding="utf-8") as handle:
         {
             "schema_version": "1.0",
             "capture_point": "QEMU_RUNNING_QMP",
+            "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
             "transaction_id": transaction_id,
             "pid": pid,
             "queries": queries,
@@ -724,5 +1344,117 @@ if [[ ! -s "$evidence_root/qemu-runtime-qmp.json" ]]; then
   print -u2 -- "q0-product-transaction: QMP runtime-state capture was not retained"
   exit 65
 fi
+/usr/bin/python3 - \
+  "$evidence_root/qemu-runtime-qmp.json" "$evidence_root/qemu-effective-argv.json" \
+  "$evidence_root/qmp-validation.json" "$transaction_id" "$qemu_pid" \
+  "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" <<'PYEOF'
+import datetime
+import json
+import pathlib
+import sys
+
+(
+    qmp_path,
+    argv_path,
+    output_path,
+    transaction_id,
+    qemu_pid,
+    qemu_executable,
+    interface_name,
+    client_mac,
+    nic_rom_path,
+    seabios_path,
+) = sys.argv[1:]
+qemu_pid = int(qemu_pid)
+qmp = json.loads(pathlib.Path(qmp_path).read_text(encoding="utf-8"))
+effective = json.loads(pathlib.Path(argv_path).read_text(encoding="utf-8"))
+if qmp.get("capture_point") != "QEMU_RUNNING_QMP":
+    raise SystemExit("QMP artifact has the wrong capture point")
+if qmp.get("transaction_id") != transaction_id or qmp.get("pid") != qemu_pid:
+    raise SystemExit("QMP artifact is not bound to the spawned transaction")
+if effective.get("transaction_id") != transaction_id or effective.get("pid") != qemu_pid:
+    raise SystemExit("effective argv artifact is not bound to the spawned transaction")
+queries = qmp.get("queries", {})
+for required in ("query-status", "query-version", "query-block", "query-pci"):
+    if required not in queries or "return" not in queries[required]:
+        raise SystemExit("QMP artifact is missing a successful " + required)
+status = queries["query-status"]["return"]
+if status.get("status") != "running" or status.get("running") is not True:
+    raise SystemExit("QMP query-status was not captured while the guest was running")
+
+pci_buses = queries["query-pci"]["return"]
+pci_devices = [
+    device
+    for bus in pci_buses
+    for device in bus.get("devices", [])
+]
+if not any(
+    device.get("class_info", {}).get("desc") == "Ethernet controller"
+    and device.get("id", {}).get("vendor") == 0x8086
+    and device.get("id", {}).get("device") == 0x100E
+    for device in pci_devices
+):
+    raise SystemExit("QMP PCI state does not contain the configured Intel e1000 NIC")
+
+rom_queries = [name for name in ("query-option-roms", "x-query-roms") if name in queries]
+if len(rom_queries) != 1 or "return" not in queries[rom_queries[0]]:
+    raise SystemExit("QMP artifact does not retain a successful firmware ROM query")
+rom_state = json.dumps(queries[rom_queries[0]]["return"], sort_keys=True)
+if pathlib.Path(seabios_path).name not in rom_state:
+    raise SystemExit("QMP firmware ROM map does not identify the selected SeaBIOS image")
+
+argv = effective.get("argv")
+if not isinstance(argv, list) or not argv or argv[0] != qemu_executable:
+    raise SystemExit("effective QEMU argv does not start with the measured executable")
+for prohibited in ("-kernel", "-initrd", "-append", "-cdrom"):
+    if prohibited in argv:
+        raise SystemExit("effective QEMU argv contains prohibited host shortcut " + prohibited)
+if "-bios" not in argv or argv[argv.index("-bios") + 1] != seabios_path:
+    raise SystemExit("effective QEMU argv does not bind the measured SeaBIOS image")
+if "-machine" not in argv or argv[argv.index("-machine") + 1] != "q35,accel=tcg":
+    raise SystemExit("effective QEMU argv does not bind q35 TCG")
+if "-netdev" not in argv or argv[argv.index("-netdev") + 1] != "vmnet-bridged,id=net0,ifname=" + interface_name:
+    raise SystemExit("effective QEMU argv does not bind the approved bridged interface")
+if "-device" not in argv:
+    raise SystemExit("effective QEMU argv has no explicit NIC device")
+device = argv[argv.index("-device") + 1]
+for required in (
+    "e1000",
+    "netdev=net0",
+    "mac=" + client_mac,
+    "romfile=" + nic_rom_path,
+    "bootindex=1",
+):
+    if required not in device:
+        raise SystemExit("effective QEMU NIC argument is missing " + required)
+
+record = {
+    "schema_version": "1.0",
+    "validated_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+    "transaction_id": transaction_id,
+    "pid": qemu_pid,
+    "query_status": status,
+    "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", rom_queries[0]],
+    "e1000_pci_identity": {"vendor": "8086", "device": "100e"},
+    "seabios_rom_name": pathlib.Path(seabios_path).name,
+    "effective_argv_fail_closed": True,
+    "direct_host_shortcut_present": False,
+}
+pathlib.Path(output_path).write_text(
+    json.dumps(record, indent=2, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+PYEOF
+if ! /usr/bin/grep -q '^transaction-cleanup-result: PASS$' "$cleanup_log"; then
+  print -u2 -- "q0-product-transaction: transaction-owned process/listener cleanup did not pass"
+  exit 65
+fi
 print "qemu-exit-status: $qemu_status" >> "$manifest"
-print "transaction-finished: $(date -u)"
+print "qmp-validation: $evidence_root/qmp-validation.json" >> "$manifest"
+print "qmp-validation-sha256: $(shasum -a 256 "$evidence_root/qmp-validation.json" | awk '{print $1}')" >> "$manifest"
+transaction_completed_utc="$(date -u)"
+print "transaction-completed-utc: $transaction_completed_utc" >> "$manifest"
+print "evidence-owner-handoff: uid=$capture_console_uid gid=$capture_console_gid root=$evidence_root" >> "$cleanup_log"
+/usr/sbin/chown -R "$capture_console_uid:$capture_console_gid" "$evidence_root" || \
+  fail "could not hand the exact evidence root back to the console user"
+print "transaction-finished: $transaction_completed_utc"

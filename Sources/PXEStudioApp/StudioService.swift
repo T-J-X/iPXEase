@@ -295,11 +295,15 @@ final class ProductionStudioService: StudioServiceFacade {
     func installMiniTFTPPayload(
         manifest: MiniTFTPPayloadManifest,
         payloadRoot: URL
-    ) async throws {
+    ) async throws -> MiniTFTPPayloadInstallResult {
         try await connect()
-        _ = try await client.send(payload: .installMiniTFTPPayload(
+        let response = try await client.send(payload: .installMiniTFTPPayload(
             DaemonMiniTFTPPayloadInstall(manifest: manifest, payloadRoot: payloadRoot)
         ))
+        guard case .miniTFTPPayloadInstalled(let result) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return result
     }
 
     func clearMiniTFTPPayload() async throws {

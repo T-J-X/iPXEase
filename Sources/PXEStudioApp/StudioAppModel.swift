@@ -148,6 +148,7 @@ private enum QualificationCapturePreflightError: LocalizedError {
     case unavailable
     case failedChecks([String])
     case routerDHCPMissing
+    case serviceReadinessTimedOut
 
     var errorDescription: String? {
         switch self {
@@ -157,6 +158,8 @@ private enum QualificationCapturePreflightError: LocalizedError {
             "Qualification capture preflight failed: \(checks.joined(separator: "; "))."
         case .routerDHCPMissing:
             "Qualification capture preflight did not produce a current Router DHCP check."
+        case .serviceReadinessTimedOut:
+            "Qualification capture started the service, but it did not become fully Online within 30 seconds."
         }
     }
 }
@@ -1264,6 +1267,18 @@ final class StudioAppModel {
                     firmware: request.firmware,
                     durationSeconds: request.durationSeconds
                 ))
+                qualificationCaptureLog(
+                    "server-start-complete phase=\(String(describing: snapshot.phase)) " +
+                    "status=\(snapshot.statusMessage ?? "none")"
+                )
+                for _ in 0..<30 {
+                    if snapshot.phase == .online { break }
+                    try await Task.sleep(for: .seconds(1))
+                    applySnapshot(try await service.refreshSnapshot())
+                }
+                guard snapshot.phase == .online else {
+                    throw QualificationCapturePreflightError.serviceReadinessTimedOut
+                }
                 qualificationCaptureLog(
                     "service-started phase=\(String(describing: snapshot.phase)) " +
                     "status=\(snapshot.statusMessage ?? "none")"

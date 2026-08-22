@@ -18,6 +18,14 @@ import PXEServiceKit
 final class InProcessStudioService: StudioServiceFacade {
     private static let environmentKey = "PXEASE_IN_PROCESS_ROOT"
 
+    private struct MiniTFTPEvidenceRecord: Codable {
+        var schemaVersion: Int
+        var capturedAt: Date
+        var payloadRoot: String
+        var manifest: MiniTFTPPayloadManifest
+        var receipt: MiniTFTPPayloadInstallResult
+    }
+
     private let baseRoot: URL
     private let runtime: DaemonServiceRuntime
     private let runner: ProductionStudioService
@@ -346,9 +354,41 @@ final class InProcessStudioService: StudioServiceFacade {
             ))
         }
         guard !entries.isEmpty else { return }
-        try await runner.installMiniTFTPPayload(
-            manifest: MiniTFTPPayloadManifest(entries: entries),
+        let manifest = MiniTFTPPayloadManifest(entries: entries)
+        let receipt = try await runner.installMiniTFTPPayload(
+            manifest: manifest,
             payloadRoot: tftpRoot
+        )
+        guard receipt.boundPort == 69,
+              receipt.entryCount == manifest.entries.count,
+              receipt.totalPayloadBytes == manifest.totalPayloadBytes else {
+            throw ServiceError.invalidConfiguration(
+                "The privileged mini-TFTP install receipt did not match the sealed payload manifest."
+            )
+        }
+
+        // Qualification capture retains stdout/stderr verbatim. Emit the exact
+        // manifest handed over XPC and the runner's post-bind receipt so a
+        // canonical run can prove the live serve boundary without reconstructing
+        // it from the directory after Stop.
+        let evidence = MiniTFTPEvidenceRecord(
+            schemaVersion: 1,
+            capturedAt: Date(),
+            payloadRoot: tftpRoot.standardizedFileURL.path,
+            manifest: manifest,
+            receipt: receipt
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let encoded = try encoder.encode(evidence)
+        guard let line = String(data: encoded, encoding: .utf8) else {
+            throw ServiceError.invalidConfiguration(
+                "The mini-TFTP evidence receipt could not be encoded."
+            )
+        }
+        FileHandle.standardError.write(
+            Data("qualification-capture: mini-tftp-installed=\(line)\n".utf8)
         )
     }
 
