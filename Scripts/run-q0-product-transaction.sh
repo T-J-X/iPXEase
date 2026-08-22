@@ -7,7 +7,7 @@ project_root="${0:A:h:h}"
 evidence_base="${PXE_Q0_PRODUCT_EVIDENCE_BASE:-/Users/terry/Documents/PXE-Evidence}"
 interface_name="${PXE_Q0_PRODUCT_INTERFACE:-en7}"
 server_address="${PXE_Q0_PRODUCT_SERVER:-192.168.68.107}"
-http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9091}"
+http_port="${PXE_Q0_PRODUCT_HTTP_PORT:-9090}"
 client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
 firmware="seabios"
 display_mode="none"
@@ -140,10 +140,7 @@ command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu
 if (( EUID != 0 )); then
   fail "vmnet-bridged requires an attended root-authorized Terminal; rerun this launcher with sudo"
 fi
-latest_pkg="$(/bin/ls -1t "$project_root/dist/local-helper/"PXEStudio-local-helper-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
-if [[ -n "$latest_pkg" && -f "$latest_pkg" ]]; then
-  /usr/sbin/installer -pkg "$latest_pkg" -target / >/dev/null 2>&1 || true
-fi
+# Package installation is deliberately outside the Q0 transaction.
 if [[ "$firmware" == uefi ]]; then
   [[ -f "$ovmf_code" ]] || fail "UEFI code image not found: $ovmf_code"
   [[ -f "$ovmf_vars" ]] || fail "UEFI vars template not found: $ovmf_vars"
