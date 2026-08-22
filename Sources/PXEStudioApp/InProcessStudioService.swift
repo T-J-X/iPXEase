@@ -174,10 +174,22 @@ final class InProcessStudioService: StudioServiceFacade {
         } else {
             presentation = ("Not configured", "—", "—")
         }
+        let services = StudioServiceKind.allCases.map { kind in
+            if (kind == .proxyDHCP || kind == .tftp), let runnerService = runnerServices[kind] {
+                return runnerService
+            }
+            guard let component = componentByKind[StudioSnapshotPresentation.coreKind(kind)] else {
+                return StudioSnapshotPresentation.unavailableService(
+                    kind: kind,
+                    observedAt: backend.updatedAt
+                )
+            }
+            return StudioSnapshotPresentation.adaptService(component, kind: kind)
+        }
         var adapted = StudioSnapshot(
             connectionState: .available,
             serviceInstanceID: backend.instanceID,
-            phase: StudioSnapshotPresentation.adaptPhase(backend.state),
+            phase: Self.combinedPhase(backendState: backend.state, services: services),
             statusMessage: backend.statusMessage,
             serverAddress: presentation.serverAddress,
             selectedInterface: presentation.selectedInterface,
@@ -188,18 +200,7 @@ final class InProcessStudioService: StudioServiceFacade {
             },
             activeBootMenu: backend.activeBootMenu,
             sessions: sessions,
-            services: StudioServiceKind.allCases.map { kind in
-                if (kind == .proxyDHCP || kind == .tftp), let runnerService = runnerServices[kind] {
-                    return runnerService
-                }
-                guard let component = componentByKind[StudioSnapshotPresentation.coreKind(kind)] else {
-                    return StudioSnapshotPresentation.unavailableService(
-                        kind: kind,
-                        observedAt: backend.updatedAt
-                    )
-                }
-                return StudioSnapshotPresentation.adaptService(component, kind: kind)
-            },
+            services: services,
             throughput: throughput,
             sessionTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.sessions.availability),
             throughputTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.throughput.availability),
@@ -223,6 +224,32 @@ final class InProcessStudioService: StudioServiceFacade {
         throughputHistory = throughput
         snapshot = adapted
         return adapted
+    }
+
+    nonisolated static func combinedPhase(
+        backendState: PXECore.ServiceState,
+        services: [StudioServiceState]
+    ) -> StudioServerPhase {
+        switch backendState {
+        case .stopped: return .offline
+        case .starting: return .starting
+        case .stopping: return .stopping
+        case .degraded, .failed: return .degraded
+        case .running:
+            let requiredKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp, .http]
+            let required = services.filter { requiredKinds.contains($0.kind) }
+            guard required.count == requiredKinds.count else { return .degraded }
+            if required.allSatisfy(\.isHealthy) { return .online }
+            if required.contains(where: {
+                $0.observationAvailability != .available
+                    || $0.lifecycle == .unavailable
+                    || $0.lifecycle == .stopped
+                    || $0.lifecycle == .failed
+            }) {
+                return .degraded
+            }
+            return .starting
+        }
     }
 
     private func refresh() async throws -> StudioSnapshot {

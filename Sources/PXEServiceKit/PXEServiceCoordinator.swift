@@ -57,6 +57,7 @@ public actor PXEServiceCoordinator {
     private var startedAt: Date?
     private var lastError: String?
     private var activeGeneration: String?
+    private var dnsmasqHostsTFTP = false
     private var components: [ServiceComponentKind: ComponentRecord]
     private var expiryTask: Task<Void, Never>?
     private var stopWaiters: [CheckedContinuation<Void, any Error>] = []
@@ -103,8 +104,10 @@ public actor PXEServiceCoordinator {
         state = .starting
         lastError = nil
         activeGeneration = configuration.activeGeneration
+        dnsmasqHostsTFTP = !configuration.proxyDHCP.runsWithoutPrivileges
+            && configuration.proxyDHCP.dropsToUserAccount == nil
         configureComponents(for: configuration, at: startAt)
-        var startupFailureKinds: Set<ServiceComponentKind> = [.proxyDHCP, .tftp]
+        var startupFailureKinds = dnsmasqOwnedComponentKinds
         do {
             if let dnsmasq {
                 _ = try await dnsmasq.preflight(configuration.proxyDHCP)
@@ -116,12 +119,14 @@ public actor PXEServiceCoordinator {
                 observeRunning(.http, process: httpObservation)
             }
             do {
-                startupFailureKinds = [.proxyDHCP, .tftp]
+                startupFailureKinds = dnsmasqOwnedComponentKinds
                 if let dnsmasq {
                     try await dnsmasq.start(configuration.proxyDHCP)
                     let dnsmasqObservation = await dnsmasq.observation()
                     observeRunning(.proxyDHCP, process: dnsmasqObservation)
-                    observeRunning(.tftp, process: dnsmasqObservation)
+                    if dnsmasqHostsTFTP {
+                        observeRunning(.tftp, process: dnsmasqObservation)
+                    }
                 }
             } catch {
                 if let http {
@@ -251,6 +256,75 @@ public actor PXEServiceCoordinator {
         }
     }
 
+    /// Records the first-party mini-TFTP listener that is hosted inside the
+    /// privileged runner rather than by dnsmasq. The caller supplies the
+    /// post-bind port receipt, so a configured UDP 69 endpoint cannot be
+    /// reported as running before the socket is actually bound.
+    public func observeExternalTFTPBound(
+        processIdentifier: Int32,
+        boundPort: UInt16,
+        at date: Date = Date()
+    ) throws {
+        guard !dnsmasqHostsTFTP else {
+            throw ServiceError.invalidConfiguration(
+                "An external mini-TFTP listener cannot replace dnsmasq-owned TFTP."
+            )
+        }
+        guard state == .running else { throw ServiceError.serviceNotRunning }
+        guard processIdentifier > 0,
+              components[.tftp]?.bindEndpoints.contains(where: {
+                  $0.transport == .udp && $0.port == Int(boundPort)
+              }) == true else {
+            throw ServiceError.invalidConfiguration(
+                "The mini-TFTP process or bound port does not match the configured TFTP endpoint."
+            )
+        }
+        transitionComponent(
+            .tftp,
+            to: .running,
+            processIdentifier: processIdentifier,
+            at: date,
+            error: nil,
+            evidence: ServiceHealthEvidence(
+                kind: .processRunning,
+                summary: "The privileged runner observed mini-TFTP bound to UDP \(boundPort) in PID \(processIdentifier).",
+                observedAt: date
+            )
+        )
+    }
+
+    public func observeExternalTFTPStopped(at date: Date = Date()) {
+        guard !dnsmasqHostsTFTP, state == .running || state == .starting else { return }
+        transitionComponent(
+            .tftp,
+            to: .stopped,
+            processIdentifier: nil,
+            at: date,
+            error: nil,
+            evidence: ServiceHealthEvidence(
+                kind: .notObserved,
+                summary: "The privileged mini-TFTP listener is stopped.",
+                observedAt: date
+            )
+        )
+    }
+
+    public func observeExternalTFTPFailure(_ message: String, at date: Date = Date()) {
+        guard !dnsmasqHostsTFTP else { return }
+        transitionComponent(
+            .tftp,
+            to: .failed,
+            processIdentifier: nil,
+            at: date,
+            error: message,
+            evidence: ServiceHealthEvidence(
+                kind: .processExited,
+                summary: "The privileged mini-TFTP listener failed: \(message)",
+                observedAt: date
+            )
+        )
+    }
+
     private func stopInternal(
         preservingFailures: Set<ServiceComponentKind> = [],
         aggregateFailure: String? = nil
@@ -294,7 +368,7 @@ public actor PXEServiceCoordinator {
                 try await dnsmasq.stop(grace: .seconds(3))
             } catch {
                 failures.append("dnsmasq: \(error.localizedDescription)")
-                markStopFailure([.proxyDHCP, .tftp], error: error, at: Date())
+                markStopFailure(dnsmasqOwnedComponentKinds, error: error, at: Date())
             }
         }
         if let http {
@@ -348,6 +422,7 @@ public actor PXEServiceCoordinator {
             lastError = aggregateFailure
             startedAt = nil
             activeGeneration = nil
+            dnsmasqHostsTFTP = false
             completeStopWaiters(with: .success(()))
             return
         }
@@ -380,7 +455,9 @@ public actor PXEServiceCoordinator {
         let httpObservation = await http?.observation(at: observedAt)
         if let dnsmasqObservation, dnsmasqObservation.isRunning {
             observeRunning(.proxyDHCP, process: dnsmasqObservation)
-            observeRunning(.tftp, process: dnsmasqObservation)
+            if dnsmasqHostsTFTP {
+                observeRunning(.tftp, process: dnsmasqObservation)
+            }
         }
         if let httpObservation, httpObservation.isRunning {
             observeRunning(.http, process: httpObservation)
@@ -398,8 +475,8 @@ public actor PXEServiceCoordinator {
                 .filter { !$0.isEmpty }.joined(separator: ": ")
             var failedKinds = Set<ServiceComponentKind>()
             if !dnsmasqHealthy, let dnsmasqObservation {
-                failedKinds.formUnion([.proxyDHCP, .tftp])
-                markUnexpectedExit([.proxyDHCP, .tftp], process: dnsmasqObservation, message: message)
+                failedKinds.formUnion(dnsmasqOwnedComponentKinds)
+                markUnexpectedExit(dnsmasqOwnedComponentKinds, process: dnsmasqObservation, message: message)
             }
             if !httpHealthy, let httpObservation {
                 failedKinds.insert(.http)
@@ -413,6 +490,10 @@ public actor PXEServiceCoordinator {
             }
             return
         }
+    }
+
+    private var dnsmasqOwnedComponentKinds: Set<ServiceComponentKind> {
+        dnsmasqHostsTFTP ? [.proxyDHCP, .tftp] : [.proxyDHCP]
     }
 
     private func configureComponents(for configuration: BackendStartConfiguration, at date: Date) {

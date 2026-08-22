@@ -567,13 +567,14 @@ def main() -> int:
         if isinstance(payload.get("serviceChanged"), dict)
         and payload["serviceChanged"].get("_0", {}).get("lifecycle") == "running"
     ]
-    runner_pid = services_by_role["TFTP"]["pid"]
     for kind in ("proxyDHCP", "tftp"):
+        role = "PROXY_DHCP" if kind == "proxyDHCP" else "TFTP"
+        expected_pid = services_by_role[role]["pid"]
         if not any(
-            row.get("kind") == kind and row.get("processIdentifier") == runner_pid
+            row.get("kind") == kind and row.get("processIdentifier") == expected_pid
             for row in running_service_rows
         ):
-            fail(f"same-run runner ledger does not bind {kind} to privileged PID {runner_pid}")
+            fail(f"same-run runner ledger does not bind {kind} to its live role PID {expected_pid}")
     scripts_by_route = {
         row.get("route"): row
         for row in publication_manifest.get("scripts", [])

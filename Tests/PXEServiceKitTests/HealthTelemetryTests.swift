@@ -88,6 +88,48 @@ func singleChildFailureEvidence() async throws {
     try? await coordinator.shutdown()
 }
 
+@Test("externally hosted mini-TFTP is attributed to the helper PID")
+func externalMiniTFTPOwnershipEvidence() async throws {
+    let root = try healthTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let smb = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: root.appendingPathComponent("shares.json"),
+        runner: SuccessfulHealthCommandRunner()
+    )
+    let coordinator = PXEServiceCoordinator(dnsmasq: nil, http: nil, smb: smb)
+    let proxy = ProxyDHCPConfiguration(
+        interfaceName: "en7",
+        subnetNetwork: "192.168.50.0",
+        subnetMask: "255.255.255.0",
+        serverAddress: "192.168.50.2",
+        httpPort: 8080,
+        tftpRoot: root,
+        runsWithoutPrivileges: true
+    )
+    _ = try await coordinator.start(BackendStartConfiguration(
+        proxyDHCP: proxy,
+        httpProcess: ChildProcessConfiguration(
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            arguments: []
+        ),
+        ownerPID: 42
+    ))
+
+    try await coordinator.observeExternalTFTPBound(
+        processIdentifier: 7_331,
+        boundPort: 69
+    )
+    let running = await coordinator.snapshot()
+    let tftp = try #require(running.services.first { $0.kind == .tftp })
+    #expect(tftp.lifecycle == .running)
+    #expect(tftp.processIdentifier == 7_331)
+    #expect(tftp.healthEvidence.last?.summary.contains("privileged runner") == true)
+    #expect(running.services.first { $0.kind == .proxyDHCP }?.processIdentifier == nil)
+
+    try await coordinator.shutdown()
+}
+
 @Test("daemon snapshot reports stopped service evidence without inventing session or rate telemetry")
 func daemonHealthTelemetryContract() async throws {
     let root = try healthTemporaryDirectory()
@@ -104,6 +146,7 @@ func daemonHealthTelemetryContract() async throws {
         return
     }
 
+    #expect(Date().timeIntervalSince(snapshot.updatedAt) < 1)
     #expect(snapshot.services.map(\.kind) == ServiceComponentKind.allCases)
     #expect(snapshot.services.allSatisfy { $0.lifecycle == .stopped })
     #expect(snapshot.services.allSatisfy { $0.observedAt >= $0.lastTransitionAt })

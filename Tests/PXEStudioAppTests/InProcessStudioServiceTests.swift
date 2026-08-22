@@ -121,4 +121,36 @@ struct InProcessStudioServiceTests {
         #expect(snapshot.connectionState == .available)
         #expect(snapshot.services.contains { $0.kind == .http })
     }
+
+    @Test("combined readiness requires current HTTP, ProxyDHCP, and TFTP evidence")
+    func combinedReadinessRequiresAllDataPlaneRoles() {
+        func service(
+            _ kind: StudioServiceKind,
+            lifecycle: PXECore.ServiceComponentLifecycle = .running,
+            availability: StudioObservationAvailability = .available
+        ) -> StudioServiceState {
+            StudioServiceState(
+                kind: kind,
+                lifecycle: lifecycle,
+                processIdentifier: 100,
+                bindEndpoints: [],
+                observedAt: Date(),
+                lastTransitionAt: Date(),
+                lastError: nil,
+                activeGeneration: nil,
+                healthEvidence: [],
+                observationAvailability: availability
+            )
+        }
+        let healthy = [service(.proxyDHCP), service(.tftp), service(.http), service(.smb, lifecycle: .stopped)]
+        #expect(InProcessStudioService.combinedPhase(backendState: .running, services: healthy) == .online)
+
+        var starting = healthy
+        starting[1] = service(.tftp, lifecycle: .starting)
+        #expect(InProcessStudioService.combinedPhase(backendState: .running, services: starting) == .starting)
+
+        var stale = healthy
+        stale[0] = service(.proxyDHCP, availability: .stale)
+        #expect(InProcessStudioService.combinedPhase(backendState: .running, services: stale) == .degraded)
+    }
 }

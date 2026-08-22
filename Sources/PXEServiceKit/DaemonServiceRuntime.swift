@@ -489,8 +489,7 @@ public actor DaemonServiceRuntime {
                     payload: .miniTFTPPayloadInstalled(try await installMiniTFTPPayload(payload))
                 )
             case .clearMiniTFTPPayload:
-                await miniTFTP?.stop()
-                miniTFTP = nil
+                await clearMiniTFTPPayload()
                 response = .success(for: request, payload: .miniTFTPPayloadCleared)
             case .preflightImageRemoval(let payload):
                 let result = try await preflightImageRemoval(
@@ -851,11 +850,41 @@ public actor DaemonServiceRuntime {
         ))
         try await server.start()
         miniTFTP = server
+        let boundPort = await server.boundPort ?? miniTFTPPort
+        do {
+            if let coordinator {
+                try await coordinator.observeExternalTFTPBound(
+                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                    boundPort: boundPort
+                )
+                revision &+= 1
+                await recordBackendObservations(await coordinator.snapshot())
+                await recordRevisionChange()
+            }
+        } catch {
+            await server.stop()
+            miniTFTP = nil
+            if let coordinator {
+                await coordinator.observeExternalTFTPFailure(error.localizedDescription)
+                await recordBackendObservations(await coordinator.snapshot())
+            }
+            throw error
+        }
         return PXECore.MiniTFTPPayloadInstallResult(
-            boundPort: await server.boundPort ?? miniTFTPPort,
+            boundPort: boundPort,
             entryCount: payload.manifest.entries.count,
             totalPayloadBytes: payload.manifest.totalPayloadBytes
         )
+    }
+
+    private func clearMiniTFTPPayload() async {
+        await miniTFTP?.stop()
+        miniTFTP = nil
+        guard let coordinator else { return }
+        await coordinator.observeExternalTFTPStopped()
+        revision &+= 1
+        await recordBackendObservations(await coordinator.snapshot())
+        await recordRevisionChange()
     }
 
     /// Diagnostics seam: the last mini-TFTP dispatch failure, if any.
@@ -3751,7 +3780,6 @@ public actor DaemonServiceRuntime {
         let snapshotStartedAt = Date()
         _ = try ensureQualificationEvidenceAuthority()
         Self.runtimeLog.info("snapshot step authority \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
-        let backend = await coordinator?.snapshot()
         let observedAt = Date()
         let catalog: ImageCatalog
         let profiles: [PXECore.BootProfile]
@@ -3803,6 +3831,24 @@ public actor DaemonServiceRuntime {
             )
         }
         Self.runtimeLog.info("snapshot step menu \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
+        // Catalog/publication reconciliation can be materially slower than a
+        // service-health observation. Re-observe the data plane at the response
+        // boundary and timestamp the completed response there; otherwise a
+        // valid snapshot can arrive already beyond its staleAfter interval.
+        if let coordinator, let miniTFTP {
+            if let boundPort = await miniTFTP.boundPort {
+                try? await coordinator.observeExternalTFTPBound(
+                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                    boundPort: boundPort
+                )
+            } else {
+                await coordinator.observeExternalTFTPFailure(
+                    "The in-process listener no longer owns its configured UDP socket."
+                )
+            }
+        }
+        let backend = await coordinator?.snapshot()
+        let snapshotUpdatedAt = Date()
         return PXECore.ServiceSnapshot(
             instanceID: instanceID,
             revision: revision &+ catalog.revision,
@@ -3818,7 +3864,7 @@ public actor DaemonServiceRuntime {
             activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
             activeBootMenu: activeBootMenu,
             statusMessage: combinedStatusMessage(backendError: backend?.lastError),
-            updatedAt: observedAt
+            updatedAt: snapshotUpdatedAt
         )
     }
 
