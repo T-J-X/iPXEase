@@ -50,7 +50,7 @@ Options:
   --display <none|cocoa>  Guest presentation (default: none; cocoa opens the
                           interactive QEMU window for attended installs)
   --timeout <seconds>      Bounded QEMU runtime (default: 7200; two hours)
-  --memory <megabytes>     Guest RAM (512..16384 MB; default: 1024)
+  --memory <megabytes>     Guest RAM (512..20480 MB; default: 1024)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --disk <megabytes>       Virtual install disk (sparse raw, retained with the
                           evidence; 0 = diskless PXE client; default: 0)
@@ -142,7 +142,7 @@ validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$display_mode" == none || "$display_mode" == cocoa ]] || fail "display must be none or cocoa"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 7200 )) || fail "timeout must be 5..7200 seconds"
-[[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 16384 )) || fail "memory must be 512..16384 MB"
+[[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
 if [[ -n "$capture_image_id" ]]; then
