@@ -83,9 +83,14 @@ def load_json(path: Path, label: str) -> dict[str, Any]:
 def parse_key_values(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8", errors="strict").splitlines():
-        if ": " in line:
-            key, value = line.split(": ", 1)
-            values[key] = value
+        # Launcher manifests use ``key: value`` while codesign's native
+        # detail output uses ``key=value``. Prefer the manifest delimiter so
+        # embedded argv/configuration equals signs remain part of the value.
+        for separator in (": ", "="):
+            if separator in line:
+                key, value = line.split(separator, 1)
+                values[key] = value
+                break
     return values
 
 
@@ -117,7 +122,14 @@ def parse_iso8601(value: Any, label: str) -> dt.datetime:
 
 def require_transaction_time(value: Any, label: str, started: dt.datetime, completed: dt.datetime) -> dt.datetime:
     observed = parse_iso8601(value, label)
-    if not (started <= observed <= completed):
+    # The shell launcher records its enclosing boundaries to whole seconds,
+    # while QMP/XPC artifacts retain fractional seconds. Treat the final
+    # represented second as inclusive instead of rejecting an observation
+    # that occurred earlier in that same second.
+    completion_precision = completed
+    if completed.microsecond == 0:
+        completion_precision += dt.timedelta(seconds=1, microseconds=-1)
+    if not (started <= observed <= completion_precision):
         fail(f"{label} timestamp falls outside the same transaction window")
     return observed
 
@@ -213,7 +225,11 @@ def write_redaction_report(root: Path, candidates: list[Path]) -> str:
 def assert_serial_chain(serial_path: Path, server: str, port: int, image_id: str, profile_id: str, mac: str) -> None:
     raw = serial_path.read_text(encoding="utf-8", errors="replace")
     plain = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", raw).replace("\r", "")
-    compact = plain.replace("\n", "")
+    compact = plain.replace("\n", "").replace("\x08", "")
+    menu_url = f"http://{server}:{port}/boot/menu.ipxe"
+    profile_url = f"http://{server}:{port}/boot/profile/{profile_id}.ipxe"
+    kernel_url = f"http://{server}:{port}/assets/{image_id}/casper/vmlinuz"
+    initrd_url = f"http://{server}:{port}/assets/{image_id}/casper/initrd"
     required = [
         "SeaBIOS (version ",
         "iPXE (PCI 00:02.0) starting execution...ok",
@@ -222,17 +238,43 @@ def assert_serial_chain(serial_path: Path, server: str, port: int, image_id: str
         "DHCP (net0 ",
         "Booting from PXE menu",
         f"Next server: {server}",
-        f"Filename: http://{server}:{port}/boot/menu.ipxe",
-        f"http://{server}:{port}/boot/menu.ipxe... ok",
-        f"http://{server}:{port}/boot/profile/{profile_id}.ipxe... ok",
-        f"http://{server}:{port}/assets/{image_id}/casper/vmlinuz...",
-        f"http://{server}:{port}/assets/{image_id}/casper/initrd...",
+        f"Filename: {menu_url}",
+        menu_url,
+        profile_url,
+        kernel_url,
+        initrd_url,
     ]
     missing = [item for item in required if item not in compact]
     if missing:
         fail("serial does not prove the full firmware/PXE/resource chain: " + ", ".join(missing))
-    if compact.count("... ok") < 6:
-        fail("serial does not retain successful DHCP/menu/profile/kernel/initrd outcomes")
+
+    def route_completed(url: str) -> bool:
+        search_from = 0
+        while True:
+            start = compact.find(url, search_from)
+            if start < 0:
+                return False
+            segment = compact[start + len(url):]
+            next_url = segment.find("http://")
+            if next_url >= 0:
+                segment = segment[:next_url]
+            # iPXE redraws progress percentages with backspaces, so completion
+            # is not necessarily the literal adjacent text ``... ok``. The
+            # menu URL also appears once as Filename and again as the request.
+            if re.search(r"\bok\b", segment[:4096]) is not None:
+                return True
+            search_from = start + len(url)
+
+    outcomes = {
+        "DHCP": re.search(rf"DHCP \(net0 {re.escape(mac)}\).*?\bok\b", compact) is not None,
+        "menu": route_completed(menu_url),
+        "profile": route_completed(profile_url),
+        "kernel": route_completed(kernel_url),
+        "initrd": route_completed(initrd_url),
+    }
+    failed = [label for label, succeeded in outcomes.items() if not succeeded]
+    if failed:
+        fail("serial does not retain successful outcomes: " + ", ".join(failed))
 
 
 def main() -> int:
@@ -297,20 +339,28 @@ def main() -> int:
     if terminal_path.suffix.lower() != ".png":
         fail("terminal outcome evidence must be a retained QEMU PNG screendump")
 
-    source_head = run("git", "rev-parse", "HEAD").stdout.strip()
+    adjudicator_head = run("git", "rev-parse", "HEAD").stdout.strip()
     branch = run("git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     status_bytes = subprocess.check_output(["git", "status", "--porcelain=v1"], cwd=ROOT)
     if status_bytes:
-        fail("working tree is not clean; the captured candidate is no longer the exact checked-out source")
+        fail("working tree is not clean; the evidence adjudicator is not reproducible")
     status_sha = hashlib.sha256(status_bytes).hexdigest()
     origin = run("git", "remote", "get-url", "origin").stdout.strip()
     remote_commit = run("git", "rev-parse", "origin/master").stdout.strip()
+    if branch != "master" or adjudicator_head != remote_commit:
+        fail("manifest adjudicator is not the clean published master tip")
 
     launcher_values = parse_key_values(required_local["launcher_manifest"])
     preflight_values = parse_key_values(require_file(root / "preflight/manifest.txt", "phase-0 manifest"))
     cleanup_values = parse_key_values(required_local["cleanup"])
-    if launcher_values.get("git-head") != source_head or preflight_values.get("git-head") != source_head:
-        fail("phase-0/QEMU launcher source identity does not match current HEAD")
+    source_head = launcher_values.get("git-head", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", source_head) or preflight_values.get("git-head") != source_head:
+        fail("phase-0/QEMU launcher source identities do not match")
+    if run("git", "cat-file", "-e", f"{source_head}^{{commit}}", check=False).returncode != 0:
+        fail("transaction source commit is not present in the repository")
+    if run("git", "merge-base", "--is-ancestor", source_head, remote_commit, check=False).returncode != 0:
+        fail("transaction source commit is not published in origin/master history")
+    post_transaction_adjudication = adjudicator_head != source_head
     if launcher_values.get("firmware") != "seabios":
         fail("transaction is not a SeaBIOS run")
     if launcher_values.get("qemu-exit-status") != "0":
@@ -645,10 +695,35 @@ def main() -> int:
         "mini_tftp_bootstrap_delivery": "NOT_USED_BY_NIC_OPTION_ROM_BRANCH",
         "cleanup_result": "PASS",
         "s20_closed": True,
+        "adjudicator_source_head": adjudicator_head,
+        "post_transaction_adjudication": post_transaction_adjudication,
         "adjudicated_utc": utc_now(),
     }
     adjudication_path = root / "adjudication.json"
     adjudication_path.write_text(json.dumps(adjudication, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    sealing_provenance = {
+        "schema_version": "1.0",
+        "mode": "POST_TRANSACTION_ADJUDICATION" if post_transaction_adjudication else "SAME_COMMIT_ADJUDICATION",
+        "transaction_source_head": source_head,
+        "adjudicator_source_head": adjudicator_head,
+        "origin_master_head": remote_commit,
+        "transaction_commit_is_ancestor_of_origin_master": True,
+        "raw_capture_artifacts_rewritten": False,
+        "manifest_writer_path": "Scripts/write-q0-evidence-manifest.py",
+        "manifest_writer_sha256": sha256_file(ROOT / "Scripts/write-q0-evidence-manifest.py"),
+        "compatibility_fixes": [
+            "MIXED_KEY_VALUE_DELIMITERS",
+            "WHOLE_SECOND_TRANSACTION_BOUNDARY",
+            "IPXE_PROGRESS_BACKSPACE_NORMALIZATION",
+        ],
+        "sealed_utc": utc_now(),
+    }
+    sealing_provenance_path = root / "sealing-provenance.json"
+    sealing_provenance_path.write_text(
+        json.dumps(sealing_provenance, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
 
     local_files = sorted(
         {
@@ -659,6 +734,7 @@ def main() -> int:
             gate_path,
             candidate_path,
             adjudication_path,
+            sealing_provenance_path,
             root / "publication-live/manifest.sha256",
             root / "publication-live/menu.ipxe",
             root / "publication-live/profile.ipxe",
@@ -727,6 +803,7 @@ def main() -> int:
         "cleanup.txt",
         "post-stop-topology.txt",
         "adjudication.json",
+        "sealing-provenance.json",
     ]
     artifact_paths = {row["path"] for row in artifact_rows}
     for reference in evidence:
@@ -793,7 +870,7 @@ def main() -> int:
             "installed_path": str(APP),
         },
         "qualification_identity": {
-            "subject_kind": "CURRENT_SOURCE_TIP",
+            "subject_kind": "FROZEN_CANDIDATE" if post_transaction_adjudication else "CURRENT_SOURCE_TIP",
             "source_commit": source_head,
             "installed_app_identity": f"{app_identity['Identifier']} CDHash {app_identity['CDHash']} executable SHA-256 {sha256_file(APP_EXEC)}",
             "installed_helper_identity": f"{helper_identity['Identifier']} CDHash {helper_identity['CDHash']} executable SHA-256 {sha256_file(HELPER)}",
@@ -935,7 +1012,9 @@ def main() -> int:
             "The QEMU exit status reflects bounded SIGINT cleanup and is not used alone as product PASS evidence.",
             "The operator explicitly accepted the Max model-effort transition for problem solving; Ultra and delegation remained disabled.",
             "The desktop task used a read-only managed filesystem base. Non-privileged preparation escalations used the desktop auto-review policy within the operator-declared task; package authentication and the privileged transaction remained directly operator reviewed. This execution-context rebaseline was disclosed at the exact-candidate Human Gate.",
-        ],
+        ] + ([
+            f"Post-transaction sealing used published adjudicator {adjudicator_head}; the immutable transaction candidate remains {source_head}. Exact provenance and compatibility fixes are retained in sealing-provenance.json.",
+        ] if post_transaction_adjudication else []),
     }
     output = root / "evidence-manifest.json"
     output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
