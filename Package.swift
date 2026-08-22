@@ -67,7 +67,13 @@ let package = Package(
         ),
         .testTarget(
             name: "PXEServiceKitTests",
-            dependencies: ["PXECore", "PXEServiceKit"],
+            dependencies: [
+                "PXECore",
+                "PXEServiceKit",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOEmbedded", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
             resources: [
                 .process("Fixtures")
             ]

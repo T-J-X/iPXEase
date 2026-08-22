@@ -380,7 +380,7 @@ private final class HTTPConnectionQuotaHandler: ChannelInboundHandler, Removable
     }
 }
 
-private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
+final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias InboundOut = HTTPServerRequestPart
     typealias OutboundIn = HTTPServerResponsePart
@@ -389,6 +389,7 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
     private let timeout: TimeAmount
     private var scheduledClose: Scheduled<Void>?
     private var isActive = false
+    private var responsesInFlight = 0
 
     init(timeout: TimeAmount) { self.timeout = timeout }
 
@@ -398,10 +399,12 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
     }
     func handlerRemoved(context: ChannelHandlerContext) {
         isActive = false
+        responsesInFlight = 0
         scheduledClose?.cancel()
     }
     func channelInactive(context: ChannelHandlerContext) {
         isActive = false
+        responsesInFlight = 0
         scheduledClose?.cancel()
         context.fireChannelInactive()
     }
@@ -409,7 +412,9 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         // Each request fragment earns a fresh bounded read window, preventing slow clients from
         // occupying the connection quota forever without interrupting an active file response.
-        scheduleClose(context: context)
+        if responsesInFlight == 0 {
+            scheduleClose(context: context)
+        }
         context.fireChannelRead(data)
     }
 
@@ -420,7 +425,8 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
             // The response is now in flight: the request-phase read window no
             // longer applies. A long body must never be closed by it (a
             // 6.6 GB live-root transfer takes longer than the window and was
-            // being truncated at the final gigabytes).
+            // being truncated when the request .end re-armed that window).
+            responsesInFlight += 1
             scheduledClose?.cancel()
         case .body:
             break
@@ -431,7 +437,11 @@ private final class HTTPConnectionIdleHandler: ChannelDuplexHandler, RemovableCh
             let timeout = self.timeout
             completionPromise.futureResult.whenComplete { [weak self] _ in
                 guard let self, self.isActive else { return }
-                self.scheduledClose = channel.eventLoop.scheduleTask(in: timeout) { channel.close(promise: nil) }
+                self.responsesInFlight = max(0, self.responsesInFlight - 1)
+                guard self.responsesInFlight == 0 else { return }
+                self.scheduledClose = channel.eventLoop.scheduleTask(in: timeout) {
+                    channel.close(promise: nil)
+                }
             }
             context.write(data, promise: completionPromise)
             return
