@@ -144,6 +144,23 @@ private enum StudioHelperMaintenanceError: LocalizedError {
     }
 }
 
+private enum QualificationCapturePreflightError: LocalizedError {
+    case unavailable
+    case failedChecks([String])
+    case routerDHCPMissing
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable:
+            "Qualification capture preflight could not establish a current helper observation."
+        case .failedChecks(let checks):
+            "Qualification capture preflight failed: \(checks.joined(separator: "; "))."
+        case .routerDHCPMissing:
+            "Qualification capture preflight did not produce a current Router DHCP check."
+        }
+    }
+}
+
 extension UTType {
     static var pxeISOImage: UTType { UTType(filenameExtension: "iso") ?? .diskImage }
     static var pxeRecipePack: UTType { UTType(filenameExtension: "pxerecipepack") ?? .json }
@@ -1177,11 +1194,69 @@ final class StudioAppModel {
             presentedError = "Qualification capture requires the existing PXEase server to be stopped first."
             return
         }
-        guard let operationID = beginOperation(.server, label: "Starting qualification capture…") else { return }
+        guard let diagnosticsOperationID = beginOperation(
+            .diagnostics,
+            label: "Running qualification capture preflight…"
+        ) else { return }
         Task {
-            var outcome: StudioOperationOutcome = .succeeded
-            defer { finishOperation(.server, id: operationID, outcome: outcome) }
+            var diagnosticsOutcome: StudioOperationOutcome = .succeeded
+            defer {
+                finishOperation(
+                    .diagnostics,
+                    id: diagnosticsOperationID,
+                    outcome: diagnosticsOutcome
+                )
+            }
             do {
+                qualificationCaptureLog("preflight-begin phase=offline")
+                snapshot.diagnostics = snapshot.diagnostics.map { check in
+                    var running = check
+                    running.status = .running
+                    return running
+                }
+                let diagnosticSnapshot = try await service.runDiagnostics(
+                    configuration: request.configuration
+                )
+                _ = applySnapshot(diagnosticSnapshot)
+                guard diagnosticSnapshot.connectionState == .available else {
+                    throw QualificationCapturePreflightError.unavailable
+                }
+                let failedChecks = diagnosticSnapshot.diagnostics
+                    .filter { $0.status == .failed }
+                    .map { "\($0.id): \($0.detail)" }
+                guard failedChecks.isEmpty else {
+                    throw QualificationCapturePreflightError.failedChecks(failedChecks)
+                }
+                guard diagnosticSnapshot.diagnostics.contains(where: {
+                    Self.normalizedDiagnosticID($0.id) == Self.routerDHCPDiagnosticID
+                        && ($0.status == .passed || $0.status == .warning)
+                }) else {
+                    throw QualificationCapturePreflightError.routerDHCPMissing
+                }
+                qualificationCaptureLog(
+                    "preflight-complete state=passed checks=\(diagnosticSnapshot.diagnostics.count)"
+                )
+            } catch {
+                diagnosticsOutcome = .failed(error.localizedDescription)
+                qualificationCaptureLog("preflight-failed=\(error.localizedDescription)")
+                presentedError = error.localizedDescription
+                return
+            }
+
+            guard let serverOperationID = beginOperation(
+                .server,
+                label: "Starting qualification capture…"
+            ) else {
+                diagnosticsOutcome = .failed("The server operation could not be admitted after preflight.")
+                qualificationCaptureLog("server-start-refused=operation-admission")
+                return
+            }
+            var serverOutcome: StudioOperationOutcome = .succeeded
+            defer {
+                finishOperation(.server, id: serverOperationID, outcome: serverOutcome)
+            }
+            do {
+                qualificationCaptureLog("preflight-approved server-start-begin")
                 snapshot.phase = .starting
                 applySnapshot(try await service.startQualificationCapture(
                     configuration: request.configuration,
@@ -1194,7 +1269,7 @@ final class StudioAppModel {
                     "status=\(snapshot.statusMessage ?? "none")"
                 )
             } catch {
-                outcome = .failed(error.localizedDescription)
+                serverOutcome = .failed(error.localizedDescription)
                 snapshot.markConnectionStale(at: Date())
                 qualificationCaptureLog("service-start-failed=\(error.localizedDescription)")
                 presentedError = error.localizedDescription

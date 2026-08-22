@@ -283,15 +283,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-# Establish the same-transaction baseline before any capture app or PXE service
-# is started. This is retained under the canonical root and makes the ordering
-# explicit: preflight -> capture-scoped server start -> readiness checks ->
-# SeaBIOS/QEMU client.
-"$project_root/Scripts/run-phase0-evidence.sh" \
-  --interface "$interface_name" \
-  --root "$phase0_preflight_root" \
-  preflight
-
 if [[ -n "$capture_image_id" ]]; then
   capture_firmware="bios"
   [[ "$firmware" == uefi ]] && capture_firmware="uefi"
@@ -323,6 +314,18 @@ if [[ -n "$capture_image_id" ]]; then
   /usr/bin/pkill -KILL -f "Contents/Library/LaunchServices/PXEHTTPServer" 2>/dev/null || true
   sleep 1
 
+  # Establish the same-transaction baseline only after prior user-facing
+  # capture processes are gone. The launchd-managed root helper is never
+  # killed here; its ownership is retained by phase-0 and the app's
+  # authenticated qualification path. The app performs its own read-only
+  # Diagnostics pass immediately before requesting server start.
+  print "qualification-capture: phase0-preflight-begin"
+  "$project_root/Scripts/run-phase0-evidence.sh" \
+    --interface "$interface_name" \
+    --root "$phase0_preflight_root" \
+    preflight
+  print "qualification-capture: phase0-preflight-complete"
+
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" \
     -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware" \
@@ -348,6 +351,13 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_app_ruid" == "$capture_console_uid" && "$capture_app_euid" == "$capture_console_uid" ]] || \
     fail "capture app credentials were ruid=$capture_app_ruid euid=$capture_app_euid; expected console uid $capture_console_uid"
   capture_app_uid="$capture_app_euid"
+else
+  # Non-capture invocations retain a read-only baseline snapshot of the
+  # already-running service.
+  "$project_root/Scripts/run-phase0-evidence.sh" \
+    --interface "$interface_name" \
+    --root "$phase0_preflight_root" \
+    preflight
 fi
 
 if [[ "$firmware" == uefi ]]; then
