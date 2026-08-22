@@ -121,10 +121,17 @@ struct BootPublicationTests {
             isDefault: false,
             allowedFirmware: [.legacyBIOS]
         )
+        let secondCaptureProfile = PXECore.BootProfile(
+            name: "Ubuntu capture alternate",
+            imageID: image.id,
+            isDefault: false,
+            sortOrder: 1,
+            allowedFirmware: [.legacyBIOS]
+        )
 
         let publication = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image, other]),
-            profiles: [captureProfile],
+            profiles: [captureProfile, secondCaptureProfile],
             serverAddress: "192.0.2.80",
             httpPort: 8080
         )

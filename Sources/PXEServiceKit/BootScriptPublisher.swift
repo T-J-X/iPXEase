@@ -631,6 +631,19 @@ public actor BootScriptPublisher {
             )
             if let qualificationCaptureImageID {
                 activeProfiles = activeProfiles.filter { $0.imageID == qualificationCaptureImageID }
+                if qualificationCaptureFirmware == .legacyBIOS {
+                    // A SeaBIOS capture has no firmware menu-selection phase:
+                    // the legacy capture menu chains one generated script.
+                    // Publish only that temporary capture target so every
+                    // generated route is represented by the menu and the
+                    // durable multi-profile catalog remains untouched.
+                    let biosProfiles = activeProfiles.filter {
+                        $0.allowedFirmware.contains(.legacyBIOS)
+                    }
+                    activeProfiles = [
+                        biosProfiles.first(where: \.isDefault) ?? biosProfiles.first
+                    ].compactMap { $0 }
+                }
             }
             let profilePlan = activeProfiles
             profileIDs = profilePlan.map(\.id)
