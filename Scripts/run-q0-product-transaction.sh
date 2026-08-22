@@ -176,6 +176,7 @@ capture_owned_pids=""
 # The in-process lane spawns PXEHTTPServer as a child of the capture app; the
 # launcher reaps any survivor of that executable as part of the owned set.
 capture_http_child_executable="/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEHTTPServer"
+phase0_preflight_root="$evidence_root/preflight"
 
 menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
@@ -281,6 +282,15 @@ cleanup() {
   fi
 }
 trap cleanup EXIT INT TERM HUP
+
+# Establish the same-transaction baseline before any capture app or PXE service
+# is started. This is retained under the canonical root and makes the ordering
+# explicit: preflight -> capture-scoped server start -> readiness checks ->
+# SeaBIOS/QEMU client.
+"$project_root/Scripts/run-phase0-evidence.sh" \
+  --interface "$interface_name" \
+  --root "$phase0_preflight_root" \
+  preflight
 
 if [[ -n "$capture_image_id" ]]; then
   capture_firmware="bios"
