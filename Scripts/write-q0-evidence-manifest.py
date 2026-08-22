@@ -317,6 +317,10 @@ def main() -> int:
         fail("bounded QEMU client did not retain exit status 0")
     if cleanup_values.get("transaction-cleanup-result") != "PASS":
         fail("transaction-owned process/listener cleanup did not pass")
+    if cleanup_values.get("qmp-socket-removed") != "yes":
+        fail("transaction QMP socket cleanup did not pass")
+    if cleanup_values.get("qmp-runtime-directory-removed") != "yes":
+        fail("transaction QMP runtime-directory cleanup did not pass")
     post_stop = required_local["post_stop"].read_text(encoding="utf-8")
     if "result: PASS" not in post_stop or "transaction-listeners:\nnone" not in post_stop:
         fail("post-Stop topology does not prove listener cleanup")

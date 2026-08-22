@@ -182,6 +182,9 @@ vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
 
 qemu_pid=""
+qmp_pid=""
+qmp_runtime_dir=""
+qmp_socket=""
 cleanup_done=0
 capture_app_pid=""
 capture_app_pids=""
@@ -237,6 +240,9 @@ cleanup() {
   (( cleanup_done )) && return
   cleanup_done=1
   local cleanup_state="not-running"
+  local qmp_cleanup_result="PASS"
+  local qmp_socket_removed="not-created"
+  local qmp_runtime_directory_removed="not-created"
   if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" >/dev/null 2>&1; then
     kill -INT "$qemu_pid" >/dev/null 2>&1 || true
     sleep 2
@@ -252,6 +258,37 @@ cleanup() {
     fi
   else
     cleanup_state="already-exited"
+  fi
+  if [[ -n "$qmp_runtime_dir" ]]; then
+    qmp_socket_removed="no"
+    qmp_runtime_directory_removed="no"
+    if [[ "${qmp_runtime_dir:h}" != "/private/tmp" || "${qmp_runtime_dir:t}" != pxe-q0-qmp.* ]]; then
+      qmp_cleanup_result="FAIL"
+      qmp_socket_removed="refused-unsafe-path"
+      qmp_runtime_directory_removed="refused-unsafe-path"
+    elif [[ -e "$qmp_runtime_dir" || -L "$qmp_runtime_dir" ]]; then
+      if [[ ! -d "$qmp_runtime_dir" || -L "$qmp_runtime_dir" || "$qmp_socket" != "$qmp_runtime_dir/qmp.sock" ]]; then
+        qmp_cleanup_result="FAIL"
+        qmp_socket_removed="refused-unsafe-path"
+        qmp_runtime_directory_removed="refused-unsafe-path"
+      else
+        /bin/rm -f -- "$qmp_socket" 2>/dev/null || true
+        if [[ ! -e "$qmp_socket" && ! -L "$qmp_socket" ]]; then
+          qmp_socket_removed="yes"
+        else
+          qmp_cleanup_result="FAIL"
+        fi
+        /bin/rmdir -- "$qmp_runtime_dir" 2>/dev/null || true
+        if [[ ! -e "$qmp_runtime_dir" && ! -L "$qmp_runtime_dir" ]]; then
+          qmp_runtime_directory_removed="yes"
+        else
+          qmp_cleanup_result="FAIL"
+        fi
+      fi
+    else
+      qmp_socket_removed="yes"
+      qmp_runtime_directory_removed="yes"
+    fi
   fi
   if [[ "$capture_started" == 1 ]]; then
     # PXEHTTPServer is spawned by the capture app after the initial identity
@@ -280,7 +317,7 @@ cleanup() {
     sleep 0.5
   done
   local transaction_cleanup_result="FAIL"
-  if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && -z "$remaining_qemu_processes" ]]; then
+  if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && -z "$remaining_qemu_processes" && "$qmp_cleanup_result" == "PASS" ]]; then
     transaction_cleanup_result="PASS"
   fi
   {
@@ -289,6 +326,10 @@ cleanup() {
     print "cleanup-status: $cleanup_state"
     print "owned-mac: $client_mac"
     print "remaining-owned-processes: ${remaining_qemu_processes:-none}"
+    print "qmp-runtime-socket: ${qmp_socket:-none}"
+    print "qmp-socket-removed: $qmp_socket_removed"
+    print "qmp-runtime-directory: ${qmp_runtime_dir:-none}"
+    print "qmp-runtime-directory-removed: $qmp_runtime_directory_removed"
     print "capture-app-pid: ${capture_app_pid:-none}"
     print "capture-app-ruid: ${capture_app_ruid:-none}"
     print "capture-app-euid: ${capture_app_euid:-none}"
@@ -1050,11 +1091,26 @@ else
   fi
 fi
 
+transaction_id="q0-${firmware}-$(/bin/date -u +%Y%m%dT%H%M%SZ)-$$"
+qmp_root_token="$(print -rn -- "$evidence_root" | /usr/bin/shasum -a 256 | /usr/bin/awk '{print substr($1, 1, 12)}')"
+qmp_runtime_dir="$(/usr/bin/mktemp -d "/private/tmp/pxe-q0-qmp.${qmp_root_token}.XXXXXXXX")" || \
+  fail "could not create the transaction-bound QMP runtime directory"
+[[ "${qmp_runtime_dir:h}" == "/private/tmp" && "${qmp_runtime_dir:t}" == pxe-q0-qmp.${qmp_root_token}.* ]] || \
+  fail "QMP runtime directory escaped the bounded private temporary root"
+[[ -d "$qmp_runtime_dir" && ! -L "$qmp_runtime_dir" ]] || \
+  fail "QMP runtime directory is not a real directory"
+[[ "$(stat -f '%u:%Lp' "$qmp_runtime_dir")" == "0:700" ]] || \
+  fail "QMP runtime directory does not have root-owned mode 0700"
+qmp_socket="$qmp_runtime_dir/qmp.sock"
+qmp_socket_byte_count="${#qmp_socket}"
+(( qmp_socket_byte_count < 104 )) || \
+  fail "QMP runtime socket exceeds the macOS AF_UNIX path bound"
+
 qemu_args=(
   "$qemu_bin" -machine q35,accel=tcg -m "$guest_memory_mb" -smp "$guest_smp_count"
   -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
   -device "$nic_device_arg"
-  -qmp "unix:$evidence_root/qmp.sock,server=on,wait=off"
+  -qmp "unix:$qmp_socket,server=on,wait=off"
 )
 if [[ "$firmware" == seabios ]]; then
   qemu_args+=(-bios "$seabios_code")
@@ -1147,6 +1203,8 @@ fi
   print "mini-tftp-verification-sha256: $(shasum -a 256 "$mini_tftp_evidence_root/verification.json" | awk '{print $1}')"
   print "data-plane-topology-json: $topology_json"
   print "data-plane-topology-json-sha256: $(shasum -a 256 "$topology_json" | awk '{print $1}')"
+  print "qmp-runtime-socket: $qmp_socket"
+  print "qmp-runtime-socket-byte-count: $qmp_socket_byte_count"
   print -n "command:"
   printf ' %q' "${qemu_args[@]}"
   print
@@ -1172,7 +1230,6 @@ print "Starting bounded QEMU client; serial output is retained in $serial_log"
 "${qemu_args[@]}" > >(tee "$serial_log") 2>&1 &
 qemu_pid=$!
 print "qemu-pid: $qemu_pid"
-transaction_id="q0-${firmware}-$(/bin/date -u +%Y%m%dT%H%M%SZ)-$$"
 
 # Spawn-boundary effective argv record, bound to the spawned child PID.
 /usr/bin/python3 - "$evidence_root/qemu-effective-argv.json" "$qemu_pid" "$transaction_id" "${qemu_args[@]}" <<'PYEOF'
@@ -1200,7 +1257,7 @@ PYEOF
 # client runs. The query-option-roms list is populated by the firmware, so it
 # is retried briefly instead of racing the guest's option-ROM scan.
 (
-  /usr/bin/python3 - "$evidence_root/qmp.sock" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" <<'PYEOF'
+  /usr/bin/python3 - "$qmp_socket" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" <<'PYEOF'
 import datetime
 import json
 import socket
@@ -1276,6 +1333,7 @@ with open(out_path, "w", encoding="utf-8") as handle:
             "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
             "transaction_id": transaction_id,
             "pid": pid,
+            "transport": {"kind": "unix", "socket_path": sock_path},
             "queries": queries,
         },
         handle,
@@ -1347,7 +1405,7 @@ fi
 /usr/bin/python3 - \
   "$evidence_root/qemu-runtime-qmp.json" "$evidence_root/qemu-effective-argv.json" \
   "$evidence_root/qmp-validation.json" "$transaction_id" "$qemu_pid" \
-  "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" <<'PYEOF'
+  "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" "$qmp_socket" <<'PYEOF'
 import datetime
 import json
 import pathlib
@@ -1364,6 +1422,7 @@ import sys
     client_mac,
     nic_rom_path,
     seabios_path,
+    qmp_socket_path,
 ) = sys.argv[1:]
 qemu_pid = int(qemu_pid)
 qmp = json.loads(pathlib.Path(qmp_path).read_text(encoding="utf-8"))
@@ -1374,6 +1433,16 @@ if qmp.get("transaction_id") != transaction_id or qmp.get("pid") != qemu_pid:
     raise SystemExit("QMP artifact is not bound to the spawned transaction")
 if effective.get("transaction_id") != transaction_id or effective.get("pid") != qemu_pid:
     raise SystemExit("effective argv artifact is not bound to the spawned transaction")
+if qmp.get("transport") != {"kind": "unix", "socket_path": qmp_socket_path}:
+    raise SystemExit("QMP artifact does not identify the effective Unix transport")
+socket_path = pathlib.Path(qmp_socket_path)
+if (
+    socket_path.parent.parent != pathlib.Path("/private/tmp")
+    or not socket_path.parent.name.startswith("pxe-q0-qmp.")
+    or socket_path.name != "qmp.sock"
+    or len(qmp_socket_path.encode("utf-8")) >= 104
+):
+    raise SystemExit("QMP socket path is outside the bounded macOS runtime contract")
 queries = qmp.get("queries", {})
 for required in ("query-status", "query-version", "query-block", "query-pci"):
     if required not in queries or "return" not in queries[required]:
@@ -1415,6 +1484,8 @@ if "-machine" not in argv or argv[argv.index("-machine") + 1] != "q35,accel=tcg"
     raise SystemExit("effective QEMU argv does not bind q35 TCG")
 if "-netdev" not in argv or argv[argv.index("-netdev") + 1] != "vmnet-bridged,id=net0,ifname=" + interface_name:
     raise SystemExit("effective QEMU argv does not bind the approved bridged interface")
+if "-qmp" not in argv or argv[argv.index("-qmp") + 1] != "unix:" + qmp_socket_path + ",server=on,wait=off":
+    raise SystemExit("effective QEMU argv does not bind the retained QMP transport")
 if "-device" not in argv:
     raise SystemExit("effective QEMU argv has no explicit NIC device")
 device = argv[argv.index("-device") + 1]
@@ -1437,6 +1508,8 @@ record = {
     "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", rom_queries[0]],
     "e1000_pci_identity": {"vendor": "8086", "device": "100e"},
     "seabios_rom_name": pathlib.Path(seabios_path).name,
+    "qmp_transport": qmp["transport"],
+    "qmp_socket_path_byte_count": len(qmp_socket_path.encode("utf-8")),
     "effective_argv_fail_closed": True,
     "direct_host_shortcut_present": False,
 }
