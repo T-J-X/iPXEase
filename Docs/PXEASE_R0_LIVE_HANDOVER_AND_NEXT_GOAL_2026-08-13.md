@@ -1,3 +1,8 @@
+> **2026-08-22 live Pass 04 supersession:** the Pass 03/S20 state in this 13 August
+> handover is historical and no longer current. For Pass 04, first read
+> [`PXEASE_R0_LIVE_PASS_04_HANDOVER_2026-08-22.md`](PXEASE_R0_LIVE_PASS_04_HANDOVER_2026-08-22.md),
+> then use the V10/V11/V12/V13 authority stack it orders. Do not reopen the accepted S20 result.
+
 /goal Complete and freeze PXEase R0 by first reading /Users/terry/Documents/PXE/Docs/PXEASE_R0_LIVE_HANDOVER_AND_NEXT_GOAL_2026-08-13.md and every authority it orders in full, revalidating clean local HEAD and ephemeral runtime/evidence state, then executing /Users/terry/Documents/PXE/Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md in dependency order with Xcode 27 beta 5, Apple Swift 6.4 and only the applicable installed Xcode/Swift/security skills; preserve the frozen vendor-neutral IPv4, reference-in-place and fail-closed scope, update COMPLETE/CURRENTLY RUNNING/STILL OPEN/BLOCKED plus the iVentoy checklist at meaningful checkpoints, pause only for an exact named Human Gate or bounded-blocker rule, and do not mark the goal complete until every applicable MUST gate and Section 19.1 has retained authoritative proof.
 
 # PXEase R0 live handover and next Goal Mode task
