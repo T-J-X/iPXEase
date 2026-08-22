@@ -118,6 +118,7 @@ struct BootPublicationTests {
         let captureProfile = PXECore.BootProfile(
             name: "Ubuntu capture",
             imageID: image.id,
+            isDefault: false,
             allowedFirmware: [.legacyBIOS]
         )
 

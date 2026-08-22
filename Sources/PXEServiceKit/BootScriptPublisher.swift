@@ -705,6 +705,15 @@ public actor BootScriptPublisher {
                     timeoutMilliseconds = profile.timeoutSeconds * 1_000
                 }
             }
+            if qualificationCaptureImageID != nil,
+               defaultEntryID == nil,
+               let firstCaptureEntry = menuEntries.first {
+                // A capture may intentionally narrow the durable profile set to
+                // an image whose profiles are not the durable default. Select a
+                // temporary bounded entry so the legacy capture menu can chain
+                // to the generated profile script without changing metadata.
+                defaultEntryID = firstCaptureEntry.id
+            }
         } else {
             for image in catalog.images.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where image.state == .ready {
                 if let qualificationCaptureImageID, image.id != qualificationCaptureImageID { continue }
