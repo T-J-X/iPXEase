@@ -180,6 +180,7 @@ phase0_preflight_root="$evidence_root/preflight"
 
 menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
+       $1 == "chain" && $2 ~ /^https?:/ && $2 ~ /\/boot\/(profile|image)\/[^[:space:]]+$/ { found = 1; exit }
        END { exit(found ? 0 : 1) }' "$menu_file"
 }
 

@@ -71,6 +71,8 @@ struct ReleaseToolingTests {
         #expect(source.contains("/boot/menu.ipxe"))
         #expect(source.contains("menu_contains_boot_entry"))
         #expect(source.contains("$2 != \"--gap\" && $2 != \"local\""))
+        #expect(source.contains("$1 == \"chain\""))
+        #expect(source.contains("/boot/(profile|image)/"))
         #expect(source.contains("cleanup-status:"))
         #expect(source.contains("vmnet-bridged"))
         #expect(source.contains("kill -INT"))
