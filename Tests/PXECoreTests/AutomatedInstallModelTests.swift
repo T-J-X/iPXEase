@@ -33,9 +33,7 @@ struct AutomatedInstallModelTests {
         #expect(
             BootInstallPublicationPolicy.blockReason(for: missingBundle) == .configurationMissing
         )
-        #expect(
-            BootInstallPublicationPolicy.blockReason(for: automated) == .adapterNotQualified
-        )
+        #expect(BootInstallPublicationPolicy.blockReason(for: automated) == nil)
     }
 
     @Test("configuration references contain identity and digests but no configuration payload")
@@ -142,9 +140,9 @@ struct AutomatedInstallModelTests {
         let manual = ubuntuOptions.first { $0.mode == .manual }
         let automated = ubuntuOptions.first { $0.mode == .automated }
         #expect(manual?.isAvailable == true)
-        #expect(automated?.isAvailable == false)
+        #expect(automated?.isAvailable == true)
         #expect(automated?.adapters == [.ubuntuAutoinstall])
-        #expect(automated?.help.contains("not yet available") == true)
+        #expect(automated?.help.contains("immutable boot-generation route") == true)
 
         #expect(AutomatedInstallAdapter.windowsUnattend.supports(.windows))
         #expect(!AutomatedInstallAdapter.windowsUnattend.supports(.ubuntu))

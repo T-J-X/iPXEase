@@ -124,17 +124,24 @@ public enum AutomatedInstallAdapter: String, Codable, CaseIterable, Hashable, Se
         supportedOperatingSystemFamilies.contains(family)
     }
 
-    /// No unattended adapter has completed publication, recovery, VM, and
-    /// physical qualification yet. Keeping this metadata beside the typed
-    /// adapter lets native UI explain the unavailable state without guessing.
     public var publicationBlockReason: AutomatedInstallPublicationBlockReason? {
-        .adapterNotQualified
+        switch self {
+        case .ubuntuAutoinstall:
+            nil
+        case .debianPreseed, .fedoraKickstart, .ignition, .windowsUnattend:
+            .adapterNotQualified
+        }
     }
 
     public var isPublicationAvailable: Bool { publicationBlockReason == nil }
 
     public var availabilityHelp: String {
-        "\(displayName) configuration can be prepared as a signed, hash-bound bundle, but its production PXE publication adapter is not yet available."
+        switch self {
+        case .ubuntuAutoinstall:
+            "Ubuntu autoinstall is available only through the signed, hash-bound NoCloud bundle and immutable boot-generation route."
+        case .debianPreseed, .fedoraKickstart, .ignition, .windowsUnattend:
+            "\(displayName) configuration can be prepared as a signed, hash-bound bundle, but its production PXE publication adapter is not yet available."
+        }
     }
 }
 

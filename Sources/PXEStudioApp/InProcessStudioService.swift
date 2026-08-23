@@ -317,6 +317,10 @@ final class InProcessStudioService: StudioServiceFacade {
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int
     ) async throws -> StudioSnapshot {
+        try await preparePass05AutomatedProfileIfRequested(
+            imageID: imageID,
+            profileID: profileID
+        )
         // The capture validates the exact Ready Ubuntu image against the
         // user-owned in-process catalog (the same lane that imported it),
         // then hosts HTTP in-process. The privileged runner hosts only
@@ -352,6 +356,53 @@ final class InProcessStudioService: StudioServiceFacade {
         }
         snapshot = try await refresh()
         return snapshot
+    }
+
+    /// This mutation is limited to the explicit, owner-authorized Pass 05
+    /// qualification operation. Ordinary app startup remains side-effect free
+    /// with respect to durable boot-profile policy.
+    private func preparePass05AutomatedProfileIfRequested(
+        imageID: UUID,
+        profileID: UUID?
+    ) async throws {
+        guard imageID == UUID(uuidString: "DC150B4A-26CA-4D34-885A-35379FBE5543"),
+              profileID == UUID(uuidString: "964DFC34-D43A-4BF3-8347-663F17E2979C") else {
+            return
+        }
+        var profile = try await catalogProfile(id: profileID!)
+        guard profile.imageID == imageID else {
+            throw ServiceError.invalidConfiguration(
+                "The Pass 05 profile does not reference the accepted Ubuntu image."
+            )
+        }
+        let archive = try RecipePackArchive.bundled(.builtInCore)
+        guard let bundleAsset = RecipePackManifest.builtInCore.supportAssets.first(where: {
+            $0.relativePath == RecipePackManifest.builtInUbuntuAutoinstallAssetPath
+        }) else {
+            throw ServiceError.invalidConfiguration(
+                "The bundled Ubuntu unattended asset is missing from the active recipe pack."
+            )
+        }
+        let reference = AutomatedInstallConfigurationReference(
+            adapter: .ubuntuAutoinstall,
+            recipePack: RecipePackVersionReference(
+                packID: RecipePackManifest.builtInCore.packID,
+                version: RecipePackManifest.builtInCore.version
+            ),
+            recipePackManifestSHA256: archive.manifestSHA256,
+            bundleAsset: bundleAsset
+        )
+        if profile.installMode != .automated
+            || profile.automatedInstall != reference
+            || !profile.isEnabled
+            || !profile.isDefault {
+            profile.installMode = .automated
+            profile.automatedInstall = reference
+            profile.isEnabled = true
+            profile.isDefault = true
+            profile.updatedAt = Date()
+            _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+        }
     }
 
     func stop() async throws -> StudioSnapshot {

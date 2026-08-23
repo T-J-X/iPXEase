@@ -242,9 +242,7 @@ struct ProfileMutationTests {
             installMode: .automated,
             automatedInstall: reference
         )
-        #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: studioDraft)?.contains(
-            "not yet available"
-        ) == true)
+        #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: studioDraft) == nil)
         var manual = studioDraft
         manual.installMode = .manual
         manual.automatedInstall = nil

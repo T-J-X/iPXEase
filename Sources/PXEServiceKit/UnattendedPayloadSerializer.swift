@@ -38,11 +38,11 @@ public enum UnattendedPayloadSerializer {
         lines.append("  identity:")
         lines.append("    hostname: ubuntu-pxe")
         lines.append("    username: ubuntu")
-        lines.append("    password: \"$6$exDY1mhS4KUYCE/2$z38jtum1NhF.uJ0r/R33EaH/L0R8n.65e/jLioOotWd/4Tz2Vp8OqL9iL85Zp5z1x300kS4K.7J.0n1fX8oP11\"") // ubuntu
+        lines.append("    password: \"!\"")
         lines.append("    realname: Ubuntu User")
         lines.append("  ssh:")
-        lines.append("    install-server: true")
-        lines.append("    allow-pw: true")
+        lines.append("    install-server: false")
+        lines.append("    allow-pw: false")
         if !config.additionalPackages.isEmpty {
             lines.append("  packages:")
             for pkg in config.additionalPackages {
@@ -52,8 +52,12 @@ public enum UnattendedPayloadSerializer {
         lines.append("  shutdown: reboot")
         lines.append("  late-commands:")
         lines.append("    - \"echo 'PXE_INSTALL_SUCCESS' > /target/etc/pxease-installed\"")
+        lines.append("    - \"if mountpoint -q /target/boot/efi; then echo 'PXE_INSTALL_SUCCESS' > /target/boot/efi/pxease-installed; fi\"")
         lines.append("  user-data:")
-        lines.append("    disable_root: false")
+        lines.append("    disable_root: true")
+        lines.append("    runcmd:")
+        lines.append("      - [ sh, -c, \"echo 'PXE_FIRST_BOOT_SUCCESS' > /etc/pxease-first-boot\" ]")
+        lines.append("      - [ sh, -c, \"if mountpoint -q /boot/efi; then echo 'PXE_FIRST_BOOT_SUCCESS' > /boot/efi/pxease-first-boot; fi\" ]")
         
         return lines.joined(separator: "\n").data(using: .utf8) ?? Data()
     }
@@ -278,4 +282,3 @@ public enum UnattendedPayloadSerializer {
         return xml.joined(separator: "\r\n").data(using: .utf8) ?? Data()
     }
 }
-

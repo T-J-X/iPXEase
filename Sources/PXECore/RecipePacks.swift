@@ -255,12 +255,19 @@ public struct RecipePackArchive: Codable, Hashable, Sendable {
 
     public static func bundled(_ manifest: RecipePackManifest) throws -> Self {
         let data = try RecipePackCanonicalizer.encode(manifest)
+        let assets = try manifest.supportAssets.map { descriptor in
+            guard let assetData = RecipePackManifest.bundledSupportAssetData(for: descriptor.relativePath) else {
+                throw RecipePackError.supportAssetInvalid(descriptor.relativePath.rawValue)
+            }
+            return RecipePackEmbeddedAsset(relativePath: descriptor.relativePath, data: assetData)
+        }
         return Self(
             canonicalManifest: data,
             manifestSHA256: RecipePackVerifier.sha256(data),
             signatureAlgorithm: .applicationBundleSeal,
             keyID: "application-bundle",
-            signature: Data()
+            signature: Data(),
+            assets: assets
         )
     }
 }
@@ -826,6 +833,53 @@ public enum RecipePackVerifier {
 }
 
 public extension RecipePackManifest {
+    /// The bundled Ubuntu NoCloud user-data is deliberately credential-free:
+    /// identity creates the first-boot local account with a locked password,
+    /// while SSH password and root access remain disabled. The disposable
+    /// qualification VM is the only supported target for the direct layout.
+    public static let builtInUbuntuAutoinstallAssetPath = try! ManagedRelativePath(
+        "automation/ubuntu/autoinstall.user-data"
+    )
+
+    public static let builtInUbuntuAutoinstallAssetData: Data = {
+        let lines = [
+            "#cloud-config",
+            "autoinstall:",
+            "  version: 1",
+            "  refresh-installer:",
+            "    update: false",
+            "  locale: en_US.UTF-8",
+            "  keyboard:",
+            "    layout: us",
+            "  timezone: UTC",
+            "  storage:",
+            "    layout:",
+            "      name: direct",
+            "  identity:",
+            "    hostname: ubuntu-pxe",
+            "    username: ubuntu",
+            "    password: \"!\"",
+            "    realname: Ubuntu User",
+            "  ssh:",
+            "    install-server: false",
+            "    allow-pw: false",
+            "  shutdown: reboot",
+            "  late-commands:",
+            "    - \"echo 'PXE_INSTALL_SUCCESS' > /target/etc/pxease-installed\"",
+            "    - \"if mountpoint -q /target/boot/efi; then echo 'PXE_INSTALL_SUCCESS' > /target/boot/efi/pxease-installed; fi\"",
+            "  user-data:",
+            "    disable_root: true",
+            "    runcmd:",
+            "      - [ sh, -c, \"echo 'PXE_FIRST_BOOT_SUCCESS' > /etc/pxease-first-boot\" ]",
+            "      - [ sh, -c, \"if mountpoint -q /boot/efi; then echo 'PXE_FIRST_BOOT_SUCCESS' > /boot/efi/pxease-first-boot; fi\" ]",
+        ]
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
+    }()
+
+    public static func bundledSupportAssetData(for path: ManagedRelativePath) -> Data? {
+        path == builtInUbuntuAutoinstallAssetPath ? builtInUbuntuAutoinstallAssetData : nil
+    }
+
     static let builtInCore: RecipePackManifest = {
         let fixtures: [RecipePackFixture] = [
             .init(
@@ -933,18 +987,25 @@ public extension RecipePackManifest {
         ]
         return RecipePackManifest(
             packID: "org.pxestudio.core",
-            version: SemanticVersion("1.1.0")!,
+            version: SemanticVersion("1.2.0")!,
             createdAt: Date(timeIntervalSince1970: 1_785_283_200),
             provenance: "Bundled PXECore recipe manifest",
             publisherID: "org.pxestudio",
             minimumAppVersion: SemanticVersion("0.1.0")!,
             trustPolicy: .bundledApplicationSeal,
-            releaseNotes: "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows plus explicit detection-only Linux and derivative recipes.",
+            releaseNotes: "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows plus a hash-bound Ubuntu NoCloud asset and explicit detection-only Linux and derivative recipes.",
             supersedes: RecipePackVersionReference(
                 packID: "org.pxestudio.core",
-                version: SemanticVersion("1.0.0")!
+                version: SemanticVersion("1.1.0")!
             ),
             recipes: BootRecipeManifest.builtIn.recipes,
+            supportAssets: [
+                .init(
+                    relativePath: builtInUbuntuAutoinstallAssetPath,
+                    byteCount: Int64(builtInUbuntuAutoinstallAssetData.count),
+                    sha256: RecipePackVerifier.sha256(builtInUbuntuAutoinstallAssetData)
+                )
+            ],
             fixtures: fixtures
         )
     }()

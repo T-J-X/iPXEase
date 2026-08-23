@@ -762,8 +762,10 @@ enum StudioProfileEditorPolicy {
 
     static func automationUnavailableReason(for profile: StudioBootProfile) -> String? {
         guard profile.installMode == .automated else { return nil }
-        return profile.automatedInstall?.adapter.availabilityHelp
-            ?? "Automated installation requires a supported, hash-bound configuration adapter."
+        guard let reference = profile.automatedInstall else {
+            return "Automated installation requires a supported, hash-bound configuration adapter."
+        }
+        return reference.adapter.isPublicationAvailable ? nil : reference.adapter.availabilityHelp
     }
 
     /// Action Required media may have no validated firmware projection yet.
@@ -1054,6 +1056,14 @@ struct StudioProfileEditor: View {
         images.first { $0.id == profile.imageID }
     }
 
+    private var automationUnavailableReason: String? {
+        guard profile.installMode == .automated else { return nil }
+        guard let reference = profile.automatedInstall else {
+            return "Automated installation requires a supported, hash-bound configuration adapter."
+        }
+        return reference.adapter.isPublicationAvailable ? nil : reference.adapter.availabilityHelp
+    }
+
     private var canSave: Bool {
         !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && selectedImage != nil
@@ -1061,6 +1071,7 @@ struct StudioProfileEditor: View {
             && (!profile.isEnabled || !profile.allowedFirmware.isEmpty)
             && (!customScriptDraftEnabled || !profile.isEnabled)
             && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && automationUnavailableReason == nil
             && installModeCanPersist
     }
 
@@ -1081,7 +1092,7 @@ struct StudioProfileEditor: View {
         case .manual:
             profile.automatedInstall == nil
         case .automated:
-            !profile.isEnabled && profile.automatedInstall != nil
+            profile.automatedInstall != nil
         }
     }
 
@@ -1121,13 +1132,13 @@ struct StudioProfileEditor: View {
                         .foregroundStyle(StudioPalette.amber)
                     }
                     Toggle("Enabled", isOn: $profile.isEnabled)
-                        .disabled(profile.installMode == .automated)
-                        .help(profile.installMode == .automated
-                            ? (profile.automatedInstall?.adapter.availabilityHelp
-                                ?? "Automated publication is unavailable for this draft.")
-                            : "Advertise this profile in the client boot menu")
+                        .disabled(automationUnavailableReason != nil)
+                        .help(automationUnavailableReason
+                            ?? (profile.installMode == .automated
+                                ? "Advertise this bound unattended profile in the client boot menu"
+                                : "Advertise this profile in the client boot menu"))
                     Toggle("Default client entry", isOn: $profile.isDefault)
-                        .disabled(!profile.isEnabled || profile.installMode == .automated)
+                        .disabled(!profile.isEnabled || automationUnavailableReason != nil)
                     Stepper(
                         "Default timeout: \(profile.timeoutSeconds) seconds",
                         value: $profile.timeoutSeconds,

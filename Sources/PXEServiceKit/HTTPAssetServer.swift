@@ -132,6 +132,9 @@ public struct HTTPAssetRouter: Sendable {
         case .manifestRoute(let route, _):
             return .file(try publicationStore.resolveActiveRoute(route))
         case .unattendedRoute(let route, _):
+            if let active = try? publicationStore.resolveActiveRoute("/unattended/\(route)") {
+                return .file(active)
+            }
             return .file(contentRoot.appendingPathComponent("Unattended").appendingPathComponent(route))
         }
     }
@@ -151,6 +154,12 @@ public struct HTTPAssetRouter: Sendable {
                 resource
             )
         case .unattendedRoute(let relativePath, let resource):
+            if let active = try? publicationStore.openActiveRoute(
+                "/unattended/\(relativePath)",
+                verificationCache: verificationCache
+            ) {
+                return .file(active, resource)
+            }
             let url = contentRoot.appendingPathComponent("Unattended").appendingPathComponent(relativePath)
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                   let fileSize = attributes[.size] as? NSNumber else {

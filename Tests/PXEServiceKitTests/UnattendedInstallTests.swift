@@ -24,6 +24,12 @@ struct UnattendedInstallTests {
         #expect(userDataString.contains("autoinstall:"))
         #expect(userDataString.contains("layout: uk"))
         #expect(userDataString.contains("locale: en_GB.UTF-8"))
+        #expect(userDataString.contains("install-server: false"))
+        #expect(userDataString.contains("allow-pw: false"))
+        #expect(userDataString.contains("disable_root: true"))
+        #expect(userDataString.contains("PXE_INSTALL_SUCCESS"))
+        #expect(userDataString.contains("PXE_FIRST_BOOT_SUCCESS"))
+        #expect(!userDataString.contains("allow-pw: true"))
         
         let metaData = try #require(UnattendedPayloadSerializer.serialize(payload: payload, file: "meta-data"))
         let metaDataString = try #require(String(data: metaData, encoding: .utf8))

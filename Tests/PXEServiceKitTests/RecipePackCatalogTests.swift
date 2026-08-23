@@ -18,7 +18,7 @@ func recipePackCatalogLifecycle() async throws {
         commandID: UUID(uuidString: "11000000-0000-0000-0000-000000000001")!
     )
     #expect(first.listing.revision == 1)
-    #expect(first.listing.active?.id == "org.pxestudio.core@1.1.0")
+    #expect(first.listing.active?.id == "org.pxestudio.core@1.2.0")
     #expect(first.listing.previous == nil)
 
     let idempotent = try await store.installRecipePack(
@@ -41,7 +41,7 @@ func recipePackCatalogLifecycle() async throws {
     }
 
     var updateManifest = RecipePackManifest.builtInCore
-    updateManifest.version = SemanticVersion("1.2.0")!
+    updateManifest.version = SemanticVersion("1.3.0")!
     updateManifest.supersedes = RecipePackVersionReference(
         packID: RecipePackManifest.builtInCore.packID,
         version: RecipePackManifest.builtInCore.version
@@ -54,13 +54,13 @@ func recipePackCatalogLifecycle() async throws {
         expectedRevision: 1
     )
     #expect(activated.listing.revision == 2)
-    #expect(activated.listing.active?.version == SemanticVersion("1.2.0"))
-    #expect(activated.listing.previous?.version == SemanticVersion("1.1.0"))
+    #expect(activated.listing.active?.version == SemanticVersion("1.3.0"))
+    #expect(activated.listing.previous?.version == SemanticVersion("1.2.0"))
 
     let rolledBack = try await store.rollbackRecipePack(.init(expectedRevision: 2))
     #expect(rolledBack.listing.revision == 3)
-    #expect(rolledBack.listing.active?.version == SemanticVersion("1.1.0"))
-    #expect(rolledBack.listing.previous?.version == SemanticVersion("1.2.0"))
+    #expect(rolledBack.listing.active?.version == SemanticVersion("1.2.0"))
+    #expect(rolledBack.listing.previous?.version == SemanticVersion("1.3.0"))
     await #expect(throws: ServiceError.self) {
         _ = try await store.removeRecipePack(.init(
             packID: updateManifest.packID,
@@ -75,10 +75,10 @@ func recipePackCatalogLifecycle() async throws {
         expectedRevision: 3
     ))
     #expect(reactivated.listing.revision == 4)
-    #expect(reactivated.listing.active?.version == SemanticVersion("1.2.0"))
+    #expect(reactivated.listing.active?.version == SemanticVersion("1.3.0"))
 
     var stagedManifest = updateManifest
-    stagedManifest.version = SemanticVersion("1.3.0")!
+    stagedManifest.version = SemanticVersion("1.4.0")!
     stagedManifest.supersedes = RecipePackVersionReference(
         packID: updateManifest.packID,
         version: updateManifest.version
@@ -147,7 +147,7 @@ func recipePackActivationDemotesInvalidatedImages() async throws {
     #expect(try await store.load().images.first?.state == .ready)
 
     var detectionOnly = RecipePackManifest.builtInCore
-    detectionOnly.version = SemanticVersion("1.2.0")!
+    detectionOnly.version = SemanticVersion("1.3.0")!
     detectionOnly.supersedes = RecipePackVersionReference(
         packID: detectionOnly.packID,
         version: RecipePackManifest.builtInCore.version
@@ -168,7 +168,7 @@ func recipePackActivationDemotesInvalidatedImages() async throws {
     thirdManifest.version = SemanticVersion("1.3.0")!
     thirdManifest.supersedes = RecipePackVersionReference(
         packID: thirdManifest.packID,
-        version: SemanticVersion("1.2.0")!
+        version: SemanticVersion("1.3.0")!
     )
     thirdManifest.releaseNotes = "Advance the rollback window while retaining image references."
     let third = try verifiedBundledPack(thirdManifest)
@@ -197,7 +197,7 @@ func managedRecipePackFilesAndFailureRecovery() async throws {
     let seeded = try await library.recipePacks()
     #expect(seeded.revision == 1)
     #expect(seeded.active?.packID == "org.pxestudio.core")
-    let coreRoot = root.appendingPathComponent("Support/Packs/org.pxestudio.core/1.1.0")
+    let coreRoot = root.appendingPathComponent("Support/Packs/org.pxestudio.core/1.2.0")
     #expect(FileManager.default.fileExists(atPath: coreRoot.appendingPathComponent("manifest.json").path))
     #expect(FileManager.default.fileExists(atPath: coreRoot.appendingPathComponent("trust.json").path))
 
@@ -255,7 +255,7 @@ func managedRecipePackFilesAndFailureRecovery() async throws {
     await #expect(throws: InjectedRecipePackFileFailure.self) {
         _ = try await failing.recipePacks()
     }
-    let failedCoreRoot = failureRoot.appendingPathComponent("Support/Packs/org.pxestudio.core/1.1.0")
+    let failedCoreRoot = failureRoot.appendingPathComponent("Support/Packs/org.pxestudio.core/1.2.0")
     #expect(!FileManager.default.fileExists(atPath: failedCoreRoot.path))
     let packsRoot = failureRoot.appendingPathComponent("Support/Packs")
     #expect(try FileManager.default.contentsOfDirectory(atPath: packsRoot.path).allSatisfy {

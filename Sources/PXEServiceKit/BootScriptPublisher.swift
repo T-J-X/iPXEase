@@ -679,6 +679,10 @@ public actor BootScriptPublisher {
                 )
                 let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
                 let entryID = "profile-\(profile.id.uuidString.lowercased())"
+                let unattendedAssets = try collectUnattendedAssets(
+                    for: profile,
+                    generationRoot: stagingURL
+                )
                 guard readiness.isReady,
                       let bootEntry = try BootImageScriptFactory.makeBootEntry(
                           image,
@@ -687,12 +691,15 @@ public actor BootScriptPublisher {
                           id: entryID,
                           title: profile.name,
                           kernelArguments: profile.kernelArguments,
-                          recipe: recipe(for: image)
+                          recipe: recipe(for: image),
+                          unattended: profile.installMode == .automated,
+                          unattendedProfileID: profile.installMode == .automated ? profile.id : nil
                       ) else {
                     throw ServiceError.invalidConfiguration(
                         "Boot profile \(profile.name) does not resolve to a publishable Ready image."
                     )
                 }
+                assets.append(contentsOf: unattendedAssets)
                 if collectedImageIDs.insert(image.id).inserted {
                     assets.append(contentsOf: try collectAssets(for: image, generationRoot: stagingURL))
                     if let windowsContext {
@@ -1152,6 +1159,73 @@ public actor BootScriptPublisher {
             }
         }
         return result
+    }
+
+    private func collectUnattendedAssets(
+        for profile: PXECore.BootProfile,
+        generationRoot: URL
+    ) throws -> [BootGenerationAsset] {
+        guard profile.installMode == .automated else { return [] }
+        guard let reference = profile.automatedInstall,
+              reference.adapter == .ubuntuAutoinstall,
+              recipePackID == reference.recipePack.packID,
+              recipePackVersion == reference.recipePack.version.description,
+              recipePackManifestSHA256 == reference.recipePackManifestSHA256 else {
+            throw ServiceError.invalidConfiguration(
+                "The automated Ubuntu profile is not bound to the active recipe-pack identity."
+            )
+        }
+
+        let assetRoot = libraryRoot
+            .appendingPathComponent("Support/Packs", isDirectory: true)
+            .appendingPathComponent(reference.recipePack.packID, isDirectory: true)
+            .appendingPathComponent(reference.recipePack.version.description, isDirectory: true)
+            .appendingPathComponent("Assets", isDirectory: true)
+        let sourceURL = reference.bundleAsset.relativePath.components.reduce(assetRoot) {
+            $0.appendingPathComponent($1, isDirectory: false)
+        }
+        try validateRegularFile(
+            sourceURL,
+            expectedPermissions: nil,
+            expectedByteCount: reference.bundleAsset.byteCount,
+            expectedOwner: geteuid()
+        )
+        let sourceDigest = try bootPublicationSHA256(of: sourceURL)
+        guard sourceDigest == reference.bundleAsset.sha256 else {
+            throw ServiceError.invalidConfiguration(
+                "The automated Ubuntu bundle changed after its recipe-pack validation."
+            )
+        }
+
+        let profilePath = profile.id.uuidString
+        let userDataRelativePath = "Payloads/Unattended/\(profilePath)/user-data"
+        try snapshotFile(
+            sourceURL,
+            relativePath: userDataRelativePath,
+            generationRoot: generationRoot,
+            expectedByteCount: reference.bundleAsset.byteCount,
+            expectedSHA256: sourceDigest
+        )
+        let userDataRoute = "/unattended/\(profilePath)/user-data"
+        let metaData = Data(
+            "instance-id: pxease-profile-\(profile.id.uuidString.lowercased())\nlocal-hostname: ubuntu-pxe\n".utf8
+        )
+        let metaDataRelativePath = "Payloads/Unattended/\(profilePath)/meta-data"
+        let metaDataRoute = "/unattended/\(profilePath)/meta-data"
+        return [
+            BootGenerationAsset(
+                route: userDataRoute,
+                relativePath: userDataRelativePath,
+                byteCount: reference.bundleAsset.byteCount,
+                sha256: sourceDigest
+            ),
+            try writeGeneratedAsset(
+                metaData,
+                route: metaDataRoute,
+                relativePath: metaDataRelativePath,
+                generationRoot: generationRoot
+            )
+        ]
     }
 
     private func windowsPublicationContext(

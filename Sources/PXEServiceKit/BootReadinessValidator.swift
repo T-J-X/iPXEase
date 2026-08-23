@@ -294,7 +294,8 @@ enum BootImageScriptFactory {
         title: String? = nil,
         kernelArguments: [String]? = nil,
         recipe suppliedRecipe: PXECore.BootRecipe? = nil,
-        unattended: Bool = false
+        unattended: Bool = false,
+        unattendedProfileID: UUID? = nil
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID else { return nil }
@@ -321,6 +322,14 @@ enum BootImageScriptFactory {
                 break
             case .sessionReadOnlySMB, .incomplete:
                 return nil
+            }
+            if let unattendedProfileID {
+                if !arguments.contains("autoinstall") {
+                    arguments.append("autoinstall")
+                }
+                arguments.append(
+                    "ds=nocloud-net;s=\(endpoint.origin)/unattended/\(unattendedProfileID.uuidString)/"
+                )
             }
             return try PXECore.IPXEBootEntry(
                 id: id ?? "image-\(image.id.uuidString.lowercased())",

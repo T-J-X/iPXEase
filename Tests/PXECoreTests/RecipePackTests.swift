@@ -18,6 +18,19 @@ struct RecipePackTests {
         )
 
         #expect(verified.manifest.packID == "org.pxestudio.core")
+        #expect(verified.manifest.version == SemanticVersion("1.2.0"))
+        #expect(verified.assets.count == 1)
+        let ubuntuAsset = try #require(verified.assets.first)
+        #expect(ubuntuAsset.relativePath == RecipePackManifest.builtInUbuntuAutoinstallAssetPath)
+        let ubuntuText = String(decoding: ubuntuAsset.data, as: UTF8.self)
+        #expect(ubuntuText.contains("name: direct"))
+        #expect(ubuntuText.contains("username: ubuntu"))
+        #expect(ubuntuText.contains("install-server: false"))
+        #expect(ubuntuText.contains("allow-pw: false"))
+        #expect(ubuntuText.contains("disable_root: true"))
+        #expect(ubuntuText.contains("PXE_INSTALL_SUCCESS"))
+        #expect(ubuntuText.contains("PXE_FIRST_BOOT_SUCCESS"))
+        #expect(!ubuntuText.contains("allow-pw: true"))
         #expect(verified.manifest.recipes.filter { $0.readinessTier == .ready }.map(\.id) == [
             "org.pxestudio.windows11.ltsc2024",
             "org.pxestudio.ubuntu.lts",
@@ -178,7 +191,12 @@ struct RecipePackTests {
         if let assetPath, let assetData {
             assets = [.init(relativePath: assetPath, data: assetData)]
         } else {
-            assets = []
+            assets = try manifest.supportAssets.map { descriptor in
+                guard let data = RecipePackManifest.bundledSupportAssetData(for: descriptor.relativePath) else {
+                    throw RecipePackError.supportAssetInvalid(descriptor.relativePath.rawValue)
+                }
+                return .init(relativePath: descriptor.relativePath, data: data)
+            }
         }
         return RecipePackArchive(
             canonicalManifest: manifestData,
