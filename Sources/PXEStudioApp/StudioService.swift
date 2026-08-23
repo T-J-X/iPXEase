@@ -1932,6 +1932,7 @@ final class ProductionStudioService: StudioServiceFacade {
             name: image.displayName,
             release: image.operatingSystem.release ?? "Unknown release",
             family: adaptFamily(image.operatingSystem.family),
+            recipeID: image.recipeID,
             architecture: image.operatingSystem.architecture.rawValue.replacingOccurrences(of: "_", with: "-"),
             sizeBytes: image.byteCount,
             readiness: readiness,

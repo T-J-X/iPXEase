@@ -669,6 +669,15 @@ private struct StudioProfileEditorContext: Identifiable {
     var profile: PXECore.BootProfile
 }
 
+struct StudioAutomatedInstallRecommendation: Equatable {
+    let recipeID: String
+    let displayName: String
+    let suggestedProfile: String?
+    let confidence: Double
+    let modelIdentity: String?
+    let isExactSignedMatch: Bool
+}
+
 enum StudioProfileEditorPolicy {
     /// Firmware modes for a profile draft: the deterministic validated set
     /// when present, otherwise the on-device assessment's suggestion. The
@@ -759,6 +768,56 @@ enum StudioProfileEditorPolicy {
             return "Automated installation requires a supported, hash-bound configuration adapter."
         }
         return reference.adapter.isPublicationAvailable ? nil : reference.adapter.availabilityHelp
+    }
+
+    /// Resolves automation from deterministic import facts only. A Gemma
+    /// assessment may suggest those facts for review, but cannot create a
+    /// signed recipe identity or unlock publication by itself.
+    static func automatedInstallReference(
+        for image: StudioBootImage?
+    ) -> PXECore.AutomatedInstallConfigurationReference? {
+        guard let image, image.readiness == .ready else { return nil }
+        do {
+            return try PXECore.RecipePackManifest.builtInAutomatedInstallReference(
+                for: image.family.coreFamily,
+                recipeID: image.recipeID
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    /// Projects the host-mapped Gemma recipe suggestion into the editor. It
+    /// can guide and pre-fill the reviewed choice, but `isExactSignedMatch`
+    /// stays false until deterministic import has bound the same recipe ID.
+    static func automatedInstallRecommendation(
+        for image: StudioBootImage?
+    ) -> StudioAutomatedInstallRecommendation? {
+        guard let image,
+              let assessment = image.assessment,
+              let recipeID = assessment.suggestedRecipeID,
+              assessment.suggestedFamily == nil
+                || assessment.suggestedFamily == image.family.coreFamily,
+              PXECore.GemmaConfidenceTier.tier(
+                for: assessment.confidence,
+                target: .recommendedProfile
+              ) == .highConfidence,
+              (try? PXECore.RecipePackManifest.builtInAutomatedInstallReference(
+                for: image.family.coreFamily,
+                recipeID: recipeID
+              )) != nil else {
+            return nil
+        }
+        let displayName = PXECore.BootRecipeManifest.builtIn.recipes
+            .first(where: { $0.id == recipeID })?.displayName ?? recipeID
+        return StudioAutomatedInstallRecommendation(
+            recipeID: recipeID,
+            displayName: displayName,
+            suggestedProfile: assessment.suggestedProfile,
+            confidence: assessment.confidence,
+            modelIdentity: assessment.modelIdentity,
+            isExactSignedMatch: image.readiness == .ready && image.recipeID == recipeID
+        )
     }
 
     /// Action Required media may have no validated firmware projection yet.
@@ -1106,7 +1165,13 @@ struct StudioProfileEditor: View {
         guard let reference = profile.automatedInstall else {
             return "Automated installation requires a supported, hash-bound configuration adapter."
         }
-        return reference.adapter.isPublicationAvailable ? nil : reference.adapter.availabilityHelp
+        guard reference.adapter.isPublicationAvailable else {
+            return reference.adapter.availabilityHelp
+        }
+        guard reference == selectedAutomatedReference else {
+            return "This imported ISO does not have the exact signed recipe required by its automated-install bundle."
+        }
+        return nil
     }
 
     private var canSave: Bool {
@@ -1132,18 +1197,41 @@ struct StudioProfileEditor: View {
         installModeOptions.first { $0.mode == .automated }
     }
 
+    private var selectedAutomatedReference: PXECore.AutomatedInstallConfigurationReference? {
+        StudioProfileEditorPolicy.automatedInstallReference(for: selectedImage)
+    }
+
+    private var selectedAutomatedRecommendation: StudioAutomatedInstallRecommendation? {
+        StudioProfileEditorPolicy.automatedInstallRecommendation(for: selectedImage)
+    }
+
+    private var automatedSelectionIsAvailable: Bool {
+        automatedAvailability?.isAvailable == true && selectedAutomatedReference != nil
+    }
+
+    private var automatedAvailabilityHelp: String {
+        guard automatedAvailability?.isAvailable == true else {
+            return automatedAvailability?.help
+                ?? "No automated-install adapter is available for this operating-system family."
+        }
+        guard selectedAutomatedReference != nil else {
+            if let recommendation = selectedAutomatedRecommendation {
+                return "Gemma suggests \(recommendation.displayName). The choice is pre-filled for review, but Automated unlocks only after import confirms the exact signed recipe and bundle hashes."
+            }
+            return "This ISO can use Manual mode, but Automated remains unavailable until import matches an exact signed recipe with a qualified bundle."
+        }
+        return automatedAvailability?.help ?? "A verified automated-install route is available."
+    }
+
     private var automatedInstallationBinding: Binding<Bool> {
         Binding(
             get: { profile.installMode == .automated },
             set: { enabled in
                 if enabled {
-                    guard automatedAvailability?.isAvailable == true else { return }
+                    guard automatedSelectionIsAvailable,
+                          let selectedAutomatedReference else { return }
                     profile.installMode = .automated
-                    if profile.automatedInstall == nil,
-                       selectedImageFamily == .ubuntu {
-                        profile.automatedInstall = try? PXECore.RecipePackManifest
-                            .builtInUbuntuAutomatedInstallReference()
-                    }
+                    profile.automatedInstall = selectedAutomatedReference
                 } else {
                     profile.installMode = .manual
                     profile.automatedInstall = nil
@@ -1237,7 +1325,7 @@ struct StudioProfileEditor: View {
 
                 Section {
                     Toggle("Use unattended installation", isOn: automatedInstallationBinding)
-                        .disabled(automatedAvailability?.isAvailable != true && profile.installMode != .automated)
+                        .disabled(!automatedSelectionIsAvailable && profile.installMode != .automated)
                         .accessibilityIdentifier("profiles.editor.installMode")
 
                     Text(
@@ -1254,14 +1342,56 @@ struct StudioProfileEditor: View {
                             systemImage: "person.crop.circle"
                         )
                         .foregroundStyle(.secondary)
-                    } else if let automatedAvailability {
+                    } else if automatedAvailability != nil {
                         Label(
-                            automatedAvailability.help,
-                            systemImage: automatedAvailability.isAvailable
+                            automatedAvailabilityHelp,
+                            systemImage: automatedSelectionIsAvailable
                                 ? "checkmark.shield.fill"
                                 : "lock.trianglebadge.exclamationmark"
                         )
-                        .foregroundStyle(automatedAvailability.isAvailable ? StudioPalette.mint : StudioPalette.amber)
+                        .foregroundStyle(automatedSelectionIsAvailable ? StudioPalette.mint : StudioPalette.amber)
+                    }
+
+                    if let recommendation = selectedAutomatedRecommendation {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(
+                                "Gemma recommends \(recommendation.displayName)",
+                                systemImage: "brain.head.profile"
+                            )
+                            .foregroundStyle(StudioPalette.interactiveTiffany)
+                            Text(
+                                "AI-suggested · \(recommendation.confidence.formatted(.percent.precision(.fractionLength(0)))) confidence"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            if let suggestedProfile = recommendation.suggestedProfile,
+                               !suggestedProfile.isEmpty {
+                                Text("Model profile: \(suggestedProfile)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Label(
+                                recommendation.isExactSignedMatch
+                                    ? "Confirmed by the imported image's exact signed recipe identity."
+                                    : "Review prefill only — signed recipe-pack and configuration hashes must still match before Automatic unlocks.",
+                                systemImage: recommendation.isExactSignedMatch
+                                    ? "checkmark.shield.fill"
+                                    : "lock.trianglebadge.exclamationmark"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(
+                                recommendation.isExactSignedMatch
+                                    ? StudioPalette.mint
+                                    : StudioPalette.amber
+                            )
+                            if let modelIdentity = recommendation.modelIdentity,
+                               !modelIdentity.isEmpty {
+                                Text("Model payload: \(modelIdentity.prefix(12))…")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
 
                     if profile.installMode == .automated && profile.automatedInstall == nil {
@@ -1368,11 +1498,7 @@ struct StudioProfileEditor: View {
                 } else {
                     profile.isEnabled = false
                     profile.isDefault = false
-                    if profile.automatedInstall == nil,
-                       selectedImageFamily == .ubuntu {
-                        profile.automatedInstall = try? PXECore.RecipePackManifest
-                            .builtInUbuntuAutomatedInstallReference()
-                    }
+                    profile.automatedInstall = selectedAutomatedReference
                 }
             }
             .onChange(of: profile.isEnabled) { _, enabled in

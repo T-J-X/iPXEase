@@ -49,6 +49,11 @@ public enum GemmaVerdictEnrichment {
             result.observedFirmware = (result.observedFirmware ?? []).union(observed)
             filled.append("observedFirmware")
         }
+        let suggestedProfile = validated.profileSuggestion ?? validated.recommendedProfile
+        let suggestedRecipeID = suggestedRecipeID(
+            from: validated,
+            authoritativeFamily: result.family.coreFamily
+        )
         // Bounded projection so the verdict survives with the image record.
         // Presentation only: it never changes readiness or publication policy,
         // and the UI labels every field as AI-suggested.
@@ -64,6 +69,8 @@ public enum GemmaVerdictEnrichment {
             suggestedEdition: validated.edition.flatMap { $0.isEmpty ? nil : $0 },
             explanation: validated.explanation.flatMap { $0.isEmpty ? nil : $0 },
             evidence: validated.evidence.flatMap { $0.isEmpty ? nil : $0 },
+            suggestedProfile: suggestedProfile.flatMap { $0.isEmpty ? nil : $0 },
+            suggestedRecipeID: suggestedRecipeID,
             bootFramework: validated.bootFramework,
             deploymentStyle: validated.deploymentStyle,
             confidence: validated.confidence,
@@ -72,6 +79,28 @@ public enum GemmaVerdictEnrichment {
             modelIdentity: modelIdentity
         )
         return result
+    }
+
+    /// Maps only a host-validated, high-confidence structured verdict to a
+    /// known recipe identity. The result is stored in the advisory assessment
+    /// and deliberately never copied into the authoritative classification.
+    private static func suggestedRecipeID(
+        from verdict: GemmaEvidenceVerdict,
+        authoritativeFamily: PXECore.OperatingSystemFamily
+    ) -> String? {
+        guard !verdict.requiresUserReview,
+              verdict.profileCompatibility == .high,
+              verdict.family == authoritativeFamily else {
+            return nil
+        }
+        switch (verdict.family, verdict.bootFramework, verdict.deploymentStyle) {
+        case (.ubuntu, .casper, .installer),
+             (.ubuntu, .casper, .serverInstaller),
+             (.ubuntu, .casper, .live):
+            return "org.pxestudio.ubuntu.lts"
+        default:
+            return nil
+        }
     }
 
     private static func serviceFamily(

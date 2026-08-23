@@ -2308,7 +2308,7 @@ func persistentBootProfileContracts() async throws {
     #expect(survivor.revision == persistedFirst.revision + 2)
 }
 
-@Test("automated profile drafts require an OS-compatible active signed bundle and remain disabled")
+@Test("automated profiles require an OS-compatible active signed bundle at every mutation")
 func automatedInstallProfileFoundationPersistsFailClosed() async throws {
     let root = try makeCatalogTestDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2379,25 +2379,29 @@ func automatedInstallProfileFoundationPersistsFailClosed() async throws {
     enabled.isEnabled = true
     enabled.isDefault = true
     enabled.updatedAt = enabled.updatedAt.addingTimeInterval(1)
-    await #expect(throws: ServiceError.self) {
-        _ = try await store.applyCatalogMetadataMutation(.upsertProfile(enabled))
-    }
+    _ = try await store.applyCatalogMetadataMutation(.upsertProfile(enabled))
+    let enabledPersisted = try #require(
+        (try await store.catalogMetadataSnapshot()).profiles.first
+    )
+    #expect(enabledPersisted.isEnabled)
+    #expect(enabledPersisted.isDefault)
+    #expect(enabledPersisted.automatedInstall == reference)
 
-    var wrongFamily = persisted
+    var wrongFamily = enabledPersisted
     wrongFamily.automatedInstall?.adapter = .windowsUnattend
     wrongFamily.updatedAt = wrongFamily.updatedAt.addingTimeInterval(1)
     await #expect(throws: ServiceError.self) {
         _ = try await store.applyCatalogMetadataMutation(.upsertProfile(wrongFamily))
     }
 
-    var wrongDigest = persisted
+    var wrongDigest = enabledPersisted
     wrongDigest.automatedInstall?.bundleAsset.sha256 = String(repeating: "f", count: 64)
     wrongDigest.updatedAt = wrongDigest.updatedAt.addingTimeInterval(1)
     await #expect(throws: ServiceError.self) {
         _ = try await store.applyCatalogMetadataMutation(.upsertProfile(wrongDigest))
     }
 
-    #expect(try await store.catalogMetadataSnapshot().profiles == [persisted])
+    #expect(try await store.catalogMetadataSnapshot().profiles == [enabledPersisted])
 }
 
 @Test("enabled profiles reject non-publishable firmware without partial persistence")

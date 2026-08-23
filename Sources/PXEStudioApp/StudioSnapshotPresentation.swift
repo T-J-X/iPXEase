@@ -35,6 +35,7 @@ enum StudioSnapshotPresentation {
             name: image.displayName,
             release: image.operatingSystem.release ?? "Unknown release",
             family: adaptFamily(image.operatingSystem.family),
+            recipeID: image.recipeID,
             architecture: image.operatingSystem.architecture.rawValue.replacingOccurrences(of: "_", with: "-"),
             sizeBytes: image.byteCount,
             readiness: readiness,
@@ -54,7 +55,8 @@ enum StudioSnapshotPresentation {
             sourceFilename: image.sourceFilename,
             edition: image.operatingSystem.edition,
             metadata: image.metadata,
-            isReferencedOnly: image.relativeISOPath == nil
+            isReferencedOnly: image.relativeISOPath == nil,
+            assessment: image.assessment
         )
     }
 

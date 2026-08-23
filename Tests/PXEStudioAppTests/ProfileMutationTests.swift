@@ -249,6 +249,60 @@ struct ProfileMutationTests {
         #expect(StudioProfileEditorPolicy.automationUnavailableReason(for: manual) == nil)
     }
 
+    @Test("Gemma pre-fills a reviewed recipe recommendation while signed import remains the unlock")
+    func gemmaAutomationRecommendationDoesNotQualifyTheImage() throws {
+        var image = StudioBootImage(
+            id: UUID(uuidString: "7c000000-0000-0000-0000-000000000008")!,
+            name: "Ubuntu candidate",
+            release: "24.04.4",
+            family: .ubuntu,
+            architecture: "x86-64",
+            sizeBytes: 4_294_967_296,
+            readiness: .actionRequired,
+            secureBoot: false,
+            supportedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            checksum: String(repeating: "8", count: 64),
+            importedAt: Date(timeIntervalSince1970: 1_800_000_008),
+            assessment: GemmaAssessmentSummary(
+                suggestedProfile: "ubuntu-casper",
+                suggestedRecipeID: "org.pxestudio.ubuntu.lts",
+                bootFramework: .casper,
+                deploymentStyle: .serverInstaller,
+                confidence: 0.96,
+                requiresUserReview: false,
+                modelIdentity: "0123456789abcdef"
+            )
+        )
+
+        let advisory = StudioProfileEditorPolicy.automatedInstallRecommendation(for: image)
+        #expect(advisory?.recipeID == "org.pxestudio.ubuntu.lts")
+        #expect(advisory?.suggestedProfile == "ubuntu-casper")
+        #expect(advisory?.modelIdentity == "0123456789abcdef")
+        #expect(advisory?.isExactSignedMatch == false)
+        #expect(StudioProfileEditorPolicy.automatedInstallReference(for: image) == nil)
+
+        image.readiness = .ready
+        #expect(StudioProfileEditorPolicy.automatedInstallReference(for: image) == nil)
+        #expect(
+            StudioProfileEditorPolicy.automatedInstallRecommendation(for: image)?
+                .isExactSignedMatch == false
+        )
+
+        image.recipeID = "org.pxestudio.ubuntu.lts"
+        let exactReference = StudioProfileEditorPolicy.automatedInstallReference(for: image)
+        let expectedReference = try RecipePackManifest.builtInUbuntuAutomatedInstallReference()
+        #expect(exactReference == expectedReference)
+        #expect(
+            StudioProfileEditorPolicy.automatedInstallRecommendation(for: image)?
+                .isExactSignedMatch == true
+        )
+
+        image.family = .fedora
+        #expect(StudioProfileEditorPolicy.automatedInstallReference(for: image) == nil)
+        #expect(StudioProfileEditorPolicy.automatedInstallRecommendation(for: image) == nil)
+    }
+
     @Test("action-required images create editable disabled boot drafts")
     func actionRequiredImageCreatesDisabledDraft() {
         let image = StudioBootImage(

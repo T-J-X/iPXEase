@@ -203,6 +203,95 @@ struct BootPublicationTests {
         #expect(generationManifest.menuEntries?.map(\.allowedFirmware) == [[.uefiX64]])
     }
 
+    @Test("Ubuntu automated profile publishes a sealed NoCloud route pair")
+    func ubuntuAutomatedProfilePublishesNoCloudRoutes() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let reference = try PXECore.RecipePackManifest.builtInUbuntuAutomatedInstallReference()
+        var image = try fixture.makeReadyImage(name: "Ubuntu automated route")
+        image.classification.family = .ubuntu
+        image.classification.version = "24.04.4"
+        image.classification.recipeID = "org.pxestudio.ubuntu.lts"
+        image.classification.recipePackID = reference.recipePack.packID
+        image.classification.recipePackVersion = reference.recipePack.version.description
+        image.classification.recipePackManifestSHA256 = reference.recipePackManifestSHA256
+
+        let supportRoot = fixture.root
+            .appendingPathComponent("Support/Packs", isDirectory: true)
+            .appendingPathComponent(reference.recipePack.packID, isDirectory: true)
+            .appendingPathComponent(reference.recipePack.version.description, isDirectory: true)
+            .appendingPathComponent("Assets", isDirectory: true)
+        let supportURL = reference.bundleAsset.relativePath.components.reduce(supportRoot) {
+            $0.appendingPathComponent($1, isDirectory: false)
+        }
+        try FileManager.default.createDirectory(
+            at: supportURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try PXECore.RecipePackManifest.builtInUbuntuAutoinstallAssetData.write(to: supportURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: supportURL.path)
+
+        let profile = PXECore.BootProfile(
+            name: "Ubuntu unattended",
+            imageID: image.id,
+            isDefault: true,
+            allowedFirmware: [.uefiX64],
+            kernelArguments: ["ip=dhcp", "boot=casper"],
+            installMode: .automated,
+            automatedInstall: reference
+        )
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            recipeManifest: .builtIn,
+            recipePackID: reference.recipePack.packID,
+            recipePackVersion: reference.recipePack.version.description,
+            recipePackManifestSHA256: reference.recipePackManifestSHA256,
+            requireRecipePackBinding: true,
+            publicationBlockReasonForFamily: { _ in nil }
+        )
+
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            profiles: [profile],
+            serverAddress: "192.0.2.80",
+            httpPort: 8080,
+            minimumFreeSpaceReserve: 0
+        )
+        let manifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        let unattendedAssets = manifest.assets.filter { $0.route.hasPrefix("/unattended/") }
+        #expect(Set(unattendedAssets.map(\.route)) == [
+            "/unattended/\(profile.id.uuidString)/user-data",
+            "/unattended/\(profile.id.uuidString)/meta-data",
+        ])
+        #expect(Set(unattendedAssets.map(\.relativePath)) == [
+            "Payloads/Unattended/\(profile.id.uuidString)/user-data",
+            "Payloads/Unattended/\(profile.id.uuidString)/meta-data",
+        ])
+        let profileScript = try String(
+            contentsOf: publication.generationURL.appendingPathComponent(
+                "Profiles/\(profile.id.uuidString).ipxe"
+            ),
+            encoding: .utf8
+        )
+        #expect(profileScript.contains("autoinstall"))
+        #expect(profileScript.contains("/unattended/\(profile.id.uuidString)/"))
+
+        let router = try HTTPAssetRouter(contentRoot: fixture.root)
+        for filename in ["user-data", "meta-data"] {
+            #expect(
+                try router.route(uri: "/unattended/\(profile.id.uuidString)/\(filename)")
+                    == .file(publication.generationURL.appendingPathComponent(
+                        "Payloads/Unattended/\(profile.id.uuidString)/\(filename)"
+                    ))
+            )
+        }
+        try assertSealedGeneration(publication)
+    }
+
     @Test("persistent profiles author exact menu order, default, timeout, and typed scripts")
     func profileAuthoredPublication() async throws {
         let fixture = try PublicationFixture()
@@ -1582,7 +1671,7 @@ private func assertSealedGeneration(_ publication: BootPublication) throws {
         #expect((try Data(contentsOf: scriptURL)).count == script.byteCount)
     }
     for asset in manifest.assets {
-        #expect(asset.route.hasPrefix("/assets/"))
+        #expect(asset.route.hasPrefix("/assets/") || asset.route.hasPrefix("/unattended/"))
         #expect(asset.sha256.count == 64)
         #expect(asset.byteCount > 0)
         let assetURL = publication.generationURL.appendingPathComponent(asset.relativePath)

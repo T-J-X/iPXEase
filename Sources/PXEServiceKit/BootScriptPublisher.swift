@@ -1731,35 +1731,55 @@ public actor BootScriptPublisher {
         }
 
         var sourceRoutes = Set<String>()
+        var unattendedFilenamesByProfile: [UUID: Set<String>] = [:]
         for asset in manifest.assets {
-            guard asset.route.hasPrefix("/assets/") else {
-                throw ServiceError.invalidConfiguration("A boot-generation asset has an invalid route prefix.")
-            }
-            let routeRemainder = String(asset.route.dropFirst("/assets/".count))
-            let parts = routeRemainder.split(separator: "/", maxSplits: 1).map(String.init)
-            guard parts.count == 2,
-                  let imageID = UUID(uuidString: parts[0]),
-                  imageID.uuidString == parts[0],
-                  imageIDs.contains(imageID) else {
-                throw ServiceError.invalidConfiguration("A boot-generation asset route has an invalid image identity.")
-            }
-            let routedPath = try PXECore.ManagedRelativePath(parts[1])
-            _ = try PXECore.ManagedRelativePath(asset.relativePath)
-            if routedPath.rawValue == "source.iso" {
-                let storedPath = try PXECore.ManagedRelativePath(asset.relativePath)
-                guard storedPath.components == ["Payloads", imageID.uuidString, "source.iso"] else {
-                    throw ServiceError.invalidConfiguration("A source ISO route has an invalid generation path.")
+            if asset.route.hasPrefix("/assets/") {
+                let routeRemainder = String(asset.route.dropFirst("/assets/".count))
+                let parts = routeRemainder.split(separator: "/", maxSplits: 1).map(String.init)
+                guard parts.count == 2,
+                      let imageID = UUID(uuidString: parts[0]),
+                      imageID.uuidString == parts[0],
+                      imageIDs.contains(imageID) else {
+                    throw ServiceError.invalidConfiguration("A boot-generation asset route has an invalid image identity.")
                 }
-                sourceRoutes.insert(asset.route)
+                let routedPath = try PXECore.ManagedRelativePath(parts[1])
+                _ = try PXECore.ManagedRelativePath(asset.relativePath)
+                if routedPath.rawValue == "source.iso" {
+                    let storedPath = try PXECore.ManagedRelativePath(asset.relativePath)
+                    guard storedPath.components == ["Payloads", imageID.uuidString, "source.iso"] else {
+                        throw ServiceError.invalidConfiguration("A source ISO route has an invalid generation path.")
+                    }
+                    sourceRoutes.insert(asset.route)
+                } else {
+                    guard asset.relativePath == "Payloads/\(imageID.uuidString)/assets/\(routedPath.rawValue)" else {
+                        throw ServiceError.invalidConfiguration("An extracted-asset route has a mismatched generation path.")
+                    }
+                }
+            } else if let unattended = unattendedAssetRouteComponents(asset.route) {
+                guard let profileIDs,
+                      profileIDs.contains(unattended.profileID),
+                      asset.relativePath == "Payloads/Unattended/\(unattended.profileID.uuidString)/\(unattended.filename)" else {
+                    throw ServiceError.invalidConfiguration(
+                        "An unattended asset route has a mismatched profile or generation path."
+                    )
+                }
+                unattendedFilenamesByProfile[unattended.profileID, default: []]
+                    .insert(unattended.filename)
             } else {
-                guard asset.relativePath == "Payloads/\(imageID.uuidString)/assets/\(routedPath.rawValue)" else {
-                    throw ServiceError.invalidConfiguration("An extracted-asset route has a mismatched generation path.")
-                }
+                throw ServiceError.invalidConfiguration("A boot-generation asset has an invalid route prefix.")
             }
         }
         let expectedSourceRoutes = Set(imageIDs.map { "/assets/\($0.uuidString)/source.iso" })
         guard sourceRoutes == expectedSourceRoutes else {
             throw ServiceError.invalidConfiguration("Every published image must have exactly one source ISO route.")
+        }
+        let requiredUnattendedFilenames: Set<String> = ["user-data", "meta-data"]
+        guard unattendedFilenamesByProfile.values.allSatisfy({
+            $0 == requiredUnattendedFilenames
+        }) else {
+            throw ServiceError.invalidConfiguration(
+                "An unattended profile must publish exactly one user-data and meta-data route."
+            )
         }
 
         try validateMenuMetadata(manifest, profileIDs: profileIDs, imageIDs: imageIDs)
@@ -1846,7 +1866,9 @@ public actor BootScriptPublisher {
     private func validateAssets(_ assets: [BootGenerationAsset], at generationRoot: URL) throws {
         let resolver = try SafeAssetResolver(root: generationRoot)
         for asset in assets {
-            guard asset.route.hasPrefix("/assets/"), asset.sha256.count == 64, asset.byteCount > 0 else {
+            guard (asset.route.hasPrefix("/assets/") || unattendedAssetRouteComponents(asset.route) != nil),
+                  asset.sha256.count == 64,
+                  asset.byteCount > 0 else {
                 throw ServiceError.invalidConfiguration("The boot-generation asset manifest contains an invalid route.")
             }
             let url = try resolver.resolve(relativePath: asset.relativePath)
@@ -1893,6 +1915,25 @@ public actor BootScriptPublisher {
         guard parts.count >= 1, parts[0] == "unattended" else { return false }
         guard parts.count >= 2, UUID(uuidString: String(parts[1])) != nil else { return false }
         return true
+    }
+
+    private func unattendedAssetRouteComponents(
+        _ route: String
+    ) -> (profileID: UUID, filename: String)? {
+        guard route.hasPrefix("/unattended/") else { return nil }
+        let remainder = String(route.dropFirst("/unattended/".count))
+        let parts = remainder.split(
+            separator: "/",
+            maxSplits: 1,
+            omittingEmptySubsequences: false
+        ).map(String.init)
+        guard parts.count == 2,
+              let profileID = UUID(uuidString: parts[0]),
+              profileID.uuidString == parts[0],
+              parts[1] == "user-data" || parts[1] == "meta-data" else {
+            return nil
+        }
+        return (profileID, parts[1])
     }
 
     private func requireUniqueRoutes(

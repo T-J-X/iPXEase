@@ -179,6 +179,7 @@ struct StudioBootImage: Identifiable, Hashable, Sendable {
     var name: String
     var release: String
     var family: StudioImageFamily
+    var recipeID: String? = nil
     var architecture: String
     var sizeBytes: Int64
     var readiness: StudioImageReadiness

@@ -1119,6 +1119,18 @@ struct StudioImageInspector: View {
                         if let edition = assessment.suggestedEdition, !edition.isEmpty {
                             StudioPropertyRow(title: "Suggested edition", value: edition)
                         }
+                        if let profile = assessment.suggestedProfile, !profile.isEmpty {
+                            StudioPropertyRow(title: "Suggested profile", value: profile)
+                        }
+                        if let recipeID = assessment.suggestedRecipeID, !recipeID.isEmpty {
+                            StudioPropertyRow(title: "Likely signed recipe", value: recipeID)
+                            StudioNotice(
+                                title: "Recipe recommendation only",
+                                detail: "Gemma identified a likely route. Automatic installation remains locked until deterministic import verifies the exact signed recipe pack and configuration-bundle hashes.",
+                                symbol: "brain.head.profile",
+                                tint: StudioPalette.interactiveTiffany
+                            )
+                        }
                         if let explanation = assessment.explanation, !explanation.isEmpty {
                             StudioPropertyRow(title: "Explanation", value: explanation)
                         }

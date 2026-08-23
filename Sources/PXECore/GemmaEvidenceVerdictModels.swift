@@ -563,6 +563,13 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
     public var explanation: String?
     /// Supporting evidence summary carried from the validated verdict.
     public var evidence: String?
+    /// The model's bounded profile text after host validation. Presentation
+    /// only; it is never interpreted as a recipe identity by itself.
+    public var suggestedProfile: String?
+    /// A known recipe identity mapped by host policy from a high-confidence,
+    /// compatible structured verdict. This remains advisory and never writes
+    /// `ISOClassification.recipeID` or grants publication eligibility.
+    public var suggestedRecipeID: String?
     public var bootFramework: GemmaBootFramework
     public var deploymentStyle: GemmaDeploymentStyle
     /// Post-validation confidence of the applied verdict.
@@ -585,6 +592,8 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
         suggestedEdition: String? = nil,
         explanation: String? = nil,
         evidence: String? = nil,
+        suggestedProfile: String? = nil,
+        suggestedRecipeID: String? = nil,
         bootFramework: GemmaBootFramework = .unknown,
         deploymentStyle: GemmaDeploymentStyle = .unknown,
         confidence: Double = 0,
@@ -599,6 +608,8 @@ public struct GemmaAssessmentSummary: Codable, Hashable, Sendable, Equatable {
         self.suggestedEdition = suggestedEdition
         self.explanation = explanation
         self.evidence = evidence
+        self.suggestedProfile = suggestedProfile
+        self.suggestedRecipeID = suggestedRecipeID
         self.bootFramework = bootFramework
         self.deploymentStyle = deploymentStyle
         self.confidence = confidence

@@ -12,6 +12,45 @@ struct CapabilityClaimPresentationTests {
         #expect(StudioOverviewView.offlineStatusDetail.localizedCaseInsensitiveContains("readiness evidence"))
     }
 
+    @Test("in-process image presentation retains exact recipe and advisory Gemma provenance")
+    func inProcessPresentationRetainsRecipeAndAssessment() throws {
+        let assessment = GemmaAssessmentSummary(
+            suggestedProfile: "ubuntu-casper",
+            suggestedRecipeID: "org.pxestudio.ubuntu.lts",
+            bootFramework: .casper,
+            deploymentStyle: .serverInstaller,
+            confidence: 0.96,
+            requiresUserReview: false,
+            modelIdentity: "0123456789abcdef"
+        )
+        let image = BootImage(
+            displayName: "Ubuntu 24.04.4",
+            sourceFilename: "ubuntu-24.04.4-desktop-amd64.iso",
+            sha256: String(repeating: "d", count: 64),
+            byteCount: 4_294_967_296,
+            operatingSystem: OperatingSystemDescriptor(
+                family: .ubuntu,
+                name: "Ubuntu",
+                release: "24.04.4",
+                architecture: .x86_64
+            ),
+            recipeID: "org.pxestudio.ubuntu.lts",
+            status: .ready,
+            relativeISOPath: try ManagedRelativePath("images/ubuntu-24.04.4.iso"),
+            supportedFirmware: [.uefiX64],
+            assessment: assessment
+        )
+
+        let presented = StudioSnapshotPresentation.adaptImage(image)
+
+        #expect(presented.recipeID == image.recipeID)
+        #expect(presented.assessment == assessment)
+        #expect(
+            StudioProfileEditorPolicy.automatedInstallRecommendation(for: presented)?
+                .isExactSignedMatch == true
+        )
+    }
+
     @Test("unqualified Ubuntu and Windows are demoted and Secure Boot metadata is never presented as verified")
     func suppressesUnqualifiedClaims() throws {
         let windowsID = UUID()

@@ -901,6 +901,21 @@ public extension RecipePackManifest {
         )
     }
 
+    /// Maps verified import output to an available bundled automation route.
+    /// Family inference alone is never sufficient: the deterministic importer
+    /// must also retain the exact signed recipe identity.
+    static func builtInAutomatedInstallReference(
+        for family: OperatingSystemFamily,
+        recipeID: String?
+    ) throws -> AutomatedInstallConfigurationReference? {
+        switch (family, recipeID) {
+        case (.ubuntu, "org.pxestudio.ubuntu.lts"):
+            try builtInUbuntuAutomatedInstallReference()
+        default:
+            nil
+        }
+    }
+
     static let builtInCore: RecipePackManifest = {
         let fixtures: [RecipePackFixture] = [
             .init(

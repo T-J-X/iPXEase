@@ -30,6 +30,7 @@ struct GemmaVerdictEnrichmentTests {
         bootModes: Set<FirmwareMode> = [.uefiX64],
         kernelArguments: [String] = ["autoinstall", "quiet"],
         confidence: Double = 0.95,
+        profileCompatibility: GemmaProfileCompatibility = .none,
         profileSuggestion: String? = "ubuntu-casper",
         evidence: String? = "volume label and treeinfo identify Ubuntu Server"
     ) -> GemmaEvidenceVerdict {
@@ -40,6 +41,7 @@ struct GemmaVerdictEnrichmentTests {
             deploymentStyle: .serverInstaller,
             bootModes: bootModes,
             bootFramework: .casper,
+            profileCompatibility: profileCompatibility,
             confidence: confidence,
             profileSuggestion: profileSuggestion,
             kernelArguments: kernelArguments,
@@ -106,6 +108,43 @@ struct GemmaVerdictEnrichmentTests {
         #expect(filled.isSuperset(of: [
             "family", "architecture", "kernelArguments", "recommendation", "observedFirmware"
         ]))
+    }
+
+    @Test("a compatible high-confidence Gemma verdict recommends but never binds a signed recipe")
+    func gemmaRecipeRecommendationRemainsAdvisory() {
+        let enriched = GemmaVerdictEnrichment.apply(
+            verdict: verdict(profileCompatibility: .high),
+            to: classification(),
+            bundle: bundle(),
+            modelIdentity: "0123456789abcdef"
+        )
+
+        #expect(enriched.recipeID == nil)
+        #expect(enriched.recipePackID == nil)
+        #expect(enriched.recipePackVersion == nil)
+        #expect(enriched.recipePackManifestSHA256 == nil)
+        #expect(enriched.gemmaAssessment?.suggestedProfile == "ubuntu-casper")
+        #expect(enriched.gemmaAssessment?.suggestedRecipeID == "org.pxestudio.ubuntu.lts")
+        #expect(enriched.gemmaAssessment?.modelIdentity == "0123456789abcdef")
+        #expect(enriched.gemmaAssessment?.requiresUserReview == false)
+    }
+
+    @Test("recipe suggestions abstain below confidence or against deterministic family authority")
+    func gemmaRecipeRecommendationAbstainsSafely() {
+        let probable = GemmaVerdictEnrichment.apply(
+            verdict: verdict(confidence: 0.89, profileCompatibility: .high),
+            to: classification(),
+            bundle: bundle()
+        )
+        #expect(probable.gemmaAssessment?.suggestedRecipeID == nil)
+
+        let conflicting = GemmaVerdictEnrichment.apply(
+            verdict: verdict(profileCompatibility: .high),
+            to: classification(family: .fedora),
+            bundle: bundle()
+        )
+        #expect(conflicting.family == .fedora)
+        #expect(conflicting.gemmaAssessment?.suggestedRecipeID == nil)
     }
 
     @Test("the deterministic family is never overridden by the model")
@@ -201,6 +240,8 @@ struct GemmaVerdictEnrichmentTests {
         #expect(decoded.suggestedEdition == nil)
         #expect(decoded.explanation == nil)
         #expect(decoded.evidence == nil)
+        #expect(decoded.suggestedProfile == nil)
+        #expect(decoded.suggestedRecipeID == nil)
     }
 
     @Test("client sessions round-trip with and without a failure insight")
