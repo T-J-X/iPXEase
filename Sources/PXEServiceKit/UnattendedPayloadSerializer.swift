@@ -80,12 +80,12 @@ public enum UnattendedPayloadSerializer {
         xml.append("  <settings pass=\"windowsPE\">")
         xml.append("    <component name=\"Microsoft-Windows-International-Core-WinPE\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
         xml.append("      <SetupUILanguage>")
-        xml.append("        <UILanguage>\(config.uiLanguage)</UILanguage>")
+        xml.append("        <UILanguage>\(xmlEscaped(config.uiLanguage))</UILanguage>")
         xml.append("      </SetupUILanguage>")
-        xml.append("      <InputLocale>\(config.inputLocale)</InputLocale>")
-        xml.append("      <SystemLocale>\(config.systemLocale)</SystemLocale>")
-        xml.append("      <UILanguage>\(config.uiLanguage)</UILanguage>")
-        xml.append("      <UserLocale>\(config.userLocale)</UserLocale>")
+        xml.append("      <InputLocale>\(xmlEscaped(config.inputLocale))</InputLocale>")
+        xml.append("      <SystemLocale>\(xmlEscaped(config.systemLocale))</SystemLocale>")
+        xml.append("      <UILanguage>\(xmlEscaped(config.uiLanguage))</UILanguage>")
+        xml.append("      <UserLocale>\(xmlEscaped(config.userLocale))</UserLocale>")
         xml.append("    </component>")
         xml.append("    <component name=\"Microsoft-Windows-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
         
@@ -139,7 +139,7 @@ public enum UnattendedPayloadSerializer {
         xml.append("          <InstallFrom>")
         xml.append("            <MetaData wcm:action=\"add\">")
         xml.append("              <Key>/IMAGE/NAME</Key>")
-        xml.append("              <Value>\(config.imageName)</Value>")
+        xml.append("              <Value>\(xmlEscaped(config.imageName))</Value>")
         xml.append("            </MetaData>")
         xml.append("          </InstallFrom>")
         xml.append("          <InstallTo>")
@@ -154,16 +154,19 @@ public enum UnattendedPayloadSerializer {
         if config.hideEULAPage {
             xml.append("        <AcceptEula>true</AcceptEula>")
         }
-        xml.append("        <FullName>\(config.localAccountFullName ?? config.localAccountUsername)</FullName>")
+        xml.append("        <FullName>\(xmlEscaped(config.localAccountFullName ?? config.localAccountUsername))</FullName>")
         xml.append("        <Organization>PXEase</Organization>")
         // A nil product key is the unattended equivalent of selecting
-        // “I don't have a product key” in Windows Setup. WillShowUI=Never
-        // prevents the key page from becoming a manual-input gate. A key is
-        // emitted only when the profile explicitly supplies one.
+        // “I don't have a product key” in Windows Setup. The Windows answer
+        // file schema still requires the Key element, so the no-key branch
+        // emits an explicitly empty element. WillShowUI=Never prevents the
+        // key page from becoming a manual-input gate.
         xml.append("        <ProductKey>")
         if let productKey = config.productKey?.trimmingCharacters(in: .whitespacesAndNewlines),
            !productKey.isEmpty {
             xml.append("          <Key>\(xmlEscaped(productKey))</Key>")
+        } else {
+            xml.append("          <Key></Key>")
         }
         xml.append("          <WillShowUI>Never</WillShowUI>")
         xml.append("        </ProductKey>")
@@ -229,13 +232,25 @@ public enum UnattendedPayloadSerializer {
         // Pass: specialize
         xml.append("  <settings pass=\"specialize\">")
         xml.append("    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
-        xml.append("      <ComputerName>\(config.computerName)</ComputerName>")
-        xml.append("      <TimeZone>\(config.timezone)</TimeZone>")
+        xml.append("      <ComputerName>\(xmlEscaped(config.computerName))</ComputerName>")
+        xml.append("      <TimeZone>\(xmlEscaped(config.timezone))</TimeZone>")
         xml.append("    </component>")
         xml.append("  </settings>")
         
         // Pass: oobeSystem
         xml.append("  <settings pass=\"oobeSystem\">")
+        // Country/region and keyboard selection are owned by the
+        // International-Core component in oobeSystem. The windowsPE
+        // component above only configures WinPE; omitting this second
+        // component leaves Windows 10/11 OOBE interactive even when all
+        // Shell-Setup OOBE screens are hidden. This is the common policy for
+        // every imported Windows image, independent of edition or build.
+        xml.append("    <component name=\"Microsoft-Windows-International-Core\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+        xml.append("      <InputLocale>\(xmlEscaped(config.inputLocale))</InputLocale>")
+        xml.append("      <SystemLocale>\(xmlEscaped(config.systemLocale))</SystemLocale>")
+        xml.append("      <UILanguage>\(xmlEscaped(config.uiLanguage))</UILanguage>")
+        xml.append("      <UserLocale>\(xmlEscaped(config.userLocale))</UserLocale>")
+        xml.append("    </component>")
         xml.append("    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
         xml.append("      <OOBE>")
         if config.hideEULAPage {
@@ -244,7 +259,10 @@ public enum UnattendedPayloadSerializer {
         if config.hideLocalAccountScreen {
             xml.append("        <HideLocalAccountScreen>true</HideLocalAccountScreen>")
         }
-        xml.append("        <HideOEMRegistrationScreens>true</HideOEMRegistrationScreens>")
+        // Windows 11 IoT Enterprise LTSC 2024 does not define this OOBE
+        // setting in Microsoft-Windows-Shell-Setup. Emitting it makes
+        // oobeldr.exe reject the complete oobeSystem pass for generic
+        // imported Windows media, so keep the generated answer file schema-safe.
         if config.hideOnlineAccountScreens {
             xml.append("        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>")
         }
@@ -260,11 +278,11 @@ public enum UnattendedPayloadSerializer {
         xml.append("        <LocalAccounts>")
         xml.append("          <LocalAccount wcm:action=\"add\">")
         xml.append("            <Description>Local Administrator</Description>")
-        xml.append("            <DisplayName>\(config.localAccountFullName ?? config.localAccountUsername)</DisplayName>")
+        xml.append("            <DisplayName>\(xmlEscaped(config.localAccountFullName ?? config.localAccountUsername))</DisplayName>")
         xml.append("            <Group>Administrators</Group>")
-        xml.append("            <Name>\(config.localAccountUsername)</Name>")
+        xml.append("            <Name>\(xmlEscaped(config.localAccountUsername))</Name>")
         xml.append("            <Password>")
-        xml.append("              <Value>\(config.localAccountPassword)</Value>")
+        xml.append("              <Value>\(xmlEscaped(config.localAccountPassword))</Value>")
         xml.append("              <PlainText>true</PlainText>")
         xml.append("            </Password>")
         xml.append("          </LocalAccount>")
@@ -274,12 +292,12 @@ public enum UnattendedPayloadSerializer {
         if config.autoLogon {
             xml.append("      <AutoLogon>")
             xml.append("        <Password>")
-            xml.append("          <Value>\(config.localAccountPassword)</Value>")
+            xml.append("          <Value>\(xmlEscaped(config.localAccountPassword))</Value>")
             xml.append("          <PlainText>true</PlainText>")
             xml.append("        </Password>")
             xml.append("        <Enabled>true</Enabled>")
             xml.append("        <LogonCount>1</LogonCount>")
-            xml.append("        <Username>\(config.localAccountUsername)</Username>")
+            xml.append("        <Username>\(xmlEscaped(config.localAccountUsername))</Username>")
             xml.append("      </AutoLogon>")
         }
         
@@ -288,7 +306,7 @@ public enum UnattendedPayloadSerializer {
             for (idx, cmd) in config.firstLogonCommands.enumerated() {
                 xml.append("        <SynchronousCommand wcm:action=\"add\">")
                 xml.append("          <Order>\(idx + 1)</Order>")
-                xml.append("          <CommandLine>\(cmd)</CommandLine>")
+                xml.append("          <CommandLine>\(xmlEscaped(cmd))</CommandLine>")
                 xml.append("          <Description>First Logon Command \(idx + 1)</Description>")
                 xml.append("        </SynchronousCommand>")
             }

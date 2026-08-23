@@ -153,9 +153,16 @@ struct UnattendedInstallTests {
         #expect(xml.contains("<Value></Value>"))
         #expect(xml.contains("<HideEULAPage>true</HideEULAPage>"))
         #expect(xml.contains("<HideLocalAccountScreen>true</HideLocalAccountScreen>"))
+        #expect(!xml.contains("<HideOEMRegistrationScreens>"))
         #expect(xml.contains("<HideOnlineAccountScreens>true</HideOnlineAccountScreens>"))
         #expect(xml.contains("<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>"))
+        #expect(xml.contains("name=\"Microsoft-Windows-International-Core\""))
+        #expect(xml.contains("<InputLocale>0409:00000409</InputLocale>"))
+        #expect(xml.contains("<SystemLocale>en-US</SystemLocale>"))
+        #expect(xml.contains("<UILanguage>en-US</UILanguage>"))
+        #expect(xml.contains("<UserLocale>en-US</UserLocale>"))
         #expect(xml.contains("<ProductKey>"))
+        #expect(xml.contains("<Key></Key>"))
         #expect(xml.contains("<WillShowUI>Never</WillShowUI>"))
         #expect(!xml.contains("<Key>AAAAA-"))
         #expect(xml.contains("<AutoLogon>"))
@@ -181,6 +188,30 @@ struct UnattendedInstallTests {
 
         #expect(xml.contains("<Key>AAAAA-BBBBB-CCCCC-DDDDD-EEEEE</Key>"))
         #expect(xml.contains("<WillShowUI>Never</WillShowUI>"))
+    }
+
+    @Test("Windows unattended post-install command is escaped and can be disabled")
+    func windowsPostInstallCommandOptionIsSerialized() throws {
+        let enabledConfig = WindowsUnattendConfiguration(
+            firstLogonCommands: ["cmd /c echo ready & echo <done> > C:\\pxease-post-install.txt"]
+        )
+        let enabledPayload = UnattendedInstallPayload.windowsUnattend(enabledConfig)
+        let enabledData = try #require(
+            UnattendedPayloadSerializer.serialize(payload: enabledPayload, file: "unattend.xml")
+        )
+        let enabledXML = try #require(String(data: enabledData, encoding: .utf8))
+
+        #expect(enabledXML.contains("<FirstLogonCommands>"))
+        #expect(enabledXML.contains("cmd /c echo ready &amp; echo &lt;done&gt; &gt; C:\\pxease-post-install.txt"))
+
+        let disabledConfig = WindowsUnattendConfiguration(firstLogonCommands: [])
+        let disabledPayload = UnattendedInstallPayload.windowsUnattend(disabledConfig)
+        let disabledData = try #require(
+            UnattendedPayloadSerializer.serialize(payload: disabledPayload, file: "unattend.xml")
+        )
+        let disabledXML = try #require(String(data: disabledData, encoding: .utf8))
+
+        #expect(!disabledXML.contains("<FirstLogonCommands>"))
     }
 
     @Test("Test Windows Unattended Session Storage in UnattendedSessionManager")
