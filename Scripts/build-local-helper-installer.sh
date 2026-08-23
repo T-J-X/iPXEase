@@ -1,13 +1,14 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Private arm64 local-helper lane. Developer ID signing and notarization must
+# Private universal local-helper lane. Developer ID signing and notarization must
 # never silently fall back to this exact-pair ad-hoc path.
 project_root="${0:A:h:h}"
 output_root="${OUTPUT_ROOT:-$project_root/dist/local-helper}"
 configuration="${CONFIGURATION:-Release}"
 marketing_version="${MARKETING_VERSION:-0.1.0}"
 build_number="${BUILD_NUMBER:-1}"
+architectures="${ARCHS:-arm64 x86_64}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 toolchain_root="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
 xcodebuild_bin="$toolchain_root/usr/bin/xcodebuild"
@@ -24,12 +25,31 @@ require_command() {
   fi
 }
 require_file() { [[ -f "$1" ]] || { echo "Required build input is missing: $1" >&2; exit 66; }; }
-verify_architecture() {
-  "$lipo_bin" -verify_arch arm64 "$1" >/dev/null 2>&1 || {
-    echo "The local-helper lane requires an arm64 payload: $1" >&2
-    /usr/bin/file "$1" >&2 || true
-    exit 65
+architecture_list=("${(z)architectures}")
+[[ " ${architecture_list[*]} " == *" arm64 "* && " ${architecture_list[*]} " == *" x86_64 "* ]] || {
+  echo "The local-helper lane requires a universal arm64+x86_64 payload; got: $architectures" >&2
+  exit 64
+}
+for architecture in "${architecture_list[@]}"; do
+  [[ "$architecture" == arm64 || "$architecture" == x86_64 ]] || {
+    echo "Unsupported local-helper architecture: $architecture" >&2
+    exit 64
   }
+done
+verify_architectures() {
+  local path="$1"
+  for architecture in "${architecture_list[@]}"; do
+    "$lipo_bin" -verify_arch "$architecture" "$path" >/dev/null 2>&1 || {
+      echo "The local-helper lane requires a universal payload ($architectures): $path" >&2
+      /usr/bin/file "$path" >&2 || true
+      exit 65
+    }
+  done
+}
+verify_required_architecture() {
+  local path="$1"
+  require_file "$path"
+  verify_architectures "$path"
 }
 signature_details() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1; }
 extract_cdhash() { signature_details "$1" | /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'; }
@@ -98,7 +118,7 @@ env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   "$xcodebuild_bin" archive \
   -project "$project_root/PXEStudio.xcodeproj" -scheme "PXE Studio" \
   -configuration "$configuration" -archivePath "$temporary_archive" \
-  -derivedDataPath "$derived_data" SKIP_INSTALL=NO ARCHS=arm64 \
+  -derivedDataPath "$derived_data" SKIP_INSTALL=NO ARCHS="$architectures" \
   ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=26.0 \
   MARKETING_VERSION="$marketing_version" CURRENT_PROJECT_VERSION="$build_number" \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual \
@@ -109,8 +129,16 @@ for artifact in \
   "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" \
   "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"; do
   require_file "$artifact"
-  verify_architecture "$artifact"
+  verify_architectures "$artifact"
 done
+verify_required_architecture \
+  "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
+verify_required_architecture \
+  "$archived_app/Contents/Frameworks/PXECore.framework/Versions/A/PXECore"
+verify_required_architecture \
+  "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions/A/PXEServiceKit"
+verify_required_architecture \
+  "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
 require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
 archived_marketing_version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$archived_app/Contents/Info.plist")"
@@ -164,7 +192,7 @@ verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEHTTPSer
 application_cdhash="$(extract_cdhash "$archived_app")"
 helper_cdhash="$(extract_cdhash "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon")"
 [[ "$application_cdhash" =~ '^[0-9a-f]{40}$' && "$helper_cdhash" =~ '^[0-9a-f]{40}$' ]] || {
-  echo "The local pair did not produce exact arm64 CDHashes." >&2
+  echo "The local pair did not produce exact universal CDHashes." >&2
   exit 65
 }
 

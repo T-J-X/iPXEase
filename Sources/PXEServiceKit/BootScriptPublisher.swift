@@ -1368,6 +1368,7 @@ public actor BootScriptPublisher {
         switch image.classification.family {
         case .windows10, .windows11:
             return .windowsUnattend(PXECore.WindowsUnattendConfiguration(
+                imageName: image.classification.displayName,
                 localAccountUsername: "Admin",
                 localAccountFullName: "Administrator",
                 localAccountPassword: "",

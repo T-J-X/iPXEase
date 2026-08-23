@@ -37,6 +37,19 @@ struct AutomatedInstallModelTests {
         #expect(reference.recipePackManifestSHA256.count == 64)
     }
 
+    @Test("every verified Windows family uses the same profile-bound unattended adapter")
+    func bundledWindowsReferenceDoesNotRequireOneRecipeID() throws {
+        let reference = try #require(
+            try RecipePackManifest.builtInAutomatedInstallReference(
+                for: .windows,
+                recipeID: "vendor.imported.windows.iso"
+            )
+        )
+
+        #expect(reference.adapter == .windowsUnattend)
+        #expect(reference.bundleAsset.relativePath.rawValue == "automation/windows/unattend-qualification.xml")
+    }
+
     @Test("manual is the durable default and automation metadata is paired")
     func modeAndReferencePairing() throws {
         let imageID = UUID()

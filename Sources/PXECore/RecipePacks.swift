@@ -969,8 +969,10 @@ public extension RecipePackManifest {
     }
 
     /// Maps verified import output to a bundled, hash-bound automation route.
-    /// Family inference alone is never sufficient: the deterministic importer
-    /// must also retain the exact signed recipe identity.
+    /// Windows uses one schema-valid profile-bound answer-file adapter for
+    /// every imported Windows image; the image-specific source and edition
+    /// remain bound by the imported media record and are not guessed from a
+    /// product key. Linux keeps its exact recipe identity requirement.
     static func builtInAutomatedInstallReference(
         for family: OperatingSystemFamily,
         recipeID: String?
@@ -978,7 +980,7 @@ public extension RecipePackManifest {
         switch (family, recipeID) {
         case (.ubuntu, "org.pxestudio.ubuntu.lts"):
             try builtInUbuntuAutomatedInstallReference()
-        case (.windows, "org.pxestudio.windows11.ltsc2024"):
+        case (.windows, _):
             try builtInWindowsUnattendedQualificationReference()
         default:
             nil

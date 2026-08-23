@@ -98,6 +98,10 @@ public struct WindowsUnattendConfiguration: Codable, Hashable, Sendable {
     public var targetDiskID: Int
     public var targetPartitionID: Int
     public var imageName: String
+    /// Optional Windows product key. `nil` means the answer file explicitly
+    /// selects “I don't have a product key” and never opens the key page.
+    /// The value is profile configuration, not an SMB credential.
+    public var productKey: String?
     public var localAccountUsername: String
     public var localAccountFullName: String?
     public var localAccountPassword: String
@@ -122,6 +126,7 @@ public struct WindowsUnattendConfiguration: Codable, Hashable, Sendable {
         targetDiskID: Int = 0,
         targetPartitionID: Int = 3,
         imageName: String = "Windows 11 IoT Enterprise LTSC 2024",
+        productKey: String? = nil,
         localAccountUsername: String = "Admin",
         localAccountFullName: String? = "Administrator",
         localAccountPassword: String = "PXEaseSetup2026!",
@@ -145,6 +150,7 @@ public struct WindowsUnattendConfiguration: Codable, Hashable, Sendable {
         self.targetDiskID = targetDiskID
         self.targetPartitionID = targetPartitionID
         self.imageName = imageName
+        self.productKey = productKey
         self.localAccountUsername = localAccountUsername
         self.localAccountFullName = localAccountFullName
         self.localAccountPassword = localAccountPassword

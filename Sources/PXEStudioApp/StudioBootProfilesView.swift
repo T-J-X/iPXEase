@@ -583,7 +583,7 @@ struct StudioBootProfilesView: View {
                 ? StudioProfileEditorPolicy.automatedInstallReference(for: image)
                 : nil,
             unattendedPayload: image.family.coreFamily == .windows
-                ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration())
+                ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration(imageName: image.presentationTitle))
                 : nil,
             customization: StudioProfileEditorPolicy.customizationDraft(for: image)
         )
@@ -811,8 +811,11 @@ enum StudioProfileEditorPolicy {
         )
     }
 
-    static func windowsLabUnattendConfiguration() -> PXECore.WindowsUnattendConfiguration {
+    static func windowsLabUnattendConfiguration(
+        imageName: String? = nil
+    ) -> PXECore.WindowsUnattendConfiguration {
         PXECore.WindowsUnattendConfiguration(
+            imageName: imageName ?? "Windows 11 IoT Enterprise LTSC 2024",
             localAccountUsername: "Admin",
             localAccountFullName: "Administrator",
             localAccountPassword: "",
@@ -863,9 +866,10 @@ enum StudioProfileEditorPolicy {
         "\(reference.adapter.displayName) · \(reference.recipePack.packID) \(reference.recipePack.version)"
     }
 
-    /// Resolves automation from deterministic import facts only. A Gemma
-    /// assessment may suggest those facts for review, but cannot create a
-    /// signed recipe identity or unlock publication by itself.
+    /// Resolves automation from deterministic import facts only. Every Ready
+    /// Windows import receives the same schema-valid answer-file adapter;
+    /// Gemma may annotate the imported image, but never creates the adapter
+    /// or unlocks client publication by itself.
     static func automatedInstallReference(
         for image: StudioBootImage?
     ) -> PXECore.AutomatedInstallConfigurationReference? {
@@ -1272,13 +1276,13 @@ struct StudioProfileEditor: View {
     private var automationUnavailableReason: String? {
         guard profile.installMode == .automated else { return nil }
         guard let reference = profile.automatedInstall else {
-            return "Automated installation requires a supported, hash-bound configuration adapter."
+            return "Unattended installation requires the bundled, hash-bound configuration adapter."
         }
         guard reference.adapter.isConfigurationAvailable else {
             return reference.adapter.availabilityHelp
         }
         guard reference == selectedAutomatedReference else {
-            return "This imported ISO does not have the exact signed recipe required by its automated-install bundle."
+            return "This imported image does not have a Ready, hash-bound configuration record."
         }
         return nil
     }
@@ -1292,6 +1296,8 @@ struct StudioProfileEditor: View {
             && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && automationUnavailableReason == nil
             && (!windowsPasswordEnabled || !windowsConfiguration().localAccountPassword.isEmpty)
+            && (!windowsProductKeyEnabled || windowsProductKeyIsValid)
+            && (!windowsPostInstallEnabled || !windowsPostInstallCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && (
                 profile.windowsSMBMode == .authenticatedSession
                     || profile.windowsSMBMode == .notRequired
@@ -1347,7 +1353,7 @@ struct StudioProfileEditor: View {
             if let recommendation = selectedAutomatedRecommendation {
                 return "Gemma suggests \(recommendation.displayName). The choice is pre-filled for review, but Automated unlocks only after import confirms the exact signed recipe and bundle hashes."
             }
-            return "This ISO can use Manual mode, but Automated remains unavailable until import matches an exact signed recipe with a qualified bundle."
+            return "This imported image must finish deterministic media verification before Unattended can be enabled."
         }
         return automatedAvailability?.help ?? "A verified automated-install route is available."
     }
@@ -1363,7 +1369,9 @@ struct StudioProfileEditor: View {
                     profile.automatedInstall = selectedAutomatedReference
                     if selectedImageFamily == .windows, profile.unattendedPayload == nil {
                         profile.unattendedPayload = .windowsUnattend(
-                            StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                            StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+                                imageName: selectedImage?.presentationTitle
+                            )
                         )
                     }
                 } else {
@@ -1379,7 +1387,9 @@ struct StudioProfileEditor: View {
         if case let .windowsUnattend(configuration)? = profile.unattendedPayload {
             return configuration
         }
-        return StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+        return StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+            imageName: selectedImage?.presentationTitle
+        )
     }
 
     private func windowsOverrideBinding(
@@ -1424,6 +1434,88 @@ struct StudioProfileEditor: View {
                     configuration.localAccountPassword = ""
                     profile.unattendedPayload = .windowsUnattend(configuration)
                 }
+            }
+        )
+    }
+
+    private var windowsProductKeyEnabled: Bool {
+        guard let productKey = windowsConfiguration().productKey else { return false }
+        return !productKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var windowsProductKeyIsValid: Bool {
+        guard let productKey = windowsConfiguration().productKey else { return true }
+        let compact = productKey
+            .replacingOccurrences(of: "-", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        return compact.count == 25 && compact.allSatisfy { $0.isNumber || ("A"..."Z").contains($0) }
+    }
+
+    private var windowsProductKeyToggleBinding: Binding<Bool> {
+        Binding(
+            get: { windowsProductKeyEnabled },
+            set: { enabled in
+                var configuration = windowsConfiguration()
+                if enabled {
+                    configuration.productKey = configuration.productKey ?? ""
+                } else {
+                    configuration.productKey = nil
+                }
+                profile.unattendedPayload = .windowsUnattend(configuration)
+            }
+        )
+    }
+
+    private var windowsProductKeyTextBinding: Binding<String> {
+        Binding(
+            get: { windowsConfiguration().productKey ?? "" },
+            set: { value in
+                var configuration = windowsConfiguration()
+                configuration.productKey = value
+                profile.unattendedPayload = .windowsUnattend(configuration)
+            }
+        )
+    }
+
+    private var windowsPostInstallEnabled: Bool {
+        !windowsConfiguration().firstLogonCommands.isEmpty
+    }
+
+    private var windowsPostInstallCommand: String {
+        windowsConfiguration().firstLogonCommands.first ?? ""
+    }
+
+    private var windowsPostInstallToggleBinding: Binding<Bool> {
+        Binding(
+            get: { windowsPostInstallEnabled },
+            set: { enabled in
+                var configuration = windowsConfiguration()
+                if enabled {
+                    if configuration.firstLogonCommands.isEmpty {
+                        configuration.firstLogonCommands = [
+                            "cmd /c echo PXE_WINDOWS_POST_INSTALL_COMPLETE > C:\\pxease-post-install.txt"
+                        ]
+                    }
+                } else {
+                    configuration.firstLogonCommands = []
+                }
+                profile.unattendedPayload = .windowsUnattend(configuration)
+            }
+        )
+    }
+
+    private var windowsPostInstallCommandBinding: Binding<String> {
+        Binding(
+            get: { windowsPostInstallCommand },
+            set: { value in
+                var configuration = windowsConfiguration()
+                if configuration.firstLogonCommands.isEmpty {
+                    configuration.firstLogonCommands = [value]
+                } else {
+                    configuration.firstLogonCommands[0] = value
+                }
+                profile.unattendedPayload = .windowsUnattend(configuration)
             }
         )
     }
@@ -1492,6 +1584,39 @@ struct StudioProfileEditor: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text("Product key")
+                            .frame(width: 150, alignment: .trailing)
+                            .foregroundStyle(.secondary)
+                        Toggle("Provide a Windows product key", isOn: windowsProductKeyToggleBinding)
+                            .toggleStyle(.switch)
+                    }
+                    if windowsProductKeyEnabled {
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            Text("Key value")
+                                .frame(width: 150, alignment: .trailing)
+                                .foregroundStyle(.secondary)
+                            SecureField("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX", text: windowsProductKeyTextBinding)
+                                .frame(minWidth: 280, maxWidth: 420)
+                        }
+                        if !windowsProductKeyIsValid {
+                            Label(
+                                "Enter a 25-character Windows key, with or without hyphens.",
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(StudioPalette.amber)
+                        }
+                    } else {
+                        Label(
+                            "Default: skip the product-key page, equivalent to selecting “I don't have a product key.”",
+                            systemImage: "checkmark.shield"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     Divider()
 
                     Text("Rufus-style Setup options")
@@ -1522,6 +1647,33 @@ struct StudioProfileEditor: View {
                         Toggle("Prevent device encryption", isOn: windowsOverrideBinding(\.preventDeviceEncryption))
                     }
                     .toggleStyle(.switch)
+
+                    Divider()
+
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text("After install")
+                            .frame(width: 150, alignment: .trailing)
+                            .foregroundStyle(.secondary)
+                        Toggle("Run a post-install command once", isOn: windowsPostInstallToggleBinding)
+                            .toggleStyle(.switch)
+                    }
+                    if windowsPostInstallEnabled {
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            Text("Command")
+                                .frame(width: 150, alignment: .trailing)
+                                .foregroundStyle(.secondary)
+                            TextField("cmd /c echo ...", text: windowsPostInstallCommandBinding)
+                                .font(.system(.body, design: .monospaced))
+                                .frame(minWidth: 360, maxWidth: .infinity)
+                        }
+                        Label(
+                            "Runs once at the first local-account logon and is retained in the profile-bound answer file. It is not an SMB credential or a publication claim.",
+                            systemImage: "terminal"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     Label(
                         "Rufus/iVentoy-style compatibility switches apply to both attended and unattended Windows test profiles. They do not prove or replace the authenticated SMB Q2 network route.",
@@ -1889,7 +2041,9 @@ struct StudioProfileEditor: View {
                         } else if selectedImageFamily == .windows,
                                   profile.unattendedPayload == nil {
                             profile.unattendedPayload = .windowsUnattend(
-                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+                                    imageName: selectedImage?.presentationTitle
+                                )
                             )
                         }
                         profile.customization = customization
@@ -1912,7 +2066,7 @@ struct StudioProfileEditor: View {
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
                 StudioProfileEditorPolicy.applyImageSelection(image, to: &profile)
                 profile.unattendedPayload = selectedImageFamily == .windows
-                    ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration())
+                    ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration(imageName: image.presentationTitle))
                     : nil
                 customization = profile.customization
                     ?? StudioProfileEditorPolicy.customizationDraft(for: image)
@@ -1924,7 +2078,9 @@ struct StudioProfileEditor: View {
                     if selectedImageFamily == .windows {
                         if profile.unattendedPayload == nil {
                             profile.unattendedPayload = .windowsUnattend(
-                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+                                    imageName: selectedImage?.presentationTitle
+                                )
                             )
                         }
                     } else {
@@ -1936,7 +2092,9 @@ struct StudioProfileEditor: View {
                     profile.automatedInstall = selectedAutomatedReference
                     if selectedImageFamily == .windows {
                         profile.unattendedPayload = .windowsUnattend(
-                            StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                            StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+                                imageName: selectedImage?.presentationTitle
+                            )
                         )
                     }
                 }

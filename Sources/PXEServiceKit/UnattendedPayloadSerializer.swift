@@ -62,6 +62,15 @@ public enum UnattendedPayloadSerializer {
         return lines.joined(separator: "\n").data(using: .utf8) ?? Data()
     }
 
+    private static func xmlEscaped(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
     private static func serializeWindows(_ config: WindowsUnattendConfiguration) -> Data {
         var xml: [String] = []
         xml.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
@@ -147,6 +156,17 @@ public enum UnattendedPayloadSerializer {
         }
         xml.append("        <FullName>\(config.localAccountFullName ?? config.localAccountUsername)</FullName>")
         xml.append("        <Organization>PXEase</Organization>")
+        // A nil product key is the unattended equivalent of selecting
+        // “I don't have a product key” in Windows Setup. WillShowUI=Never
+        // prevents the key page from becoming a manual-input gate. A key is
+        // emitted only when the profile explicitly supplies one.
+        xml.append("        <ProductKey>")
+        if let productKey = config.productKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !productKey.isEmpty {
+            xml.append("          <Key>\(xmlEscaped(productKey))</Key>")
+        }
+        xml.append("          <WillShowUI>Never</WillShowUI>")
+        xml.append("        </ProductKey>")
         xml.append("      </UserData>")
         
         if let overrides = config.compatibilityOverrides {

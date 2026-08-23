@@ -155,6 +155,9 @@ struct UnattendedInstallTests {
         #expect(xml.contains("<HideLocalAccountScreen>true</HideLocalAccountScreen>"))
         #expect(xml.contains("<HideOnlineAccountScreens>true</HideOnlineAccountScreens>"))
         #expect(xml.contains("<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>"))
+        #expect(xml.contains("<ProductKey>"))
+        #expect(xml.contains("<WillShowUI>Never</WillShowUI>"))
+        #expect(!xml.contains("<Key>AAAAA-"))
         #expect(xml.contains("<AutoLogon>"))
         #expect(xml.contains("BypassTPMCheck"))
         #expect(xml.contains("BypassSecureBootCheck"))
@@ -163,6 +166,21 @@ struct UnattendedInstallTests {
         #expect(xml.contains("BypassCPUCheck"))
         #expect(xml.contains("PreventDeviceEncryption"))
         #expect(xml.contains("PXE_WINDOWS_UNATTENDED_COMPLETE"))
+    }
+
+    @Test("Windows unattended emits an explicit product key only when selected")
+    func windowsProductKeySelectionIsSerialized() throws {
+        let config = WindowsUnattendConfiguration(
+            productKey: "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
+        )
+        let payload = UnattendedInstallPayload.windowsUnattend(config)
+        let xmlData = try #require(
+            UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml")
+        )
+        let xml = try #require(String(data: xmlData, encoding: .utf8))
+
+        #expect(xml.contains("<Key>AAAAA-BBBBB-CCCCC-DDDDD-EEEEE</Key>"))
+        #expect(xml.contains("<WillShowUI>Never</WillShowUI>"))
     }
 
     @Test("Test Windows Unattended Session Storage in UnattendedSessionManager")

@@ -183,7 +183,7 @@ public enum AutomatedInstallAdapter: String, Codable, CaseIterable, Hashable, Se
         case .ubuntuAutoinstall:
             "Ubuntu unattended is available for imported images with the exact signed, hash-bound NoCloud bundle. Client publication remains independently qualified."
         case .windowsUnattend:
-            "Windows unattended is available for imported images with the exact signed, hash-bound answer-file bundle. Windows client publication remains independently gated by Q2 evidence."
+            "Windows unattended is available for every Ready imported Windows image with the bundled, hash-bound answer-file adapter. Choose a product key or skip it; Windows client publication remains independently gated by Q2 evidence."
         case .debianPreseed, .fedoraKickstart, .ignition:
             "\(displayName) does not yet have a bundled, verified unattended configuration for this image family."
         }
