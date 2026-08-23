@@ -369,6 +369,12 @@ final class InProcessStudioService: StudioServiceFacade {
               profileID == UUID(uuidString: "964DFC34-D43A-4BF3-8347-663F17E2979C") else {
             return
         }
+        // The first catalog snapshot is also the managed-library lifecycle
+        // point that verifies and activates the bundled core recipe pack.
+        // Perform it before constructing the hash-bound profile reference so
+        // persistence validation sees the same active 1.2.0 pack that will be
+        // used by the publication transaction.
+        _ = try await refresh()
         var profile = try await catalogProfile(id: profileID!)
         guard profile.imageID == imageID else {
             throw ServiceError.invalidConfiguration(
