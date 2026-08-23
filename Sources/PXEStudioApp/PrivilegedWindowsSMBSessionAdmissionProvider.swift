@@ -1,0 +1,100 @@
+import Foundation
+import PXECore
+import PXEServiceKit
+
+/// User-process proxy for the root helper's bounded Windows SMB worker. It
+/// carries only validated session metadata over authenticated XPC; the SMB
+/// password never crosses into the app process.
+actor PrivilegedWindowsSMBSessionAdmissionProvider:
+    WindowsSMBSourceSessionAdmissionProviding,
+    WindowsSMBSessionAdmissionVerifying,
+    WindowsSMBSessionCredentialHandoffProviding {
+    private let client: ServiceXPCClient
+    private var connected = false
+    private var preparations: [UUID: DaemonWindowsSMBSessionPreparation] = [:]
+
+    init(client: ServiceXPCClient = ServiceXPCClient()) {
+        self.client = client
+    }
+
+    deinit { client.invalidate() }
+
+    func admit(
+        _ request: WindowsSMBSessionAdmissionRequest
+    ) async throws -> WindowsSMBSessionAdmission {
+        _ = request
+        throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+    }
+
+    func admit(
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory: URL
+    ) async throws -> WindowsSMBSessionAdmission {
+        try await connectIfNeeded()
+        let response = try await client.send(
+            payload: .prepareWindowsSMBSession(
+                DaemonWindowsSMBSessionPreparePayload(
+                    request: request,
+                    sourceDirectory: sourceDirectory
+                )
+            ),
+            deadline: Date().addingTimeInterval(120)
+        )
+        guard case .windowsSMBSessionPrepared(let preparation) = response,
+              preparation.admission.sessionID == request.sessionID,
+              preparation.admission.shareName == request.shareName,
+              preparation.admission.clientBinding == request.clientBinding else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        preparations[request.sessionID] = preparation
+        return preparation.admission
+    }
+
+    func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {
+        guard preparations[admission.sessionID]?.admission == admission else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        // The helper does not return until it has activated the real share,
+        // authenticated through native NetFS, read boot/bcd, rejected a write
+        // probe, and unmounted its verification client.
+    }
+
+    func createCredentialHandoff(
+        for admission: WindowsSMBSessionAdmission
+    ) async throws -> WindowsSMBCredentialHandoff {
+        guard let preparation = preparations[admission.sessionID],
+              preparation.admission == admission else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        return preparation.credentialHandoff
+    }
+
+    func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        try await revokeExact(admission)
+    }
+
+    func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        try await revokeExact(admission)
+    }
+
+    private func revokeExact(_ admission: WindowsSMBSessionAdmission) async throws {
+        try await connectIfNeeded()
+        let response = try await client.send(
+            payload: .revokeWindowsSMBSession(
+                DaemonWindowsSMBSessionRevokePayload(admission: admission)
+            ),
+            deadline: Date().addingTimeInterval(30)
+        )
+        guard case .windowsSMBSessionRevoked = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        preparations.removeValue(forKey: admission.sessionID)
+    }
+
+    private func connectIfNeeded() async throws {
+        guard !connected else { return }
+        client.resume()
+        _ = try await client.negotiateVersion()
+        connected = true
+    }
+}

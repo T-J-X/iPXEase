@@ -17,19 +17,25 @@ public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
     /// retain the provider-managed SMB gate. Nil preserves the profile's
     /// stored policy for older callers.
     public var windowsSMBMode: PXECore.WindowsSMBProfileMode?
+    /// Canonical lowercase client MAC (12 hexadecimal characters) for the
+    /// protected SMB handoff. It is intentionally absent from ordinary
+    /// non-Windows starts.
+    public var clientBinding: String?
 
     public init(
         imageID: UUID,
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int = 120,
         profileID: UUID? = nil,
-        windowsSMBMode: PXECore.WindowsSMBProfileMode? = nil
+        windowsSMBMode: PXECore.WindowsSMBProfileMode? = nil,
+        clientBinding: String? = nil
     ) {
         self.imageID = imageID
         self.profileID = profileID
         self.firmware = firmware
         self.durationSeconds = durationSeconds
         self.windowsSMBMode = windowsSMBMode
+        self.clientBinding = clientBinding
     }
 }
 
@@ -334,6 +340,7 @@ public actor DaemonServiceRuntime {
     /// verdict on the session. Nil disables the tier (deterministic-only
     /// daemon deployments).
     private let failureInsightSource: (any GemmaEvidenceClassifying)?
+    private let windowsSMBAdmissionProviderOverride: (any WindowsSMBSessionAdmissionProviding)?
 
     public init(
         baseRoot: URL = URL(fileURLWithPath: "/Library/Application Support/PXE Studio", isDirectory: true),
@@ -346,7 +353,8 @@ public actor DaemonServiceRuntime {
         managementPolicy: ManagementOwnerPolicy? = nil,
         qualificationPublicationContext: QualificationPublicationContext? = nil,
         miniTFTPPort: UInt16 = 69,
-        failureInsightSource: (any GemmaEvidenceClassifying)? = nil
+        failureInsightSource: (any GemmaEvidenceClassifying)? = nil,
+        windowsSMBAdmissionProvider: (any WindowsSMBSessionAdmissionProviding)? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
@@ -359,6 +367,7 @@ public actor DaemonServiceRuntime {
         self.managementPolicy = managementPolicy
         self.miniTFTPPort = miniTFTPPort
         self.failureInsightSource = failureInsightSource
+        self.windowsSMBAdmissionProviderOverride = windowsSMBAdmissionProvider
         self.initializedAt = Date()
     }
 
@@ -717,6 +726,10 @@ public actor DaemonServiceRuntime {
             case .reconcileLibrarySourceObservation:
                 throw ServiceError.invalidConfiguration(
                     "Source-observation reconciliation requires the dedicated read-only file-handle XPC method."
+                )
+            case .prepareWindowsSMBSession, .revokeWindowsSMBSession:
+                throw ServiceError.invalidConfiguration(
+                    "Authenticated Windows SMB sessions must be prepared by the privileged helper."
                 )
             }
         } catch {
@@ -1542,7 +1555,8 @@ public actor DaemonServiceRuntime {
             libraryRoot: libraryRoot,
             stateRoot: stateRoot,
             smb: smb,
-            admissionProvider: MacOSLocalWindowsSMBSessionAdmissionProvider()
+            admissionProvider: windowsSMBAdmissionProviderOverride
+                ?? MacOSLocalWindowsSMBSessionAdmissionProvider()
         )
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
@@ -1578,7 +1592,8 @@ public actor DaemonServiceRuntime {
                 windowsPublicationContexts = try await windowsSessions.prepare(
                     images: [image],
                     serverAddress: payload.address,
-                    clientBinding: "qualification-capture"
+                    clientBinding: qualificationCapture.clientBinding
+                        ?? "qualification-capture"
                 )
             }
         } else {

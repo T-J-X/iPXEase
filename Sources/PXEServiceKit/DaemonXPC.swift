@@ -46,6 +46,8 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case migrateDataRoot
     case installMiniTFTPPayload
     case clearMiniTFTPPayload
+    case prepareWindowsSMBSession
+    case revokeWindowsSMBSession
 }
 
 public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
@@ -267,6 +269,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case migrateDataRoot(DaemonDataRootMigrationPayload)
     case installMiniTFTPPayload(DaemonMiniTFTPPayloadInstall)
     case clearMiniTFTPPayload
+    case prepareWindowsSMBSession(DaemonWindowsSMBSessionPreparePayload)
+    case revokeWindowsSMBSession(DaemonWindowsSMBSessionRevokePayload)
 
     public var kind: DaemonXPCRequestKind {
         switch self {
@@ -312,6 +316,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .migrateDataRoot: .migrateDataRoot
         case .installMiniTFTPPayload: .installMiniTFTPPayload
         case .clearMiniTFTPPayload: .clearMiniTFTPPayload
+        case .prepareWindowsSMBSession: .prepareWindowsSMBSession
+        case .revokeWindowsSMBSession: .revokeWindowsSMBSession
         }
     }
 
@@ -322,7 +328,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .start, .stop: 300
         case .launchTestClient: 300
         case .installRecipePack: 120
-        case .installMiniTFTPPayload: 120
+        case .installMiniTFTPPayload, .prepareWindowsSMBSession: 120
         case .diagnostics: 120
         default: 30
         }
@@ -372,6 +378,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case dataRootMigrated(PXECore.DataRootMigrationResult)
     case miniTFTPPayloadInstalled(PXECore.MiniTFTPPayloadInstallResult)
     case miniTFTPPayloadCleared
+    case windowsSMBSessionPrepared(DaemonWindowsSMBSessionPreparation)
+    case windowsSMBSessionRevoked
 
     public var kind: DaemonXPCRequestKind {
         switch self {
@@ -417,6 +425,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .dataRootMigrated: .migrateDataRoot
         case .miniTFTPPayloadInstalled: .installMiniTFTPPayload
         case .miniTFTPPayloadCleared: .clearMiniTFTPPayload
+        case .windowsSMBSessionPrepared: .prepareWindowsSMBSession
+        case .windowsSMBSessionRevoked: .revokeWindowsSMBSession
         }
     }
 
@@ -532,6 +542,8 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .installMiniTFTPPayload(let payload): try payload.validateForPersistence()
         case .clearMiniTFTPPayload:
             break
+        case .prepareWindowsSMBSession(let payload): try payload.validate()
+        case .revokeWindowsSMBSession(let payload): try payload.validate()
         default: break
         }
     }
@@ -695,6 +707,10 @@ private extension DaemonStartPayload {
             }
             guard qualificationCapture.firmware == .legacyBIOS || qualificationCapture.firmware == .uefiX64 else {
                 throw ServiceError.invalidConfiguration("Secure Boot qualification capture requires its separate gate.")
+            }
+            if let clientBinding = qualificationCapture.clientBinding,
+               !WindowsSMBCredentialBrokerConfiguration.isCanonicalMACBinding(clientBinding) {
+                throw ServiceError.invalidConfiguration("The qualification capture client binding is invalid.")
             }
         }
     }
@@ -1498,7 +1514,8 @@ extension DaemonXPCRequestKind {
              .createDownloadJob, .controlDownloadJob,
              .acceptQualificationEvidence, .revokeQualificationEvidence,
              .launchTestClient, .stopTestClient, .migrateDataRoot,
-             .installMiniTFTPPayload, .clearMiniTFTPPayload: .mutation
+             .installMiniTFTPPayload, .clearMiniTFTPPayload,
+             .prepareWindowsSMBSession, .revokeWindowsSMBSession: .mutation
         case .testClientStatus: .control
         }
     }

@@ -11,6 +11,7 @@ public struct BundledRuntimeComponents: Sendable, Equatable {
     public let secureBootSNP: URL
     public let secureBootFull: URL
     public let wimboot: URL
+    public let windowsSMBCredentialBootstrap: URL
     public let secureBootProvenance: SecureBootBootstrapProvenance
 }
 
@@ -113,10 +114,18 @@ public struct ThirdPartyManifest: Codable, Sendable {
         public var binaryPath: String
         public var releaseSHA256: String
     }
+    public struct WindowsSMBCredentialBootstrap: Codable, Sendable {
+        public var version: String
+        public var binaryPath: String
+        public var binarySHA256: String
+        public var architecture: String
+        public var protocolVersion: Int
+    }
     public struct Components: Codable, Sendable {
         public var dnsmasq: DNSMasq
         public var ipxe: IPXE
         public var wimboot: Wimboot
+        public var windowsSMBCredentialBootstrap: WindowsSMBCredentialBootstrap
         public var secureBoot: SecureBootBootstrapProvenance
     }
 
@@ -158,6 +167,9 @@ public actor BundledComponentLocator {
               manifest.components.ipxe.releaseSHA256 == "01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1",
               manifest.components.wimboot.version == "2.9.0",
               manifest.components.wimboot.releaseURL == "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot",
+              manifest.components.windowsSMBCredentialBootstrap.version == "0.1.0",
+              manifest.components.windowsSMBCredentialBootstrap.architecture == "x86_64",
+              manifest.components.windowsSMBCredentialBootstrap.protocolVersion == 1,
               manifest.components.secureBoot == .bundledIPXE200 else {
             throw ServiceError.invalidConfiguration("The bundled component manifest is unsupported.")
         }
@@ -182,6 +194,10 @@ public actor BundledComponentLocator {
             relativePath: manifest.components.wimboot.binaryPath,
             digest: manifest.components.wimboot.releaseSHA256
         )
+        let windowsSMBCredentialBootstrap = try await validatedURL(
+            relativePath: manifest.components.windowsSMBCredentialBootstrap.binaryPath,
+            digest: manifest.components.windowsSMBCredentialBootstrap.binarySHA256
+        )
         return BundledRuntimeComponents(
             dnsmasq: dnsmasq,
             biosIPXE: bios,
@@ -191,6 +207,7 @@ public actor BundledComponentLocator {
             secureBootSNP: secureBootSNP,
             secureBootFull: secureBootFull,
             wimboot: wimboot,
+            windowsSMBCredentialBootstrap: windowsSMBCredentialBootstrap,
             secureBootProvenance: manifest.components.secureBoot
         )
     }

@@ -542,6 +542,7 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$windows_source_mode" == profile ]] || capture_launch_args+=(
     "$([[ "$windows_source_mode" == local ]] && print local || print authenticated)"
   )
+  capture_launch_args+=("client=${${client_mac//:/}:l}")
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &

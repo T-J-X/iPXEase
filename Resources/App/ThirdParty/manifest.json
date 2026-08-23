@@ -48,6 +48,13 @@
       "releaseSHA256": "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
       "binaryPath": "wimboot"
     },
+    "windowsSMBCredentialBootstrap": {
+      "version": "0.1.0",
+      "binaryPath": "winpe/pxease-winpe-bootstrap.exe",
+      "binarySHA256": "eb142e374e7c1fd1b9a3c54511cdc257483d0ddc634b038e1aadf94d2d5ab95a",
+      "architecture": "x86_64",
+      "protocolVersion": 1
+    },
     "secureBoot": {
       "qualificationID": "ipxe-2.0.0-x86_64-sb-ca2011",
       "activationState": "actionRequired",

@@ -267,36 +267,18 @@ struct StudioImageLibraryView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.large) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: StudioSpacing.xLarge) {
-                    StudioPageHeader(
-                        title: "Image Library",
-                        subtitle: "Validated operating-system media and generated boot assets.",
-                        symbol: StudioDestination.images.symbol,
-                        accessibilityIdentifier: "screen.images"
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    imageSearchField
-
-                    Color.clear
-                        .frame(
-                            width: StudioWorkspaceLayoutPolicy.pageControlTrailingReservation(
-                                inspectorFits: model.inspectorFitsCurrentWindow
-                            )
-                        )
-                        .accessibilityHidden(true)
-                }
-
-                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                    StudioPageHeader(
-                        title: "Image Library",
-                        subtitle: "Validated operating-system media and generated boot assets.",
-                        symbol: StudioDestination.images.symbol,
-                        accessibilityIdentifier: "screen.images"
-                    )
-                    imageSearchField
-                }
+            StudioPageHeader(
+                title: "Image Library",
+                subtitle: "Validated operating-system media and generated boot assets.",
+                symbol: StudioDestination.images.symbol,
+                accessibilityIdentifier: "screen.images"
+            )
+            // Keep search out of title/toolbar negotiation. This dedicated row
+            // remains stable while the right inspector opens, closes, or the
+            // window crosses the compact breakpoint.
+            HStack {
+                imageSearchField
+                Spacer(minLength: 0)
             }
 
             if model.isImporting, model.importBatchTotal > 0 {
@@ -932,7 +914,7 @@ private struct StudioImageCard: View {
                     Group {
                         if let qualificationDetail = image.qualificationDetail {
                             VStack(alignment: .leading, spacing: 2) {
-                                Label("Client publication review", systemImage: "network")
+                                Label("Client route review", systemImage: "network")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(StudioPalette.amber)
                                 Text(qualificationDetail)
@@ -1052,7 +1034,7 @@ struct StudioImageInspector: View {
 
                 if let note = image.note {
                     StudioNotice(
-                        title: image.readiness == .unsupported ? "Not advertised" : image.readiness.rawValue,
+                        title: image.readiness == .unsupported ? "Needs review" : image.readiness.rawValue,
                         detail: note,
                         symbol: image.readiness.symbol,
                         tint: StudioPalette.readinessColor(image.readiness)
@@ -1061,7 +1043,7 @@ struct StudioImageInspector: View {
 
                 if let qualificationDetail = image.qualificationDetail {
                     StudioNotice(
-                        title: "Client publication review",
+                        title: "Client route review",
                         detail: qualificationDetail,
                         symbol: "network",
                         tint: StudioPalette.amber

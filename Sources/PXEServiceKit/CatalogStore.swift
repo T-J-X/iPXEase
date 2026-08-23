@@ -159,7 +159,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 20
+    static let databaseSchemaVersion: Int32 = 21
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -5383,6 +5383,10 @@ public actor CatalogStore {
             try migrateFromVersionNineteen(database, operation: operation)
             migratedVersion = 20
         }
+        if migratedVersion == 20 {
+            try migrateFromVersionTwenty(database, operation: operation)
+            migratedVersion = 21
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -7089,6 +7093,35 @@ public actor CatalogStore {
         try execute("PRAGMA foreign_keys = ON", on: database, operation: operation)
     }
 
+    /// Schema 21: persist the Windows source-access policy on each boot
+    /// profile. Older builds carried this value in memory but omitted it from
+    /// the normalized catalog, so a restart silently restored the
+    /// authenticated-session default.
+    private func migrateFromVersionTwenty(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let profileColumns = try columnNames("boot_profile", in: database)
+        if !profileColumns.contains("windows_smb_mode") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN windows_smb_mode TEXT NOT NULL DEFAULT 'authenticatedSession' CHECK (windows_smb_mode IN ('authenticatedSession', 'notRequired', 'guestLabNonQualifying'))",
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 21 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 21", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -8506,7 +8539,7 @@ public actor CatalogStore {
                 "id", "canonical_image_id", "name", "enabled", "is_default", "custom_script", "customization_json", "created_at", "updated_at",
                 "sort_order", "timeout_seconds", "revision", "install_mode", "automation_adapter",
                 "automation_pack_id", "automation_pack_version", "automation_pack_manifest_sha256",
-                "automation_bundle_path", "automation_bundle_byte_count", "automation_bundle_sha256",
+                "automation_bundle_path", "automation_bundle_byte_count", "automation_bundle_sha256", "windows_smb_mode",
             ],
             "boot_profile_firmware": ["profile_id", "firmware"],
             "boot_profile_kernel_argument": ["profile_id", "ordinal", "argument"],
@@ -8733,6 +8766,7 @@ public actor CatalogStore {
                     OR lower(automation_bundle_sha256) != automation_bundle_sha256
                     OR automation_bundle_sha256 GLOB '*[^0-9a-f]*'
                ))
+               OR windows_smb_mode NOT IN ('authenticatedSession', 'notRequired', 'guestLabNonQualifying')
                OR automation_bundle_byte_count > 16777216
             """,
             on: database,

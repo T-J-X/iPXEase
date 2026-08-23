@@ -470,6 +470,9 @@ struct ProfileMutationTests {
                 profileEnabled: true
             ))
         }
+
+        #expect(StudioProfileEditorPolicy.automatedInstallReference(for: image) != nil)
+        #expect(!StudioProfileEditorPolicy.automatedInstallManifestOptions(for: image).isEmpty)
     }
 
     @Test("next client menu excludes backend-ready unqualified profiles across every family")

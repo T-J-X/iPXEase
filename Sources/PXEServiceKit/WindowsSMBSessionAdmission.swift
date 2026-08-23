@@ -1,4 +1,6 @@
 import Foundation
+import NetFS
+import OpenDirectory
 import PXECore
 import Security
 
@@ -259,6 +261,17 @@ public protocol WindowsSMBSessionAdmissionProviding: Sendable {
     func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws
 }
 
+/// Privileged providers need the exact read-only mount behind the opaque
+/// share name. Keeping this as an optional refinement preserves the pure
+/// admission contract for external providers while preventing path data from
+/// entering the durable non-secret admission proof.
+public protocol WindowsSMBSourceSessionAdmissionProviding: WindowsSMBSessionAdmissionProviding {
+    func admit(
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory: URL
+    ) async throws -> WindowsSMBSessionAdmission
+}
+
 /// Optional second phase for a provider that can prove the newly activated
 /// share is reachable with the admitted credential.  Admission is deliberately
 /// completed before share activation; this hook closes that ordering gap
@@ -296,44 +309,32 @@ public struct UnavailableWindowsSMBSessionAdmissionProvider: WindowsSMBSessionAd
 /// read-only; the provider proves the authenticated path with a fresh SMB
 /// mount before publication is allowed.  The password never enters an
 /// admission record, boot asset, log, or evidence file.
-public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
+public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     WindowsSMBSessionAdmissionProviding,
     WindowsSMBSessionAdmissionVerifying,
+    WindowsSMBSessionCredentialHandoffProviding,
     Sendable {
-    private struct CredentialRecord: Sendable {
-        let principal: String
-        let password: String
-        let serverAddress: String
-        let shareName: String
-    }
-
-    private actor CredentialStore {
-        private var records: [UUID: CredentialRecord] = [:]
-
-        func insert(_ record: CredentialRecord, for sessionID: UUID) {
-            records[sessionID] = record
-        }
-
-        func record(for sessionID: UUID) -> CredentialRecord? {
-            records[sessionID]
-        }
-
-        func remove(for sessionID: UUID) -> CredentialRecord? {
-            records.removeValue(forKey: sessionID)
-        }
-    }
-
     private let runner: any CommandRunning
-    private let credentials: CredentialStore
+    private let credentials: WindowsSMBCredentialVault
+    private let brokerConfiguration: WindowsSMBCredentialBrokerConfiguration?
+    private var broker: WindowsSMBCredentialBroker?
 
-    private static let sysadminctl = URL(fileURLWithPath: "/usr/sbin/sysadminctl")
-    private static let dscl = URL(fileURLWithPath: "/usr/bin/dscl")
-    private static let mountSMB = URL(fileURLWithPath: "/sbin/mount_smbfs")
-    private static let unmount = URL(fileURLWithPath: "/sbin/umount")
+    private static let chmod = URL(fileURLWithPath: "/bin/chmod")
+    private static let ls = URL(fileURLWithPath: "/bin/ls")
 
     public init(runner: any CommandRunning = FoundationCommandRunner()) {
         self.runner = runner
-        self.credentials = CredentialStore()
+        self.credentials = WindowsSMBCredentialVault()
+        self.brokerConfiguration = nil
+    }
+
+    public init(
+        configuration: WindowsSMBCredentialBrokerConfiguration,
+        runner: any CommandRunning = FoundationCommandRunner()
+    ) {
+        self.runner = runner
+        self.credentials = WindowsSMBCredentialVault()
+        self.brokerConfiguration = configuration
     }
 
     public func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
@@ -345,15 +346,25 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
         let principal = Self.principal(for: request.shareName)
         let password = try Self.randomPassword()
         let credentialReference = UUID()
-        let record = CredentialRecord(
+        guard let brokerConfiguration,
+              brokerConfiguration.expectedClientBinding == request.clientBinding,
+              request.expiresAt > Date() else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        let record = WindowsSMBCredentialVault.Record(
             principal: principal,
             password: password,
             serverAddress: request.serverAddress.rawValue,
-            shareName: request.shareName
+            shareName: request.shareName,
+            clientBinding: request.clientBinding,
+            expiresAt: request.expiresAt,
+            token: nil,
+            claimedClientPublicKey: nil
         )
 
         do {
-            try await createAccount(principal: principal, password: password)
+            try createAccount(principal: principal, password: password)
+            try await installSessionACL(principal: principal, at: brokerConfiguration.aclRoot)
             await credentials.insert(record, for: request.sessionID)
             return try WindowsSMBSessionAdmission(
                 sessionID: request.sessionID,
@@ -365,7 +376,8 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
                 requirements: request.requirements
             )
         } catch {
-            try? await deleteAccount(principal: principal)
+            try? await removeSessionACL(principal: principal, at: brokerConfiguration.aclRoot)
+            try? deleteAccount(principal: principal)
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
     }
@@ -374,16 +386,30 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
         guard Self.isProviderPrincipal(admission.principal) else {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
-        try await deleteAccount(principal: admission.principal)
         _ = await credentials.remove(for: admission.sessionID)
+        if let brokerConfiguration {
+            try await removeSessionACL(principal: admission.principal, at: brokerConfiguration.aclRoot)
+        }
+        try deleteAccount(principal: admission.principal)
+        if await credentials.isEmpty(), let broker {
+            await broker.stop()
+            self.broker = nil
+        }
     }
 
     public func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
         guard Self.isProviderPrincipal(admission.principal) else {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
-        try await deleteAccount(principal: admission.principal)
         _ = await credentials.remove(for: admission.sessionID)
+        if let brokerConfiguration {
+            try? await removeSessionACL(principal: admission.principal, at: brokerConfiguration.aclRoot)
+        }
+        try deleteAccount(principal: admission.principal)
+        if let broker {
+            await broker.stop()
+            self.broker = nil
+        }
     }
 
     public func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {
@@ -393,8 +419,8 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
 
-        let mountPoint = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PXEase-SMB-\(admission.sessionID.uuidString)", isDirectory: true)
+        let mountPoint = URL(fileURLWithPath: "/private/var/run/PXEase/WindowsSMB-Verify", isDirectory: true)
+            .appendingPathComponent(admission.sessionID.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(
             at: mountPoint,
             withIntermediateDirectories: false,
@@ -403,18 +429,31 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
         var mounted = false
         var failure: Error?
         do {
-            let endpoint = "//\(record.principal):\(record.password)@\(record.serverAddress)/\(record.shareName)"
-            let result = try await runner.run(
-                executable: Self.mountSMB,
-                arguments: [
-                    "-s",
-                    "-o", "sessionencrypt,shareencrypt,nopassprompt,nobrowse,soft",
-                    endpoint,
-                    mountPoint.path,
-                ],
-                timeout: .seconds(15)
+            guard let endpoint = URL(string: "smb://\(record.serverAddress)/\(record.shareName)") else {
+                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+            }
+            let openOptions = NSMutableDictionary(dictionary: [
+                kNAUIOptionKey as String: kNAUIOptionNoUI,
+                kNetFSAllowLoopbackKey as String: true,
+                kNetFSUseGuestKey as String: false,
+            ])
+            let mountOptions = NSMutableDictionary(dictionary: [
+                kNetFSMountFlagsKey as String: NSNumber(value: UInt32(MNT_RDONLY | MNT_DONTBROWSE)),
+                kNetFSMountAtMountDirKey as String: true,
+                kNetFSSoftMountKey as String: true,
+            ])
+            var mountedPaths: Unmanaged<CFArray>?
+            let status = NetFSMountURLSync(
+                endpoint as CFURL,
+                mountPoint as CFURL,
+                record.principal as CFString,
+                record.password as CFString,
+                openOptions,
+                mountOptions,
+                &mountedPaths
             )
-            guard result.status == 0 else {
+            mountedPaths?.release()
+            guard status == 0 else {
                 throw WindowsSMBSessionAdmissionFailure.providerUnavailable
             }
             mounted = true
@@ -437,12 +476,7 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
 
         if mounted {
-            let result = try await runner.run(
-                executable: Self.unmount,
-                arguments: [mountPoint.path],
-                timeout: .seconds(15)
-            )
-            if result.status != 0, failure == nil {
+            if unmount(mountPoint.path, 0) != 0, failure == nil {
                 failure = WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
         }
@@ -453,69 +487,117 @@ public struct MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
     }
 
-    private func createAccount(principal: String, password: String) async throws {
-        let uid = try await nextRoleAccountUID()
-        let result = try await runner.run(
-            executable: Self.sysadminctl,
-            arguments: [
-                "-addUser", principal,
-                "-UID", String(uid),
-                "-fullName", "PXEase SMB Session",
-                "-roleAccount",
-                "-shell", "/usr/bin/false",
-                "-password", password,
-            ],
-            timeout: .seconds(15)
-        )
-        guard result.status == 0 else {
+    public func createCredentialHandoff(
+        for admission: WindowsSMBSessionAdmission
+    ) async throws -> WindowsSMBCredentialHandoff {
+        guard let brokerConfiguration,
+              admission.clientBinding == brokerConfiguration.expectedClientBinding,
+              await credentials.record(for: admission.sessionID) != nil else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
-        let lookup = try await runner.run(
-            executable: Self.dscl,
-            arguments: [".", "-read", "/Users/\(principal)"],
-            timeout: .seconds(5)
+        let issued = try await credentials.issueToken(for: admission.sessionID)
+        if broker == nil {
+            let candidate = WindowsSMBCredentialBroker(
+                address: brokerConfiguration.address,
+                port: brokerConfiguration.port,
+                vault: credentials,
+                runner: runner
+            )
+            try await candidate.start()
+            broker = candidate
+        }
+        return try WindowsSMBCredentialHandoff(
+            sessionID: admission.sessionID,
+            brokerAddress: brokerConfiguration.address,
+            brokerPort: brokerConfiguration.port,
+            oneTimeToken: issued.token,
+            tokenFingerprint: issued.fingerprint,
+            bootstrapExecutable: brokerConfiguration.bootstrapExecutable,
+            bootstrapSHA256: brokerConfiguration.bootstrapSHA256
         )
-        guard lookup.status == 0 else {
+    }
+
+    private func createAccount(principal: String, password: String) throws {
+        let uid = try nextRoleAccountUID()
+        let node = try ODNode(session: ODSession.default(), name: "/Local/Default")
+        if (try? node.record(
+            withRecordType: kODRecordTypeUsers,
+            name: principal,
+            attributes: kODAttributeTypeAllAttributes
+        )) != nil {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        let attributes: [AnyHashable: Any] = [
+            kODAttributeTypeUniqueID: String(uid),
+            kODAttributeTypePrimaryGroupID: "20",
+            kODAttributeTypeNFSHomeDirectory: "/var/empty",
+            kODAttributeTypeUserShell: "/usr/bin/false",
+            kODAttributeTypeFullName: "PXEase SMB Session",
+            "dsAttrTypeNative:IsHidden": "1",
+        ]
+        let record = try node.createRecord(
+            withRecordType: kODRecordTypeUsers,
+            name: principal,
+            attributes: attributes
+        )
+        do {
+            try record.changePassword(nil, toPassword: password)
+        } catch {
+            try? record.delete()
+            throw error
         }
     }
 
-    private func nextRoleAccountUID() async throws -> Int {
-        let result = try await runner.run(
-            executable: Self.dscl,
-            arguments: [".", "-list", "/Users", "UniqueID"],
-            timeout: .seconds(5)
-        )
-        guard result.status == 0 else {
-            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
-        }
-        let usedUIDs = Set(
-            result.outputString
-                .split(whereSeparator: \.isNewline)
-                .compactMap { line -> Int? in
-                    Int(line.split(whereSeparator: { $0 == " " || $0 == "\t" }).last ?? "")
-                }
-        )
-        guard let uid = (450...499).first(where: { !usedUIDs.contains($0) }) else {
+    private func nextRoleAccountUID() throws -> Int {
+        guard let uid = (450...499).first(where: { getpwuid(uid_t($0)) == nil }) else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
         return uid
     }
 
-    private func deleteAccount(principal: String) async throws {
+    private func deleteAccount(principal: String) throws {
         guard Self.isProviderPrincipal(principal) else {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
-        let lookup = try await runner.run(
-            executable: Self.dscl,
-            arguments: [".", "-read", "/Users/\(principal)"],
+        let node = try ODNode(session: ODSession.default(), name: "/Local/Default")
+        guard let record = try? node.record(
+            withRecordType: kODRecordTypeUsers,
+            name: principal,
+            attributes: kODAttributeTypeAllAttributes
+        ) else { return }
+        try record.delete()
+    }
+
+    private func installSessionACL(principal: String, at root: URL) async throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let acl = "\(principal) allow list,search,readattr,readextattr,readsecurity"
+        let result = try await runner.run(
+            executable: Self.chmod,
+            arguments: ["+a", acl, root.path],
             timeout: .seconds(5)
         )
-        guard lookup.status == 0 else { return }
+        guard result.status == 0 else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        let proof = try await runner.run(
+            executable: Self.ls,
+            arguments: ["-lde", root.path],
+            timeout: .seconds(5)
+        )
+        guard proof.status == 0,
+              proof.outputString.contains(principal),
+              proof.outputString.contains("allow") else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+    }
+
+    private func removeSessionACL(principal: String, at root: URL) async throws {
+        guard FileManager.default.fileExists(atPath: root.path) else { return }
+        let acl = "\(principal) allow list,search,readattr,readextattr,readsecurity"
         let result = try await runner.run(
-            executable: Self.sysadminctl,
-            arguments: ["-deleteUser", principal, "-secure"],
-            timeout: .seconds(15)
+            executable: Self.chmod,
+            arguments: ["-a", acl, root.path],
+            timeout: .seconds(5)
         )
         guard result.status == 0 else {
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete

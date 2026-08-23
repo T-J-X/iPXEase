@@ -2225,6 +2225,7 @@ func persistentBootProfileContracts() async throws {
     edited.timeoutSeconds = 17
     edited.allowedFirmware = [.uefiX64]
     edited.kernelArguments = ["ip=dhcp", "boot=casper", "quiet"]
+    edited.windowsSMBMode = .notRequired
     edited.customization = PXECore.BootInstallCustomizationProfile(
         displayName: "Primary install draft",
         notes: "Owner review required.",
@@ -2251,6 +2252,7 @@ func persistentBootProfileContracts() async throws {
     #expect(afterEdit.timeoutSeconds == 17)
     #expect(afterEdit.allowedFirmware == [.uefiX64])
     #expect(afterEdit.kernelArguments == ["ip=dhcp", "boot=casper", "quiet"])
+    #expect(afterEdit.windowsSMBMode == .notRequired)
     #expect(afterEdit.customization?.displayName == "Primary install draft")
     #expect(afterEdit.customization?.observedFacts.first?.origin == .observed)
     #expect(afterEdit.revision == initial.revision + 1)

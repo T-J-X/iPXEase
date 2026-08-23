@@ -48,12 +48,16 @@ struct PXEStudioDaemonMain {
             let runnerOnly = arguments.contains("--runner-only")
             let launchArguments = arguments.filter { $0 != "--runner-only" }
             if launchArguments.isEmpty {
+                let thirdPartyRoot = bundledThirdPartyRoot()
                 let runtime = DaemonServiceRuntime(
-                    thirdPartyRoot: bundledThirdPartyRoot(),
+                    thirdPartyRoot: thirdPartyRoot,
                     failureInsightSource: CoreMLGemmaEvidenceClassifier(
                         locator: GemmaModelLocator(bundle: Bundle.main)
                     )
                 )
+                let windowsSMBCoordinator = thirdPartyRoot.map {
+                    PrivilegedWindowsSMBSessionCoordinator(thirdPartyRoot: $0)
+                }
                 try await runtime.cleanUpOrphanedShares()
                 let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
                 let listener = PXEDaemonXPCListener(
@@ -65,11 +69,64 @@ struct PXEStudioDaemonMain {
                         // for a lease to expire.
                         Task {
                             await runtime.stopServiceIfOwnerDisconnected(client: identity)
+                            await windowsSMBCoordinator?.stopAll(
+                                ownerUserID: identity.effectiveUserIdentifier
+                            )
                         }
                     },
                     handler: { request, client in
                         if runnerOnly, !RunnerSurface.supports(request.kind) {
                             return RunnerSurface.runnerOnlyResponse(for: request)
+                        }
+                        switch request.payload {
+                        case .prepareWindowsSMBSession(let payload):
+                            guard let windowsSMBCoordinator,
+                                  let ownerRoot = operatorDataRoot(
+                                      userIdentifier: client.effectiveUserIdentifier
+                                  ) else {
+                                return .failure(
+                                    for: request,
+                                    error: windowsSMBError(
+                                        WindowsSMBSessionAdmissionFailure.providerUnavailable
+                                    )
+                                )
+                            }
+                            do {
+                                let result = try await windowsSMBCoordinator.prepare(
+                                    payload,
+                                    ownerUserID: client.effectiveUserIdentifier,
+                                    ownerDataRoot: ownerRoot
+                                )
+                                return .success(
+                                    for: request,
+                                    payload: .windowsSMBSessionPrepared(result)
+                                )
+                            } catch {
+                                return .failure(for: request, error: windowsSMBError(error))
+                            }
+                        case .revokeWindowsSMBSession(let payload):
+                            guard let windowsSMBCoordinator else {
+                                return .failure(
+                                    for: request,
+                                    error: windowsSMBError(
+                                        WindowsSMBSessionAdmissionFailure.providerUnavailable
+                                    )
+                                )
+                            }
+                            do {
+                                try await windowsSMBCoordinator.revoke(
+                                    payload,
+                                    ownerUserID: client.effectiveUserIdentifier
+                                )
+                                return .success(
+                                    for: request,
+                                    payload: .windowsSMBSessionRevoked
+                                )
+                            } catch {
+                                return .failure(for: request, error: windowsSMBError(error))
+                            }
+                        default:
+                            break
                         }
                         return await runtime.handle(request, client: client)
                     },
@@ -115,7 +172,8 @@ struct PXEStudioDaemonMain {
                              .revokeQualificationEvidence, .launchTestClient,
                              .stopTestClient, .testClientStatus, .listServiceEvents,
                              .migrateDataRoot, .installMiniTFTPPayload,
-                             .clearMiniTFTPPayload:
+                             .clearMiniTFTPPayload, .prepareWindowsSMBSession,
+                             .revokeWindowsSMBSession:
                             .failure(
                                 for: request,
                                 error: PXECore.ServiceErrorDTO(
@@ -131,6 +189,7 @@ struct PXEStudioDaemonMain {
                 // Close admission first so cleanup cannot race a newly accepted
                 // request. The listener also cancels work owned by connections.
                 _ = await listener.invalidateAndDrain(timeout: 5)
+                await windowsSMBCoordinator?.stopAll()
                 try await runtime.shutdown()
                 return
             }
@@ -158,6 +217,37 @@ struct PXEStudioDaemonMain {
 
         With no explicit mode the helper hosts its authenticated XPC control service but starts no network listeners.
         """
+    }
+
+    private static func operatorDataRoot(userIdentifier: UInt32) -> URL? {
+        guard userIdentifier > 0,
+              let account = getpwuid(uid_t(userIdentifier)) else { return nil }
+        let home = URL(fileURLWithPath: String(cString: account.pointee.pw_dir), isDirectory: true)
+        guard home.path.hasPrefix("/Users/"), home.path != "/Users" else { return nil }
+        return home.appendingPathComponent(
+            "Library/Application Support/PXEase",
+            isDirectory: true
+        )
+    }
+
+    private static func windowsSMBError(_ error: Error) -> PXECore.ServiceErrorDTO {
+        if let failure = error as? WindowsSMBSessionAdmissionFailure {
+            let code: String
+            switch failure {
+            case .providerUnavailable: code = "windowsSMBProviderUnavailable"
+            case .clientConflict: code = "windowsSMBClientConflict"
+            case .requirementsRejected: code = "windowsSMBRequirementsRejected"
+            case .cleanupIncomplete: code = "windowsSMBCleanupIncomplete"
+            }
+            return PXECore.ServiceErrorDTO(code: code, message: failure.localizedDescription)
+        }
+        if let service = error as? ServiceError {
+            return PXECore.ServiceErrorDTO(code: "windowsSMBInvalidRequest", message: service.localizedDescription)
+        }
+        return PXECore.ServiceErrorDTO(
+            code: "windowsSMBProviderUnavailable",
+            message: WindowsSMBSessionAdmissionFailure.providerUnavailable.localizedDescription
+        )
     }
 
     private static func waitForTerminationSignal() async {

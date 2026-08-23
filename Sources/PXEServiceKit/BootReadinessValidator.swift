@@ -384,6 +384,14 @@ enum BootImageScriptFactory {
                     destinationName: "winpeshl.ini"
                 ),
             ]
+            if windowsSourceMode == .authenticatedSession {
+                files.append(
+                    try PXECore.WIMBootFile(
+                        source: PXECore.ManagedRelativePath(assetPrefix + "session/pxease-winpe-bootstrap.exe"),
+                        destinationName: "pxease-winpe-bootstrap.exe"
+                    )
+                )
+            }
             if unattended {
                 let unattendedFilename = unattendedProfileID.map {
                     "unattend-\($0.uuidString).xml"

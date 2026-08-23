@@ -96,6 +96,12 @@ struct StudioRootView: View {
     /// triggered it; the model's live `isInspectorVisibleInWorkspace` stays
     /// authoritative for buttons and help text.
     @State private var inspectorPresentedInWorkspace = false
+    /// Latch the hosted inspector content for the lifetime of the column.
+    /// Replacing an image/profile/session view while AppKit is resizing the
+    /// split view can trigger a second constraint pass from inside the first,
+    /// especially while server heartbeats publish snapshots. The next open
+    /// captures the latest selection without mutating the live column.
+    @State private var inspectorContentInWorkspace: StudioInspectorContent?
     @State private var layoutReconcileScheduled = false
 
     var body: some View {
@@ -155,7 +161,7 @@ struct StudioRootView: View {
                 // NSGenericException ('more Update Constraints in Window
                 // passes than there are views in the window') on macOS 27
                 // beta 5. A fixed width removes the per-tick size re-negotiation.
-                StudioInspectorView(content: model.inspectorContent ?? .server)
+                StudioInspectorView(content: inspectorContentInWorkspace ?? .server)
                     .inspectorColumnWidth(310)
             }
         }
@@ -257,8 +263,14 @@ struct StudioRootView: View {
         updateInspectorFit()
         let canShow = model.canPresentInspector
         let shouldShow = model.isInspectorPresented && canShow
-        if inspectorPresentedInWorkspace != shouldShow {
-            inspectorPresentedInWorkspace = shouldShow
+        if shouldShow {
+            if !inspectorPresentedInWorkspace {
+                inspectorContentInWorkspace = model.inspectorContent ?? .server
+                inspectorPresentedInWorkspace = true
+            }
+        } else if inspectorPresentedInWorkspace {
+            inspectorPresentedInWorkspace = false
+            inspectorContentInWorkspace = nil
         }
         if model.isInspectorPresented, !model.inspectorFitsCurrentWindow {
             // The inspector was forced closed because the detail column no

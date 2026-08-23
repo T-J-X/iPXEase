@@ -70,6 +70,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     let configuration: StudioServerConfiguration
     let durationSeconds: Int
     let windowsSMBMode: PXECore.WindowsSMBProfileMode?
+    let clientBinding: String?
 
     static func parse(arguments: [String]) -> Self? {
         guard let marker = arguments.firstIndex(of: "-PXEaseQualificationCapture"),
@@ -83,7 +84,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             return nil
         }
         let profileID: UUID?
-        if arguments.count > marker + 7 {
+        if arguments.count > marker + 7,
+           !arguments[marker + 7].hasPrefix("client=") {
             guard let parsedProfileID = UUID(uuidString: arguments[marker + 7]) else {
                 return nil
             }
@@ -92,7 +94,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             profileID = nil
         }
         let windowsSMBMode: PXECore.WindowsSMBProfileMode?
-        if arguments.count > marker + 8 {
+        if arguments.count > marker + 8,
+           !arguments[marker + 8].hasPrefix("client=") {
             switch arguments[marker + 8].lowercased() {
             case "local", "notrequired":
                 windowsSMBMode = .notRequired
@@ -103,6 +106,14 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             }
         } else {
             windowsSMBMode = nil
+        }
+        let clientBinding = arguments[(marker + 7)...]
+            .first(where: { $0.hasPrefix("client=") })
+            .map { String($0.dropFirst("client=".count)).lowercased() }
+        if let clientBinding,
+           !(clientBinding.utf8.count == 12
+                && clientBinding.allSatisfy { $0.isHexDigit && !$0.isUppercase }) {
+            return nil
         }
         let configuration = StudioServerConfiguration(
             interfaceName: arguments[marker + 3],
@@ -118,7 +129,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             firmware: firmware,
             configuration: configuration,
             durationSeconds: durationSeconds,
-            windowsSMBMode: windowsSMBMode
+            windowsSMBMode: windowsSMBMode,
+            clientBinding: clientBinding
         )
     }
 
@@ -1300,7 +1312,8 @@ final class StudioAppModel {
                     profileID: request.profileID,
                     firmware: request.firmware,
                     durationSeconds: request.durationSeconds,
-                    windowsSMBMode: request.windowsSMBMode
+                    windowsSMBMode: request.windowsSMBMode,
+                    clientBinding: request.clientBinding
                 ))
                 qualificationCaptureLog(
                     "server-start-complete phase=\(String(describing: snapshot.phase)) " +
@@ -3924,7 +3937,8 @@ final class StudioAppModel {
                     profileID: nil,
                     firmware: firmware,
                     durationSeconds: 14400,
-                    windowsSMBMode: nil
+                    windowsSMBMode: nil,
+                    clientBinding: nil
                 )
                 applySnapshot(startSnapshot)
             }

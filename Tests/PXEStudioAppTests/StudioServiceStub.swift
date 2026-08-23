@@ -117,7 +117,8 @@ final class StudioServiceStub: StudioServiceFacade {
         profileID _: UUID?,
         firmware _: PXECore.FirmwareMode,
         durationSeconds _: Int,
-        windowsSMBMode _: PXECore.WindowsSMBProfileMode?
+        windowsSMBMode _: PXECore.WindowsSMBProfileMode?,
+        clientBinding _: String?
     ) async throws -> StudioSnapshot { initialSnapshot }
     func launchTestClient(
         interfaceName _: String,

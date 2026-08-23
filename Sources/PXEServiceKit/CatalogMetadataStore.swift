@@ -516,8 +516,8 @@ extension CatalogStore {
                 id, canonical_image_id, name, enabled, is_default, custom_script, customization_json, created_at, updated_at,
                 sort_order, timeout_seconds, revision, install_mode, automation_adapter,
                 automation_pack_id, automation_pack_version, automation_pack_manifest_sha256,
-                automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256, windows_smb_mode
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 canonical_image_id = excluded.canonical_image_id, name = excluded.name,
                 enabled = excluded.enabled, is_default = excluded.is_default,
@@ -531,7 +531,8 @@ extension CatalogStore {
                 automation_pack_manifest_sha256 = excluded.automation_pack_manifest_sha256,
                 automation_bundle_path = excluded.automation_bundle_path,
                 automation_bundle_byte_count = excluded.automation_bundle_byte_count,
-                automation_bundle_sha256 = excluded.automation_bundle_sha256
+                automation_bundle_sha256 = excluded.automation_bundle_sha256,
+                windows_smb_mode = excluded.windows_smb_mode
             """
         let automated = profile.automatedInstall
         try withStatement(sql, database: database, context: "write a boot profile", operation: .write) { statement in
@@ -555,6 +556,7 @@ extension CatalogStore {
                   bind(automated?.bundleAsset.relativePath.rawValue, at: 18, to: statement) == SQLITE_OK,
                   bind(automated?.bundleAsset.byteCount, at: 19, to: statement) == SQLITE_OK,
                   bind(automated?.bundleAsset.sha256, at: 20, to: statement) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 21, profile.windowsSMBMode.rawValue, -1, sqliteTransient) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a boot profile", operation: .write)
             }
@@ -1626,7 +1628,7 @@ extension CatalogStore {
             SELECT id, canonical_image_id, name, enabled, is_default, custom_script, customization_json, created_at, updated_at,
                    sort_order, timeout_seconds, revision, install_mode, automation_adapter,
                    automation_pack_id, automation_pack_version, automation_pack_manifest_sha256,
-                   automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256
+                   automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256, windows_smb_mode
             FROM boot_profile ORDER BY sort_order, name COLLATE NOCASE, id
             """
         var result: [PXECore.BootProfile] = []
@@ -1681,6 +1683,10 @@ extension CatalogStore {
                         )
                     )
                 }
+                guard let windowsSMBModeText = text(at: 20, from: statement),
+                      let windowsSMBMode = PXECore.WindowsSMBProfileMode(rawValue: windowsSMBModeText) else {
+                    throw corrupt("A boot profile has an invalid Windows source-access policy.")
+                }
                 let customization: PXECore.BootInstallCustomizationProfile?
                 if let customizationJSON = text(at: 6, from: statement) {
                     guard let data = customizationJSON.data(using: .utf8) else {
@@ -1709,6 +1715,7 @@ extension CatalogStore {
                     kernelArguments: try readProfileArguments(profileID: id, database: database),
                     customScript: text(at: 5, from: statement),
                     installMode: installMode,
+                    windowsSMBMode: windowsSMBMode,
                     automatedInstall: automatedInstall,
                     customization: customization,
                     revision: revision,

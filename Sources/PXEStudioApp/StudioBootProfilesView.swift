@@ -17,8 +17,8 @@ struct StudioBootProfilesView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 StudioPageHeader(
-                    title: "Boot Profiles",
-                    subtitle: "Choose what clients see and verify the generated network boot menu.",
+                    title: "Profiles",
+                    subtitle: "Create install profiles and review the generated client menu.",
                     symbol: StudioDestination.profiles.symbol,
                     accessibilityIdentifier: "screen.profiles"
                 )
@@ -225,7 +225,7 @@ struct StudioBootProfilesView: View {
                     Label("Configured default", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(StudioPalette.amber)
-                        .help("This configured default is not eligible for the next client menu.")
+                        .help("This configured default is waiting for current client-menu validation.")
                 }
             }
             Text(profile.subtitle)
@@ -233,7 +233,7 @@ struct StudioBootProfilesView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if let reason = projection.unavailableReason(for: profile.id) {
-                Label("Publication review", systemImage: "network")
+                Label("Client route review", systemImage: "network")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(StudioPalette.amber)
                     .help(reason)
@@ -528,7 +528,7 @@ struct StudioBootProfilesView: View {
         projection: StudioBootMenuProjection
     ) -> (title: String, symbol: String, color: Color) {
         if projection.unavailableReason(for: profile.id) != nil {
-            return ("Not eligible", "lock.trianglebadge.exclamationmark", StudioPalette.amber)
+            return ("Needs client review", "network", StudioPalette.amber)
         }
         guard let imageID = profile.imageID else {
             return ("Built in", "internaldrive", StudioPalette.cyan)
@@ -855,7 +855,14 @@ enum StudioProfileEditorPolicy {
     static func automatedInstallManifestOptions(
         for image: StudioBootImage?
     ) -> [PXECore.AutomatedInstallConfigurationReference] {
-        guard let image, image.readiness == .ready else { return [] }
+        guard let image else { return [] }
+        // Windows has a schema-valid, profile-bound answer-file adapter for
+        // every imported image. Readiness still gates enabled/publication
+        // claims, but must not hide the unattended editor from an image that
+        // is still being verified.
+        if image.family.coreFamily != .windows, image.readiness != .ready {
+            return []
+        }
         guard let reference = automatedInstallReference(for: image) else { return [] }
         return [reference]
     }
@@ -866,14 +873,17 @@ enum StudioProfileEditorPolicy {
         "\(reference.adapter.displayName) · \(reference.recipePack.packID) \(reference.recipePack.version)"
     }
 
-    /// Resolves automation from deterministic import facts only. Every Ready
-    /// Windows import receives the same schema-valid answer-file adapter;
-    /// Gemma may annotate the imported image, but never creates the adapter
-    /// or unlocks client publication by itself.
+    /// Resolves automation from deterministic import facts only. Every
+    /// imported Windows image receives the same schema-valid answer-file
+    /// adapter; Gemma may annotate the imported image, but never creates the
+    /// adapter or unlocks client publication by itself.
     static func automatedInstallReference(
         for image: StudioBootImage?
     ) -> PXECore.AutomatedInstallConfigurationReference? {
-        guard let image, image.readiness == .ready else { return nil }
+        guard let image else { return nil }
+        if image.family.coreFamily != .windows, image.readiness != .ready {
+            return nil
+        }
         do {
             return try PXECore.RecipePackManifest.builtInAutomatedInstallReference(
                 for: image.family.coreFamily,
@@ -967,15 +977,18 @@ private struct StudioProfileRowBackground: View {
                             ? AnyShapeStyle(StudioPalette.workspacePanel)
                             : AnyShapeStyle(.thinMaterial)
                     )
+                    .studioLiquidControl(
+                        in: shape,
+                        tint: StudioPalette.interactiveTiffany.opacity(0.16),
+                        interactive: true
+                    )
                     .overlay {
                         shape.fill(
                             LinearGradient(
-                                stops: [
-                                    .init(color: StudioPalette.activeBlue, location: 0),
-                                    .init(color: StudioPalette.activeBlue.opacity(0.94), location: 0.38),
-                                    .init(color: StudioPalette.activeBlue.opacity(0.46), location: 0.56),
-                                    .init(color: StudioPalette.interactiveTiffany.opacity(0.12), location: 0.76),
-                                    .init(color: .clear, location: 1),
+                                colors: [
+                                    StudioPalette.activeBlue.opacity(0.24),
+                                    StudioPalette.interactiveTiffany.opacity(0.08),
+                                    .clear,
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
@@ -984,16 +997,27 @@ private struct StudioProfileRowBackground: View {
                     }
                     .overlay {
                         shape.strokeBorder(
-                            StudioPalette.interactiveTiffany.opacity(isHovered ? 0.88 : 0.52),
+                            StudioPalette.interactiveTiffany.opacity(isHovered ? 0.72 : 0.42),
                             lineWidth: contrast == .increased ? 1.5 : 1
                         )
                     }
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(StudioPalette.interactiveTiffany.opacity(0.82))
+                            .frame(width: 3)
+                            .padding(.vertical, 9)
+                            .padding(.leading, 5)
+                    }
             } else if isHovered {
                 shape
-                    .fill(StudioPalette.interactiveTiffany.opacity(0.08))
+                    .fill(
+                        reduceTransparency
+                            ? AnyShapeStyle(StudioPalette.interactiveTiffany.opacity(0.08))
+                            : AnyShapeStyle(.thinMaterial)
+                    )
                     .studioLiquidControl(
                         in: shape,
-                        tint: StudioPalette.interactiveTiffany.opacity(0.22),
+                        tint: StudioPalette.interactiveTiffany.opacity(0.13),
                         interactive: true
                     )
             } else {
@@ -1282,7 +1306,7 @@ struct StudioProfileEditor: View {
             return reference.adapter.availabilityHelp
         }
         guard reference == selectedAutomatedReference else {
-            return "This imported image does not have a Ready, hash-bound configuration record."
+            return "This imported image does not have the matching hash-bound configuration record."
         }
         return nil
     }
@@ -1712,7 +1736,7 @@ struct StudioProfileEditor: View {
                     }
                     if let selectedImage, selectedImage.readiness != .ready {
                         Label(
-                            "This image is not Ready. Keep the profile disabled or choose a Ready image.",
+                            "This image is still being verified. Keep the profile disabled until its import checks finish.",
                             systemImage: "exclamationmark.triangle.fill"
                         )
                         .foregroundStyle(StudioPalette.amber)
@@ -1857,7 +1881,7 @@ struct StudioProfileEditor: View {
 
                     if profile.installMode == .automated && profile.automatedInstall == nil {
                         Label(
-                            "Automated mode needs a signed, hash-bound configuration bundle. Select a supported image and recipe pack before saving.",
+                            "Unattended mode uses the bundled, hash-bound configuration for this imported image. Client publication is verified separately.",
                             systemImage: "exclamationmark.triangle.fill"
                         )
                         .foregroundStyle(StudioPalette.amber)
@@ -1885,7 +1909,7 @@ struct StudioProfileEditor: View {
                 } header: {
                     Text("Installation")
                 } footer: {
-                    Text("Unattended options appear when the imported image has an exact verified configuration. Client publication qualification is evaluated separately, and PXEase never silently falls back to Manual.")
+                    Text("Unattended options are available for supported imported media. Client publication is verified separately, and PXEase never silently falls back to Manual.")
                 }
 
                 if selectedImageFamily == .windows {
@@ -2159,10 +2183,10 @@ struct StudioProfileInspector: View {
                 Text(profile.subtitle).font(StudioTypography.caption).foregroundStyle(.secondary)
                 StudioStatusPill(
                     text: profile.isEnabled && publicationFailure != nil
-                        ? "Enabled · not eligible"
+                        ? "Enabled · route review"
                         : (profile.isEnabled ? "Enabled" : "Disabled"),
                     symbol: profile.isEnabled && publicationFailure != nil
-                        ? "lock.trianglebadge.exclamationmark"
+                        ? "network"
                         : (profile.isEnabled ? "eye.fill" : "eye.slash.fill"),
                     color: profile.isEnabled && publicationFailure != nil
                         ? StudioPalette.amber
@@ -2182,19 +2206,19 @@ struct StudioProfileInspector: View {
                 )
                 if profile.installMode == .automated {
                     StudioNotice(
-                        title: profile.automatedInstall == nil ? "Automation manifest unavailable" : "Automation manifest",
+                        title: profile.automatedInstall == nil ? "Automation manifest needed" : "Automation manifest",
                         detail: profile.automatedInstall.map {
                             "Selected \(StudioProfileEditorPolicy.automatedInstallManifestTitle($0)); the exact signed bundle is bound to this profile. Client publication remains a separate qualification gate."
                         } ?? "Select an exact signed, hash-bound configuration manifest for this imported image.",
-                        symbol: profile.automatedInstall == nil ? "lock.trianglebadge.exclamationmark" : "checkmark.shield.fill",
+                        symbol: profile.automatedInstall == nil ? "doc.badge.ellipsis" : "checkmark.shield.fill",
                         tint: profile.automatedInstall == nil ? StudioPalette.amber : StudioPalette.mint
                     )
                 }
                 if let publicationFailure {
                     StudioNotice(
-                        title: "Not eligible for client publication",
+                        title: "Client publication review",
                         detail: publicationFailure,
-                        symbol: "lock.trianglebadge.exclamationmark",
+                        symbol: "network",
                         tint: StudioPalette.amber
                     )
                 }

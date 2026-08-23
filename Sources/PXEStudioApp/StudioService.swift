@@ -42,7 +42,8 @@ protocol StudioServiceFacade: AnyObject {
         profileID: UUID?,
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int,
-        windowsSMBMode: PXECore.WindowsSMBProfileMode?
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?,
+        clientBinding: String?
     ) async throws -> StudioSnapshot
     func stop() async throws -> StudioSnapshot
     func prepareForHelperMaintenance() async throws -> StudioSnapshot
@@ -265,7 +266,8 @@ final class ProductionStudioService: StudioServiceFacade {
         profileID: UUID?,
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int,
-        windowsSMBMode: PXECore.WindowsSMBProfileMode?
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?,
+        clientBinding: String?
     ) async throws -> StudioSnapshot {
         try await connect()
         let response = try await client.send(payload: .start(DaemonStartPayload(
@@ -278,7 +280,8 @@ final class ProductionStudioService: StudioServiceFacade {
                 firmware: firmware,
                 durationSeconds: durationSeconds,
                 profileID: profileID,
-                windowsSMBMode: windowsSMBMode
+                windowsSMBMode: windowsSMBMode,
+                clientBinding: clientBinding
             )
         )))
         snapshot = try await decodeSnapshot(response)

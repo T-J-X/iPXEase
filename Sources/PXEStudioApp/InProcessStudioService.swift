@@ -44,11 +44,13 @@ final class InProcessStudioService: StudioServiceFacade {
         // explicitly (the daemon-lane sibling heuristic does not apply).
         let bundledHTTPHelper = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Library/LaunchServices/PXEHTTPServer")
+        let windowsSMBAdmissionProvider = PrivilegedWindowsSMBSessionAdmissionProvider()
         self.runtime = DaemonServiceRuntime(
             baseRoot: self.baseRoot,
             httpExecutableURL: FileManager.default.isExecutableFile(
                 atPath: bundledHTTPHelper.path
-            ) ? bundledHTTPHelper : nil
+            ) ? bundledHTTPHelper : nil,
+            windowsSMBAdmissionProvider: windowsSMBAdmissionProvider
         )
     }
 
@@ -316,7 +318,8 @@ final class InProcessStudioService: StudioServiceFacade {
         profileID: UUID?,
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int,
-        windowsSMBMode: PXECore.WindowsSMBProfileMode?
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?,
+        clientBinding: String?
     ) async throws -> StudioSnapshot {
         try await preparePass05AutomatedProfileIfRequested(
             imageID: imageID,
@@ -337,7 +340,8 @@ final class InProcessStudioService: StudioServiceFacade {
                     firmware: firmware,
                     durationSeconds: durationSeconds,
                     profileID: profileID,
-                    windowsSMBMode: windowsSMBMode
+                    windowsSMBMode: windowsSMBMode,
+                    clientBinding: clientBinding
                 ),
                 proxyDHCPHostedByRunner: true
             ))

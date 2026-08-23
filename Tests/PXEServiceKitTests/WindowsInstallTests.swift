@@ -538,19 +538,24 @@ struct WindowsInstallTests {
         fixture.image.extractedAssetIntegrity = assessment.assetIntegrity
         fixture.image.extractedAssetIntegrityState = .verified
 
+        let admission = try windowsAdmission(
+            sessionID: UUID(),
+            shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            expiresAt: Date().addingTimeInterval(3_600)
+        )
         let context = WindowsBootPublicationContext(
             imageID: fixture.image.id,
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
-            admission: try windowsAdmission(
-                sessionID: UUID(),
-                shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
-                expiresAt: Date().addingTimeInterval(3_600)
-            ),
+            admission: admission,
             serverAddress: fixture.endpoint.address,
             createdAt: Date(),
             expiresAt: Date().addingTimeInterval(3_600),
             installScript: Data("@echo off\r\nZ:\\setup.exe\r\n".utf8),
-            winpeshlConfiguration: Data("[LaunchApps]\r\ninstall.bat\r\n".utf8)
+            winpeshlConfiguration: Data("[LaunchApps]\r\ninstall.bat\r\n".utf8),
+            credentialHandoff: try windowsCredentialHandoff(
+                sessionID: admission.sessionID,
+                address: fixture.endpoint.address
+            )
         )
         let wimboot = fixture.root.appendingPathComponent("wimboot")
         try Data("verified-wimboot".utf8).write(to: wimboot)
@@ -632,20 +637,25 @@ struct WindowsInstallTests {
         let payload = UnattendedInstallPayload.windowsUnattend(config)
         let unattendData = try #require(UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"))
 
+        let admission = try windowsAdmission(
+            sessionID: UUID(),
+            shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            expiresAt: Date().addingTimeInterval(3_600)
+        )
         let context = WindowsBootPublicationContext(
             imageID: fixture.image.id,
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
-            admission: try windowsAdmission(
-                sessionID: UUID(),
-                shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
-                expiresAt: Date().addingTimeInterval(3_600)
-            ),
+            admission: admission,
             serverAddress: fixture.endpoint.address,
             createdAt: Date(),
             expiresAt: Date().addingTimeInterval(3_600),
             installScript: Data("@echo off\r\nif exist unattend.xml ( Z:\\setup.exe /unattend:unattend.xml ) else ( Z:\\setup.exe )\r\n".utf8),
             winpeshlConfiguration: Data("[LaunchApps]\r\ninstall.bat\r\n".utf8),
-            unattendConfiguration: unattendData
+            unattendConfiguration: unattendData,
+            credentialHandoff: try windowsCredentialHandoff(
+                sessionID: admission.sessionID,
+                address: fixture.endpoint.address
+            )
         )
         let wimboot = fixture.root.appendingPathComponent("wimboot")
         try Data("verified-wimboot".utf8).write(to: wimboot)
@@ -1029,7 +1039,9 @@ private actor WindowsSharingRunner: CommandRunning {
     }
 }
 
-private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
+private actor WindowsAdmissionProvider:
+    WindowsSMBSessionAdmissionProviding,
+    WindowsSMBSessionCredentialHandoffProviding {
     enum Mode: Sendable {
         case normal
         case wrongClient
@@ -1042,6 +1054,7 @@ private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
     private let mode: Mode
     private var admissionStarted = false
     private var releaseAdmissionFlag = false
+    private var serverAddresses: [UUID: IPv4Address] = [:]
 
     init(mode: Mode = .normal, revokeFailuresRemaining: Int = 0) {
         self.mode = mode
@@ -1089,8 +1102,21 @@ private actor WindowsAdmissionProvider: WindowsSMBSessionAdmissionProviding {
             credentialReference: UUID(),
             expiresAt: request.expiresAt
         )
+        serverAddresses[request.sessionID] = request.serverAddress
         admitted.append(admission)
         return admission
+    }
+
+    func createCredentialHandoff(
+        for admission: WindowsSMBSessionAdmission
+    ) async throws -> WindowsSMBCredentialHandoff {
+        guard let address = serverAddresses[admission.sessionID] else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        return try windowsCredentialHandoff(
+            sessionID: admission.sessionID,
+            address: address
+        )
     }
 
 }
@@ -1176,6 +1202,22 @@ private func windowsAdmission(
         clientBinding: "test-client",
         credentialReference: UUID(),
         expiresAt: expiresAt
+    )
+}
+
+private func windowsCredentialHandoff(
+    sessionID: UUID,
+    address: IPv4Address
+) throws -> WindowsSMBCredentialHandoff {
+    let bootstrap = Data(repeating: 0x5A, count: 64 * 1_024)
+    return try WindowsSMBCredentialHandoff(
+        sessionID: sessionID,
+        brokerAddress: address,
+        brokerPort: 9_091,
+        oneTimeToken: String(repeating: "a", count: 64),
+        tokenFingerprint: String(repeating: "b", count: 16),
+        bootstrapExecutable: bootstrap,
+        bootstrapSHA256: windowsDigest(bootstrap)
     )
 }
 

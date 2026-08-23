@@ -40,6 +40,8 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
                 .linkedFramework("Security"),
+                .linkedFramework("OpenDirectory"),
+                .linkedFramework("NetFS"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("CoreML")

@@ -75,6 +75,27 @@ public actor TemporarySMBShareManager {
         return share
     }
 
+    /// Adopts an exact opaque reservation created by the user-level
+    /// publication manager. This is used only by the privileged SMB worker so
+    /// both sides retain one transaction identity while the root process owns
+    /// the actual macOS share record.
+    public func adoptReservation(named name: String, directory: URL) throws -> TemporarySMBShare {
+        guard isOwnedName(name), shares[name] == nil else {
+            throw ServiceError.invalidConfiguration("Refusing to adopt an invalid or duplicate PXEase SMB reservation.")
+        }
+        let canonical = directory.standardizedFileURL.resolvingSymlinksInPath()
+        try validateContainedDirectory(canonical)
+        let share = TemporarySMBShare(name: name, directory: canonical, isActive: false)
+        shares[name] = share
+        do {
+            try persistLedger()
+        } catch {
+            shares.removeValue(forKey: name)
+            throw error
+        }
+        return share
+    }
+
     /// Registers a previously reserved share and verifies the platform record.
     /// This is the only method in this actor that changes the external registry.
     public func activateShare(named name: String) async throws -> TemporarySMBShare {

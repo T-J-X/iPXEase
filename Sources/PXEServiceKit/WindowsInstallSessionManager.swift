@@ -1,7 +1,7 @@
 import Foundation
 import PXECore
 
-public struct WindowsBootPublicationContext: Sendable, Equatable {
+public struct WindowsBootPublicationContext: Codable, Sendable, Equatable {
     public var imageID: UUID
     public var shareName: String
     public var admission: WindowsSMBSessionAdmission
@@ -11,6 +11,7 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
     public var installScript: Data
     public var winpeshlConfiguration: Data
     public var unattendConfiguration: Data?
+    public var credentialHandoff: WindowsSMBCredentialHandoff
 
     public init(
         imageID: UUID,
@@ -21,7 +22,8 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
         expiresAt: Date,
         installScript: Data,
         winpeshlConfiguration: Data,
-        unattendConfiguration: Data? = nil
+        unattendConfiguration: Data? = nil,
+        credentialHandoff: WindowsSMBCredentialHandoff
     ) {
         self.imageID = imageID
         self.shareName = shareName
@@ -32,6 +34,7 @@ public struct WindowsBootPublicationContext: Sendable, Equatable {
         self.installScript = installScript
         self.winpeshlConfiguration = winpeshlConfiguration
         self.unattendConfiguration = unattendConfiguration
+        self.credentialHandoff = credentialHandoff
     }
 }
 
@@ -404,7 +407,10 @@ public actor WindowsInstallSessionManager {
                 clientBinding: clientBinding,
                 expiresAt: requestedExpiry
             )
-            admission = try await admitWithinBound(request)
+            admission = try await admitWithinBound(
+                request,
+                sourceDirectory: mounted.mountPoint
+            )
             admittedCandidate = admission
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             // Retain the non-secret candidate before checking its binding so a
@@ -442,6 +448,10 @@ public actor WindowsInstallSessionManager {
             if let verifier = admissionProvider as? any WindowsSMBSessionAdmissionVerifying {
                 try await verifier.verifyActiveShare(admission)
             }
+            guard let handoffProvider = admissionProvider as? any WindowsSMBSessionCredentialHandoffProviding else {
+                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+            }
+            let credentialHandoff = try await handoffProvider.createCredentialHandoff(for: admission)
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             let context = try Self.publicationContext(
                 imageID: image.id,
@@ -449,7 +459,8 @@ public actor WindowsInstallSessionManager {
                 admission: admission,
                 serverAddress: serverAddress,
                 createdAt: createdAt,
-                expiresAt: admission.expiresAt
+                expiresAt: admission.expiresAt,
+                credentialHandoff: credentialHandoff
             )
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             sessions[image.id] = ActiveSession(
@@ -497,13 +508,20 @@ public actor WindowsInstallSessionManager {
     }
 
     private func admitWithinBound(
-        _ request: WindowsSMBSessionAdmissionRequest
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory: URL
     ) async throws -> WindowsSMBSessionAdmission {
         let timeout = admissionTimeout
         do {
             return try await withThrowingTaskGroup(of: WindowsSMBSessionAdmission.self) { group in
                 group.addTask { [admissionProvider] in
-                    try await admissionProvider.admit(request)
+                    if let sourceProvider = admissionProvider as? any WindowsSMBSourceSessionAdmissionProviding {
+                        return try await sourceProvider.admit(
+                            request,
+                            sourceDirectory: sourceDirectory
+                        )
+                    }
+                    return try await admissionProvider.admit(request)
                 }
                 group.addTask {
                     try await Task.sleep(for: timeout)
@@ -662,7 +680,8 @@ public actor WindowsInstallSessionManager {
         admission: WindowsSMBSessionAdmission,
         serverAddress: PXECore.IPv4Address,
         createdAt: Date,
-        expiresAt: Date
+        expiresAt: Date,
+        credentialHandoff: WindowsSMBCredentialHandoff
     ) throws -> WindowsBootPublicationContext {
         guard shareName.hasPrefix("PXEStudio-"),
               shareName.utf8.count == "PXEStudio-".utf8.count + 32,
@@ -675,26 +694,29 @@ public actor WindowsInstallSessionManager {
               admission.expiresAt <= expiresAt else {
             throw ServiceError.invalidConfiguration("The Windows publication admission is not bound to its share and lifetime.")
         }
-        let unc = "\\\\\(serverAddress.rawValue)\\\(shareName)"
+        try credentialHandoff.validate()
+        guard credentialHandoff.sessionID == admission.sessionID,
+              credentialHandoff.brokerAddress == serverAddress else {
+            throw ServiceError.invalidConfiguration("The Windows credential handoff is not bound to this admitted source.")
+        }
         let batch = [
             "@echo off",
             "setlocal",
             "wpeinit",
-            "for /l %%A in (1,1,30) do (",
-            "  echo PXEase requires an authenticated session-scoped SMB credential.",
-            "  ping -n 2 127.0.0.1 >nul",
-            ")",
-            "echo PXEase could not reach the read-only Windows setup share at \(unc).",
-            "echo Check the trusted LAN connection, then restart this boot entry.",
-            "pause",
+            "pxease-winpe-bootstrap.exe --host \(credentialHandoff.brokerAddress.rawValue) --port \(credentialHandoff.brokerPort) --session \(admission.sessionID.uuidString) --token \(credentialHandoff.oneTimeToken) --binding \(admission.clientBinding) --server \(serverAddress.rawValue) --share \(shareName) --drive Z:",
+            "if errorlevel 1 goto handoff_failed",
+            "if not exist Z:\\boot\\bcd goto handoff_failed",
+            "if not exist Z:\\setup.exe goto media_missing",
+            "goto launch_setup",
+            ":handoff_failed",
+            "echo PXEase rejected or could not complete the protected one-time SMB handoff.",
             "wpeutil reboot",
             "exit /b 1",
-            ":media_ready",
-            "if exist Z:\\setup.exe goto launch_setup",
-            "echo The Windows setup share is connected but setup.exe is missing.",
-            "pause",
+            ":media_missing",
+            "echo The authenticated read-only Windows source is missing required Setup files.",
             "wpeutil reboot",
             "exit /b 2",
+            ":media_ready",
             ":launch_setup",
             "set \"PXE_UNATTEND=\"",
             "for %%F in (X:\\unattend.xml X:\\Windows\\System32\\unattend.xml) do if exist \"%%F\" set \"PXE_UNATTEND=%%F\"",
@@ -723,7 +745,8 @@ public actor WindowsInstallSessionManager {
             createdAt: createdAt,
             expiresAt: expiresAt,
             installScript: Data(batch.utf8),
-            winpeshlConfiguration: Data(winpeshl.utf8)
+            winpeshlConfiguration: Data(winpeshl.utf8),
+            credentialHandoff: credentialHandoff
         )
     }
 

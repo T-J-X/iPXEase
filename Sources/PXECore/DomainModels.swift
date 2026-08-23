@@ -100,7 +100,7 @@ public enum WindowsSMBProfileMode: String, Codable, CaseIterable, Hashable, Send
 
     public var displayName: String {
         switch self {
-        case .authenticatedSession: "Provider-managed session credential"
+        case .authenticatedSession: "Provider-managed authenticated SMB"
         case .notRequired: "SMB not required / local source"
         case .guestLabNonQualifying: "Guest / no-password lab (not Q2)"
         }
@@ -183,7 +183,7 @@ public enum AutomatedInstallAdapter: String, Codable, CaseIterable, Hashable, Se
         case .ubuntuAutoinstall:
             "Ubuntu unattended is available for imported images with the exact signed, hash-bound NoCloud bundle. Client publication remains independently qualified."
         case .windowsUnattend:
-            "Windows unattended is available for every Ready imported Windows image with the bundled, hash-bound answer-file adapter. Choose a product key or skip it; Windows client publication remains independently gated by Q2 evidence."
+            "Windows unattended is available for every imported Windows image with the bundled, hash-bound answer-file adapter. Choose a product key or skip it; client publication remains independently verified."
         case .debianPreseed, .fedoraKickstart, .ignition:
             "\(displayName) does not yet have a bundled, verified unattended configuration for this image family."
         }

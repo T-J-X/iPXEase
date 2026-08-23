@@ -1441,6 +1441,14 @@ public actor BootScriptPublisher {
             relativePath: "\(prefix)/session/winpeshl.ini",
             generationRoot: generationRoot
         ))
+        try context.credentialHandoff.validate()
+        assets.append(try writeGeneratedAsset(
+            context.credentialHandoff.bootstrapExecutable,
+            route: "/assets/\(image.id.uuidString)/session/pxease-winpe-bootstrap.exe",
+            relativePath: "\(prefix)/session/pxease-winpe-bootstrap.exe",
+            generationRoot: generationRoot,
+            maximumByteCount: 4 * 1_024 * 1_024
+        ))
         let unattend = unattendedPayload.flatMap {
             UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
         } ?? context.unattendConfiguration
@@ -1592,9 +1600,10 @@ public actor BootScriptPublisher {
         _ data: Data,
         route: String,
         relativePath: String,
-        generationRoot: URL
+        generationRoot: URL,
+        maximumByteCount: Int = 64 * 1_024
     ) throws -> BootGenerationAsset {
-        guard !data.isEmpty, data.count <= 64 * 1_024 else {
+        guard !data.isEmpty, data.count <= maximumByteCount else {
             throw ServiceError.invalidConfiguration("A generated Windows startup asset exceeds its bounded size.")
         }
         let managed = try PXECore.ManagedRelativePath(relativePath)

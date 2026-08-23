@@ -19,6 +19,8 @@ public enum RunnerSurface {
         .migrateDataRoot,
         .installMiniTFTPPayload,
         .clearMiniTFTPPayload,
+        .prepareWindowsSMBSession,
+        .revokeWindowsSMBSession,
     ]
 
     public static func supports(_ kind: DaemonXPCRequestKind) -> Bool {
