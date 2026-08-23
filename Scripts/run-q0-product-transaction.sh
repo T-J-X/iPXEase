@@ -29,11 +29,32 @@ nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
 seabios_code="${PXE_Q0_PRODUCT_SEABIOS_CODE:-/opt/homebrew/share/qemu/bios-256k.bin}"
 mini_tftp_root_override="${PXE_Q0_PRODUCT_MINI_TFTP_ROOT:-}"
 dnsmasq_config_live="${PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-/Library/Application Support/PXE Studio/State/dnsmasq.conf}"
-ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
-# Homebrew QEMU 11.0.3's x86_64 firmware manifest intentionally maps the
-# x86_64 code image to the i386-named NVRAM template. Keep this default aligned
-# with the installed manifest; callers can still override it explicitly.
-ovmf_vars="${PXE_Q0_PRODUCT_OVMF_VARS:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}"
+# The Homebrew OVMF pair on this host is firmware-path valid but has no UEFI
+# network stack. The accepted Pass 04 Ubuntu Noble pair is the default for
+# this PXE launcher; explicit --ovmf-code/--ovmf-vars overrides remain
+# available for separately qualified lanes.
+adopted_ovmf_code_sha256="b44425a582c7ca4f92662942c63d4ed94cbb365d04f62b7428e048cc88cfc22d"
+adopted_ovmf_vars_sha256="5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
+adopted_ovmf_code_candidate=""
+adopted_ovmf_vars_candidate=""
+for adopted_ovmf_root in \
+  "/Library/Application Support/PXE Studio/State/firmware" \
+  "$evidence_base/2026-08-15/pass04-q0-uefi-q1-linux-manual-20260815T170430Z/firmware/qemu-v11.1.0-pc-bios/ubuntu-noble-ovmf/extract/data/usr/share/OVMF"; do
+  if [[ -z "$adopted_ovmf_code_candidate" && -f "$adopted_ovmf_root/OVMF_CODE_4M.fd" &&
+        -f "$adopted_ovmf_root/OVMF_VARS_4M.fd" ]]; then
+    candidate_code_sha256="$(shasum -a 256 "$adopted_ovmf_root/OVMF_CODE_4M.fd" | awk '{print $1}')"
+    candidate_vars_sha256="$(shasum -a 256 "$adopted_ovmf_root/OVMF_VARS_4M.fd" | awk '{print $1}')"
+    if [[ "$candidate_code_sha256" == "$adopted_ovmf_code_sha256" &&
+          "$candidate_vars_sha256" == "$adopted_ovmf_vars_sha256" ]]; then
+      adopted_ovmf_code_candidate="$adopted_ovmf_root/OVMF_CODE_4M.fd"
+      adopted_ovmf_vars_candidate="$adopted_ovmf_root/OVMF_VARS_4M.fd"
+    fi
+  fi
+done
+ovmf_code="${PXE_Q0_PRODUCT_OVMF_CODE:-${adopted_ovmf_code_candidate:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}}"
+ovmf_vars="${PXE_Q0_PRODUCT_OVMF_VARS:-${adopted_ovmf_vars_candidate:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}}"
+ovmf_pair_explicit=0
+[[ -n "${PXE_Q0_PRODUCT_OVMF_CODE:-}" || -n "${PXE_Q0_PRODUCT_OVMF_VARS:-}" ]] && ovmf_pair_explicit=1
 
 usage() {
   cat <<'EOF'
@@ -65,8 +86,8 @@ Options:
   --nic-rom <path>          Explicit NIC option ROM (SeaBIOS PXE or UEFI NIC firmware)
   --seabios-code <path>     Explicit SeaBIOS firmware image
   --mini-tftp-root <path>   Exact staged root used by the privileged mini-TFTP lane
-  --ovmf-code <path>       UEFI code image
-  --ovmf-vars <path>       UEFI vars template; copied before use
+  --ovmf-code <path>       Explicit UEFI code image override
+  --ovmf-vars <path>       Explicit UEFI vars template override; copied before use
   --help                   Show this help
 
 The canonical Pass 03 lane requires --capture-image. It launches the paired
@@ -128,8 +149,8 @@ while (($#)); do
     --nic-rom) nic_rom_override="${2:?missing NIC option ROM path}"; shift 2 ;;
     --seabios-code) seabios_code="${2:?missing SeaBIOS firmware path}"; shift 2 ;;
     --mini-tftp-root) mini_tftp_root_override="${2:?missing mini-TFTP root}"; shift 2 ;;
-    --ovmf-code) ovmf_code="${2:?missing OVMF code path}"; shift 2 ;;
-    --ovmf-vars) ovmf_vars="${2:?missing OVMF vars path}"; shift 2 ;;
+    --ovmf-code) ovmf_code="${2:?missing OVMF code path}"; ovmf_pair_explicit=1; shift 2 ;;
+    --ovmf-vars) ovmf_vars="${2:?missing OVMF vars path}"; ovmf_pair_explicit=1; shift 2 ;;
     --help|-h) usage; exit 0 ;;
     *) usage; fail "unknown option: $1" ;;
   esac
@@ -181,6 +202,14 @@ fi
 if [[ "$firmware" == uefi ]]; then
   [[ -f "$ovmf_code" ]] || fail "UEFI code image not found: $ovmf_code"
   [[ -f "$ovmf_vars" ]] || fail "UEFI vars template not found: $ovmf_vars"
+  ovmf_code_sha256="$(shasum -a 256 "$ovmf_code" | awk '{print $1}')"
+  ovmf_vars_sha256="$(shasum -a 256 "$ovmf_vars" | awk '{print $1}')"
+  if (( ! ovmf_pair_explicit )); then
+    [[ "$ovmf_code_sha256" == "$adopted_ovmf_code_sha256" ]] || \
+      fail "default UEFI code is not the accepted PXE-capable OVMF fixture: $ovmf_code"
+    [[ "$ovmf_vars_sha256" == "$adopted_ovmf_vars_sha256" ]] || \
+      fail "default UEFI VARS is not the accepted PXE-capable OVMF fixture: $ovmf_vars"
+  fi
 fi
 
 if [[ -z "$evidence_root" ]]; then
@@ -1263,9 +1292,12 @@ fi
     print "seabios-code-byte-count: $(stat -f '%z' "$seabios_code")"
   else
     print "ovmf-code-path: $ovmf_code"
-    print "ovmf-code-sha256: $(shasum -a 256 "$ovmf_code" | awk '{print $1}')"
+    print "ovmf-code-sha256: $ovmf_code_sha256"
+    print "ovmf-code-expected-sha256: $adopted_ovmf_code_sha256"
     print "ovmf-vars-template-path: $ovmf_vars"
-    print "ovmf-vars-template-sha256: $(shasum -a 256 "$ovmf_vars" | awk '{print $1}')"
+    print "ovmf-vars-template-sha256: $ovmf_vars_sha256"
+    print "ovmf-vars-expected-sha256: $adopted_ovmf_vars_sha256"
+    print "ovmf-capability-policy: default-is-hash-bound-network-capable-pass04-fixture; explicit-overrides-are-not-qualification"
     print "ovmf-vars-runtime-path: $vars_copy"
     print "ovmf-vars-runtime-sha256-before: $(shasum -a 256 "$vars_copy" | awk '{print $1}')"
   fi
