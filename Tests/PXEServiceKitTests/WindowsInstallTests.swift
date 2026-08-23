@@ -577,6 +577,40 @@ struct WindowsInstallTests {
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
     }
 
+    @Test("Local Windows setup launcher selects install media with an absolute drive root")
+    func localWindowsSetupLauncherUsesAbsoluteMediaRoot() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let wimboot = fixture.root.appendingPathComponent("wimboot")
+        try Data("verified-wimboot".utf8).write(to: wimboot)
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            faultInjector: { _, _ in },
+            windowsWimbootURL: wimboot,
+            windowsMediaQualifications: [fixture.qualification]
+        )
+        let generation = fixture.root.appendingPathComponent("WindowsLocalAssetSealing", isDirectory: true)
+        try FileManager.default.createDirectory(at: generation, withIntermediateDirectories: true)
+
+        let assets = try await publisher.collectWindowsLocalPublicationAssets(
+            for: fixture.image,
+            generationRoot: generation
+        )
+        let batchData = try Data(contentsOf: generation.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/install.bat"
+        ))
+        let batch = try #require(String(data: batchData, encoding: .utf8))
+
+        #expect(batch.contains(#"set "PXE_SOURCE=%%D:""#))
+        #expect(batch.contains(#""%PXE_SOURCE%\setup.exe""#))
+        #expect(batch.contains(#"sources\install.wim"#))
+        #expect(batch.contains(#"sources\install.esd"#))
+        #expect(batch.contains(#"sources\install.swm"#))
+        #expect(!batch.contains(" V W X Y Z"))
+        #expect(!batch.contains(#"set "PXE_SOURCE=%%D""#))
+        #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
+    }
+
     @Test("Windows unattended publication asset sealing snapshots unattend.xml")
     func windowsUnattendedAssetSealingSnapshotsUnattend() async throws {
         var fixture = try WindowsPublicationFixture()

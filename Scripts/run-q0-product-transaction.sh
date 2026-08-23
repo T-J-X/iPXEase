@@ -19,6 +19,9 @@ guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-20480}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
 guest_disk_file="${PXE_Q0_PRODUCT_DISK_FILE:-}"
+guest_cpu_model="qemu64"
+install_disk_controller="virtio"
+windows_qemu_lane=0
 boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
@@ -195,6 +198,17 @@ if [[ "$windows_source_mode" == local ]]; then
   local_source_iso="${local_source_iso:A}"
 elif [[ -n "$local_source_iso" || -n "$local_source_iso_sha256" ]]; then
   fail "--local-source-iso and --local-source-sha256 are valid only with --source-mode local"
+fi
+# Windows 11 24H2 executes SSE4.2/POPCNT during the WinPE handoff. QEMU's
+# legacy qemu64 model exposes neither and causes bootmgfw/winload to reset back
+# into OVMF. Windows also needs an inbox-supported target-disk controller;
+# the installation media does not contain the out-of-box virtio-blk driver.
+# Local and authenticated-SMB are explicit Windows source policies, so bind
+# the qualified TCG CPU and native NVMe target for both Pass 07 Windows lanes.
+if [[ "$windows_source_mode" == local || "$windows_source_mode" == authenticated-smb ]]; then
+  windows_qemu_lane=1
+  guest_cpu_model="max"
+  install_disk_controller="nvme"
 fi
 if [[ -n "$capture_profile_id" ]]; then
   [[ "$capture_profile_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture profile must be a UUID"
@@ -1266,7 +1280,7 @@ qmp_socket_byte_count="${#qmp_socket}"
   fail "QMP runtime socket exceeds the macOS AF_UNIX path bound"
 
 qemu_args=(
-  "$qemu_bin" -machine q35,accel=tcg -m "$guest_memory_mb" -smp "$guest_smp_count"
+  "$qemu_bin" -machine q35,accel=tcg -cpu "$guest_cpu_model" -m "$guest_memory_mb" -smp "$guest_smp_count"
   -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
   -device "$nic_device_arg"
   -qmp "unix:$qmp_socket,server=on,wait=off"
@@ -1300,8 +1314,9 @@ has_install_disk=0
 if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
   has_install_disk=1
   # Attended installs need a target disk: a sparse raw image retained with
-  # the evidence. The guest sees it as a plain virtio disk. --disk-file
-  # reuses an existing image so an interrupted install can be resumed.
+  # the evidence. Windows uses QEMU NVMe because WinPE carries its inbox
+  # driver; legacy Linux qualification keeps the established virtio device.
+  # --disk-file reuses an existing image so an interrupted install can resume.
   if [[ -n "$guest_disk_file" ]]; then
     install_disk="$guest_disk_file"
     [[ -r "$install_disk" ]] || fail "reused install disk not readable: $install_disk"
@@ -1310,7 +1325,12 @@ if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
     /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
       || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
   fi
-  disk_device_arg="virtio-blk-pci,drive=install"
+  if [[ "$install_disk_controller" == nvme ]]; then
+    disk_serial="PXE${client_mac//:/}"
+    disk_device_arg="nvme,drive=install,serial=$disk_serial"
+  else
+    disk_device_arg="virtio-blk-pci,drive=install"
+  fi
   qemu_args+=(
     -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
     -device "$disk_device_arg"
@@ -1345,12 +1365,16 @@ fi
   print "http-port: $http_port"
   print "firmware: $firmware"
   print "client-mac: $client_mac"
+  print "guest-cpu-model: $guest_cpu_model"
+  print "windows-qemu-lane: $windows_qemu_lane"
+  print "install-disk-controller: $install_disk_controller"
   if (( has_install_disk )); then
     print "boot-policy: TRANSIENT_NETWORK_FIRST_THEN_LOCAL_DISK"
     print "boot-first: -boot once=n (network PXE only)"
     print "boot-after-reboot: one-shot PXE expires; OVMF must select the installed disk without manual intervention"
     print "bootindex-policy: none on NIC or disk; observed post-install boot source required"
     print "install-disk: $install_disk"
+    print "install-disk-device: $disk_device_arg"
   elif (( boot_transient )); then
     print "boot-policy: TRANSIENT_NETWORK_FIRST_NO_DISK"
     print "boot-first: -boot once=n (network PXE only)"
@@ -1469,19 +1493,20 @@ PYEOF
 # client runs. The query-option-roms list is populated by the firmware, so it
 # is retried briefly instead of racing the guest's option-ROM scan.
 (
-  /usr/bin/python3 - "$qmp_socket" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" "$timeout_seconds" <<'PYEOF'
+  /usr/bin/python3 - "$qmp_socket" "$evidence_root/qemu-runtime-qmp.json" "$qemu_pid" "$transaction_id" "$timeout_seconds" "$guest_cpu_model" <<'PYEOF'
 import datetime
 import json
 import socket
 import sys
 import time
 
-sock_path, out_path, pid, transaction_id, timeout_seconds = (
+sock_path, out_path, pid, transaction_id, timeout_seconds, cpu_model = (
     sys.argv[1],
     sys.argv[2],
     int(sys.argv[3]),
     sys.argv[4],
     int(sys.argv[5]),
+    sys.argv[6],
 )
 
 
@@ -1521,6 +1546,19 @@ for command in ("query-status", "query-version", "query-block", "query-pci"):
     stream.write(json.dumps({"execute": command}).encode("utf-8") + b"\n")
     stream.flush()
     queries[command] = read_response(stream)
+
+cpu_command = "query-cpu-model-expansion"
+stream.write(
+    json.dumps(
+        {
+            "execute": cpu_command,
+            "arguments": {"type": "full", "model": {"name": cpu_model}},
+        }
+    ).encode("utf-8")
+    + b"\n"
+)
+stream.flush()
+queries[cpu_command] = read_response(stream)
 
 rom_command = "query-option-roms"
 rom_response = None
@@ -1633,7 +1671,8 @@ fi
   "$evidence_root/qmp-validation.json" "$transaction_id" "$qemu_pid" \
   "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" "$qmp_socket" \
   "$firmware" "$boot_transient" "$has_install_disk" "$display_mode" \
-  "$ovmf_code" "$vars_copy" "$install_disk" "$local_source_iso" <<'PYEOF'
+  "$ovmf_code" "$vars_copy" "$install_disk" "$local_source_iso" \
+  "$guest_cpu_model" "$install_disk_controller" "$windows_source_mode" "$disk_device_arg" <<'PYEOF'
 import datetime
 import json
 import pathlib
@@ -1659,6 +1698,10 @@ import sys
     ovmf_vars_runtime_path,
     install_disk_path,
     local_source_iso_path,
+    guest_cpu_model,
+    install_disk_controller,
+    windows_source_mode,
+    expected_install_device,
 ) = sys.argv[1:]
 qemu_pid = int(qemu_pid)
 boot_transient = boot_transient_raw == "1"
@@ -1682,7 +1725,7 @@ if (
 ):
     raise SystemExit("QMP socket path is outside the bounded macOS runtime contract")
 queries = qmp.get("queries", {})
-for required in ("query-status", "query-version", "query-block", "query-pci"):
+for required in ("query-status", "query-version", "query-block", "query-pci", "query-cpu-model-expansion"):
     if required not in queries or "return" not in queries[required]:
         raise SystemExit("QMP artifact is missing a successful " + required)
 status = queries["query-status"]["return"]
@@ -1727,6 +1770,22 @@ if "media=cdrom" in semantic_argv:
 
 if flag_values("-machine") != ["q35,accel=tcg"]:
     raise SystemExit("effective QEMU argv does not bind q35 TCG")
+if flag_values("-cpu") != [guest_cpu_model]:
+    raise SystemExit("effective QEMU argv does not bind the declared CPU model")
+cpu_expansion = queries["query-cpu-model-expansion"]["return"].get("model", {})
+cpu_props = cpu_expansion.get("props", {})
+if windows_source_mode in {"local", "authenticated-smb"}:
+    if guest_cpu_model != "max":
+        raise SystemExit("Windows transaction does not bind the qualified TCG CPU model")
+    missing_cpu_features = [
+        name for name in ("sse4.2", "popcnt")
+        if cpu_props.get(name) is not True
+    ]
+    if missing_cpu_features:
+        raise SystemExit(
+            "Windows CPU model omits required WinPE instructions: "
+            + ", ".join(missing_cpu_features)
+        )
 if flag_values("-netdev") != ["vmnet-bridged,id=net0,ifname=" + interface_name]:
     raise SystemExit("effective QEMU argv does not bind the approved bridged interface")
 if "-nic" in argv:
@@ -1780,7 +1839,6 @@ drive_values = flag_values("-drive")
 expected_install_drive = (
     "if=none,id=install,format=raw,file=" + install_disk_path + ",cache=unsafe"
 )
-expected_install_device = "virtio-blk-pci,drive=install"
 if has_install_disk:
     if not boot_transient:
         raise SystemExit("install transaction does not use transient network priority")
@@ -1789,7 +1847,10 @@ if has_install_disk:
     if expected_install_drive not in drive_values:
         raise SystemExit("effective QEMU argv does not bind the retained install disk")
     if expected_install_device not in device_values:
-        raise SystemExit("effective QEMU argv does not bind the virtio install-disk device")
+        raise SystemExit("effective QEMU argv does not bind the declared install-disk device")
+    if windows_source_mode in {"local", "authenticated-smb"}:
+        if install_disk_controller != "nvme" or not expected_install_device.startswith("nvme,drive=install,"):
+            raise SystemExit("Windows transaction does not use the inbox-supported NVMe install disk")
 else:
     if any("id=install" in value or "drive=install" in value for value in argv):
         raise SystemExit("diskless acquisition unexpectedly contains an install disk")
@@ -1868,7 +1929,12 @@ record = {
     "pid": qemu_pid,
     "firmware": firmware,
     "query_status": status,
-    "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", rom_queries[0]],
+    "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", "query-cpu-model-expansion", rom_queries[0]],
+    "cpu": {
+        "model": guest_cpu_model,
+        "sse4_2": cpu_props.get("sse4.2"),
+        "popcnt": cpu_props.get("popcnt"),
+    },
     "nic": {
         "model": nic_model,
         "pci_vendor": f"{expected_pci_vendor:04x}",
@@ -1882,6 +1948,8 @@ record = {
         "device_bootindex_present": any("bootindex=" in value for value in argv),
     },
     "destination_disk": install_disk_path if has_install_disk else None,
+    "destination_disk_controller": install_disk_controller if has_install_disk else None,
+    "destination_disk_device": expected_install_device if has_install_disk else None,
     "local_source_iso_path": local_source_iso_path or None,
     "display_mode": display_mode,
     "seabios_rom_name": pathlib.Path(seabios_path).name if firmware == "seabios" else None,
