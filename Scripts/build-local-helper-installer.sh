@@ -100,6 +100,7 @@ env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   -configuration "$configuration" -archivePath "$temporary_archive" \
   -derivedDataPath "$derived_data" SKIP_INSTALL=NO ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=26.0 \
+  MARKETING_VERSION="$marketing_version" CURRENT_PROJECT_VERSION="$build_number" \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=
 
@@ -112,6 +113,15 @@ for artifact in \
 done
 require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+archived_marketing_version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$archived_app/Contents/Info.plist")"
+archived_build_number="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$archived_app/Contents/Info.plist")"
+if [[ "$archived_marketing_version" != "$marketing_version" ||
+      "$archived_build_number" != "$build_number" ]]; then
+  echo "The local app identity does not match the requested package version." >&2
+  echo "  requested: $marketing_version ($build_number)" >&2
+  echo "  archived:  $archived_marketing_version ($archived_build_number)" >&2
+  exit 65
+fi
 "$project_root/Scripts/verify-production-app-content.sh" "$archived_app"
 /usr/bin/ditto --noextattr "$project_root/THIRD_PARTY_NOTICES.md" \
   "$archived_app/Contents/Resources/ThirdParty/THIRD_PARTY_NOTICES.md"
