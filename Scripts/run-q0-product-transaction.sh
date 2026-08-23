@@ -15,7 +15,7 @@ firmware="seabios"
 capture_profile_id="${PXE_Q0_PRODUCT_PROFILE:-}"
 display_mode="none"
 timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-7200}"
-guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-1024}"
+guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-20480}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
 guest_disk_file="${PXE_Q0_PRODUCT_DISK_FILE:-}"
@@ -71,7 +71,7 @@ Options:
   --display <none|cocoa>  Guest presentation (default: none; cocoa opens the
                           interactive QEMU window for attended installs)
   --timeout <seconds>      Bounded QEMU runtime (default: 7200; two hours)
-  --memory <megabytes>     Guest RAM (512..20480 MB; default: 1024)
+  --memory <megabytes>     Guest RAM (512..20480 MB; default: 20480)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --disk <megabytes>       Virtual install disk (sparse raw, retained with the
                           evidence; 0 = diskless PXE client; default: 0)

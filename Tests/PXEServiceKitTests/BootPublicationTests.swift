@@ -284,6 +284,7 @@ struct BootPublicationTests {
         )
         #expect(profileScript.contains("autoinstall"))
         #expect(profileScript.contains("/unattended/\(profile.id.uuidString)/"))
+        #expect(profileScript.contains(" --- "))
         #expect(!profileScript.contains("E5A5E050-0005-4000-8000-000000000005"))
         #expect(profileScript.components(separatedBy: "ds=nocloud-net").count == 2)
 

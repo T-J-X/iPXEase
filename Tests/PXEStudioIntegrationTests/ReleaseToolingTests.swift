@@ -103,6 +103,8 @@ struct ReleaseToolingTests {
         #expect(source.contains("capture-app-uid"))
         #expect(source.contains("--seabios-code"))
         #expect(source.contains("-bios \"$seabios_code\""))
+        #expect(source.contains("guest_memory_mb=\"${PXE_Q0_PRODUCT_MEMORY:-20480}\""))
+        #expect(source.contains("--memory <megabytes>     Guest RAM (512..20480 MB; default: 20480)"))
         #expect(source.contains("adopted_ovmf_code_sha256=\"b44425a582c7ca4f92662942c63d4ed94cbb365d04f62b7428e048cc88cfc22d\""))
         #expect(source.contains("adopted_ovmf_vars_sha256=\"5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e\""))
         #expect(source.contains("/Library/Application Support/PXE Studio/State/firmware"))

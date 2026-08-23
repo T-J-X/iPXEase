@@ -337,6 +337,13 @@ enum BootImageScriptFactory {
                 arguments.append(
                     "ds=nocloud-net;s=\(endpoint.origin)/unattended/\(unattendedProfileID.uuidString)/"
                 )
+                // Ubuntu's casper boot entry uses `---` to terminate the
+                // installer arguments before the live-session arguments. The
+                // delimiter is required for the unattended Desktop route to
+                // hand control to the installer and consume NoCloud.
+                if image.classification.family == .ubuntu {
+                    arguments.append("---")
+                }
             }
             return try PXECore.IPXEBootEntry(
                 id: id ?? "image-\(image.id.uuidString.lowercased())",
