@@ -19,6 +19,7 @@ qemu_bin="${PXE_WINDOWS_QEMU:-qemu-system-x86_64}"
 qemu_img_bin="${PXE_WINDOWS_QEMU_IMG:-qemu-img}"
 ovmf_code=""
 ovmf_vars=""
+original_argv=("$@")
 
 usage() {
   cat <<'EOF'
@@ -89,6 +90,7 @@ fi
 
 command -v shasum >/dev/null || fail "shasum is required"
 command -v awk >/dev/null || fail "awk is required"
+command -v ps >/dev/null || fail "ps is required"
 command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu_bin"
 command -v "$qemu_img_bin" >/dev/null 2>&1 || fail "qemu-img executable not found: $qemu_img_bin"
 qemu_bin="$(command -v "$qemu_bin")"
@@ -148,8 +150,8 @@ outcome_file="$evidence_root/outcome.txt"
   print "ovmf_vars_template=$ovmf_vars"
   print "ovmf_vars_template_sha256=$(shasum -a 256 "$ovmf_vars" | awk '{print $1}')"
   print "disk=$disk_file"
-  print "disk_sha256_before=$(shasum -a 256 "$disk_file" | awk '{print $1}')"
-  print "argv=$0 $*"
+  print "disk_size_bytes=$(stat -f '%z' "$disk_file")"
+  print "argv=$0 ${original_argv[*]}"
 } > "$evidence_root/transaction-identity.txt"
 
 qemu_args=(
@@ -185,7 +187,14 @@ qemu_pid=$!
 print "qemu_pid=$qemu_pid" >> "$evidence_root/qemu-invocation.txt"
 
 started_epoch="$(date +%s)"
-while kill -0 "$qemu_pid" 2>/dev/null; do
+while :; do
+  if ! kill -0 "$qemu_pid" 2>/dev/null; then
+    break
+  fi
+  qemu_state="$(ps -p "$qemu_pid" -o state= 2>/dev/null || true)"
+  if [[ "$qemu_state" == *Z* ]]; then
+    break
+  fi
   now_epoch="$(date +%s)"
   elapsed=$(( now_epoch - started_epoch ))
   if (( elapsed >= timeout_seconds )); then
@@ -207,5 +216,5 @@ set -e
 print "outcome=QEMU_EXITED" > "$outcome_file"
 print "qemu_exit_status=$qemu_status" >> "$outcome_file"
 print "finished_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$outcome_file"
-print "disk_sha256_after=$(shasum -a 256 "$disk_file" | awk '{print $1}')" >> "$outcome_file"
+print "disk_size_bytes=$(stat -f '%z' "$disk_file")" >> "$outcome_file"
 exit "$qemu_status"
