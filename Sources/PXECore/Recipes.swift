@@ -495,10 +495,11 @@ public extension BootRecipeManifest {
             fixtureIDs: ["windows11-ltsc2024-26100.1742-amd64"],
             limitations: [
                 "Secure Boot remains disabled until the entire loaded chain is qualified.",
-                "The installer source requires a session-scoped authenticated SMB credential and ACL; guest access is disabled."
+                "Attended and unattended profiles use the same exact Windows source; unattended is a separate answer-file profile and remains independently gated.",
+                "The network installer source requires a session-scoped authenticated SMB credential and ACL; local-source profiles may omit SMB, and guest access is disabled."
             ],
             priority: 110,
-            notes: "Publication is additionally gated by an exact full-ISO digest qualification."
+            notes: "Publication is additionally gated by an exact full-ISO digest qualification. The local Windows Admin account is independent from SMB source credentials."
         ),
         BootRecipe(
             id: "org.pxestudio.ubuntu.lts",

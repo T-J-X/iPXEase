@@ -171,7 +171,7 @@ struct StudioBootProfilesView: View {
                 .disabled(!model.canEditProfiles || profileCreationImages.isEmpty)
                 .help(profileCreationImages.isEmpty
                     ? "Import media before creating a profile"
-                    : "Create an attended profile or a disabled Windows unattended lab draft")
+                    : "Create an attended profile or a disabled Windows unattended qualification profile")
 
             }
         }
@@ -581,9 +581,10 @@ struct StudioBootProfilesView: View {
         mode: PXECore.BootInstallMode
     ) -> PXECore.BootProfile {
         let isReady = image.readiness == .ready
-        let isUnattendedWindowsDraft = mode == .automated && image.family.coreFamily == .windows
+        let isWindows = image.family.coreFamily == .windows
+        let isUnattendedWindowsDraft = mode == .automated && isWindows
         return PXECore.BootProfile(
-            name: isUnattendedWindowsDraft ? "\(image.name) — Unattended lab draft" : "\(image.name) — Attended",
+            name: isUnattendedWindowsDraft ? "\(image.name) — Unattended qualification" : "\(image.name) — Attended",
             imageID: image.id,
             isEnabled: isReady && !isUnattendedWindowsDraft,
             isDefault: isReady && !isUnattendedWindowsDraft
@@ -593,10 +594,14 @@ struct StudioBootProfilesView: View {
             allowedFirmware: StudioProfileEditorPolicy.suggestedFirmware(for: image),
             kernelArguments: StudioProfileEditorPolicy.suggestedKernelArguments(for: image),
             installMode: mode,
+            // Windows profiles start in the Rufus-style local-media lane. The
+            // authenticated SMB route remains an explicit choice in the
+            // separate Source access tab for the Q2 network transaction.
+            windowsSMBMode: isWindows ? .notRequired : .authenticatedSession,
             automatedInstall: isUnattendedWindowsDraft
                 ? StudioProfileEditorPolicy.automatedInstallReference(for: image)
                 : nil,
-            unattendedPayload: isUnattendedWindowsDraft
+            unattendedPayload: isWindows
                 ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration())
                 : nil,
             customization: StudioProfileEditorPolicy.customizationDraft(for: image)
@@ -827,8 +832,8 @@ enum StudioProfileEditorPolicy {
 
     static func windowsLabUnattendConfiguration() -> PXECore.WindowsUnattendConfiguration {
         PXECore.WindowsUnattendConfiguration(
-            localAccountUsername: "PXELabAdmin",
-            localAccountFullName: "PXE Lab Administrator",
+            localAccountUsername: "Admin",
+            localAccountFullName: "Administrator",
             localAccountPassword: "",
             autoLogon: false,
             compatibilityOverrides: windowsLabCompatibilityOverrides(),
@@ -1292,12 +1297,26 @@ struct StudioProfileEditor: View {
             && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && (automationUnavailableReason == nil || isWindowsUnattendedLabDraft)
             && (!windowsPasswordEnabled || !windowsConfiguration().localAccountPassword.isEmpty)
-            && (profile.windowsSMBMode == .authenticatedSession || !profile.isEnabled)
+            && (
+                profile.windowsSMBMode == .authenticatedSession
+                    || profile.windowsSMBMode == .notRequired
+                    || !profile.isEnabled
+            )
             && installModeCanPersist
     }
 
     private var selectedImageFamily: PXECore.OperatingSystemFamily {
         selectedImage?.family.coreFamily ?? .custom
+    }
+
+    private var installationModeAutomatedTitle: String {
+        automatedAvailability?.title ?? "Unattended"
+    }
+
+    private var windowsSetupModeHelp: String {
+        profile.installMode == .manual
+            ? "Attended Windows Setup remains operator-driven, with the same compatibility switches and local-account defaults available for this test profile."
+            : "Unattended Windows Setup uses these same compatibility switches and local-account defaults for repeatable testing."
     }
 
     private var installModeOptions: [PXECore.BootInstallModeAvailability] {
@@ -1336,7 +1355,7 @@ struct StudioProfileEditor: View {
     private var automatedAvailabilityHelp: String {
         guard automatedAvailability?.isAvailable == true else {
             if selectedImageFamily == .windows, selectedAutomatedReference != nil {
-                return "Windows Unattended is available as a disabled lab draft. It may exercise WinPE/Setup in a disposable VM with a blank local lab account and compatibility skips, but guest/no-password SMB is not authenticated Q2 evidence and cannot be published."
+                return "Windows Unattended is available as a disabled qualification profile. It may exercise WinPE/Setup in a disposable VM with a blank local Admin account and compatibility skips, but guest/no-password SMB is not authenticated Q2 evidence and cannot be published."
             }
             return automatedAvailability?.help
                 ?? "No automated-install adapter is available for this operating-system family."
@@ -1442,6 +1461,99 @@ struct StudioProfileEditor: View {
         )
     }
 
+    @ViewBuilder
+    private var windowsSetupOptionsSection: some View {
+        if selectedImageFamily == .windows {
+            GroupBox {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text("Local account")
+                            .frame(width: 150, alignment: .trailing)
+                            .foregroundStyle(.secondary)
+                        TextField("Admin", text: windowsFieldBinding(\.localAccountUsername))
+                            .textContentType(.username)
+                            .frame(minWidth: 220, maxWidth: 360)
+                    }
+
+                    Label(
+                        windowsPasswordEnabled
+                            ? "The local account password is separate from, and never used as, an SMB credential."
+                            : "This local account uses a blank password; PXEase never uses it as an SMB credential.",
+                        systemImage: "person.badge.key"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text("Password")
+                            .frame(width: 150, alignment: .trailing)
+                            .foregroundStyle(.secondary)
+                        Toggle("Use a local account password", isOn: windowsPasswordBinding)
+                            .toggleStyle(.switch)
+                    }
+                    if windowsPasswordEnabled {
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            Text("Password value")
+                                .frame(width: 150, alignment: .trailing)
+                                .foregroundStyle(.secondary)
+                            SecureField("Local account password", text: windowsFieldBinding(\.localAccountPassword))
+                                .frame(minWidth: 220, maxWidth: 360)
+                        }
+                        Label(
+                            "This password belongs only to the Windows answer-file profile; it is never a Windows SMB session credential.",
+                            systemImage: "lock.shield"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Divider()
+
+                    Text("Rufus-style Setup options")
+                        .font(.headline)
+                    Text(windowsSetupModeHelp)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(minimum: 220), alignment: .leading),
+                            GridItem(.flexible(minimum: 220), alignment: .leading)
+                        ],
+                        alignment: .leading,
+                        spacing: 8
+                    ) {
+                        Toggle("Hide EULA page", isOn: windowsFieldBinding(\.hideEULAPage))
+                        Toggle("Hide local-account page", isOn: windowsFieldBinding(\.hideLocalAccountScreen))
+                        Toggle("Hide online-account pages", isOn: windowsFieldBinding(\.hideOnlineAccountScreens))
+                        Toggle("Hide wireless setup", isOn: windowsFieldBinding(\.hideWirelessSetupInOOBE))
+                        Toggle("Enable automatic logon", isOn: windowsFieldBinding(\.autoLogon))
+                        Toggle("Skip TPM requirement", isOn: windowsOverrideBinding(\.bypassTPMCheck))
+                        Toggle("Skip Secure Boot requirement", isOn: windowsOverrideBinding(\.bypassSecureBootCheck))
+                        Toggle("Skip minimum RAM requirement", isOn: windowsOverrideBinding(\.bypassRAMCheck))
+                        Toggle("Skip storage requirement", isOn: windowsOverrideBinding(\.bypassStorageCheck))
+                        Toggle("Skip CPU requirement", isOn: windowsOverrideBinding(\.bypassCPUCheck))
+                        Toggle("Prevent device encryption", isOn: windowsOverrideBinding(\.preventDeviceEncryption))
+                    }
+                    .toggleStyle(.switch)
+
+                    Label(
+                        "Rufus/iVentoy-style compatibility switches apply to both attended and unattended Windows test profiles. They do not prove or replace the authenticated SMB Q2 network route.",
+                        systemImage: "lock.trianglebadge.exclamationmark"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1525,7 +1637,7 @@ struct StudioProfileEditor: View {
                 Section {
                     Picker("Installation mode", selection: installationModeBinding) {
                         Text("Manual").tag(PXECore.BootInstallMode.manual)
-                        Text(automatedAvailability?.title ?? "Unattended")
+                        Text(installationModeAutomatedTitle)
                             .tag(PXECore.BootInstallMode.automated)
                     }
                         .pickerStyle(.segmented)
@@ -1537,7 +1649,7 @@ struct StudioProfileEditor: View {
                     Text(
                         profile.installMode == .automated
                             ? (selectedImageFamily == .windows
-                                ? "Unattended — a disabled Windows lab draft for disposable WinPE/Setup testing."
+                                ? "Unattended — a Windows qualification profile for repeatable WinPE/Setup testing."
                                 : "Automatic — the client installs without interactive prompts.")
                             : (selectedImageFamily == .windows
                                 ? "Attended — the client opens Windows WinPE/Setup for operator-driven installation."
@@ -1549,7 +1661,9 @@ struct StudioProfileEditor: View {
                     if profile.installMode == .manual {
                         Label(
                             selectedImageFamily == .windows
-                                ? "Attended Windows profile: Setup remains interactive and the source session still requires authenticated SMB."
+                                ? (profile.windowsSMBMode == .notRequired
+                                    ? "Attended Windows profile: Setup remains interactive and uses the local ISO/VM source without SMB."
+                                    : "Attended Windows profile: Setup remains interactive and the network source uses provider-managed authenticated SMB.")
                                 : "The client opens the validated interactive installer, live environment, or recovery flow.",
                             systemImage: "person.crop.circle"
                         )
@@ -1564,59 +1678,14 @@ struct StudioProfileEditor: View {
                         .foregroundStyle(automatedSelectionIsAvailable ? StudioPalette.mint : StudioPalette.amber)
                         if isWindowsUnattendedLabDraft {
                             Label(
-                                "Lab-only: blank local Windows account and compatibility skips are not SMB credentials and do not satisfy Q2.",
+                                "The blank local Admin account and compatibility skips are independent from SMB credentials and do not satisfy Q2.",
                                 systemImage: "exclamationmark.shield.fill"
                             )
                             .foregroundStyle(StudioPalette.amber)
                         }
                     }
 
-                    if selectedImageFamily == .windows, profile.installMode == .automated {
-                        Text("Windows compatibility options")
-                            .font(.headline)
-                        VStack(alignment: .leading, spacing: 8) {
-                            TextField("Local lab account", text: windowsFieldBinding(\.localAccountUsername))
-                            Label(
-                                windowsPasswordEnabled
-                                    ? "The local account password is separate from, and never used as, an SMB credential."
-                                    : "The lab account uses a blank password by design; PXEase never uses it as an SMB credential.",
-                                systemImage: "person.badge.key"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            Toggle("Use a local account password", isOn: windowsPasswordBinding)
-                            if windowsPasswordEnabled {
-                                SecureField(
-                                    "Local account password",
-                                    text: windowsFieldBinding(\.localAccountPassword)
-                                )
-                                Label(
-                                    "This password belongs only to the disabled lab answer-file draft; it is never a Windows SMB session credential.",
-                                    systemImage: "lock.shield"
-                                )
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            }
-                            Toggle("Hide EULA page", isOn: windowsFieldBinding(\.hideEULAPage))
-                            Toggle("Hide local-account page", isOn: windowsFieldBinding(\.hideLocalAccountScreen))
-                            Toggle("Hide online-account pages", isOn: windowsFieldBinding(\.hideOnlineAccountScreens))
-                            Toggle("Hide wireless setup", isOn: windowsFieldBinding(\.hideWirelessSetupInOOBE))
-                            Toggle("Enable automatic logon", isOn: windowsFieldBinding(\.autoLogon))
-                            Toggle("Skip TPM requirement", isOn: windowsOverrideBinding(\.bypassTPMCheck))
-                            Toggle("Skip Secure Boot requirement", isOn: windowsOverrideBinding(\.bypassSecureBootCheck))
-                            Toggle("Skip minimum RAM requirement", isOn: windowsOverrideBinding(\.bypassRAMCheck))
-                            Toggle("Skip storage requirement", isOn: windowsOverrideBinding(\.bypassStorageCheck))
-                            Toggle("Skip CPU requirement", isOn: windowsOverrideBinding(\.bypassCPUCheck))
-                            Toggle("Prevent device encryption", isOn: windowsOverrideBinding(\.preventDeviceEncryption))
-                            Label(
-                                "Rufus/iVentoy-style compatibility switches apply only to this disabled lab answer-file draft. They do not weaken or replace the authenticated SMB Q2 gate.",
-                                systemImage: "lock.trianglebadge.exclamationmark"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(StudioPalette.amber)
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    windowsSetupOptionsSection
 
                     if let recommendation = selectedAutomatedRecommendation {
                         VStack(alignment: .leading, spacing: 6) {
@@ -1681,53 +1750,76 @@ struct StudioProfileEditor: View {
                                     "WinPE/Setup source policy",
                                     systemImage: "checkmark.shield"
                                 )
-                                Text("The qualified route uses a provider-managed, one-time credential bound to this client and a read-only per-session ACL. Static credentials are not stored in the profile.")
+                                Text("Choose whether this user's Windows source is local or network-backed. The qualified network route uses a provider-managed, one-time credential bound to this client and a read-only per-session ACL. Static credentials are never stored in the profile.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Label(
-                                    "Guest access is disabled for Q2.",
-                                    systemImage: "lock.shield"
-                                )
-                                .foregroundStyle(StudioPalette.mint)
+                                if profile.windowsSMBMode == .authenticatedSession {
+                                    Label("Network source selected: authenticated SMB is required for PXE/Q2.", systemImage: "checkmark.shield.fill")
+                                        .foregroundStyle(StudioPalette.mint)
+                                } else {
+                                    Label("Local source selected: this profile does not request an SMB credential.", systemImage: "externaldrive.fill")
+                                        .foregroundStyle(StudioPalette.interactiveTiffany)
+                                }
+                                Label("The Windows local account above is independent from this source-access choice.", systemImage: "person.crop.circle.badge.checkmark")
+                                    .foregroundStyle(.secondary)
                             }
                             .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .tabItem { Label("Policy", systemImage: "checkmark.shield") }
 
-                            VStack(alignment: .leading, spacing: 8) {
-                                Picker("SMB credential mode", selection: $profile.windowsSMBMode) {
-                                    ForEach(PXECore.WindowsSMBProfileMode.allCases, id: \.self) { mode in
-                                        Text(mode.displayName).tag(mode)
+                            VStack(alignment: .leading, spacing: 12) {
+                                GroupBox {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Picker("Source access", selection: $profile.windowsSMBMode) {
+                                            ForEach(PXECore.WindowsSMBProfileMode.allCases, id: \.self) { mode in
+                                                Text(mode.displayName).tag(mode)
+                                            }
+                                        }
+                                        .pickerStyle(.menu)
+                                        .frame(maxWidth: 420, alignment: .leading)
+                                        .accessibilityIdentifier("profiles.editor.windowsSourceAccess")
+                                        Text(profile.windowsSMBMode.help)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 2)
                                 }
-                                .pickerStyle(.radioGroup)
-                                Text(profile.windowsSMBMode.help)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if profile.windowsSMBMode == .guestLabNonQualifying {
+
+                                if profile.windowsSMBMode != .authenticatedSession {
                                     Label(
-                                        "Lab-only guest/no-password mode. The profile is forced disabled and cannot satisfy Q2.",
-                                        systemImage: "exclamationmark.shield.fill"
+                                        profile.windowsSMBMode == .guestLabNonQualifying
+                                            ? "Lab-only guest/no-password mode. The profile is forced disabled and cannot satisfy Q2."
+                                            : "Local-source mode: no SMB credential is requested; the Windows ISO/VM source is used instead for this Rufus-style test.",
+                                        systemImage: profile.windowsSMBMode == .guestLabNonQualifying
+                                            ? "exclamationmark.shield.fill"
+                                            : "externaldrive.fill"
                                     )
-                                    .foregroundStyle(StudioPalette.amber)
+                                    .foregroundStyle(
+                                        profile.windowsSMBMode == .guestLabNonQualifying
+                                            ? StudioPalette.amber
+                                            : StudioPalette.interactiveTiffany
+                                    )
                                     .fixedSize(horizontal: false, vertical: true)
                                 } else {
                                     Label(
-                                        "Credential: provider-managed at client admission; no static password field is exposed here.",
+                                        "Credential: provider-managed at client admission. No static password field is exposed here.",
                                         systemImage: "key.fill"
                                     )
                                     .foregroundStyle(StudioPalette.mint)
                                 }
                             }
                             .padding(.vertical, 8)
-                            .tabItem { Label("SMB credential", systemImage: "key.fill") }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .tabItem { Label("Source access", systemImage: "externaldrive.connected.to.line.below") }
                         }
-                        .frame(minHeight: 180)
+                        .frame(maxWidth: .infinity, minHeight: 235, alignment: .topLeading)
                     } header: {
-                        Text("Windows SMB session")
+                        Text("Windows source access")
                     } footer: {
-                        Text("The SMB credential tab controls policy only. The current installed provider is unavailable, so Q2 remains blocked until a real authenticated client transaction is measured.")
+                        Text("For Rufus-style attended and unattended Windows testing, choose Local source and use the ISO/VM directly without SMB. For the separate Q2 network transaction, choose Provider-managed authenticated SMB. The local Windows account and SMB credential are separate.")
                     }
                 }
 
@@ -1792,7 +1884,19 @@ struct StudioProfileEditor: View {
                             : nil
                         if profile.installMode == .manual {
                             profile.automatedInstall = nil
-                            profile.unattendedPayload = nil
+                            // Windows Setup options are shared by attended and
+                            // unattended profiles. Preserve the Windows
+                            // answer-file configuration when switching back to
+                            // attended mode; non-Windows manual profiles have
+                            // no unattended payload to retain.
+                            if selectedImageFamily != .windows {
+                                profile.unattendedPayload = nil
+                            }
+                        } else if selectedImageFamily == .windows,
+                                  profile.unattendedPayload == nil {
+                            profile.unattendedPayload = .windowsUnattend(
+                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                            )
                         }
                         profile.customization = customization
                         profile.updatedAt = Date()
@@ -1813,7 +1917,9 @@ struct StudioProfileEditor: View {
             .onChange(of: profile.imageID) { _, imageID in
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
                 StudioProfileEditorPolicy.applyImageSelection(image, to: &profile)
-                profile.unattendedPayload = nil
+                profile.unattendedPayload = selectedImageFamily == .windows
+                    ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration())
+                    : nil
                 customization = profile.customization
                     ?? StudioProfileEditorPolicy.customizationDraft(for: image)
                 argumentsText = image.kernelArguments.joined(separator: "\n")
@@ -1821,7 +1927,15 @@ struct StudioProfileEditor: View {
             .onChange(of: profile.installMode) { _, mode in
                 if mode == .manual {
                     profile.automatedInstall = nil
-                    profile.unattendedPayload = nil
+                    if selectedImageFamily == .windows {
+                        if profile.unattendedPayload == nil {
+                            profile.unattendedPayload = .windowsUnattend(
+                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                            )
+                        }
+                    } else {
+                        profile.unattendedPayload = nil
+                    }
                 } else {
                     profile.isEnabled = false
                     profile.isDefault = false
@@ -1843,7 +1957,7 @@ struct StudioProfileEditor: View {
                 if !enabled { profile.isDefault = false }
             }
         }
-        .frame(minWidth: 520, minHeight: 570)
+        .frame(minWidth: 760, minHeight: 720)
         .interactiveDismissDisabled(isSaving)
     }
 

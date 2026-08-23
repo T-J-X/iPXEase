@@ -904,7 +904,7 @@ public extension RecipePackManifest {
             "  <settings pass=\"oobeSystem\">",
             "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">",
             "      <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>",
-            "      <UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\"><Name>PXELabAdmin</Name><Group>Administrators</Group><DisplayName>PXE Lab Administrator</DisplayName><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>",
+            "      <UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\"><Name>Admin</Name><Group>Administrators</Group><DisplayName>Administrator</DisplayName><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>",
             "      <FirstLogonCommands><SynchronousCommand wcm:action=\"add\"><Order>1</Order><CommandLine>cmd /c echo PXE_LAB_UNATTENDED_COMPLETE ^> C:\\pxease-lab-installed.txt</CommandLine></SynchronousCommand></FirstLogonCommands>",
             "    </component>",
             "  </settings>",

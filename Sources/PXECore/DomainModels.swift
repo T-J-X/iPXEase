@@ -89,16 +89,19 @@ public enum BootInstallMode: String, Codable, CaseIterable, Hashable, Sendable {
     case automated
 }
 
-/// Selects how a Windows profile obtains its installer-source SMB access.
-/// Guest/no-password access exists only as an explicitly non-qualifying lab
-/// draft; the Q2 route is always provider-managed and session-scoped.
+/// Selects whether a Windows profile obtains its installer source through SMB.
+/// A local-media draft does not request SMB at all. Guest/no-password access
+/// remains explicitly non-qualifying; the Windows PXE/Q2 route is always
+/// provider-managed and session-scoped.
 public enum WindowsSMBProfileMode: String, Codable, CaseIterable, Hashable, Sendable {
     case authenticatedSession
+    case notRequired
     case guestLabNonQualifying
 
     public var displayName: String {
         switch self {
         case .authenticatedSession: "Provider-managed session credential"
+        case .notRequired: "SMB not required / local source"
         case .guestLabNonQualifying: "Guest / no-password lab (not Q2)"
         }
     }
@@ -107,6 +110,8 @@ public enum WindowsSMBProfileMode: String, Codable, CaseIterable, Hashable, Send
         switch self {
         case .authenticatedSession:
             "The qualified worker creates a one-time, per-client credential and ACL; the secret is not placed in the boot profile or logs."
+        case .notRequired:
+            "Use this for a local installer source when SMB is not part of the user's route. The network Windows PXE/Q2 source still requires provider-managed authenticated SMB."
         case .guestLabNonQualifying:
             "Temporary guest/no-password access is for disposable local testing only. It cannot be enabled or count as Windows Q2 evidence."
         }
@@ -324,7 +329,7 @@ public enum BootInstallCapabilityCatalog {
     public static func options(for family: OperatingSystemFamily) -> [BootInstallModeAvailability] {
         let adapters = AutomatedInstallAdapter.allCases.filter { $0.supports(family) }
         let manualTitle = family == .windows ? "Attended" : "Manual"
-        let automatedTitle = family == .windows ? "Unattended (lab draft)" : "Automated"
+        let automatedTitle = family == .windows ? "Unattended (qualification profile)" : "Automated"
         let automatedHelp: String
         if adapters.isEmpty {
             automatedHelp = "No automated-install configuration adapter is defined for this operating-system family."

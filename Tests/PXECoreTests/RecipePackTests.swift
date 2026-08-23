@@ -36,7 +36,7 @@ struct RecipePackTests {
         #expect(windowsText.contains("PXEase lab draft"))
         #expect(windowsText.contains("BypassTPMCheck"))
         #expect(windowsText.contains("BypassStorageCheck"))
-        #expect(windowsText.contains("<Name>PXELabAdmin</Name>"))
+        #expect(windowsText.contains("<Name>Admin</Name>"))
         #expect(windowsText.contains("<Value></Value>"))
         #expect(!windowsText.localizedCaseInsensitiveContains("password2026"))
         #expect(verified.manifest.recipes.filter { $0.readinessTier == .ready }.map(\.id) == [

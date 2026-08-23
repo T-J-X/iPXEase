@@ -439,6 +439,9 @@ public actor WindowsInstallSessionManager {
             try persistAdmissions()
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             _ = try await smb.activateShare(named: share.name)
+            if let verifier = admissionProvider as? any WindowsSMBSessionAdmissionVerifying {
+                try await verifier.verifyActiveShare(admission)
+            }
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             let context = try Self.publicationContext(
                 imageID: image.id,

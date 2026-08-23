@@ -1535,11 +1535,7 @@ public actor DaemonServiceRuntime {
             libraryRoot: libraryRoot,
             stateRoot: stateRoot,
             smb: smb,
-            // The local share primitive is not an authenticated Windows
-            // provider. Keep this lane fail-closed until a qualified worker
-            // can provision, inject, and revoke a per-session credential and
-            // ACL without placing the secret in a boot asset or log.
-            admissionProvider: UnavailableWindowsSMBSessionAdmissionProvider()
+            admissionProvider: MacOSLocalWindowsSMBSessionAdmissionProvider()
         )
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions

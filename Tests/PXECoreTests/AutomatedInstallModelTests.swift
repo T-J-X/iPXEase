@@ -165,7 +165,7 @@ struct AutomatedInstallModelTests {
 
         let windowsOptions = BootInstallCapabilityCatalog.options(for: .windows)
         #expect(windowsOptions.first(where: { $0.mode == .manual })?.title == "Attended")
-        #expect(windowsOptions.first(where: { $0.mode == .automated })?.title == "Unattended (lab draft)")
+        #expect(windowsOptions.first(where: { $0.mode == .automated })?.title == "Unattended (qualification profile)")
         #expect(windowsOptions.first(where: { $0.mode == .automated })?.isAvailable == false)
         let windowsReference = try? RecipePackManifest.builtInAutomatedInstallReference(
             for: .windows,
@@ -174,8 +174,25 @@ struct AutomatedInstallModelTests {
         #expect(windowsReference != nil)
     }
 
-    @Test("guest/no-password SMB mode is an explicit disabled lab profile")
-    func guestSMBProfileModeIsNeverEnabled() throws {
+    @Test("SMB source access is optional for explicit local Windows profiles")
+    func optionalSMBProfileModesAreExplicit() throws {
+        let windowsReference = try #require(
+            try RecipePackManifest.builtInAutomatedInstallReference(
+                for: .windows,
+                recipeID: "org.pxestudio.windows11.ltsc2024"
+            )
+        )
+        var localSource = BootProfile(
+            name: "Windows local source",
+            imageID: UUID(),
+            windowsSMBMode: .notRequired
+        )
+        try localSource.validateForPersistence()
+        localSource.installMode = .automated
+        localSource.automatedInstall = windowsReference
+        localSource.isEnabled = true
+        try localSource.validateForPersistence()
+
         var enabled = BootProfile(
             name: "Windows guest lab",
             imageID: UUID(),
@@ -188,6 +205,7 @@ struct AutomatedInstallModelTests {
         enabled.isEnabled = false
         try enabled.validateForPersistence()
         #expect(enabled.windowsSMBMode.displayName.contains("not Q2"))
+        #expect(localSource.windowsSMBMode.displayName.contains("not required"))
     }
 
     @Test("client publication distinguishes local readiness from retained boot qualification")
