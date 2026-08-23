@@ -356,6 +356,54 @@ struct StudioSettingsView: View {
                 }
             }
 
+            Section("Unattended installation bundles") {
+                if let reference = try? PXECore.RecipePackManifest.builtInUbuntuAutomatedInstallReference() {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        HStack(spacing: StudioSpacing.small) {
+                            Image(systemName: "checkmark.shield.fill")
+                                .foregroundStyle(StudioPalette.mint)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ubuntu unattended")
+                                    .font(.body.weight(.semibold))
+                                Text("Ubuntu autoinstall · signed NoCloud support bundle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("Available")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(StudioPalette.mint)
+                        }
+                        StudioPropertyRow(
+                            title: "Recipe pack",
+                            value: "\(reference.recipePack.packID) @ \(reference.recipePack.version)"
+                        )
+                        StudioPropertyRow(
+                            title: "Bundle",
+                            value: "\(reference.bundleAsset.relativePath.rawValue) · \(ByteCountFormatter.string(fromByteCount: reference.bundleAsset.byteCount, countStyle: .file))"
+                        )
+                        StudioPropertyRow(
+                            title: "Manifest",
+                            value: reference.recipePackManifestSHA256
+                        )
+                        Label(
+                            "Selectable by the Ubuntu Automated boot-profile route; the reference is hash-bound and the payload remains in the signed recipe pack.",
+                            systemImage: "lock.shield"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, StudioSpacing.xSmall)
+                } else {
+                    Label(
+                        "Ubuntu unattended support bundle is unavailable in this app build.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(StudioPalette.amber)
+                }
+            }
+
             Section("Management") {
                 HStack {
                     Button("Install Signed Pack…") { chooseRecipePack() }

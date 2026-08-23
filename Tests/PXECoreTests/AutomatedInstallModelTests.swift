@@ -4,6 +4,20 @@ import Testing
 
 @Suite("Automated-install profile foundation")
 struct AutomatedInstallModelTests {
+    @Test("bundled Ubuntu unattended reference is exact and payload-free")
+    func bundledUbuntuReference() throws {
+        let reference = try RecipePackManifest.builtInUbuntuAutomatedInstallReference()
+        let expectedVersion = try #require(SemanticVersion("1.2.0"))
+
+        #expect(reference.adapter == .ubuntuAutoinstall)
+        #expect(reference.recipePack.packID == "org.pxestudio.core")
+        #expect(reference.recipePack.version == expectedVersion)
+        #expect(reference.bundleAsset.relativePath.rawValue == "automation/ubuntu/autoinstall.user-data")
+        #expect(reference.bundleAsset.byteCount == 802)
+        #expect(reference.bundleAsset.sha256 == "d53f74e08551a4cf99a371784be791790a382da55ae13b291956a1ec2990430c")
+        #expect(reference.recipePackManifestSHA256.count == 64)
+    }
+
     @Test("manual is the durable default and automation metadata is paired")
     func modeAndReferencePairing() throws {
         let imageID = UUID()

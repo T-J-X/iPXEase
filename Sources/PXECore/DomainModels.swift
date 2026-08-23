@@ -165,9 +165,12 @@ public enum BootInstallPublicationPolicy {
     ) -> AutomatedInstallPublicationBlockReason? {
         switch profile.installMode {
         case .manual:
-            nil
+            return nil
         case .automated:
-            profile.automatedInstall?.adapter.publicationBlockReason ?? .configurationMissing
+            guard let reference = profile.automatedInstall else {
+                return .configurationMissing
+            }
+            return reference.adapter.publicationBlockReason
         }
     }
 }

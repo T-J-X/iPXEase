@@ -221,7 +221,7 @@ struct StudioBootProfilesView: View {
                     .help(reason)
                     .lineLimit(1)
             }
-            Text("\(profile.installMode == .manual ? "Manual" : "Automated draft") · \(profile.firmwareDisplay) · \(profile.timeoutSeconds)s")
+            Text("\(profile.installMode == .manual ? "Manual" : "Automated") · \(profile.firmwareDisplay) · \(profile.timeoutSeconds)s")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.tertiary)
             if let target = profile.customization?.hardwareTarget {
@@ -250,22 +250,15 @@ struct StudioBootProfilesView: View {
     ) -> some View {
         let publicationFailure = projection.unavailableReason(for: profile.id)
         let enablingFailure = profile.isEnabled ? nil : publicationFailure
+        let toggleDisabled = !model.canEditProfiles
+            || model.isProfileOperationRunning(profile.id)
+            || model.isProfileOrderRunning
+            || enablingFailure != nil
         return HStack(spacing: StudioSpacing.small) {
-            Toggle(
-                "Enabled",
-                isOn: Binding(
-                    get: { profile.isEnabled },
-                    set: { model.setProfileEnabled(profile.id, enabled: $0) }
-                )
-            )
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .disabled(
-                !model.canEditProfiles
-                    || model.isProfileOperationRunning(profile.id)
-                    || model.isProfileOrderRunning
-                    || enablingFailure != nil
+            StudioProfileEnablePill(
+                isEnabled: profile.isEnabled,
+                isDisabled: toggleDisabled,
+                action: { model.setProfileEnabled(profile.id, enabled: !profile.isEnabled) }
             )
             .help(
                 enablingFailure
@@ -798,6 +791,58 @@ enum StudioProfileEditorPolicy {
     }
 }
 
+private struct StudioProfileEnablePill: View {
+    let isEnabled: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 1) {
+                segment("On", selected: isEnabled)
+                segment("Off", selected: !isEnabled)
+            }
+            .padding(2)
+            .background(StudioPalette.raisedSurface, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        isHovering && !isDisabled
+                            ? StudioPalette.interactiveTiffany.opacity(0.9)
+                            : Color.white.opacity(0.12),
+                        lineWidth: 1
+                    )
+            }
+            .shadow(
+                color: isHovering && !isDisabled ? StudioPalette.interactiveTiffany.opacity(0.22) : .clear,
+                radius: 5
+            )
+        }
+        .buttonStyle(.plain)
+        .controlSize(.small)
+        .opacity(isDisabled ? 0.52 : 1)
+        .scaleEffect(isHovering && !isDisabled ? 1.03 : 1)
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel(isEnabled ? "Disable profile" : "Enable profile")
+        .accessibilityValue(isEnabled ? "Enabled" : "Disabled")
+    }
+
+    private func segment(_ title: String, selected: Bool) -> some View {
+        Text(title)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(selected ? StudioPalette.brandInk : .secondary)
+            .frame(width: 27, height: 19)
+            .background(
+                selected
+                    ? (isEnabled ? StudioPalette.mint : StudioPalette.hoverSurface)
+                    : Color.clear,
+                in: Capsule()
+            )
+    }
+}
+
 struct StudioCustomizationDraftSections: View {
     @Binding var draft: PXECore.BootInstallCustomizationProfile
     let image: StudioBootImage?
@@ -1087,6 +1132,26 @@ struct StudioProfileEditor: View {
         installModeOptions.first { $0.mode == .automated }
     }
 
+    private var automatedInstallationBinding: Binding<Bool> {
+        Binding(
+            get: { profile.installMode == .automated },
+            set: { enabled in
+                if enabled {
+                    guard automatedAvailability?.isAvailable == true else { return }
+                    profile.installMode = .automated
+                    if profile.automatedInstall == nil,
+                       selectedImageFamily == .ubuntu {
+                        profile.automatedInstall = try? PXECore.RecipePackManifest
+                            .builtInUbuntuAutomatedInstallReference()
+                    }
+                } else {
+                    profile.installMode = .manual
+                    profile.automatedInstall = nil
+                }
+            }
+        )
+    }
+
     private var installModeCanPersist: Bool {
         switch profile.installMode {
         case .manual:
@@ -1171,15 +1236,17 @@ struct StudioProfileEditor: View {
                 }
 
                 Section {
-                    Picker("Mode", selection: $profile.installMode) {
-                        ForEach(installModeOptions) { option in
-                            Text(option.isAvailable ? option.title : "\(option.title) — unavailable")
-                                .tag(option.mode)
-                                .disabled(!option.isAvailable && profile.installMode != option.mode)
-                        }
-                    }
-                    .pickerStyle(.radioGroup)
-                    .accessibilityIdentifier("profiles.editor.installMode")
+                    Toggle("Use unattended installation", isOn: automatedInstallationBinding)
+                        .disabled(automatedAvailability?.isAvailable != true && profile.installMode != .automated)
+                        .accessibilityIdentifier("profiles.editor.installMode")
+
+                    Text(
+                        profile.installMode == .automated
+                            ? "On — the client installs Ubuntu without interactive prompts."
+                            : "Off — the client opens the interactive installer or live environment."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                     if profile.installMode == .manual {
                         Label(
@@ -1199,7 +1266,7 @@ struct StudioProfileEditor: View {
 
                     if profile.installMode == .automated && profile.automatedInstall == nil {
                         Label(
-                            "Choose Manual to save this profile. Automated mode also requires a signed, hash-bound configuration bundle selected through a supported adapter.",
+                            "Automated mode needs a signed, hash-bound configuration bundle. Select a supported image and recipe pack before saving.",
                             systemImage: "exclamationmark.triangle.fill"
                         )
                         .foregroundStyle(StudioPalette.amber)
@@ -1301,6 +1368,11 @@ struct StudioProfileEditor: View {
                 } else {
                     profile.isEnabled = false
                     profile.isDefault = false
+                    if profile.automatedInstall == nil,
+                       selectedImageFamily == .ubuntu {
+                        profile.automatedInstall = try? PXECore.RecipePackManifest
+                            .builtInUbuntuAutomatedInstallReference()
+                    }
                 }
             }
             .onChange(of: profile.isEnabled) { _, enabled in
@@ -1376,7 +1448,7 @@ struct StudioProfileInspector: View {
                 StudioPropertyRow(title: "Timeout", value: "\(profile.timeoutSeconds) seconds", monospaced: true)
                 StudioPropertyRow(
                     title: "Installation",
-                    value: profile.installMode == .manual ? "Manual" : "Automated draft"
+                    value: profile.installMode == .manual ? "Manual" : "Automated"
                 )
                 if profile.installMode == .automated {
                     StudioNotice(

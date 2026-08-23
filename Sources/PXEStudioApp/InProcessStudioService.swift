@@ -381,33 +381,49 @@ final class InProcessStudioService: StudioServiceFacade {
                 "The Pass 05 profile does not reference the accepted Ubuntu image."
             )
         }
-        let archive = try RecipePackArchive.bundled(.builtInCore)
-        guard let bundleAsset = RecipePackManifest.builtInCore.supportAssets.first(where: {
-            $0.relativePath == RecipePackManifest.builtInUbuntuAutoinstallAssetPath
-        }) else {
-            throw ServiceError.invalidConfiguration(
-                "The bundled Ubuntu unattended asset is missing from the active recipe pack."
-            )
-        }
-        let reference = AutomatedInstallConfigurationReference(
-            adapter: .ubuntuAutoinstall,
-            recipePack: RecipePackVersionReference(
-                packID: RecipePackManifest.builtInCore.packID,
-                version: RecipePackManifest.builtInCore.version
-            ),
-            recipePackManifestSHA256: archive.manifestSHA256,
-            bundleAsset: bundleAsset
-        )
+        let reference = try RecipePackManifest.builtInUbuntuAutomatedInstallReference()
         if profile.installMode != .automated
             || profile.automatedInstall != reference
             || !profile.isEnabled
-            || !profile.isDefault {
+        {
+            let requestedDefault = profile.isDefault
+            print(
+                "[Pass05] binding profile id=\(profile.id.uuidString) "
+                    + "mode=\(profile.installMode.rawValue) "
+                    + "hasReference=\(profile.automatedInstall != nil) "
+                    + "enabled=\(profile.isEnabled) "
+                    + "pack=\(reference.recipePack.packID)@\(reference.recipePack.version) "
+                    + "manifest=\(reference.recipePackManifestSHA256)"
+            )
+            // Commit the exact reference while disabled first. The catalog
+            // publisher runs after every profile mutation; separating the
+            // reference bind from the enablement makes the durable state
+            // observable and prevents a publication retry from ever seeing
+            // an automated profile without its bundle descriptor.
             profile.installMode = .automated
             profile.automatedInstall = reference
-            profile.isEnabled = true
-            profile.isDefault = true
+            profile.isEnabled = false
+            profile.isDefault = false
             profile.updatedAt = Date()
             _ = try await mutateCatalogMetadata(.upsertProfile(profile))
+
+            var persisted = try await catalogProfile(id: profile.id)
+            print(
+                "[Pass05] draft persisted profile id=\(persisted.id.uuidString) "
+                    + "mode=\(persisted.installMode.rawValue) "
+                    + "hasReference=\(persisted.automatedInstall != nil) "
+                    + "enabled=\(persisted.isEnabled)"
+            )
+            guard persisted.installMode == .automated,
+                  persisted.automatedInstall == reference else {
+                throw ServiceError.invalidConfiguration(
+                    "The Pass 05 automated profile reference was not retained by the catalog."
+                )
+            }
+            persisted.isEnabled = true
+            persisted.isDefault = requestedDefault
+            persisted.updatedAt = Date()
+            _ = try await mutateCatalogMetadata(.upsertProfile(persisted))
         }
     }
 

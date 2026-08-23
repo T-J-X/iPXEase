@@ -837,11 +837,11 @@ public extension RecipePackManifest {
     /// identity creates the first-boot local account with a locked password,
     /// while SSH password and root access remain disabled. The disposable
     /// qualification VM is the only supported target for the direct layout.
-    public static let builtInUbuntuAutoinstallAssetPath = try! ManagedRelativePath(
+    static let builtInUbuntuAutoinstallAssetPath = try! ManagedRelativePath(
         "automation/ubuntu/autoinstall.user-data"
     )
 
-    public static let builtInUbuntuAutoinstallAssetData: Data = {
+    static let builtInUbuntuAutoinstallAssetData: Data = {
         let lines = [
             "#cloud-config",
             "autoinstall:",
@@ -876,8 +876,29 @@ public extension RecipePackManifest {
         return Data((lines.joined(separator: "\n") + "\n").utf8)
     }()
 
-    public static func bundledSupportAssetData(for path: ManagedRelativePath) -> Data? {
+    static func bundledSupportAssetData(for path: ManagedRelativePath) -> Data? {
         path == builtInUbuntuAutoinstallAssetPath ? builtInUbuntuAutoinstallAssetData : nil
+    }
+
+    /// Returns the non-secret, hash-bound reference used by the supported
+    /// Ubuntu unattended adapter. The account credential remains inside the
+    /// signed support asset and is never copied into profile metadata.
+    static func builtInUbuntuAutomatedInstallReference() throws -> AutomatedInstallConfigurationReference {
+        let archive = try RecipePackArchive.bundled(.builtInCore)
+        guard let bundleAsset = builtInCore.supportAssets.first(where: {
+            $0.relativePath == builtInUbuntuAutoinstallAssetPath
+        }) else {
+            throw RecipePackError.supportAssetInvalid(builtInUbuntuAutoinstallAssetPath.rawValue)
+        }
+        return AutomatedInstallConfigurationReference(
+            adapter: .ubuntuAutoinstall,
+            recipePack: RecipePackVersionReference(
+                packID: builtInCore.packID,
+                version: builtInCore.version
+            ),
+            recipePackManifestSHA256: archive.manifestSHA256,
+            bundleAsset: bundleAsset
+        )
     }
 
     static let builtInCore: RecipePackManifest = {
