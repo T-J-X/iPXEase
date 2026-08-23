@@ -151,9 +151,19 @@ struct StudioBootProfilesView: View {
             .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
 
             HStack {
-                Button {
-                    if let profile = newProfile() {
-                        editorContext = StudioProfileEditorContext(profile: profile)
+                Menu {
+                    Button("New Attended Profile", systemImage: "person.crop.circle") {
+                        if let profile = newProfile() {
+                            editorContext = StudioProfileEditorContext(profile: profile)
+                        }
+                    }
+                    if !windowsProfileCreationImages.isEmpty {
+                        Divider()
+                        Button("New Windows Unattended Lab Draft", systemImage: "gearshape.2") {
+                            if let profile = newWindowsProfile(mode: .automated) {
+                                editorContext = StudioProfileEditorContext(profile: profile)
+                            }
+                        }
                     }
                 } label: {
                     Label("New Profile", systemImage: "plus")
@@ -161,7 +171,7 @@ struct StudioBootProfilesView: View {
                 .disabled(!model.canEditProfiles || profileCreationImages.isEmpty)
                 .help(profileCreationImages.isEmpty
                     ? "Import media before creating a profile"
-                    : "Create a manual profile draft; only qualified Ready media can be published")
+                    : "Create an attended profile or a disabled Windows unattended lab draft")
 
             }
         }
@@ -552,18 +562,43 @@ struct StudioBootProfilesView: View {
         }
     }
 
+    private var windowsProfileCreationImages: [StudioBootImage] {
+        profileCreationImages.filter { $0.family.coreFamily == .windows }
+    }
+
     private func newProfile() -> PXECore.BootProfile? {
         guard let image = profileCreationImages.first else { return nil }
+        return newProfile(for: image, mode: .manual)
+    }
+
+    private func newWindowsProfile(mode: PXECore.BootInstallMode) -> PXECore.BootProfile? {
+        guard let image = windowsProfileCreationImages.first else { return nil }
+        return newProfile(for: image, mode: mode)
+    }
+
+    private func newProfile(
+        for image: StudioBootImage,
+        mode: PXECore.BootInstallMode
+    ) -> PXECore.BootProfile {
         let isReady = image.readiness == .ready
+        let isUnattendedWindowsDraft = mode == .automated && image.family.coreFamily == .windows
         return PXECore.BootProfile(
-            name: image.name,
+            name: isUnattendedWindowsDraft ? "\(image.name) — Unattended lab draft" : "\(image.name) — Attended",
             imageID: image.id,
-            isEnabled: isReady,
-            isDefault: isReady && !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
+            isEnabled: isReady && !isUnattendedWindowsDraft,
+            isDefault: isReady && !isUnattendedWindowsDraft
+                && !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
             sortOrder: model.snapshot.profiles.count,
             timeoutSeconds: 8,
             allowedFirmware: StudioProfileEditorPolicy.suggestedFirmware(for: image),
             kernelArguments: StudioProfileEditorPolicy.suggestedKernelArguments(for: image),
+            installMode: mode,
+            automatedInstall: isUnattendedWindowsDraft
+                ? StudioProfileEditorPolicy.automatedInstallReference(for: image)
+                : nil,
+            unattendedPayload: isUnattendedWindowsDraft
+                ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration())
+                : nil,
             customization: StudioProfileEditorPolicy.customizationDraft(for: image)
         )
     }
@@ -582,7 +617,9 @@ struct StudioBootProfilesView: View {
             kernelArguments: profile.kernelArguments,
             customScript: profile.customScript,
             installMode: profile.installMode,
+            windowsSMBMode: profile.windowsSMBMode,
             automatedInstall: profile.automatedInstall,
+            unattendedPayload: profile.unattendedPayload,
             customization: profile.customization,
             revision: profile.revision,
             createdAt: profile.createdAt,
@@ -774,6 +811,30 @@ enum StudioProfileEditorPolicy {
             observedFacts: facts,
             blockedReasons: image.readiness == .ready ? [] : [image.readinessDetail],
             warnings: ["Draft values are not support evidence and cannot unlock publication."]
+        )
+    }
+
+    static func windowsLabCompatibilityOverrides() -> PXECore.WindowsCompatibilityOverrides {
+        PXECore.WindowsCompatibilityOverrides(
+            bypassTPMCheck: true,
+            bypassSecureBootCheck: true,
+            bypassRAMCheck: true,
+            bypassStorageCheck: true,
+            bypassCPUCheck: true,
+            preventDeviceEncryption: true
+        )
+    }
+
+    static func windowsLabUnattendConfiguration() -> PXECore.WindowsUnattendConfiguration {
+        PXECore.WindowsUnattendConfiguration(
+            localAccountUsername: "PXELabAdmin",
+            localAccountFullName: "PXE Lab Administrator",
+            localAccountPassword: "",
+            autoLogon: false,
+            compatibilityOverrides: windowsLabCompatibilityOverrides(),
+            firstLogonCommands: [
+                "cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt"
+            ]
         )
     }
 
@@ -1177,6 +1238,7 @@ struct StudioProfileEditor: View {
     @State private var customScriptDraftEnabled: Bool
     @State private var customScriptText: String
     @State private var customization: PXECore.BootInstallCustomizationProfile
+    @State private var windowsPasswordEnabled: Bool
     @State private var isSaving = false
     @State private var persistenceError: String?
     let images: [StudioBootImage]
@@ -1194,6 +1256,13 @@ struct StudioProfileEditor: View {
         self.images = images
         self.onSave = onSave
         _customization = State(initialValue: profile.customization ?? StudioProfileEditorPolicy.customizationDraft(for: images.first { $0.id == profile.imageID }))
+        let hasWindowsPassword: Bool
+        if case let .windowsUnattend(configuration)? = profile.unattendedPayload {
+            hasWindowsPassword = !configuration.localAccountPassword.isEmpty
+        } else {
+            hasWindowsPassword = false
+        }
+        _windowsPasswordEnabled = State(initialValue: hasWindowsPassword)
     }
 
     private var selectedImage: StudioBootImage? {
@@ -1221,7 +1290,9 @@ struct StudioProfileEditor: View {
             && (!profile.isEnabled || !profile.allowedFirmware.isEmpty)
             && (!customScriptDraftEnabled || !profile.isEnabled)
             && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && automationUnavailableReason == nil
+            && (automationUnavailableReason == nil || isWindowsUnattendedLabDraft)
+            && (!windowsPasswordEnabled || !windowsConfiguration().localAccountPassword.isEmpty)
+            && (profile.windowsSMBMode == .authenticatedSession || !profile.isEnabled)
             && installModeCanPersist
     }
 
@@ -1249,8 +1320,24 @@ struct StudioProfileEditor: View {
         automatedAvailability?.isAvailable == true && selectedAutomatedReference != nil
     }
 
+    private var isWindowsUnattendedLabDraft: Bool {
+        selectedImageFamily == .windows
+            && profile.installMode == .automated
+            && profile.automatedInstall?.adapter == .windowsUnattend
+            && !profile.isEnabled
+            && !profile.isDefault
+    }
+
+    private var automatedDraftSelectionIsAllowed: Bool {
+        automatedSelectionIsAvailable
+            || (selectedImageFamily == .windows && selectedAutomatedReference != nil)
+    }
+
     private var automatedAvailabilityHelp: String {
         guard automatedAvailability?.isAvailable == true else {
+            if selectedImageFamily == .windows, selectedAutomatedReference != nil {
+                return "Windows Unattended is available as a disabled lab draft. It may exercise WinPE/Setup in a disposable VM with a blank local lab account and compatibility skips, but guest/no-password SMB is not authenticated Q2 evidence and cannot be published."
+            }
             return automatedAvailability?.help
                 ?? "No automated-install adapter is available for this operating-system family."
         }
@@ -1268,13 +1355,72 @@ struct StudioProfileEditor: View {
             get: { profile.installMode },
             set: { mode in
                 if mode == .automated {
-                    guard automatedSelectionIsAvailable,
+                    guard automatedDraftSelectionIsAllowed,
                           let selectedAutomatedReference else { return }
                     profile.installMode = .automated
                     profile.automatedInstall = selectedAutomatedReference
+                    if selectedImageFamily == .windows, profile.unattendedPayload == nil {
+                        profile.unattendedPayload = .windowsUnattend(
+                            StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                        )
+                    }
                 } else {
                     profile.installMode = .manual
                     profile.automatedInstall = nil
+                    profile.unattendedPayload = nil
+                }
+            }
+        )
+    }
+
+    private func windowsConfiguration() -> PXECore.WindowsUnattendConfiguration {
+        if case let .windowsUnattend(configuration)? = profile.unattendedPayload {
+            return configuration
+        }
+        return StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+    }
+
+    private func windowsOverrideBinding(
+        _ keyPath: WritableKeyPath<PXECore.WindowsCompatibilityOverrides, Bool>
+    ) -> Binding<Bool> {
+        Binding(
+            get: {
+                guard let overrides = windowsConfiguration().compatibilityOverrides else { return false }
+                return overrides[keyPath: keyPath]
+            },
+            set: { enabled in
+                var configuration = windowsConfiguration()
+                var overrides = configuration.compatibilityOverrides
+                    ?? StudioProfileEditorPolicy.windowsLabCompatibilityOverrides()
+                overrides[keyPath: keyPath] = enabled
+                configuration.compatibilityOverrides = overrides
+                profile.unattendedPayload = .windowsUnattend(configuration)
+            }
+        )
+    }
+
+    private func windowsFieldBinding<Value>(
+        _ keyPath: WritableKeyPath<PXECore.WindowsUnattendConfiguration, Value>
+    ) -> Binding<Value> {
+        Binding(
+            get: { windowsConfiguration()[keyPath: keyPath] },
+            set: { value in
+                var configuration = windowsConfiguration()
+                configuration[keyPath: keyPath] = value
+                profile.unattendedPayload = .windowsUnattend(configuration)
+            }
+        )
+    }
+
+    private var windowsPasswordBinding: Binding<Bool> {
+        Binding(
+            get: { windowsPasswordEnabled },
+            set: { enabled in
+                windowsPasswordEnabled = enabled
+                if !enabled {
+                    var configuration = windowsConfiguration()
+                    configuration.localAccountPassword = ""
+                    profile.unattendedPayload = .windowsUnattend(configuration)
                 }
             }
         )
@@ -1327,7 +1473,10 @@ struct StudioProfileEditor: View {
                     Toggle("Enabled", isOn: $profile.isEnabled)
                         .toggleStyle(.switch)
                         .tint(StudioPalette.activeBlue)
-                        .disabled(automationUnavailableReason != nil)
+                        .disabled(
+                            automationUnavailableReason != nil
+                                || profile.windowsSMBMode == .guestLabNonQualifying
+                        )
                         .help(automationUnavailableReason
                             ?? (profile.installMode == .automated
                                 ? "Advertise this bound unattended profile in the client boot menu"
@@ -1335,7 +1484,11 @@ struct StudioProfileEditor: View {
                     Toggle("Default client entry", isOn: $profile.isDefault)
                         .toggleStyle(.switch)
                         .tint(StudioPalette.activeBlue)
-                        .disabled(!profile.isEnabled || automationUnavailableReason != nil)
+                        .disabled(
+                            !profile.isEnabled
+                                || automationUnavailableReason != nil
+                                || profile.windowsSMBMode == .guestLabNonQualifying
+                        )
                     Stepper(
                         "Default timeout: \(profile.timeoutSeconds) seconds",
                         value: $profile.timeoutSeconds,
@@ -1372,25 +1525,32 @@ struct StudioProfileEditor: View {
                 Section {
                     Picker("Installation mode", selection: installationModeBinding) {
                         Text("Manual").tag(PXECore.BootInstallMode.manual)
-                        Text("Automatic").tag(PXECore.BootInstallMode.automated)
+                        Text(automatedAvailability?.title ?? "Unattended")
+                            .tag(PXECore.BootInstallMode.automated)
                     }
                         .pickerStyle(.segmented)
                         .tint(StudioPalette.activeBlue)
                         .frame(maxWidth: 320)
-                        .disabled(!automatedSelectionIsAvailable && profile.installMode != .automated)
+                        .disabled(!automatedDraftSelectionIsAllowed && profile.installMode != .automated)
                         .accessibilityIdentifier("profiles.editor.installMode")
 
                     Text(
                         profile.installMode == .automated
-                            ? "Automatic — the client installs Ubuntu without interactive prompts."
-                            : "Manual — the client opens the interactive installer or live environment."
+                            ? (selectedImageFamily == .windows
+                                ? "Unattended — a disabled Windows lab draft for disposable WinPE/Setup testing."
+                                : "Automatic — the client installs without interactive prompts.")
+                            : (selectedImageFamily == .windows
+                                ? "Attended — the client opens Windows WinPE/Setup for operator-driven installation."
+                                : "Manual — the client opens the interactive installer or live environment.")
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                     if profile.installMode == .manual {
                         Label(
-                            "The client opens the validated interactive installer, live environment, or recovery flow.",
+                            selectedImageFamily == .windows
+                                ? "Attended Windows profile: Setup remains interactive and the source session still requires authenticated SMB."
+                                : "The client opens the validated interactive installer, live environment, or recovery flow.",
                             systemImage: "person.crop.circle"
                         )
                         .foregroundStyle(.secondary)
@@ -1402,6 +1562,60 @@ struct StudioProfileEditor: View {
                                 : "lock.trianglebadge.exclamationmark"
                         )
                         .foregroundStyle(automatedSelectionIsAvailable ? StudioPalette.mint : StudioPalette.amber)
+                        if isWindowsUnattendedLabDraft {
+                            Label(
+                                "Lab-only: blank local Windows account and compatibility skips are not SMB credentials and do not satisfy Q2.",
+                                systemImage: "exclamationmark.shield.fill"
+                            )
+                            .foregroundStyle(StudioPalette.amber)
+                        }
+                    }
+
+                    if selectedImageFamily == .windows, profile.installMode == .automated {
+                        Text("Windows compatibility options")
+                            .font(.headline)
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Local lab account", text: windowsFieldBinding(\.localAccountUsername))
+                            Label(
+                                windowsPasswordEnabled
+                                    ? "The local account password is separate from, and never used as, an SMB credential."
+                                    : "The lab account uses a blank password by design; PXEase never uses it as an SMB credential.",
+                                systemImage: "person.badge.key"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            Toggle("Use a local account password", isOn: windowsPasswordBinding)
+                            if windowsPasswordEnabled {
+                                SecureField(
+                                    "Local account password",
+                                    text: windowsFieldBinding(\.localAccountPassword)
+                                )
+                                Label(
+                                    "This password belongs only to the disabled lab answer-file draft; it is never a Windows SMB session credential.",
+                                    systemImage: "lock.shield"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                            Toggle("Hide EULA page", isOn: windowsFieldBinding(\.hideEULAPage))
+                            Toggle("Hide local-account page", isOn: windowsFieldBinding(\.hideLocalAccountScreen))
+                            Toggle("Hide online-account pages", isOn: windowsFieldBinding(\.hideOnlineAccountScreens))
+                            Toggle("Hide wireless setup", isOn: windowsFieldBinding(\.hideWirelessSetupInOOBE))
+                            Toggle("Enable automatic logon", isOn: windowsFieldBinding(\.autoLogon))
+                            Toggle("Skip TPM requirement", isOn: windowsOverrideBinding(\.bypassTPMCheck))
+                            Toggle("Skip Secure Boot requirement", isOn: windowsOverrideBinding(\.bypassSecureBootCheck))
+                            Toggle("Skip minimum RAM requirement", isOn: windowsOverrideBinding(\.bypassRAMCheck))
+                            Toggle("Skip storage requirement", isOn: windowsOverrideBinding(\.bypassStorageCheck))
+                            Toggle("Skip CPU requirement", isOn: windowsOverrideBinding(\.bypassCPUCheck))
+                            Toggle("Prevent device encryption", isOn: windowsOverrideBinding(\.preventDeviceEncryption))
+                            Label(
+                                "Rufus/iVentoy-style compatibility switches apply only to this disabled lab answer-file draft. They do not weaken or replace the authenticated SMB Q2 gate.",
+                                systemImage: "lock.trianglebadge.exclamationmark"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(StudioPalette.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
 
                     if let recommendation = selectedAutomatedRecommendation {
@@ -1457,6 +1671,64 @@ struct StudioProfileEditor: View {
                     Text("Installation")
                 } footer: {
                     Text("Automated options appear only when their OS-specific publication, recovery, and qualification path is available. PXEase never silently falls back from Automated to Manual.")
+                }
+
+                if selectedImageFamily == .windows {
+                    Section {
+                        TabView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(
+                                    "WinPE/Setup source policy",
+                                    systemImage: "checkmark.shield"
+                                )
+                                Text("The qualified route uses a provider-managed, one-time credential bound to this client and a read-only per-session ACL. Static credentials are not stored in the profile.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Label(
+                                    "Guest access is disabled for Q2.",
+                                    systemImage: "lock.shield"
+                                )
+                                .foregroundStyle(StudioPalette.mint)
+                            }
+                            .padding(.vertical, 8)
+                            .tabItem { Label("Policy", systemImage: "checkmark.shield") }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Picker("SMB credential mode", selection: $profile.windowsSMBMode) {
+                                    ForEach(PXECore.WindowsSMBProfileMode.allCases, id: \.self) { mode in
+                                        Text(mode.displayName).tag(mode)
+                                    }
+                                }
+                                .pickerStyle(.radioGroup)
+                                Text(profile.windowsSMBMode.help)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if profile.windowsSMBMode == .guestLabNonQualifying {
+                                    Label(
+                                        "Lab-only guest/no-password mode. The profile is forced disabled and cannot satisfy Q2.",
+                                        systemImage: "exclamationmark.shield.fill"
+                                    )
+                                    .foregroundStyle(StudioPalette.amber)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    Label(
+                                        "Credential: provider-managed at client admission; no static password field is exposed here.",
+                                        systemImage: "key.fill"
+                                    )
+                                    .foregroundStyle(StudioPalette.mint)
+                                }
+                            }
+                            .padding(.vertical, 8)
+                            .tabItem { Label("SMB credential", systemImage: "key.fill") }
+                        }
+                        .frame(minHeight: 180)
+                    } header: {
+                        Text("Windows SMB session")
+                    } footer: {
+                        Text("The SMB credential tab controls policy only. The current installed provider is unavailable, so Q2 remains blocked until a real authenticated client transaction is measured.")
+                    }
                 }
 
                 Section {
@@ -1520,6 +1792,7 @@ struct StudioProfileEditor: View {
                             : nil
                         if profile.installMode == .manual {
                             profile.automatedInstall = nil
+                            profile.unattendedPayload = nil
                         }
                         profile.customization = customization
                         profile.updatedAt = Date()
@@ -1540,6 +1813,7 @@ struct StudioProfileEditor: View {
             .onChange(of: profile.imageID) { _, imageID in
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
                 StudioProfileEditorPolicy.applyImageSelection(image, to: &profile)
+                profile.unattendedPayload = nil
                 customization = profile.customization
                     ?? StudioProfileEditorPolicy.customizationDraft(for: image)
                 argumentsText = image.kernelArguments.joined(separator: "\n")
@@ -1547,10 +1821,22 @@ struct StudioProfileEditor: View {
             .onChange(of: profile.installMode) { _, mode in
                 if mode == .manual {
                     profile.automatedInstall = nil
+                    profile.unattendedPayload = nil
                 } else {
                     profile.isEnabled = false
                     profile.isDefault = false
                     profile.automatedInstall = selectedAutomatedReference
+                    if selectedImageFamily == .windows {
+                        profile.unattendedPayload = .windowsUnattend(
+                            StudioProfileEditorPolicy.windowsLabUnattendConfiguration()
+                        )
+                    }
+                }
+            }
+            .onChange(of: profile.windowsSMBMode) { _, mode in
+                if mode == .guestLabNonQualifying {
+                    profile.isEnabled = false
+                    profile.isDefault = false
                 }
             }
             .onChange(of: profile.isEnabled) { _, enabled in

@@ -418,7 +418,8 @@ func SMBCommandSafety() async throws {
     let manager = try TemporarySMBShareManager(
         allowedRoot: root,
         ledgerURL: root.appendingPathComponent("state/shares.json"),
-        runner: runner
+        runner: runner,
+        canMutateExternalShares: true
     )
     let share = try await manager.createShare(directory: source)
     #expect(share.name.hasPrefix("PXEStudio-"))
@@ -463,7 +464,8 @@ func smbOrphanCleanupReclaimsLedgeredShares() async throws {
     let manager = try TemporarySMBShareManager(
         allowedRoot: root,
         ledgerURL: ledgerURL,
-        runner: runner
+        runner: runner,
+        canMutateExternalShares: true
     )
 
     try await manager.cleanUpOrphans()

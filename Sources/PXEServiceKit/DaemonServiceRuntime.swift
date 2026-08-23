@@ -1535,7 +1535,11 @@ public actor DaemonServiceRuntime {
             libraryRoot: libraryRoot,
             stateRoot: stateRoot,
             smb: smb,
-            admissionProvider: LocalWindowsSMBSessionAdmissionProvider()
+            // The local share primitive is not an authenticated Windows
+            // provider. Keep this lane fail-closed until a qualified worker
+            // can provision, inject, and revoke a per-session credential and
+            // ACL without placing the secret in a boot asset or log.
+            admissionProvider: UnavailableWindowsSMBSessionAdmissionProvider()
         )
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
@@ -4372,8 +4376,8 @@ public actor DaemonServiceRuntime {
         guard payload.firmware == .legacyBIOS || payload.firmware == .uefiX64 else {
             throw ServiceError.invalidConfiguration("The test-client firmware must be BIOS or UEFI.")
         }
-        guard (5...7200).contains(payload.captureDurationSeconds),
-              (5...7200).contains(payload.timeoutSeconds),
+        guard (5...14400).contains(payload.captureDurationSeconds),
+              (5...14400).contains(payload.timeoutSeconds),
               (0...262_144).contains(payload.diskMegabytes) else {
             throw ServiceError.invalidConfiguration("The test-client bounds are invalid.")
         }

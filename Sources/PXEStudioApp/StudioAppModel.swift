@@ -58,6 +58,12 @@ enum StudioHelperOperationState: Equatable {
 }
 
 struct QualificationCaptureLaunchRequest: Equatable, Sendable {
+    /// V13 bounds an unattended qualification transaction to four hours.
+    /// Keep the parser and the canonical launcher on the same bound so a
+    /// declared 14,400-second transaction is not silently discarded before
+    /// the app reaches preflight.
+    static let maximumDurationSeconds = 4 * 60 * 60
+
     let imageID: UUID
     let profileID: UUID?
     let firmware: PXECore.FirmwareMode
@@ -71,7 +77,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
               let firmware = parseFirmware(arguments[marker + 2]),
               let httpPort = Int(arguments[marker + 5]),
               let durationSeconds = Int(arguments[marker + 6]),
-              (5...7200).contains(durationSeconds),
+              (5...Self.maximumDurationSeconds).contains(durationSeconds),
               (1...65_535).contains(httpPort) else {
             return nil
         }
@@ -1189,7 +1195,7 @@ final class StudioAppModel {
     /// Handles the explicitly opt-in operator capture mode used by the
     /// bounded Q0/Q1 transaction launcher. Ordinary launches never enter this
     /// path, and the helper still performs owner authorization and exact
-    /// Ready Ubuntu validation.
+    /// Ready-image validation.
     func startQualificationCaptureIfRequested() {
         guard !didProcessQualificationCaptureArguments else { return }
         didProcessQualificationCaptureArguments = true
@@ -3900,7 +3906,7 @@ final class StudioAppModel {
                     imageID: image.id,
                     profileID: nil,
                     firmware: firmware,
-                    durationSeconds: 7200
+                    durationSeconds: 14400
                 )
                 applySnapshot(startSnapshot)
             }

@@ -33,6 +33,7 @@ public actor TemporarySMBShareManager {
     private let ledgerURL: URL
     private let sharingExecutable: URL
     private let runner: any CommandRunning
+    private let canMutateExternalShares: Bool
     private var shares: [String: TemporarySMBShare] = [:]
     private let prefix = "PXEStudio-"
 
@@ -40,7 +41,8 @@ public actor TemporarySMBShareManager {
         allowedRoot: URL,
         ledgerURL: URL,
         sharingExecutable: URL = URL(fileURLWithPath: "/usr/sbin/sharing"),
-        runner: any CommandRunning = FoundationCommandRunner()
+        runner: any CommandRunning = FoundationCommandRunner(),
+        canMutateExternalShares: Bool = geteuid() == 0
     ) throws {
         guard allowedRoot.isFileURL else {
             throw ServiceError.invalidConfiguration("The SMB source root must be local.")
@@ -49,6 +51,7 @@ public actor TemporarySMBShareManager {
         self.ledgerURL = ledgerURL
         self.sharingExecutable = sharingExecutable
         self.runner = runner
+        self.canMutateExternalShares = canMutateExternalShares
     }
 
     public func activeShares() -> [TemporarySMBShare] {
@@ -78,7 +81,7 @@ public actor TemporarySMBShareManager {
         guard let reserved = shares[name], !reserved.isActive, isOwnedName(name) else {
             throw ServiceError.invalidConfiguration("Refusing to activate an unknown or active PXEase SMB reservation.")
         }
-        if geteuid() != 0 {
+        if !canMutateExternalShares {
             // When running in non-root in-process user lane (e.g. qualification capture harness),
             // activate the share in memory and ledger without calling /usr/sbin/sharing directly.
             let active = TemporarySMBShare(
@@ -166,9 +169,10 @@ public actor TemporarySMBShareManager {
     /// Loads the private ledger and removes only shares previously created by this manager.
     public func cleanUpOrphans() async throws {
         guard FileManager.default.fileExists(atPath: ledgerURL.path) else { return }
-        if geteuid() != 0 {
-            return
-        }
+        // A non-root in-process harness cannot remove an externally
+        // registered macOS share, and `removeExternalShare` remains a no-op in
+        // that lane. It can still reconcile its own private reservation
+        // ledger. The root helper performs the actual external removal.
         let data = try Data(contentsOf: ledgerURL)
         let ledger = try JSONDecoder().decode([TemporarySMBShare].self, from: data)
         var recoveredShares: [String: TemporarySMBShare] = [:]
@@ -207,7 +211,7 @@ public actor TemporarySMBShareManager {
     }
 
     private func removeExternalShare(named name: String, expectedDirectory: URL) async throws {
-        guard geteuid() == 0 else { return }
+        guard canMutateExternalShares else { return }
         if let listed = try await listedShare(named: name) {
 
             let canonicalExpected = expectedDirectory.standardizedFileURL.resolvingSymlinksInPath()

@@ -876,8 +876,52 @@ public extension RecipePackManifest {
         return Data((lines.joined(separator: "\n") + "\n").utf8)
     }()
 
+    /// A deliberately non-qualifying Windows lab draft. It is useful for
+    /// validating WinPE/Setup wiring in a disposable VM, but it does not
+    /// contain an SMB credential and cannot unlock the authenticated Q2
+    /// provider. The blank local account and LabConfig compatibility values
+    /// are intentionally scoped to this draft only.
+    static let builtInWindowsUnattendLabAssetPath = try! ManagedRelativePath(
+        "automation/windows/unattend-lab.xml"
+    )
+
+    static let builtInWindowsUnattendLabAssetData: Data = {
+        let lines = [
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+            "<!-- PXEase lab draft: not Q2 evidence; no SMB credential; disposable VM only. -->",
+            "<unattend xmlns=\"urn:schemas-microsoft-com:unattend\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">",
+            "  <settings pass=\"windowsPE\">",
+            "    <component name=\"Microsoft-Windows-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">",
+            "      <RunSynchronous>",
+            "        <RunSynchronousCommand wcm:action=\"add\"><Order>1</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>",
+            "        <RunSynchronousCommand wcm:action=\"add\"><Order>2</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>",
+            "        <RunSynchronousCommand wcm:action=\"add\"><Order>3</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>",
+            "        <RunSynchronousCommand wcm:action=\"add\"><Order>4</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>",
+            "        <RunSynchronousCommand wcm:action=\"add\"><Order>5</Order><Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassStorageCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>",
+            "            </RunSynchronous>",
+            "    </component>",
+            "  </settings>",
+            "  <settings pass=\"oobeSystem\">",
+            "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">",
+            "      <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>",
+            "      <UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\"><Name>PXELabAdmin</Name><Group>Administrators</Group><DisplayName>PXE Lab Administrator</DisplayName><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>",
+            "      <FirstLogonCommands><SynchronousCommand wcm:action=\"add\"><Order>1</Order><CommandLine>cmd /c echo PXE_LAB_UNATTENDED_COMPLETE ^> C:\\pxease-lab-installed.txt</CommandLine></SynchronousCommand></FirstLogonCommands>",
+            "    </component>",
+            "  </settings>",
+            "</unattend>",
+        ]
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
+    }()
+
     static func bundledSupportAssetData(for path: ManagedRelativePath) -> Data? {
-        path == builtInUbuntuAutoinstallAssetPath ? builtInUbuntuAutoinstallAssetData : nil
+        switch path {
+        case builtInUbuntuAutoinstallAssetPath:
+            builtInUbuntuAutoinstallAssetData
+        case builtInWindowsUnattendLabAssetPath:
+            builtInWindowsUnattendLabAssetData
+        default:
+            nil
+        }
     }
 
     /// Returns the non-secret, hash-bound reference used by the supported
@@ -901,6 +945,27 @@ public extension RecipePackManifest {
         )
     }
 
+    /// Returns the explicitly non-qualifying Windows unattended lab draft.
+    /// Its adapter remains blocked until the full Windows Q2 route is
+    /// qualified, so selecting it can only create a disabled test profile.
+    static func builtInWindowsUnattendedLabReference() throws -> AutomatedInstallConfigurationReference {
+        let archive = try RecipePackArchive.bundled(.builtInCore)
+        guard let bundleAsset = builtInCore.supportAssets.first(where: {
+            $0.relativePath == builtInWindowsUnattendLabAssetPath
+        }) else {
+            throw RecipePackError.supportAssetInvalid(builtInWindowsUnattendLabAssetPath.rawValue)
+        }
+        return AutomatedInstallConfigurationReference(
+            adapter: .windowsUnattend,
+            recipePack: RecipePackVersionReference(
+                packID: builtInCore.packID,
+                version: builtInCore.version
+            ),
+            recipePackManifestSHA256: archive.manifestSHA256,
+            bundleAsset: bundleAsset
+        )
+    }
+
     /// Maps verified import output to an available bundled automation route.
     /// Family inference alone is never sufficient: the deterministic importer
     /// must also retain the exact signed recipe identity.
@@ -911,6 +976,8 @@ public extension RecipePackManifest {
         switch (family, recipeID) {
         case (.ubuntu, "org.pxestudio.ubuntu.lts"):
             try builtInUbuntuAutomatedInstallReference()
+        case (.windows, "org.pxestudio.windows11.ltsc2024"):
+            try builtInWindowsUnattendedLabReference()
         default:
             nil
         }
@@ -1040,6 +1107,11 @@ public extension RecipePackManifest {
                     relativePath: builtInUbuntuAutoinstallAssetPath,
                     byteCount: Int64(builtInUbuntuAutoinstallAssetData.count),
                     sha256: RecipePackVerifier.sha256(builtInUbuntuAutoinstallAssetData)
+                ),
+                .init(
+                    relativePath: builtInWindowsUnattendLabAssetPath,
+                    byteCount: Int64(builtInWindowsUnattendLabAssetData.count),
+                    sha256: RecipePackVerifier.sha256(builtInWindowsUnattendLabAssetData)
                 )
             ],
             fixtures: fixtures

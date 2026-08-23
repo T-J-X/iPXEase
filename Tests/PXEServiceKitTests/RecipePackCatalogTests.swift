@@ -106,7 +106,7 @@ func recipePackCatalogLifecycle() async throws {
     ).listRecipePacks()
     #expect(reopened == removed.listing)
     let active = try #require(try await store.activeRecipePackManifest())
-    #expect(active.manifest.version == SemanticVersion("1.2.0"))
+    #expect(active.manifest.version == SemanticVersion("1.3.0"))
     #expect(active.manifestSHA256 == reopened.active?.manifestSHA256)
 }
 
@@ -165,10 +165,10 @@ func recipePackActivationDemotesInvalidatedImages() async throws {
     #expect(demoted.classification.recommendation?.contains("Re-run validation") == true)
 
     var thirdManifest = detectionOnly
-    thirdManifest.version = SemanticVersion("1.3.0")!
+    thirdManifest.version = SemanticVersion("1.4.0")!
     thirdManifest.supersedes = RecipePackVersionReference(
         packID: thirdManifest.packID,
-        version: SemanticVersion("1.3.0")!
+        version: detectionOnly.version
     )
     thirdManifest.releaseNotes = "Advance the rollback window while retaining image references."
     let third = try verifiedBundledPack(thirdManifest)
@@ -270,7 +270,7 @@ func upgradesOlderBundledCorePack() async throws {
     let root = try makeRecipePackCatalogDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     var oldCore = RecipePackManifest.builtInCore
-    oldCore.version = SemanticVersion("1.0.0")!
+    oldCore.version = SemanticVersion("1.1.0")!
     oldCore.supersedes = nil
     oldCore.releaseNotes = "Pre-Windows bundled core fixture."
     oldCore.recipes.removeAll { $0.family == .windows }
@@ -345,7 +345,7 @@ func upgradesOlderBundledCorePack() async throws {
     let library = try ManagedLibrary(root: root, mounter: nil)
     let upgraded = try await library.recipePacks()
     #expect(upgraded.active?.version == RecipePackManifest.builtInCore.version)
-    #expect(upgraded.previous?.version == SemanticVersion("1.0.0"))
+    #expect(upgraded.previous?.version == SemanticVersion("1.1.0"))
     #expect(upgraded.records.count == 2)
     let rebound = try #require(try await library.catalogSnapshot().images.first)
     #expect(rebound.state == .ready)

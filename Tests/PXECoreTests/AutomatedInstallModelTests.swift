@@ -162,6 +162,32 @@ struct AutomatedInstallModelTests {
         #expect(!AutomatedInstallAdapter.windowsUnattend.supports(.ubuntu))
         #expect(BootInstallCapabilityCatalog.options(for: .unknown)
             .first(where: { $0.mode == .automated })?.adapters.isEmpty == true)
+
+        let windowsOptions = BootInstallCapabilityCatalog.options(for: .windows)
+        #expect(windowsOptions.first(where: { $0.mode == .manual })?.title == "Attended")
+        #expect(windowsOptions.first(where: { $0.mode == .automated })?.title == "Unattended (lab draft)")
+        #expect(windowsOptions.first(where: { $0.mode == .automated })?.isAvailable == false)
+        let windowsReference = try? RecipePackManifest.builtInAutomatedInstallReference(
+            for: .windows,
+            recipeID: "org.pxestudio.windows11.ltsc2024"
+        )
+        #expect(windowsReference != nil)
+    }
+
+    @Test("guest/no-password SMB mode is an explicit disabled lab profile")
+    func guestSMBProfileModeIsNeverEnabled() throws {
+        var enabled = BootProfile(
+            name: "Windows guest lab",
+            imageID: UUID(),
+            windowsSMBMode: .guestLabNonQualifying
+        )
+        #expect(throws: CatalogMetadataContractError.self) {
+            try enabled.validateForPersistence()
+        }
+
+        enabled.isEnabled = false
+        try enabled.validateForPersistence()
+        #expect(enabled.windowsSMBMode.displayName.contains("not Q2"))
     }
 
     @Test("client publication distinguishes local readiness from retained boot qualification")

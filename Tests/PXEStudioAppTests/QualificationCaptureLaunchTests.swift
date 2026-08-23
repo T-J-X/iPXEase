@@ -41,7 +41,8 @@ struct QualificationCaptureLaunchTests {
             "9091"
         ]
         #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["4"]) == nil)
-        #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["7201"]) == nil)
+        #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["14401"]) == nil)
+        #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["14400"]) != nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: Array(base.dropLast(1))) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: ["PXE Studio"]) == nil)
     }

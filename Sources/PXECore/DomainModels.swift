@@ -89,6 +89,30 @@ public enum BootInstallMode: String, Codable, CaseIterable, Hashable, Sendable {
     case automated
 }
 
+/// Selects how a Windows profile obtains its installer-source SMB access.
+/// Guest/no-password access exists only as an explicitly non-qualifying lab
+/// draft; the Q2 route is always provider-managed and session-scoped.
+public enum WindowsSMBProfileMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case authenticatedSession
+    case guestLabNonQualifying
+
+    public var displayName: String {
+        switch self {
+        case .authenticatedSession: "Provider-managed session credential"
+        case .guestLabNonQualifying: "Guest / no-password lab (not Q2)"
+        }
+    }
+
+    public var help: String {
+        switch self {
+        case .authenticatedSession:
+            "The qualified worker creates a one-time, per-client credential and ACL; the secret is not placed in the boot profile or logs."
+        case .guestLabNonQualifying:
+            "Temporary guest/no-password access is for disposable local testing only. It cannot be enabled or count as Windows Q2 evidence."
+        }
+    }
+}
+
 /// Typed configuration formats planned by the unattended-install track.
 ///
 /// These cases identify and validate configuration bundles; they do not by
@@ -299,6 +323,8 @@ public struct BootInstallModeAvailability: Codable, Hashable, Sendable, Identifi
 public enum BootInstallCapabilityCatalog {
     public static func options(for family: OperatingSystemFamily) -> [BootInstallModeAvailability] {
         let adapters = AutomatedInstallAdapter.allCases.filter { $0.supports(family) }
+        let manualTitle = family == .windows ? "Attended" : "Manual"
+        let automatedTitle = family == .windows ? "Unattended (lab draft)" : "Automated"
         let automatedHelp: String
         if adapters.isEmpty {
             automatedHelp = "No automated-install configuration adapter is defined for this operating-system family."
@@ -308,13 +334,13 @@ public enum BootInstallCapabilityCatalog {
         return [
             BootInstallModeAvailability(
                 mode: .manual,
-                title: "Manual",
+                title: manualTitle,
                 isAvailable: true,
                 help: "The client uses the validated interactive installer, live environment, or recovery flow."
             ),
             BootInstallModeAvailability(
                 mode: .automated,
-                title: "Automated",
+                title: automatedTitle,
                 isAvailable: adapters.contains(where: \.isPublicationAvailable),
                 help: automatedHelp,
                 adapters: adapters
@@ -686,6 +712,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
     public var kernelArguments: [String]
     public var customScript: String?
     public var installMode: BootInstallMode
+    public var windowsSMBMode: WindowsSMBProfileMode
     public var automatedInstall: AutomatedInstallConfigurationReference?
     public var unattendedPayload: UnattendedInstallPayload?
     public var customization: BootInstallCustomizationProfile?
@@ -705,6 +732,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         kernelArguments: [String] = [],
         customScript: String? = nil,
         installMode: BootInstallMode = .manual,
+        windowsSMBMode: WindowsSMBProfileMode = .authenticatedSession,
         automatedInstall: AutomatedInstallConfigurationReference? = nil,
         unattendedPayload: UnattendedInstallPayload? = nil,
         customization: BootInstallCustomizationProfile? = nil,
@@ -723,6 +751,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         self.kernelArguments = kernelArguments
         self.customScript = customScript
         self.installMode = installMode
+        self.windowsSMBMode = windowsSMBMode
         self.automatedInstall = automatedInstall
         self.unattendedPayload = unattendedPayload
         self.customization = customization
@@ -733,7 +762,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, imageID, isEnabled, isDefault, sortOrder, timeoutSeconds
-        case allowedFirmware, kernelArguments, customScript, installMode, automatedInstall
+        case allowedFirmware, kernelArguments, customScript, installMode, windowsSMBMode, automatedInstall
         case unattendedPayload, customization
         case revision, createdAt, updatedAt
     }
@@ -751,6 +780,8 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         kernelArguments = try values.decode([String].self, forKey: .kernelArguments)
         customScript = try values.decodeIfPresent(String.self, forKey: .customScript)
         installMode = try values.decodeIfPresent(BootInstallMode.self, forKey: .installMode) ?? .manual
+        windowsSMBMode = try values.decodeIfPresent(WindowsSMBProfileMode.self, forKey: .windowsSMBMode)
+            ?? .authenticatedSession
         automatedInstall = try values.decodeIfPresent(
             AutomatedInstallConfigurationReference.self,
             forKey: .automatedInstall
@@ -781,6 +812,7 @@ public struct BootProfile: Codable, Hashable, Sendable, Identifiable {
         try values.encode(kernelArguments, forKey: .kernelArguments)
         try values.encodeIfPresent(customScript, forKey: .customScript)
         try values.encode(installMode, forKey: .installMode)
+        try values.encode(windowsSMBMode, forKey: .windowsSMBMode)
         try values.encodeIfPresent(automatedInstall, forKey: .automatedInstall)
         try values.encodeIfPresent(unattendedPayload, forKey: .unattendedPayload)
         try values.encodeIfPresent(customization, forKey: .customization)

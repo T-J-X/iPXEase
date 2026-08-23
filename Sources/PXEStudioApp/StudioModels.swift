@@ -376,7 +376,9 @@ struct StudioBootProfile: Identifiable, Hashable, Sendable {
     var kernelArguments: [String] = []
     var customScript: String? = nil
     var installMode: PXECore.BootInstallMode = .manual
+    var windowsSMBMode: PXECore.WindowsSMBProfileMode = .authenticatedSession
     var automatedInstall: PXECore.AutomatedInstallConfigurationReference? = nil
+    var unattendedPayload: PXECore.UnattendedInstallPayload? = nil
     var customization: PXECore.BootInstallCustomizationProfile? = nil
     var revision: UInt64 = 1
     var createdAt: Date = Date()

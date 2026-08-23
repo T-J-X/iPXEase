@@ -1085,6 +1085,11 @@ public extension BootProfile {
             }
             try automatedInstall.validateForPersistence()
         }
+        guard windowsSMBMode != .guestLabNonQualifying || (!isEnabled && !isDefault) else {
+            throw CatalogMetadataContractError.invalid(
+                "A guest/no-password Windows lab profile must remain disabled and cannot be the default."
+            )
+        }
         if let customization {
             try customization.validateForPersistence()
         }

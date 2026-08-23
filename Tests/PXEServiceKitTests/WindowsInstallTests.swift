@@ -167,7 +167,8 @@ struct WindowsInstallTests {
         let first = try TemporarySMBShareManager(
             allowedRoot: library,
             ledgerURL: ledgerURL,
-            runner: runner
+            runner: runner,
+            canMutateExternalShares: true
         )
         let reservation = try await first.reserveShare(directory: source)
         let persisted = try JSONDecoder().decode(
@@ -187,7 +188,8 @@ struct WindowsInstallTests {
         let restarted = try TemporarySMBShareManager(
             allowedRoot: library,
             ledgerURL: ledgerURL,
-            runner: runner
+            runner: runner,
+            canMutateExternalShares: true
         )
         try await restarted.cleanUpOrphans()
         #expect(await runner.removedNames == [reservation.name])
@@ -198,7 +200,8 @@ struct WindowsInstallTests {
         let secondRestart = try TemporarySMBShareManager(
             allowedRoot: library,
             ledgerURL: ledgerURL,
-            runner: runner
+            runner: runner,
+            canMutateExternalShares: true
         )
         try await secondRestart.cleanUpOrphans()
         #expect(await runner.removedNames == [reservation.name])
