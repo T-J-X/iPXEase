@@ -487,6 +487,11 @@ private struct StudioSidebar: View {
                 Image(systemName: destination.symbol)
                     .symbolRenderingMode(.monochrome)
                     .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(
+                        isSelected
+                            ? Color.white
+                            : isHovered ? StudioPalette.interactiveTiffany : Color.secondary
+                    )
                     .frame(width: 18)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

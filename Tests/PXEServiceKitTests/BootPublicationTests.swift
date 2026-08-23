@@ -236,7 +236,12 @@ struct BootPublicationTests {
             imageID: image.id,
             isDefault: true,
             allowedFirmware: [.uefiX64],
-            kernelArguments: ["ip=dhcp", "boot=casper"],
+            kernelArguments: [
+                "ip=dhcp",
+                "boot=casper",
+                "autoinstall",
+                "ds=nocloud-net;s=http://192.0.2.10:9090/unattended/E5A5E050-0005-4000-8000-000000000005/",
+            ],
             installMode: .automated,
             automatedInstall: reference
         )
@@ -279,6 +284,8 @@ struct BootPublicationTests {
         )
         #expect(profileScript.contains("autoinstall"))
         #expect(profileScript.contains("/unattended/\(profile.id.uuidString)/"))
+        #expect(!profileScript.contains("E5A5E050-0005-4000-8000-000000000005"))
+        #expect(profileScript.components(separatedBy: "ds=nocloud-net").count == 2)
 
         let router = try HTTPAssetRouter(contentRoot: fixture.root)
         for filename in ["user-data", "meta-data"] {

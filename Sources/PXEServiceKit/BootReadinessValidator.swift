@@ -324,9 +324,16 @@ enum BootImageScriptFactory {
                 return nil
             }
             if let unattendedProfileID {
-                if !arguments.contains("autoinstall") {
-                    arguments.append("autoinstall")
+                // The immutable generation owns Ubuntu's unattended control
+                // tokens. Older profiles may retain a preview NoCloud URL in
+                // their authored arguments; carrying that URL forward would
+                // make the selected data source ambiguous even though the
+                // signed bundle is bound to this profile. Preserve every
+                // unrelated argument, then emit one exact authoritative pair.
+                arguments.removeAll { argument in
+                    argument == "autoinstall" || argument.hasPrefix("ds=nocloud")
                 }
+                arguments.append("autoinstall")
                 arguments.append(
                     "ds=nocloud-net;s=\(endpoint.origin)/unattended/\(unattendedProfileID.uuidString)/"
                 )

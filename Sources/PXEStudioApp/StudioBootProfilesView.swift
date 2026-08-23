@@ -5,6 +5,7 @@ struct StudioBootProfilesView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var editorContext: StudioProfileEditorContext?
     @State private var profilePendingDeletion: StudioBootProfile?
+    @State private var hoveredProfileID: UUID?
 
     var body: some View {
         @Bindable var model = model
@@ -120,16 +121,31 @@ struct StudioBootProfilesView: View {
 
             List(selection: selection) {
                 ForEach(model.snapshot.profiles) { profile in
+                    let isSelected = selection.wrappedValue == profile.id
                     profileRow(profile, projection: projection)
                         .tag(profile.id)
                         .contextMenu { profileCommands(profile, projection: projection) }
                         .moveDisabled(!model.canReorderProfiles || model.isAnyProfileOperationRunning)
+                        .listRowBackground(
+                            StudioProfileRowBackground(
+                                isSelected: isSelected,
+                                isHovered: hoveredProfileID == profile.id
+                            )
+                        )
+                        .onHover { hovering in
+                            if hovering {
+                                hoveredProfileID = profile.id
+                            } else if hoveredProfileID == profile.id {
+                                hoveredProfileID = nil
+                            }
+                        }
                 }
                 .onMove { offsets, destination in
                     model.moveProfiles(fromOffsets: offsets, toOffset: destination)
                 }
             }
             .listStyle(.inset)
+            .tint(.clear)
             .scrollContentBackground(.hidden)
             .background { StudioSurfaceBackground(surface: .grouped) }
             .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
@@ -255,11 +271,18 @@ struct StudioBootProfilesView: View {
             || model.isProfileOrderRunning
             || enablingFailure != nil
         return HStack(spacing: StudioSpacing.small) {
-            StudioProfileEnablePill(
-                isEnabled: profile.isEnabled,
-                isDisabled: toggleDisabled,
-                action: { model.setProfileEnabled(profile.id, enabled: !profile.isEnabled) }
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { profile.isEnabled },
+                    set: { model.setProfileEnabled(profile.id, enabled: $0) }
+                )
             )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(StudioPalette.activeBlue)
+            .controlSize(.small)
+            .disabled(toggleDisabled)
             .help(
                 enablingFailure
                     ?? (model.canEditProfiles
@@ -269,11 +292,20 @@ struct StudioBootProfilesView: View {
             .accessibilityLabel("Enable \(profile.name)")
 
             Menu { profileCommands(profile, projection: projection) } label: {
-                Image(systemName: "ellipsis")
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(StudioPalette.interactiveTiffany)
+                    .frame(width: 28, height: 24)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(StudioPalette.interactiveTiffany.opacity(0.42), lineWidth: 1)
+                    }
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 24)
+            .frame(width: 32)
             .accessibilityLabel("More actions for \(profile.name)")
+            .help("Profile actions")
         }
     }
 
@@ -850,55 +882,63 @@ enum StudioProfileEditorPolicy {
     }
 }
 
-private struct StudioProfileEnablePill: View {
-    let isEnabled: Bool
-    let isDisabled: Bool
-    let action: () -> Void
-    @State private var isHovering = false
+private struct StudioProfileRowBackground: View {
+    let isSelected: Bool
+    let isHovered: Bool
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 1) {
-                segment("On", selected: isEnabled)
-                segment("Off", selected: !isEnabled)
-            }
-            .padding(2)
-            .background(StudioPalette.raisedSurface, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        isHovering && !isDisabled
-                            ? StudioPalette.interactiveTiffany.opacity(0.9)
-                            : Color.white.opacity(0.12),
-                        lineWidth: 1
-                    )
-            }
-            .shadow(
-                color: isHovering && !isDisabled ? StudioPalette.interactiveTiffany.opacity(0.22) : .clear,
-                radius: 5
-            )
-        }
-        .buttonStyle(.plain)
-        .controlSize(.small)
-        .opacity(isDisabled ? 0.52 : 1)
-        .scaleEffect(isHovering && !isDisabled ? 1.03 : 1)
-        .animation(.easeOut(duration: 0.12), value: isHovering)
-        .onHover { isHovering = $0 }
-        .accessibilityLabel(isEnabled ? "Disable profile" : "Enable profile")
-        .accessibilityValue(isEnabled ? "Enabled" : "Disabled")
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
     }
 
-    private func segment(_ title: String, selected: Bool) -> some View {
-        Text(title)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(selected ? StudioPalette.brandInk : .secondary)
-            .frame(width: 27, height: 19)
-            .background(
-                selected
-                    ? (isEnabled ? StudioPalette.mint : StudioPalette.hoverSurface)
-                    : Color.clear,
-                in: Capsule()
-            )
+    var body: some View {
+        Group {
+            if isSelected {
+                shape
+                    .fill(
+                        reduceTransparency
+                            ? AnyShapeStyle(StudioPalette.workspacePanel)
+                            : AnyShapeStyle(.thinMaterial)
+                    )
+                    .overlay {
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: StudioPalette.activeBlue, location: 0),
+                                    .init(color: StudioPalette.activeBlue.opacity(0.94), location: 0.38),
+                                    .init(color: StudioPalette.activeBlue.opacity(0.46), location: 0.56),
+                                    .init(color: StudioPalette.interactiveTiffany.opacity(0.12), location: 0.76),
+                                    .init(color: .clear, location: 1),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                    }
+                    .overlay {
+                        shape.strokeBorder(
+                            StudioPalette.interactiveTiffany.opacity(isHovered ? 0.88 : 0.52),
+                            lineWidth: contrast == .increased ? 1.5 : 1
+                        )
+                    }
+            } else if isHovered {
+                shape
+                    .fill(StudioPalette.interactiveTiffany.opacity(0.08))
+                    .studioLiquidControl(
+                        in: shape,
+                        tint: StudioPalette.interactiveTiffany.opacity(0.22),
+                        interactive: true
+                    )
+            } else {
+                Color.clear
+            }
+        }
+        .padding(.vertical, 2)
+        .animation(.snappy(duration: 0.18, extraBounce: 0.02), value: isSelected)
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1223,11 +1263,11 @@ struct StudioProfileEditor: View {
         return automatedAvailability?.help ?? "A verified automated-install route is available."
     }
 
-    private var automatedInstallationBinding: Binding<Bool> {
+    private var installationModeBinding: Binding<PXECore.BootInstallMode> {
         Binding(
-            get: { profile.installMode == .automated },
-            set: { enabled in
-                if enabled {
+            get: { profile.installMode },
+            set: { mode in
+                if mode == .automated {
                     guard automatedSelectionIsAvailable,
                           let selectedAutomatedReference else { return }
                     profile.installMode = .automated
@@ -1285,12 +1325,16 @@ struct StudioProfileEditor: View {
                         .foregroundStyle(StudioPalette.amber)
                     }
                     Toggle("Enabled", isOn: $profile.isEnabled)
+                        .toggleStyle(.switch)
+                        .tint(StudioPalette.activeBlue)
                         .disabled(automationUnavailableReason != nil)
                         .help(automationUnavailableReason
                             ?? (profile.installMode == .automated
                                 ? "Advertise this bound unattended profile in the client boot menu"
                                 : "Advertise this profile in the client boot menu"))
                     Toggle("Default client entry", isOn: $profile.isDefault)
+                        .toggleStyle(.switch)
+                        .tint(StudioPalette.activeBlue)
                         .disabled(!profile.isEnabled || automationUnavailableReason != nil)
                     Stepper(
                         "Default timeout: \(profile.timeoutSeconds) seconds",
@@ -1307,6 +1351,8 @@ struct StudioProfileEditor: View {
                 Section("Firmware") {
                     ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
                         Toggle(firmwareLabel(mode), isOn: firmwareBinding(mode))
+                            .toggleStyle(.switch)
+                            .tint(StudioPalette.activeBlue)
                             .disabled(!StudioProfileEditorPolicy.isFirmwareModeSelectable(
                                 mode,
                                 image: selectedImage,
@@ -1324,14 +1370,20 @@ struct StudioProfileEditor: View {
                 }
 
                 Section {
-                    Toggle("Use unattended installation", isOn: automatedInstallationBinding)
+                    Picker("Installation mode", selection: installationModeBinding) {
+                        Text("Manual").tag(PXECore.BootInstallMode.manual)
+                        Text("Automatic").tag(PXECore.BootInstallMode.automated)
+                    }
+                        .pickerStyle(.segmented)
+                        .tint(StudioPalette.activeBlue)
+                        .frame(maxWidth: 320)
                         .disabled(!automatedSelectionIsAvailable && profile.installMode != .automated)
                         .accessibilityIdentifier("profiles.editor.installMode")
 
                     Text(
                         profile.installMode == .automated
-                            ? "On — the client installs Ubuntu without interactive prompts."
-                            : "Off — the client opens the interactive installer or live environment."
+                            ? "Automatic — the client installs Ubuntu without interactive prompts."
+                            : "Manual — the client opens the interactive installer or live environment."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
