@@ -9,8 +9,8 @@ was measured. No Windows installation was executed in Pass 06.
 
 Pass 07 owns the four Windows transactions below, in order:
 
-1. attended, Rufus-style local ISO/seed, Cocoa/VGA;
-2. unattended, Rufus-style local ISO/seed, headless;
+1. attended, Rufus-style local ISO source with profile payload over iPXE/HTTP, Cocoa/VGA;
+2. unattended, Rufus-style local ISO source with profile payload over iPXE/HTTP, headless;
 3. attended, authenticated SMB source, Cocoa/VGA;
 4. unattended, authenticated SMB source, headless.
 
@@ -90,9 +90,12 @@ moved to Trash; the newest package above is the only retained package in
 - The authenticated SMB provider is fail-closed: SMB2/3, read-only, guest
   disabled, per-session ACL, one-time credential, signing, encryption, BCD
   read verification, write-probe rejection, and unmount cleanup are required.
-- The local runner uses a private FAT seed, UEFI pflash, explicit `-vga std`,
-  Cocoa for attended mode, headless display for unattended mode, `-net none`,
-  20,480 MiB, and a maximum 14,400-second runtime. It never uses SMB.
+- The local runner delegates to the product's bridged iPXE transaction:
+  UEFI/NIC boots iPXE first, wimboot loads WinPE and the exact profile payload
+  over HTTP, and the ISO is attached read-only as the local Setup source. It
+  uses explicit `-vga std`, Cocoa for attended mode, headless display for
+  unattended mode, 20,480 MiB, a retained raw install disk, and a maximum
+  14,400-second runtime. It never attaches a USB/FAT seed and never uses SMB.
 
 The provider implementation and UI are product preparation, not live Q2 proof.
 No credential was requested, recorded, or persisted in this handover.
@@ -168,15 +171,15 @@ per row and retain transaction-owned cleanup evidence.
 
 | Case | Profile/source | Display | Invocation | Minimum result to record |
 |---|---|---|---|---|
-| `ATTENDED_LOCAL_RUFUS` | Manual; local source; exact local seed | Cocoa + VGA | `Scripts/run-windows-local-qemu-install.sh --mode attended --memory 20480 --timeout 14400 ...` | visible Windows Setup, operator path, install/reboot, local account result |
-| `UNATTENDED_LOCAL_RUFUS` | Automated; local source; exact local seed | Headless + VGA device | same runner with `--mode unattended` | answer-file application, install/reboot, local account result |
+| `ATTENDED_LOCAL_RUFUS` | Manual; local ISO source; exact profile payload over iPXE/HTTP | Cocoa + VGA | `Scripts/run-windows-local-qemu-install.sh --mode attended --memory 20480 --timeout 14400 ...` | visible Windows Setup, operator path, install/reboot, local account result |
+| `UNATTENDED_LOCAL_RUFUS` | Automated; local ISO source; exact profile payload over iPXE/HTTP | Headless + VGA device | same runner with `--mode unattended` | answer-file application, install/reboot, local account result |
 | `ATTENDED_SMB` | Manual; provider-managed authenticated SMB | Cocoa + VGA | `Scripts/run-q0-product-transaction.sh --firmware uefi --display cocoa --capture-image $IMAGE --profile $PROFILE ...` | menu/NBP/WinPE, authenticated SMB/BCD read, Setup, visible install, cleanup |
 | `UNATTENDED_SMB` | Automated; provider-managed authenticated SMB | Headless + VGA device | same product launcher with `--display none` | menu/NBP/WinPE, authenticated SMB/BCD read, Setup, unattended install, cleanup |
 
 Use the exact commands in the Pass 07 section of
 `/Users/terry/Documents/PXE/CODEX_LUNA_R0_RUNBOOK_V13/README_FIRST.md`. The
-local commands require a private profile-bound `Autounattend.xml`; the SMB
-commands require the provider-managed session and use unique MAC/capture/root
+local commands require the exact profile-bound payload to be published by
+iPXE/HTTP; the SMB commands require the provider-managed session and use unique MAC/capture/root
 identities. The product launcher owns the paired capture when
 `--capture-image` is supplied; do not start a duplicate capture app.
 
@@ -207,11 +210,12 @@ Do not run an install in Pass 06. In Pass 07 run exactly four fresh Windows
 transactions in order: attended local Rufus-style with Cocoa/VGA, unattended
 local Rufus-style headless, attended authenticated SMB with Cocoa/VGA, then
 unattended authenticated SMB headless. Use 20,480 MiB and a hard 14,400-second
-bound for each. Bind the exact ISO, profile UUID/payload, seed or SMB provider,
+bound for each. Bind the exact ISO, profile UUID/payload, local iPXE source or SMB provider,
 OVMF, QEMU, interface, client MAC, exact image UUID, any product transaction
-identity, and evidence root. The local
-runner is Scripts/run-windows-local-qemu-install.sh and uses -net none; the
-SMB route is Scripts/run-q0-product-transaction.sh with --capture-image,
+identity, and evidence root. The local runner is
+Scripts/run-windows-local-qemu-install.sh and boots the NIC through iPXE; the
+ISO is a read-only Setup source, not a boot device. The SMB route is
+Scripts/run-q0-product-transaction.sh with --capture-image,
 --profile, --firmware uefi, and the appropriate display. Do not use guest SMB,
 reusable credentials, or the bundled non-qualifying lab XML. Record all five
 checkpoints, exact outcome, exposure, cleanup, contradictions, and hashes. If

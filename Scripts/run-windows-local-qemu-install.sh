@@ -33,6 +33,8 @@ ovmf_code=""
 ovmf_vars=""
 capture_app="/Applications/PXE Studio.app"
 legacy_seed_dir=""
+accepted_ovmf_code_sha256="b44425a582c7ca4f92662942c63d4ed94cbb365d04f62b7428e048cc88cfc22d"
+accepted_ovmf_vars_sha256="5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
 
 usage() {
   cat <<'EOF'
@@ -126,6 +128,14 @@ done
 iso_path="${iso_path:A}"
 [[ -n "$disk_file" ]] && disk_file="${disk_file:A}"
 iso_sha256="$(shasum -a 256 "$iso_path" | awk '{print $1}')"
+if [[ -n "$ovmf_code" || -n "$ovmf_vars" ]]; then
+  [[ -n "$ovmf_code" && -n "$ovmf_vars" ]] || fail "--ovmf-code and --ovmf-vars must be supplied together"
+  [[ -f "$ovmf_code" && -f "$ovmf_vars" ]] || fail "the supplied OVMF pair is incomplete"
+  [[ "$(shasum -a 256 "$ovmf_code" | awk '{print $1}')" == "$accepted_ovmf_code_sha256" ]] || \
+    fail "OVMF_CODE is not the accepted hash-bound Pass 05 fixture"
+  [[ "$(shasum -a 256 "$ovmf_vars" | awk '{print $1}')" == "$accepted_ovmf_vars_sha256" ]] || \
+    fail "OVMF_VARS is not the accepted hash-bound Pass 05 fixture"
+fi
 
 args=(
   --interface "$interface_name"
