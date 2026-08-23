@@ -830,6 +830,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import sys
 import urllib.parse
@@ -889,9 +890,54 @@ for route, live_copy, published in (
         if candidate.stat().st_size != expected["byteCount"] or digest(candidate) != expected["sha256"]:
             raise SystemExit("generated script bytes do not match the live publication manifest: " + route)
 
+boot_routes_by_kind = {"kernel": [], "initrd": []}
+expected_asset_prefix = "/assets/" + image_id + "/"
+for raw_line in published_profile.read_text(encoding="utf-8").splitlines():
+    line = raw_line.strip()
+    if not line or line.startswith("#"):
+        continue
+    try:
+        fields = shlex.split(line, comments=False, posix=True)
+    except ValueError as exc:
+        raise SystemExit("generated profile contains an invalid iPXE command: " + str(exc))
+    if not fields:
+        continue
+    command = fields[0].lower()
+    if command not in boot_routes_by_kind:
+        continue
+    urls = []
+    for field in fields[1:]:
+        parsed = urllib.parse.urlsplit(field)
+        if parsed.scheme in {"http", "https"}:
+            urls.append(parsed)
+    if len(urls) != 1:
+        raise SystemExit("generated profile " + command + " command does not bind exactly one HTTP asset")
+    parsed = urls[0]
+    try:
+        parsed_port = parsed.port
+    except ValueError as exc:
+        raise SystemExit("generated profile contains an invalid HTTP asset port: " + str(exc))
+    if parsed.hostname != server_address or parsed_port != http_port:
+        raise SystemExit("generated profile boot resource escapes the approved HTTP endpoint")
+    if parsed.query or parsed.fragment:
+        raise SystemExit("generated profile boot resource contains an unbound query or fragment")
+    route = parsed.path
+    if not route.startswith(expected_asset_prefix):
+        raise SystemExit("generated profile boot resource escapes the selected image")
+    boot_routes_by_kind[command].append(route)
+
+if not boot_routes_by_kind["kernel"]:
+    raise SystemExit("live publication profile omits its selected kernel")
+if not boot_routes_by_kind["initrd"]:
+    raise SystemExit("live publication profile omits its selected initrd payload")
+required_asset_routes = {
+    route
+    for routes in boot_routes_by_kind.values()
+    for route in routes
+}
+
 assets = []
-required_asset_suffixes = {"/casper/vmlinuz", "/casper/initrd"}
-observed_suffixes = set()
+observed_asset_routes = set()
 for item in manifest.get("assets", []):
     route = item.get("route", "")
     if not route.startswith("/assets/" + image_id + "/"):
@@ -905,14 +951,20 @@ for item in manifest.get("assets", []):
         "same_run_manifest_bound": True,
         "live_bytes_rehashed": False,
     }
-    if any(route.endswith(suffix) for suffix in required_asset_suffixes):
+    if route in required_asset_routes:
         if source.stat().st_size != item["byteCount"] or digest(source) != item["sha256"]:
             raise SystemExit("selected boot resource does not match the live publication manifest: " + route)
         row["live_bytes_rehashed"] = True
-        observed_suffixes.add(next(suffix for suffix in required_asset_suffixes if route.endswith(suffix)))
+        row["boot_commands"] = sorted(
+            command
+            for command, routes in boot_routes_by_kind.items()
+            if route in routes
+        )
+        observed_asset_routes.add(route)
     assets.append(row)
-if observed_suffixes != required_asset_suffixes:
-    raise SystemExit("live publication omits the selected kernel or initrd")
+if observed_asset_routes != required_asset_routes:
+    missing = sorted(required_asset_routes - observed_asset_routes)
+    raise SystemExit("live publication manifest omits profile-bound boot resources: " + ", ".join(missing))
 
 output.mkdir(parents=True, exist_ok=False)
 for source, destination in (
@@ -938,6 +990,10 @@ record = {
     "manifest_sha256": manifest_digest,
     "menu_sha256": digest(output / "menu.ipxe"),
     "profile_sha256": digest(output / "profile.ipxe"),
+    "boot_resources": {
+        command: sorted(set(routes))
+        for command, routes in boot_routes_by_kind.items()
+    },
     "assets": assets,
 }
 (output / "verification.json").write_text(
