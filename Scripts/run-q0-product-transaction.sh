@@ -14,14 +14,14 @@ client_mac="${PXE_Q0_PRODUCT_MAC:-52:54:00:12:34:60}"
 firmware="seabios"
 capture_profile_id="${PXE_Q0_PRODUCT_PROFILE:-}"
 display_mode="none"
-timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-7200}"
+timeout_seconds="${PXE_Q0_PRODUCT_TIMEOUT:-14400}"
 guest_memory_mb="${PXE_Q0_PRODUCT_MEMORY:-20480}"
 guest_smp_count="${PXE_Q0_PRODUCT_SMP:-2}"
 guest_disk_mb="${PXE_Q0_PRODUCT_DISK:-0}"
 guest_disk_file="${PXE_Q0_PRODUCT_DISK_FILE:-}"
 boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
-capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-7200}"
+capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
@@ -70,7 +70,7 @@ Options:
   --profile <uuid>          Exact qualification profile UUID (required for UEFI capture)
   --display <none|cocoa>  Guest presentation (default: none; cocoa opens the
                           interactive QEMU window for attended installs)
-  --timeout <seconds>      Bounded QEMU runtime (default: 7200; two hours)
+  --timeout <seconds>      Bounded QEMU runtime (default: 14400; four hours)
   --memory <megabytes>     Guest RAM (512..20480 MB; default: 20480)
   --smp <count>            Guest virtual CPUs (1..8; default: 2)
   --disk <megabytes>       Virtual install disk (sparse raw, retained with the
@@ -79,7 +79,7 @@ Options:
                           one (resume an interrupted attended install)
   --boot-transient         Boot PXE once, then prefer the local install disk
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
-  --capture-duration <s>   Capture lifetime (5..7200 seconds; default: 7200)
+  --capture-duration <s>   Capture lifetime (5..14400 seconds; default: 14400)
   --capture-app <path>     Paired PXEase app to launch for capture mode
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
@@ -162,13 +162,13 @@ validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$display_mode" == none || "$display_mode" == cocoa ]] || fail "display must be none or cocoa"
-[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 7200 )) || fail "timeout must be 5..7200 seconds"
+[[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 14400 )) || fail "timeout must be 5..14400 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
-  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 7200 )) || fail "capture duration must be 5..7200 seconds"
+  [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 14400 )) || fail "capture duration must be 5..14400 seconds"
   (( capture_duration_seconds >= timeout_seconds )) || fail "capture duration must cover the bounded QEMU runtime"
   [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
 fi
@@ -1462,7 +1462,7 @@ with open(out_path, "w", encoding="utf-8") as handle:
 # Bounded periodic screendumps for terminal-outcome evidence while the guest
 # runs. The VGA console is present even with -display none. The loop ends when
 # the socket closes (QEMU exited) or after the exact declared transaction
-# bound, including the full two-hour attended lane.
+# bound, including the full four-hour slow-TCG lane.
 # A slow QMP response under TCG load skips that interval instead of ending the
 # whole capture loop.
 import os
@@ -1519,7 +1519,7 @@ else
 fi
 # Seal transaction-only cleanup before post-run validation in both cases. A
 # guest shutdown or closed Cocoa window must not leave PXE listeners exposed
-# until the original two-hour deadline.
+# until the original declared transaction deadline.
 cleanup
 
 qemu_status=0
