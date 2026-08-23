@@ -606,6 +606,7 @@ struct WindowsInstallTests {
         #expect(batch.contains(#"sources\install.wim"#))
         #expect(batch.contains(#"sources\install.esd"#))
         #expect(batch.contains(#"sources\install.swm"#))
+        #expect(!batch.contains("/unattend:"))
         #expect(!batch.contains(" V W X Y Z"))
         #expect(!batch.contains(#"set "PXE_SOURCE=%%D""#))
         #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
@@ -687,6 +688,23 @@ struct WindowsInstallTests {
         ))
         #expect(sealedProfileUnattend == unattendData)
         #expect(profileAssets.contains { $0.route.hasSuffix("/session/\(profileFilename)") })
+
+        let localGeneration = fixture.root.appendingPathComponent("WindowsUnattendedLocalAssetSealing", isDirectory: true)
+        try FileManager.default.createDirectory(at: localGeneration, withIntermediateDirectories: true)
+        _ = try await publisher.collectWindowsLocalPublicationAssets(
+            for: fixture.image,
+            unattendedPayload: payload,
+            unattendedProfileID: profileID,
+            generationRoot: localGeneration
+        )
+        let localBatchData = try Data(contentsOf: localGeneration.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/install.bat"
+        ))
+        let localBatch = try #require(String(data: localBatchData, encoding: .utf8))
+        #expect(localBatch.contains("/unattend:%PXE_UNATTEND%"))
+        #expect(localBatch.contains("X:\\unattend.xml"))
+        #expect(localBatch.contains("X:\\Windows\\System32\\unattend.xml"))
+        #expect(localBatch.contains("profile-bound Windows answer file"))
 
         // Check boot entry contains unattend.xml
         let entry = try #require(try BootImageScriptFactory.makeBootEntry(

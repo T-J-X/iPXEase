@@ -1495,7 +1495,7 @@ public actor BootScriptPublisher {
             expectedSHA256: assets[0].sha256
         )
 
-        let batch = [
+        var batch = [
             "@echo off",
             "setlocal EnableExtensions",
             "wpeinit",
@@ -1510,21 +1510,33 @@ public actor BootScriptPublisher {
             "  exit /b 1",
             ")",
             "echo PXEase local Windows source: %PXE_SOURCE%",
-            "if exist unattend.xml (",
-            "  \"%PXE_SOURCE%\\setup.exe\" /unattend:unattend.xml",
-            ") else (",
-            "  \"%PXE_SOURCE%\\setup.exe\"",
-            ")",
+        ]
+        if unattendedPayload != nil {
+            batch.append(contentsOf: [
+                "set \"PXE_UNATTEND=\"",
+                "for %%F in (X:\\unattend.xml X:\\Windows\\System32\\unattend.xml) do if exist \"%%F\" set \"PXE_UNATTEND=%%F\"",
+                "if not defined PXE_UNATTEND (",
+                "  echo PXEase could not find the profile-bound Windows answer file.",
+                "  pause",
+                "  exit /b 2",
+                ")",
+                "\"%PXE_SOURCE%\\setup.exe\" /unattend:%PXE_UNATTEND%",
+            ])
+        } else {
+            batch.append("\"%PXE_SOURCE%\\setup.exe\"")
+        }
+        batch.append(contentsOf: [
             "if errorlevel 1 (",
             "  echo Windows Setup exited with error %errorlevel%.",
             "  pause",
             ")",
             "exit /b %errorlevel%",
             "",
-        ].joined(separator: "\r\n")
+        ])
+        let batchScript = batch.joined(separator: "\r\n")
         let winpeshl = "[LaunchApps]\r\ninstall.bat\r\n"
         assets.append(try writeGeneratedAsset(
-            Data(batch.utf8),
+            Data(batchScript.utf8),
             route: "/assets/\(image.id.uuidString)/session/install.bat",
             relativePath: "\(prefix)/session/install.bat",
             generationRoot: generationRoot
