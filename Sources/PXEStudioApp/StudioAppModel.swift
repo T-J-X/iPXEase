@@ -69,6 +69,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     let firmware: PXECore.FirmwareMode
     let configuration: StudioServerConfiguration
     let durationSeconds: Int
+    let windowsSMBMode: PXECore.WindowsSMBProfileMode?
 
     static func parse(arguments: [String]) -> Self? {
         guard let marker = arguments.firstIndex(of: "-PXEaseQualificationCapture"),
@@ -90,6 +91,19 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
         } else {
             profileID = nil
         }
+        let windowsSMBMode: PXECore.WindowsSMBProfileMode?
+        if arguments.count > marker + 8 {
+            switch arguments[marker + 8].lowercased() {
+            case "local", "notrequired":
+                windowsSMBMode = .notRequired
+            case "smb", "authenticated", "authenticatedsession":
+                windowsSMBMode = .authenticatedSession
+            default:
+                return nil
+            }
+        } else {
+            windowsSMBMode = nil
+        }
         let configuration = StudioServerConfiguration(
             interfaceName: arguments[marker + 3],
             address: arguments[marker + 4],
@@ -103,7 +117,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             profileID: profileID,
             firmware: firmware,
             configuration: configuration,
-            durationSeconds: durationSeconds
+            durationSeconds: durationSeconds,
+            windowsSMBMode: windowsSMBMode
         )
     }
 
@@ -1205,6 +1220,7 @@ final class StudioAppModel {
         qualificationCaptureActive = true
         qualificationCaptureLog(
             "request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
+            "source=\(request.windowsSMBMode?.rawValue ?? "profile") " +
             "interface=\(request.configuration.interfaceName) address=\(request.configuration.address) " +
             "port=\(request.configuration.httpPort) duration=\(request.durationSeconds)"
         )
@@ -1283,7 +1299,8 @@ final class StudioAppModel {
                     imageID: request.imageID,
                     profileID: request.profileID,
                     firmware: request.firmware,
-                    durationSeconds: request.durationSeconds
+                    durationSeconds: request.durationSeconds,
+                    windowsSMBMode: request.windowsSMBMode
                 ))
                 qualificationCaptureLog(
                     "server-start-complete phase=\(String(describing: snapshot.phase)) " +
@@ -3906,7 +3923,8 @@ final class StudioAppModel {
                     imageID: image.id,
                     profileID: nil,
                     firmware: firmware,
-                    durationSeconds: 14400
+                    durationSeconds: 14400,
+                    windowsSMBMode: nil
                 )
                 applySnapshot(startSnapshot)
             }

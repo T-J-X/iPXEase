@@ -315,7 +315,8 @@ final class InProcessStudioService: StudioServiceFacade {
         imageID: UUID,
         profileID: UUID?,
         firmware: PXECore.FirmwareMode,
-        durationSeconds: Int
+        durationSeconds: Int,
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?
     ) async throws -> StudioSnapshot {
         try await preparePass05AutomatedProfileIfRequested(
             imageID: imageID,
@@ -335,7 +336,8 @@ final class InProcessStudioService: StudioServiceFacade {
                     imageID: imageID,
                     firmware: firmware,
                     durationSeconds: durationSeconds,
-                    profileID: profileID
+                    profileID: profileID,
+                    windowsSMBMode: windowsSMBMode
                 ),
                 proxyDHCPHostedByRunner: true
             ))

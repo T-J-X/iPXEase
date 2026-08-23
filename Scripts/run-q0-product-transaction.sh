@@ -23,6 +23,9 @@ boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
+windows_source_mode="${PXE_Q0_PRODUCT_WINDOWS_SOURCE_MODE:-profile}"
+local_source_iso="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO:-}"
+local_source_iso_sha256="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO_SHA256:-}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
 nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
@@ -81,6 +84,10 @@ Options:
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..14400 seconds; default: 14400)
   --capture-app <path>     Paired PXEase app to launch for capture mode
+  --source-mode <profile|local|authenticated-smb>
+                           Windows source policy for this capture
+  --local-source-iso <path> Exact local Windows ISO for local-source mode
+  --local-source-sha256 <sha256> Expected digest for the local Windows ISO
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
   --nic-rom <path>          Explicit NIC option ROM (SeaBIOS PXE or UEFI NIC firmware)
@@ -144,6 +151,9 @@ while (($#)); do
     --profile) capture_profile_id="${2:?missing profile UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
+    --source-mode) windows_source_mode="${2:?missing source mode}"; shift 2 ;;
+    --local-source-iso) local_source_iso="${2:?missing local source ISO}"; shift 2 ;;
+    --local-source-sha256) local_source_iso_sha256="${2:?missing local source ISO SHA-256}"; shift 2 ;;
     --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
     --qemu) qemu_bin="${2:?missing QEMU path}"; shift 2 ;;
     --nic-rom) nic_rom_override="${2:?missing NIC option ROM path}"; shift 2 ;;
@@ -162,15 +172,29 @@ validate_port "$http_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$display_mode" == none || "$display_mode" == cocoa ]] || fail "display must be none or cocoa"
+[[ "$windows_source_mode" == profile || "$windows_source_mode" == local || "$windows_source_mode" == authenticated-smb ]] || \
+  fail "source mode must be profile, local, or authenticated-smb"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 14400 )) || fail "timeout must be 5..14400 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
+command -v shasum >/dev/null || fail "shasum is required"
+command -v awk >/dev/null || fail "awk is required"
 if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_image_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture image must be a UUID"
   [[ "$capture_duration_seconds" =~ '^[0-9]+$' ]] && (( capture_duration_seconds >= 5 && capture_duration_seconds <= 14400 )) || fail "capture duration must be 5..14400 seconds"
   (( capture_duration_seconds >= timeout_seconds )) || fail "capture duration must cover the bounded QEMU runtime"
   [[ -d "$capture_app" ]] || fail "capture app not found: $capture_app"
+fi
+if [[ "$windows_source_mode" == local ]]; then
+  [[ -n "$local_source_iso" && -f "$local_source_iso" ]] || fail "local source mode requires --local-source-iso"
+  [[ "$local_source_iso_sha256" =~ '^[0-9A-Fa-f]{64}$' ]] || fail "local source mode requires --local-source-sha256"
+  observed_local_source_sha256="$(shasum -a 256 "$local_source_iso" | awk '{print $1}')"
+  [[ "$observed_local_source_sha256" == "$local_source_iso_sha256" ]] || \
+    fail "local source ISO digest does not match the declared image binding"
+  local_source_iso="${local_source_iso:A}"
+elif [[ -n "$local_source_iso" || -n "$local_source_iso_sha256" ]]; then
+  fail "--local-source-iso and --local-source-sha256 are valid only with --source-mode local"
 fi
 if [[ -n "$capture_profile_id" ]]; then
   [[ "$capture_profile_id" =~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' ]] || fail "capture profile must be a UUID"
@@ -501,6 +525,9 @@ if [[ -n "$capture_image_id" ]]; then
     "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds"
   )
   [[ -z "$capture_profile_id" ]] || capture_launch_args+=("$capture_profile_id")
+  [[ "$windows_source_mode" == profile ]] || capture_launch_args+=(
+    "$([[ "$windows_source_mode" == local ]] && print local || print authenticated)"
+  )
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &
@@ -1199,9 +1226,17 @@ if (( boot_transient )); then
 fi
 if [[ "$display_mode" == cocoa ]]; then
   # Attended lane: the guest's VGA opens in an interactive QEMU window.
-  qemu_args+=(-display cocoa -serial mon:stdio -monitor none)
+  qemu_args+=(-vga std -display cocoa -serial mon:stdio -monitor none)
 else
-  qemu_args+=(-display none -nographic -serial mon:stdio -monitor none)
+  qemu_args+=(-vga std -display none -nographic -serial mon:stdio -monitor none)
+fi
+if [[ -n "$local_source_iso" ]]; then
+  # Local/Rufus source only: the firmware still boots the NIC first via iPXE.
+  # The ISO is a read-only Setup source visible to WinPE after wimboot; it is
+  # never selected as the first boot device and no USB seed is attached.
+  qemu_args+=(
+    -drive "if=ide,format=raw,media=cdrom,readonly=on,file=$local_source_iso"
+  )
 fi
 install_disk=""
 disk_device_arg=""
@@ -1328,6 +1363,9 @@ fi
   print "capture-mode: $([[ -n "$capture_image_id" ]] && print owner-authorized-bounded || print none)"
   print "capture-image-id: ${capture_image_id:-none}"
   print "capture-profile-id: ${capture_profile_id:-none}"
+  print "windows-source-mode: $windows_source_mode"
+  print "local-source-iso: ${local_source_iso:-none}"
+  print "local-source-iso-sha256: ${local_source_iso_sha256:-none}"
   print "capture-duration-seconds: ${capture_duration_seconds:-none}"
   print "capture-app-pid: ${capture_app_pid:-none}"
   print "capture-app-ruid: ${capture_app_ruid:-none}"
@@ -1539,7 +1577,7 @@ fi
   "$evidence_root/qmp-validation.json" "$transaction_id" "$qemu_pid" \
   "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" "$qmp_socket" \
   "$firmware" "$boot_transient" "$has_install_disk" "$display_mode" \
-  "$ovmf_code" "$vars_copy" "$install_disk" <<'PYEOF'
+  "$ovmf_code" "$vars_copy" "$install_disk" "$local_source_iso" <<'PYEOF'
 import datetime
 import json
 import pathlib
@@ -1564,6 +1602,7 @@ import sys
     ovmf_code_path,
     ovmf_vars_runtime_path,
     install_disk_path,
+    local_source_iso_path,
 ) = sys.argv[1:]
 qemu_pid = int(qemu_pid)
 boot_transient = boot_transient_raw == "1"
@@ -1616,12 +1655,19 @@ semantic_argv = " ".join(argv).lower()
 for prohibited_fragment in (
     "tftp=",
     "bootfile=",
-    "media=cdrom",
     "if=floppy",
     "guest-loader",
 ):
     if prohibited_fragment in semantic_argv:
         raise SystemExit("effective QEMU argv contains prohibited shortcut " + prohibited_fragment)
+if "media=cdrom" in semantic_argv:
+    if not local_source_iso_path:
+        raise SystemExit("effective QEMU argv contains an undeclared CD source")
+    expected_local_source_drive = (
+        "if=ide,format=raw,media=cdrom,readonly=on,file=" + local_source_iso_path
+    )
+    if expected_local_source_drive not in flag_values("-drive"):
+        raise SystemExit("effective QEMU argv does not bind the exact read-only local ISO source")
 
 if flag_values("-machine") != ["q35,accel=tcg"]:
     raise SystemExit("effective QEMU argv does not bind q35 TCG")
@@ -1728,7 +1774,11 @@ block_files = []
 for block in block_devices:
     inserted = block.get("inserted")
     if block.get("removable") and inserted:
-        raise SystemExit("QMP block state contains attached removable media")
+        filename = inserted.get("file")
+        if not filename:
+            filename = inserted.get("image", {}).get("filename")
+        if not local_source_iso_path or filename != local_source_iso_path:
+            raise SystemExit("QMP block state contains undeclared removable media")
     if not isinstance(inserted, dict):
         continue
     filename = inserted.get("file")
@@ -1741,6 +1791,8 @@ if firmware == "uefi":
         raise SystemExit("QMP block state does not bind the exact OVMF CODE/VARS pair")
 if has_install_disk and install_disk_path not in block_files:
     raise SystemExit("QMP block state does not bind the retained install disk")
+if local_source_iso_path and local_source_iso_path not in block_files:
+    raise SystemExit("QMP block state does not bind the exact local ISO source")
 
 rom_queries = [name for name in ("query-option-roms", "x-query-roms") if name in queries]
 if len(rom_queries) != 1 or "return" not in queries[rom_queries[0]]:
@@ -1774,6 +1826,7 @@ record = {
         "device_bootindex_present": any("bootindex=" in value for value in argv),
     },
     "destination_disk": install_disk_path if has_install_disk else None,
+    "local_source_iso_path": local_source_iso_path or None,
     "display_mode": display_mode,
     "seabios_rom_name": pathlib.Path(seabios_path).name if firmware == "seabios" else None,
     "ovmf_code_path": ovmf_code_path if firmware == "uefi" else None,

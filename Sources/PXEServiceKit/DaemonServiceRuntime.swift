@@ -12,17 +12,24 @@ public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
     public var profileID: UUID?
     public var firmware: PXECore.FirmwareMode
     public var durationSeconds: Int
+    /// Explicit source policy for a Windows capture. Local Rufus-style
+    /// captures deliberately bypass SMB admission; authenticated captures
+    /// retain the provider-managed SMB gate. Nil preserves the profile's
+    /// stored policy for older callers.
+    public var windowsSMBMode: PXECore.WindowsSMBProfileMode?
 
     public init(
         imageID: UUID,
         firmware: PXECore.FirmwareMode,
         durationSeconds: Int = 120,
-        profileID: UUID? = nil
+        profileID: UUID? = nil,
+        windowsSMBMode: PXECore.WindowsSMBProfileMode? = nil
     ) {
         self.imageID = imageID
         self.profileID = profileID
         self.firmware = firmware
         self.durationSeconds = durationSeconds
+        self.windowsSMBMode = windowsSMBMode
     }
 }
 
@@ -1539,15 +1546,41 @@ public actor DaemonServiceRuntime {
         )
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
+        let metadataProfiles = try await library.catalogMetadataSnapshot().profiles
+        let qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode?
+        if let qualificationCapture,
+           let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
+           image.classification.family == .windows10 || image.classification.family == .windows11 {
+            guard let profileID = qualificationCapture.profileID,
+                  let profile = metadataProfiles.first(where: { $0.id == profileID }),
+                  profile.imageID == image.id else {
+                throw ServiceError.invalidConfiguration(
+                    "A Windows qualification capture requires an exact profile so its local or authenticated source policy is unambiguous."
+                )
+            }
+            let sourceMode = qualificationCapture.windowsSMBMode ?? profile.windowsSMBMode
+            guard sourceMode == .notRequired || sourceMode == .authenticatedSession else {
+                throw ServiceError.invalidConfiguration(
+                    "Guest/no-password Windows source mode cannot be used by a qualification capture."
+                )
+            }
+            qualificationCaptureSourceMode = sourceMode
+        } else {
+            qualificationCaptureSourceMode = qualificationCapture?.windowsSMBMode
+        }
         let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
         if let qualificationCapture,
            let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
            image.classification.family == .windows11 || image.classification.family == .windows10 {
-            windowsPublicationContexts = try await windowsSessions.prepare(
-                images: [image],
-                serverAddress: payload.address,
-                clientBinding: "qualification-capture"
-            )
+            if qualificationCaptureSourceMode == .notRequired {
+                windowsPublicationContexts = [:]
+            } else {
+                windowsPublicationContexts = try await windowsSessions.prepare(
+                    images: [image],
+                    serverAddress: payload.address,
+                    clientBinding: "qualification-capture"
+                )
+            }
         } else {
             windowsPublicationContexts = try await windowsSessions.prepare(
                 images: WindowsInstallSessionManager.readyWindowsImagesRequiringClientBinding(from: catalog.images),
@@ -1569,7 +1602,8 @@ public actor DaemonServiceRuntime {
             qualificationDimensionsForImage: qualificationDimensionsProvider(),
             qualificationCaptureImageID: qualificationCapture?.imageID,
             qualificationCaptureProfileID: qualificationCapture?.profileID,
-            qualificationCaptureFirmware: qualificationCapture?.firmware
+            qualificationCaptureFirmware: qualificationCapture?.firmware,
+            qualificationCaptureSourceMode: qualificationCaptureSourceMode
         )
         self.publisher = publisher
         _ = try await library.reconcileOperations(publish: { catalog, record in

@@ -295,7 +295,8 @@ enum BootImageScriptFactory {
         kernelArguments: [String]? = nil,
         recipe suppliedRecipe: PXECore.BootRecipe? = nil,
         unattended: Bool = false,
-        unattendedProfileID: UUID? = nil
+        unattendedProfileID: UUID? = nil,
+        windowsSourceMode: PXECore.WindowsSMBProfileMode = .authenticatedSession
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID else { return nil }
@@ -359,7 +360,8 @@ enum BootImageScriptFactory {
                   recipe.installationSourceStrategy == .sessionReadOnlySMB,
                   image.classification.windowsMedia != nil,
                   paths == ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
-                  kernelArguments == nil || kernelArguments == [] else { return nil }
+                  kernelArguments == nil || kernelArguments == [],
+                  windowsSourceMode != .guestLabNonQualifying else { return nil }
             var files = try [
                 PXECore.WIMBootFile(
                     source: PXECore.ManagedRelativePath(assetPrefix + "boot/bcd"),

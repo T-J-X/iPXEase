@@ -24,6 +24,7 @@ public actor BootScriptPublisher {
     private let qualificationCaptureImageID: UUID?
     private let qualificationCaptureProfileID: UUID?
     private let qualificationCaptureFirmware: PXECore.FirmwareMode?
+    private let qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode?
     private var publicationSourceURLs: [UUID: URL] = [:]
 
     public init(
@@ -42,7 +43,8 @@ public actor BootScriptPublisher {
         qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
         qualificationCaptureImageID: UUID? = nil,
         qualificationCaptureProfileID: UUID? = nil,
-        qualificationCaptureFirmware: PXECore.FirmwareMode? = nil
+        qualificationCaptureFirmware: PXECore.FirmwareMode? = nil,
+        qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode? = nil
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         if let trustedReaderGroupID {
@@ -71,6 +73,7 @@ public actor BootScriptPublisher {
         self.qualificationCaptureImageID = qualificationCaptureImageID
         self.qualificationCaptureProfileID = qualificationCaptureProfileID
         self.qualificationCaptureFirmware = qualificationCaptureFirmware
+        self.qualificationCaptureSourceMode = qualificationCaptureSourceMode
     }
 
     init(
@@ -93,7 +96,8 @@ public actor BootScriptPublisher {
         qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
         qualificationCaptureImageID: UUID? = nil,
         qualificationCaptureProfileID: UUID? = nil,
-        qualificationCaptureFirmware: PXECore.FirmwareMode? = nil
+        qualificationCaptureFirmware: PXECore.FirmwareMode? = nil,
+        qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode? = nil
     ) {
         self.libraryRoot = libraryRoot.standardizedFileURL
         self.faultInjector = faultInjector
@@ -115,6 +119,7 @@ public actor BootScriptPublisher {
         self.qualificationCaptureImageID = qualificationCaptureImageID
         self.qualificationCaptureProfileID = qualificationCaptureProfileID
         self.qualificationCaptureFirmware = qualificationCaptureFirmware
+        self.qualificationCaptureSourceMode = qualificationCaptureSourceMode
     }
 
     private func readinessValidator() -> BootReadinessValidator {
@@ -684,7 +689,20 @@ public actor BootScriptPublisher {
                     endpoint: endpoint,
                     requireRecordedIntegrity: true
                 )
-                let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
+                let windowsSourceMode: PXECore.WindowsSMBProfileMode? =
+                    (image.classification.family == .windows10 || image.classification.family == .windows11)
+                    ? (qualificationCaptureSourceMode ?? profile.windowsSMBMode)
+                    : nil
+                if windowsSourceMode == .guestLabNonQualifying {
+                    throw ServiceError.invalidConfiguration(
+                        "Guest/no-password Windows source mode cannot be published."
+                    )
+                }
+                let windowsContext = try windowsPublicationContext(
+                    for: image,
+                    endpoint: endpoint,
+                    sourceMode: windowsSourceMode ?? .authenticatedSession
+                )
                 let entryID = "profile-\(profile.id.uuidString.lowercased())"
                 let unattendedAssets = try collectUnattendedAssets(
                     for: profile,
@@ -700,7 +718,8 @@ public actor BootScriptPublisher {
                           kernelArguments: profile.kernelArguments,
                           recipe: recipe(for: image),
                           unattended: profile.installMode == .automated,
-                          unattendedProfileID: profile.installMode == .automated ? profile.id : nil
+                          unattendedProfileID: profile.installMode == .automated ? profile.id : nil,
+                          windowsSourceMode: windowsSourceMode ?? .authenticatedSession
                       ) else {
                     throw ServiceError.invalidConfiguration(
                         "Boot profile \(profile.name) does not resolve to a publishable Ready image."
@@ -709,15 +728,35 @@ public actor BootScriptPublisher {
                 assets.append(contentsOf: unattendedAssets)
                 if collectedImageIDs.insert(image.id).inserted {
                     assets.append(contentsOf: try collectAssets(for: image, generationRoot: stagingURL))
-                    if let windowsContext {
-                        assets.append(contentsOf: try collectWindowsPublicationAssets(
-                            for: image,
-                            context: windowsContext,
-                            unattendedPayload: profile.installMode == .automated
-                                ? profile.unattendedPayload
-                                : nil,
-                            generationRoot: stagingURL
-                        ))
+                    if let windowsSourceMode {
+                        switch windowsSourceMode {
+                        case .notRequired:
+                            assets.append(contentsOf: try collectWindowsLocalPublicationAssets(
+                                for: image,
+                                unattendedPayload: profile.installMode == .automated
+                                    ? profile.unattendedPayload
+                                    : nil,
+                                generationRoot: stagingURL
+                            ))
+                        case .authenticatedSession:
+                            guard let windowsContext else {
+                                throw ServiceError.invalidConfiguration(
+                                    "A Windows profile using authenticated SMB has no live install-session context."
+                                )
+                            }
+                            assets.append(contentsOf: try collectWindowsPublicationAssets(
+                                for: image,
+                                context: windowsContext,
+                                unattendedPayload: profile.installMode == .automated
+                                    ? profile.unattendedPayload
+                                    : nil,
+                                generationRoot: stagingURL
+                            ))
+                        case .guestLabNonQualifying:
+                            throw ServiceError.invalidConfiguration(
+                                "Guest/no-password Windows source mode cannot be published."
+                            )
+                        }
                     }
                     imageIDs.append(image.id)
                 }
@@ -767,7 +806,11 @@ public actor BootScriptPublisher {
                     endpoint: endpoint,
                     requireRecordedIntegrity: true
                 )
-                let windowsContext = try windowsPublicationContext(for: image, endpoint: endpoint)
+                let windowsContext = try windowsPublicationContext(
+                    for: image,
+                    endpoint: endpoint,
+                    sourceMode: .authenticatedSession
+                )
                 guard readiness.isReady,
                       let bootEntry = try BootImageScriptFactory.makeBootEntry(
                           image,
@@ -1252,11 +1295,13 @@ public actor BootScriptPublisher {
 
     private func windowsPublicationContext(
         for image: ManagedBootImage,
-        endpoint: PXECore.HTTPServerEndpoint
+        endpoint: PXECore.HTTPServerEndpoint,
+        sourceMode: PXECore.WindowsSMBProfileMode
     ) throws -> WindowsBootPublicationContext? {
         guard image.classification.family == .windows10 || image.classification.family == .windows11 else {
             return nil
         }
+        guard sourceMode == .authenticatedSession else { return nil }
         guard windowsWimbootURL != nil,
               let context = windowsPublicationContexts[image.id],
               context.imageID == image.id,
@@ -1321,6 +1366,93 @@ public actor BootScriptPublisher {
             UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
         } ?? context.unattendConfiguration
         if let unattend, !unattend.isEmpty {
+            assets.append(try writeGeneratedAsset(
+                unattend,
+                route: "/assets/\(image.id.uuidString)/session/unattend.xml",
+                relativePath: "\(prefix)/session/unattend.xml",
+                generationRoot: generationRoot
+            ))
+        }
+        return assets
+    }
+
+    /// Builds the same deterministic wimboot/WinPE envelope for the local
+    /// Rufus-style source lane. The guest receives the exact ISO as a read-only
+    /// virtual CD from the transaction launcher; no SMB share or credential is
+    /// created. iPXE remains the first boot transport.
+    func collectWindowsLocalPublicationAssets(
+        for image: ManagedBootImage,
+        unattendedPayload: PXECore.UnattendedInstallPayload? = nil,
+        generationRoot: URL
+    ) throws -> [BootGenerationAsset] {
+        guard image.classification.family == .windows10 || image.classification.family == .windows11,
+              let wimboot = windowsWimbootURL else {
+            throw ServiceError.invalidConfiguration("The local Windows publication resources do not match the image.")
+        }
+        var wimbootMetadata = stat()
+        guard lstat(wimboot.path, &wimbootMetadata) == 0,
+              wimbootMetadata.st_mode & S_IFMT == S_IFREG,
+              wimbootMetadata.st_nlink == 1,
+              wimbootMetadata.st_size > 0,
+              wimbootMetadata.st_size <= 16 * 1_024 * 1_024 else {
+            throw ServiceError.invalidConfiguration("The verified wimboot runtime is missing or invalid.")
+        }
+        let prefix = "Payloads/\(image.id.uuidString)/assets"
+        let wimbootPath = "\(prefix)/runtime/wimboot"
+        var assets = [BootGenerationAsset(
+            route: "/assets/\(image.id.uuidString)/runtime/wimboot",
+            relativePath: wimbootPath,
+            byteCount: Int64(wimbootMetadata.st_size),
+            sha256: try bootPublicationSHA256(of: wimboot)
+        )]
+        try snapshotFile(
+            wimboot,
+            relativePath: wimbootPath,
+            generationRoot: generationRoot,
+            expectedByteCount: Int64(wimbootMetadata.st_size),
+            expectedSHA256: assets[0].sha256
+        )
+
+        let batch = [
+            "@echo off",
+            "setlocal EnableExtensions",
+            "wpeinit",
+            "set \"PXE_SOURCE=\"",
+            "for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %%D:\\setup.exe set \"PXE_SOURCE=%%D\"",
+            "if not defined PXE_SOURCE (",
+            "  echo PXEase could not find the local Windows ISO source.",
+            "  pause",
+            "  wpeutil reboot",
+            "  exit /b 1",
+            ")",
+            "if exist unattend.xml (",
+            "  \"%PXE_SOURCE%\\setup.exe\" /unattend:unattend.xml",
+            ") else (",
+            "  \"%PXE_SOURCE%\\setup.exe\"",
+            ")",
+            "if errorlevel 1 (",
+            "  echo Windows Setup exited with error %errorlevel%.",
+            "  pause",
+            ")",
+            "exit /b %errorlevel%",
+            "",
+        ].joined(separator: "\r\n")
+        let winpeshl = "[LaunchApps]\r\ninstall.bat\r\n"
+        assets.append(try writeGeneratedAsset(
+            Data(batch.utf8),
+            route: "/assets/\(image.id.uuidString)/session/install.bat",
+            relativePath: "\(prefix)/session/install.bat",
+            generationRoot: generationRoot
+        ))
+        assets.append(try writeGeneratedAsset(
+            Data(winpeshl.utf8),
+            route: "/assets/\(image.id.uuidString)/session/winpeshl.ini",
+            relativePath: "\(prefix)/session/winpeshl.ini",
+            generationRoot: generationRoot
+        ))
+        if let unattend = unattendedPayload.flatMap({
+            UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
+        }) {
             assets.append(try writeGeneratedAsset(
                 unattend,
                 route: "/assets/\(image.id.uuidString)/session/unattend.xml",
