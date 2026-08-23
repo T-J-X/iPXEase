@@ -849,6 +849,20 @@ enum StudioProfileEditorPolicy {
         return reference.adapter.isConfigurationAvailable ? nil : reference.adapter.availabilityHelp
     }
 
+    static func automatedInstallManifestOptions(
+        for image: StudioBootImage?
+    ) -> [PXECore.AutomatedInstallConfigurationReference] {
+        guard let image, image.readiness == .ready else { return [] }
+        guard let reference = automatedInstallReference(for: image) else { return [] }
+        return [reference]
+    }
+
+    static func automatedInstallManifestTitle(
+        _ reference: PXECore.AutomatedInstallConfigurationReference
+    ) -> String {
+        "\(reference.adapter.displayName) · \(reference.recipePack.packID) \(reference.recipePack.version)"
+    }
+
     /// Resolves automation from deterministic import facts only. A Gemma
     /// assessment may suggest those facts for review, but cannot create a
     /// signed recipe identity or unlock publication by itself.
@@ -1309,7 +1323,7 @@ struct StudioProfileEditor: View {
     }
 
     private var selectedAutomatedReference: PXECore.AutomatedInstallConfigurationReference? {
-        StudioProfileEditorPolicy.automatedInstallReference(for: selectedImage)
+        StudioProfileEditorPolicy.automatedInstallManifestOptions(for: selectedImage).first
     }
 
     private var selectedAutomatedRecommendation: StudioAutomatedInstallRecommendation? {
@@ -1696,6 +1710,26 @@ struct StudioProfileEditor: View {
                         )
                         .foregroundStyle(StudioPalette.amber)
                     }
+                    if profile.installMode == .automated {
+                        let manifests = StudioProfileEditorPolicy.automatedInstallManifestOptions(for: selectedImage)
+                        Picker("Configuration manifest", selection: Binding(
+                            get: { profile.automatedInstall },
+                            set: { profile.automatedInstall = $0 }
+                        )) {
+                            Text("Select a manifest").tag(Optional<PXECore.AutomatedInstallConfigurationReference>.none)
+                            ForEach(manifests, id: \.self) { manifest in
+                                Text(StudioProfileEditorPolicy.automatedInstallManifestTitle(manifest))
+                                    .tag(Optional(manifest))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("profiles.editor.automatedManifest")
+                        if let manifest = profile.automatedInstall {
+                            Text("Exact bundle: \(manifest.bundleAsset.relativePath.rawValue) · SHA-256 \(manifest.bundleAsset.sha256.prefix(12))…")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 } header: {
                     Text("Installation")
                 } footer: {
@@ -1990,11 +2024,12 @@ struct StudioProfileInspector: View {
                 )
                 if profile.installMode == .automated {
                     StudioNotice(
-                        title: "Automation unavailable",
-                        detail: profile.automatedInstall?.adapter.availabilityHelp
-                            ?? "This draft has no supported hash-bound configuration adapter.",
-                        symbol: "lock.trianglebadge.exclamationmark",
-                        tint: StudioPalette.amber
+                        title: profile.automatedInstall == nil ? "Automation manifest unavailable" : "Automation manifest",
+                        detail: profile.automatedInstall.map {
+                            "Selected \(StudioProfileEditorPolicy.automatedInstallManifestTitle($0)); the exact signed bundle is bound to this profile. Client publication remains a separate qualification gate."
+                        } ?? "Select an exact signed, hash-bound configuration manifest for this imported image.",
+                        symbol: profile.automatedInstall == nil ? "lock.trianglebadge.exclamationmark" : "checkmark.shield.fill",
+                        tint: profile.automatedInstall == nil ? StudioPalette.amber : StudioPalette.mint
                     )
                 }
                 if let publicationFailure {

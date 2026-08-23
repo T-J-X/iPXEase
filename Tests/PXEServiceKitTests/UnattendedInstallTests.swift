@@ -120,6 +120,51 @@ struct UnattendedInstallTests {
         #expect(autoXmlData == xmlData)
     }
 
+    @Test("Windows unattended profile binds Admin, blank password, OOBE switches, and every compatibility override")
+    func windowsUnattendProfileOptionsAreSerialized() throws {
+        let overrides = WindowsCompatibilityOverrides(
+            bypassTPMCheck: true,
+            bypassSecureBootCheck: true,
+            bypassRAMCheck: true,
+            bypassStorageCheck: true,
+            bypassCPUCheck: true,
+            preventDeviceEncryption: true
+        )
+        let config = WindowsUnattendConfiguration(
+            localAccountUsername: "Admin",
+            localAccountFullName: "Administrator",
+            localAccountPassword: "",
+            hideEULAPage: true,
+            hideLocalAccountScreen: true,
+            hideOnlineAccountScreens: true,
+            hideWirelessSetupInOOBE: true,
+            autoLogon: true,
+            compatibilityOverrides: overrides,
+            firstLogonCommands: ["cmd /c echo PXE_WINDOWS_UNATTENDED_COMPLETE > C:\\pxease-windows-unattended.txt"]
+        )
+        let payload = UnattendedInstallPayload.windowsUnattend(config)
+        let xmlData = try #require(
+            UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml")
+        )
+        let xml = try #require(String(data: xmlData, encoding: .utf8))
+
+        #expect(xml.contains("<Name>Admin</Name>"))
+        #expect(xml.contains("<Group>Administrators</Group>"))
+        #expect(xml.contains("<Value></Value>"))
+        #expect(xml.contains("<HideEULAPage>true</HideEULAPage>"))
+        #expect(xml.contains("<HideLocalAccountScreen>true</HideLocalAccountScreen>"))
+        #expect(xml.contains("<HideOnlineAccountScreens>true</HideOnlineAccountScreens>"))
+        #expect(xml.contains("<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>"))
+        #expect(xml.contains("<AutoLogon>"))
+        #expect(xml.contains("BypassTPMCheck"))
+        #expect(xml.contains("BypassSecureBootCheck"))
+        #expect(xml.contains("BypassRAMCheck"))
+        #expect(xml.contains("BypassStorageCheck"))
+        #expect(xml.contains("BypassCPUCheck"))
+        #expect(xml.contains("PreventDeviceEncryption"))
+        #expect(xml.contains("PXE_WINDOWS_UNATTENDED_COMPLETE"))
+    }
+
     @Test("Test Windows Unattended Session Storage in UnattendedSessionManager")
     func testWindowsSessionStorage() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

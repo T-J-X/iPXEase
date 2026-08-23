@@ -736,6 +736,9 @@ public actor BootScriptPublisher {
                                 unattendedPayload: profile.installMode == .automated
                                     ? profile.unattendedPayload
                                     : nil,
+                                unattendedProfileID: profile.installMode == .automated
+                                    ? profile.id
+                                    : nil,
                                 generationRoot: stagingURL
                             ))
                         case .authenticatedSession:
@@ -750,6 +753,9 @@ public actor BootScriptPublisher {
                                 unattendedPayload: profile.installMode == .automated
                                     ? profile.unattendedPayload
                                     : nil,
+                                unattendedProfileID: profile.installMode == .automated
+                                    ? profile.id
+                                    : nil,
                                 generationRoot: stagingURL
                             ))
                         case .guestLabNonQualifying:
@@ -759,6 +765,26 @@ public actor BootScriptPublisher {
                         }
                     }
                     imageIDs.append(image.id)
+                } else if profile.installMode == .automated,
+                          let unattendedPayload = profile.unattendedPayload,
+                          let windowsSourceMode {
+                    // Base image assets are shared by profiles, but the
+                    // answer file is profile-bound. A manual profile can be
+                    // encountered before an unattended profile for the same
+                    // ISO; collect the latter's unique asset explicitly.
+                    switch windowsSourceMode {
+                    case .notRequired, .authenticatedSession:
+                        assets.append(try collectWindowsUnattendAsset(
+                            for: image,
+                            profileID: profile.id,
+                            payload: unattendedPayload,
+                            generationRoot: stagingURL
+                        ))
+                    case .guestLabNonQualifying:
+                        throw ServiceError.invalidConfiguration(
+                            "Guest/no-password Windows source mode cannot be published."
+                        )
+                    }
                 }
                 let filename = "\(profile.id.uuidString).ipxe"
                 let relativePath = "Profiles/\(filename)"
@@ -1320,6 +1346,7 @@ public actor BootScriptPublisher {
         for image: ManagedBootImage,
         context: WindowsBootPublicationContext,
         unattendedPayload: PXECore.UnattendedInstallPayload? = nil,
+        unattendedProfileID: UUID? = nil,
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         guard let wimboot = windowsWimbootURL,
@@ -1366,10 +1393,13 @@ public actor BootScriptPublisher {
             UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
         } ?? context.unattendConfiguration
         if let unattend, !unattend.isEmpty {
+            let filename = unattendedProfileID.map {
+                "unattend-\($0.uuidString).xml"
+            } ?? "unattend.xml"
             assets.append(try writeGeneratedAsset(
                 unattend,
-                route: "/assets/\(image.id.uuidString)/session/unattend.xml",
-                relativePath: "\(prefix)/session/unattend.xml",
+                route: "/assets/\(image.id.uuidString)/session/\(filename)",
+                relativePath: "\(prefix)/session/\(filename)",
                 generationRoot: generationRoot
             ))
         }
@@ -1383,6 +1413,7 @@ public actor BootScriptPublisher {
     func collectWindowsLocalPublicationAssets(
         for image: ManagedBootImage,
         unattendedPayload: PXECore.UnattendedInstallPayload? = nil,
+        unattendedProfileID: UUID? = nil,
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         guard image.classification.family == .windows10 || image.classification.family == .windows11,
@@ -1456,14 +1487,41 @@ public actor BootScriptPublisher {
         if let unattend = unattendedPayload.flatMap({
             UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
         }) {
+            let filename = unattendedProfileID.map {
+                "unattend-\($0.uuidString).xml"
+            } ?? "unattend.xml"
             assets.append(try writeGeneratedAsset(
                 unattend,
-                route: "/assets/\(image.id.uuidString)/session/unattend.xml",
-                relativePath: "\(prefix)/session/unattend.xml",
+                route: "/assets/\(image.id.uuidString)/session/\(filename)",
+                relativePath: "\(prefix)/session/\(filename)",
                 generationRoot: generationRoot
             ))
         }
         return assets
+    }
+
+    private func collectWindowsUnattendAsset(
+        for image: ManagedBootImage,
+        profileID: UUID,
+        payload: PXECore.UnattendedInstallPayload,
+        generationRoot: URL
+    ) throws -> BootGenerationAsset {
+        guard image.classification.family == .windows10 || image.classification.family == .windows11,
+              case .windowsUnattend = payload,
+              let data = UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"),
+              !data.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "A Windows unattended profile has no serializable answer-file payload."
+            )
+        }
+        let filename = "unattend-\(profileID.uuidString).xml"
+        let prefix = "Payloads/\(image.id.uuidString)/assets/session"
+        return try writeGeneratedAsset(
+            data,
+            route: "/assets/\(image.id.uuidString)/session/\(filename)",
+            relativePath: "\(prefix)/\(filename)",
+            generationRoot: generationRoot
+        )
     }
 
     private func writeGeneratedAsset(

@@ -385,9 +385,12 @@ enum BootImageScriptFactory {
                 ),
             ]
             if unattended {
+                let unattendedFilename = unattendedProfileID.map {
+                    "unattend-\($0.uuidString).xml"
+                } ?? "unattend.xml"
                 files.append(
                     try PXECore.WIMBootFile(
-                        source: PXECore.ManagedRelativePath(assetPrefix + "session/unattend.xml"),
+                        source: PXECore.ManagedRelativePath(assetPrefix + "session/\(unattendedFilename)"),
                         destinationName: "unattend.xml"
                     )
                 )

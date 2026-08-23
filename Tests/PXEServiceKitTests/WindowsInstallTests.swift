@@ -671,18 +671,37 @@ struct WindowsInstallTests {
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
         #expect(assets.contains { $0.route.hasSuffix("/session/unattend.xml") })
 
+        let profileID = UUID()
+        let profileGeneration = fixture.root.appendingPathComponent("WindowsUnattendedProfileAssetSealing", isDirectory: true)
+        try FileManager.default.createDirectory(at: profileGeneration, withIntermediateDirectories: true)
+        let profileAssets = try await publisher.collectWindowsPublicationAssets(
+            for: fixture.image,
+            context: context,
+            unattendedPayload: payload,
+            unattendedProfileID: profileID,
+            generationRoot: profileGeneration
+        )
+        let profileFilename = "unattend-\(profileID.uuidString).xml"
+        let sealedProfileUnattend = try Data(contentsOf: profileGeneration.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/\(profileFilename)"
+        ))
+        #expect(sealedProfileUnattend == unattendData)
+        #expect(profileAssets.contains { $0.route.hasSuffix("/session/\(profileFilename)") })
+
         // Check boot entry contains unattend.xml
         let entry = try #require(try BootImageScriptFactory.makeBootEntry(
             fixture.image,
             endpoint: fixture.endpoint,
             libraryRoot: fixture.root,
-            unattended: true
+            unattended: true,
+            unattendedProfileID: profileID
         ))
         guard case .windows(_, let files) = entry.payload else {
             Issue.record("Expected .windows payload")
             return
         }
         #expect(files.contains { $0.destinationName == "unattend.xml" })
+        #expect(files.contains { $0.source.rawValue.hasSuffix("/session/\(profileFilename)") })
     }
 
     @Test("guest SMB admission fails closed before mounting or creating a share")
