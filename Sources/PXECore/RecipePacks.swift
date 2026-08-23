@@ -876,19 +876,20 @@ public extension RecipePackManifest {
         return Data((lines.joined(separator: "\n") + "\n").utf8)
     }()
 
-    /// A deliberately non-qualifying Windows lab draft. It is useful for
-    /// validating WinPE/Setup wiring in a disposable VM, but it does not
-    /// contain an SMB credential and cannot unlock the authenticated Q2
-    /// provider. The blank local account and LabConfig compatibility values
-    /// are intentionally scoped to this draft only.
-    static let builtInWindowsUnattendLabAssetPath = try! ManagedRelativePath(
-        "automation/windows/unattend-lab.xml"
+    /// A hash-bound Windows answer-file template for the unattended
+    /// qualification lane. The profile editor serializes the selected
+    /// profile options into the private seed used by a local transaction;
+    /// this immutable pack asset supplies the matching declarative recipe
+    /// identity. It contains no SMB credential and does not unlock Q2
+    /// publication by itself.
+    static let builtInWindowsUnattendQualificationAssetPath = try! ManagedRelativePath(
+        "automation/windows/unattend-qualification.xml"
     )
 
-    static let builtInWindowsUnattendLabAssetData: Data = {
+    static let builtInWindowsUnattendQualificationAssetData: Data = {
         let lines = [
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
-            "<!-- PXEase lab draft: not Q2 evidence; no SMB credential; disposable VM only. -->",
+            "<!-- PXEase Windows unattended qualification template; profile-bound seed generation supplies the selected options; no SMB credential. -->",
             "<unattend xmlns=\"urn:schemas-microsoft-com:unattend\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">",
             "  <settings pass=\"windowsPE\">",
             "    <component name=\"Microsoft-Windows-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">",
@@ -905,7 +906,7 @@ public extension RecipePackManifest {
             "    <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">",
             "      <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>",
             "      <UserAccounts><LocalAccounts><LocalAccount wcm:action=\"add\"><Name>Admin</Name><Group>Administrators</Group><DisplayName>Administrator</DisplayName><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>",
-            "      <FirstLogonCommands><SynchronousCommand wcm:action=\"add\"><Order>1</Order><CommandLine>cmd /c echo PXE_LAB_UNATTENDED_COMPLETE ^> C:\\pxease-lab-installed.txt</CommandLine></SynchronousCommand></FirstLogonCommands>",
+            "      <FirstLogonCommands><SynchronousCommand wcm:action=\"add\"><Order>1</Order><CommandLine>cmd /c echo PXE_WINDOWS_UNATTENDED_COMPLETE ^> C:\\pxease-windows-unattended.txt</CommandLine></SynchronousCommand></FirstLogonCommands>",
             "    </component>",
             "  </settings>",
             "</unattend>",
@@ -917,8 +918,8 @@ public extension RecipePackManifest {
         switch path {
         case builtInUbuntuAutoinstallAssetPath:
             builtInUbuntuAutoinstallAssetData
-        case builtInWindowsUnattendLabAssetPath:
-            builtInWindowsUnattendLabAssetData
+        case builtInWindowsUnattendQualificationAssetPath:
+            builtInWindowsUnattendQualificationAssetData
         default:
             nil
         }
@@ -945,15 +946,16 @@ public extension RecipePackManifest {
         )
     }
 
-    /// Returns the explicitly non-qualifying Windows unattended lab draft.
-    /// Its adapter remains blocked until the full Windows Q2 route is
-    /// qualified, so selecting it can only create a disabled test profile.
-    static func builtInWindowsUnattendedLabReference() throws -> AutomatedInstallConfigurationReference {
+    /// Returns the Windows unattended qualification reference. The adapter
+    /// remains publication-gated until the full Windows Q2 route is
+    /// qualified, but the exact profile can be prepared and exercised by the
+    /// bounded local transaction runner.
+    static func builtInWindowsUnattendedQualificationReference() throws -> AutomatedInstallConfigurationReference {
         let archive = try RecipePackArchive.bundled(.builtInCore)
         guard let bundleAsset = builtInCore.supportAssets.first(where: {
-            $0.relativePath == builtInWindowsUnattendLabAssetPath
+            $0.relativePath == builtInWindowsUnattendQualificationAssetPath
         }) else {
-            throw RecipePackError.supportAssetInvalid(builtInWindowsUnattendLabAssetPath.rawValue)
+            throw RecipePackError.supportAssetInvalid(builtInWindowsUnattendQualificationAssetPath.rawValue)
         }
         return AutomatedInstallConfigurationReference(
             adapter: .windowsUnattend,
@@ -966,7 +968,7 @@ public extension RecipePackManifest {
         )
     }
 
-    /// Maps verified import output to an available bundled automation route.
+    /// Maps verified import output to a bundled, hash-bound automation route.
     /// Family inference alone is never sufficient: the deterministic importer
     /// must also retain the exact signed recipe identity.
     static func builtInAutomatedInstallReference(
@@ -977,7 +979,7 @@ public extension RecipePackManifest {
         case (.ubuntu, "org.pxestudio.ubuntu.lts"):
             try builtInUbuntuAutomatedInstallReference()
         case (.windows, "org.pxestudio.windows11.ltsc2024"):
-            try builtInWindowsUnattendedLabReference()
+            try builtInWindowsUnattendedQualificationReference()
         default:
             nil
         }
@@ -1090,16 +1092,19 @@ public extension RecipePackManifest {
         ]
         return RecipePackManifest(
             packID: "org.pxestudio.core",
-            version: SemanticVersion("1.2.0")!,
+            // The Windows unattended support asset is part of the immutable
+            // pack identity. Bump the pack whenever its bytes change so an
+            // imported ISO can never retain a stale recipe-pack digest.
+            version: SemanticVersion("1.3.0")!,
             createdAt: Date(timeIntervalSince1970: 1_785_283_200),
             provenance: "Bundled PXECore recipe manifest",
             publisherID: "org.pxestudio",
             minimumAppVersion: SemanticVersion("0.1.0")!,
             trustPolicy: .bundledApplicationSeal,
-            releaseNotes: "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows plus a hash-bound Ubuntu NoCloud asset and explicit detection-only Linux and derivative recipes.",
+            releaseNotes: "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows, hash-bound Ubuntu and Windows unattended assets, and explicit detection-only Linux and derivative recipes.",
             supersedes: RecipePackVersionReference(
                 packID: "org.pxestudio.core",
-                version: SemanticVersion("1.1.0")!
+                version: SemanticVersion("1.2.0")!
             ),
             recipes: BootRecipeManifest.builtIn.recipes,
             supportAssets: [
@@ -1109,9 +1114,9 @@ public extension RecipePackManifest {
                     sha256: RecipePackVerifier.sha256(builtInUbuntuAutoinstallAssetData)
                 ),
                 .init(
-                    relativePath: builtInWindowsUnattendLabAssetPath,
-                    byteCount: Int64(builtInWindowsUnattendLabAssetData.count),
-                    sha256: RecipePackVerifier.sha256(builtInWindowsUnattendLabAssetData)
+                    relativePath: builtInWindowsUnattendQualificationAssetPath,
+                    byteCount: Int64(builtInWindowsUnattendQualificationAssetData.count),
+                    sha256: RecipePackVerifier.sha256(builtInWindowsUnattendQualificationAssetData)
                 )
             ],
             fixtures: fixtures

@@ -39,8 +39,8 @@ struct StudioBootProfilesView: View {
                             title: "No boot profiles",
                             detail: profileCreationImages.isEmpty
                                 ? "Import media before creating a boot profile. A profile draft can be saved before publication qualification."
-                                : "Media is available. Create a manual profile draft or a qualified client-menu entry.",
-                            actionTitle: profileCreationImages.isEmpty ? "Import ISO" : "New Profile"
+                                : "Media is available. Create a profile and choose Manual or Unattended in the editor.",
+                            actionTitle: profileCreationImages.isEmpty ? "Import ISO" : "Create Profile"
                         ) {
                             if let profile = newProfile() {
                                 editorContext = StudioProfileEditorContext(profile: profile)
@@ -152,26 +152,18 @@ struct StudioBootProfilesView: View {
 
             HStack {
                 Menu {
-                    Button("New Attended Profile", systemImage: "person.crop.circle") {
+                    Button("Create Profile", systemImage: "plus.rectangle") {
                         if let profile = newProfile() {
                             editorContext = StudioProfileEditorContext(profile: profile)
                         }
                     }
-                    if !windowsProfileCreationImages.isEmpty {
-                        Divider()
-                        Button("New Windows Unattended Lab Draft", systemImage: "gearshape.2") {
-                            if let profile = newWindowsProfile(mode: .automated) {
-                                editorContext = StudioProfileEditorContext(profile: profile)
-                            }
-                        }
-                    }
                 } label: {
-                    Label("New Profile", systemImage: "plus")
+                    Label("Create Profile", systemImage: "plus")
                 }
                 .disabled(!model.canEditProfiles || profileCreationImages.isEmpty)
                 .help(profileCreationImages.isEmpty
                     ? "Import media before creating a profile"
-                    : "Create an attended profile or a disabled Windows unattended qualification profile")
+                    : "Create a profile for any imported image")
 
             }
         }
@@ -562,18 +554,9 @@ struct StudioBootProfilesView: View {
         }
     }
 
-    private var windowsProfileCreationImages: [StudioBootImage] {
-        profileCreationImages.filter { $0.family.coreFamily == .windows }
-    }
-
     private func newProfile() -> PXECore.BootProfile? {
         guard let image = profileCreationImages.first else { return nil }
         return newProfile(for: image, mode: .manual)
-    }
-
-    private func newWindowsProfile(mode: PXECore.BootInstallMode) -> PXECore.BootProfile? {
-        guard let image = windowsProfileCreationImages.first else { return nil }
-        return newProfile(for: image, mode: mode)
     }
 
     private func newProfile(
@@ -581,13 +564,11 @@ struct StudioBootProfilesView: View {
         mode: PXECore.BootInstallMode
     ) -> PXECore.BootProfile {
         let isReady = image.readiness == .ready
-        let isWindows = image.family.coreFamily == .windows
-        let isUnattendedWindowsDraft = mode == .automated && isWindows
         return PXECore.BootProfile(
-            name: isUnattendedWindowsDraft ? "\(image.name) — Unattended qualification" : "\(image.name) — Attended",
+            name: "\(image.name) — Profile",
             imageID: image.id,
-            isEnabled: isReady && !isUnattendedWindowsDraft,
-            isDefault: isReady && !isUnattendedWindowsDraft
+            isEnabled: isReady,
+            isDefault: isReady
                 && !model.snapshot.profiles.contains(where: { $0.isEnabled && $0.isDefault }),
             sortOrder: model.snapshot.profiles.count,
             timeoutSeconds: 8,
@@ -597,11 +578,11 @@ struct StudioBootProfilesView: View {
             // Windows profiles start in the Rufus-style local-media lane. The
             // authenticated SMB route remains an explicit choice in the
             // separate Source access tab for the Q2 network transaction.
-            windowsSMBMode: isWindows ? .notRequired : .authenticatedSession,
-            automatedInstall: isUnattendedWindowsDraft
+            windowsSMBMode: image.family.coreFamily == .windows ? .notRequired : .authenticatedSession,
+            automatedInstall: mode == .automated
                 ? StudioProfileEditorPolicy.automatedInstallReference(for: image)
                 : nil,
-            unattendedPayload: isWindows
+            unattendedPayload: image.family.coreFamily == .windows
                 ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration())
                 : nil,
             customization: StudioProfileEditorPolicy.customizationDraft(for: image)
@@ -865,7 +846,7 @@ enum StudioProfileEditorPolicy {
         guard let reference = profile.automatedInstall else {
             return "Automated installation requires a supported, hash-bound configuration adapter."
         }
-        return reference.adapter.isPublicationAvailable ? nil : reference.adapter.availabilityHelp
+        return reference.adapter.isConfigurationAvailable ? nil : reference.adapter.availabilityHelp
     }
 
     /// Resolves automation from deterministic import facts only. A Gemma
@@ -1279,7 +1260,7 @@ struct StudioProfileEditor: View {
         guard let reference = profile.automatedInstall else {
             return "Automated installation requires a supported, hash-bound configuration adapter."
         }
-        guard reference.adapter.isPublicationAvailable else {
+        guard reference.adapter.isConfigurationAvailable else {
             return reference.adapter.availabilityHelp
         }
         guard reference == selectedAutomatedReference else {
@@ -1295,7 +1276,7 @@ struct StudioProfileEditor: View {
             && (!profile.isEnabled || !profile.allowedFirmware.isEmpty)
             && (!customScriptDraftEnabled || !profile.isEnabled)
             && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && (automationUnavailableReason == nil || isWindowsUnattendedLabDraft)
+            && automationUnavailableReason == nil
             && (!windowsPasswordEnabled || !windowsConfiguration().localAccountPassword.isEmpty)
             && (
                 profile.windowsSMBMode == .authenticatedSession
@@ -1339,24 +1320,12 @@ struct StudioProfileEditor: View {
         automatedAvailability?.isAvailable == true && selectedAutomatedReference != nil
     }
 
-    private var isWindowsUnattendedLabDraft: Bool {
-        selectedImageFamily == .windows
-            && profile.installMode == .automated
-            && profile.automatedInstall?.adapter == .windowsUnattend
-            && !profile.isEnabled
-            && !profile.isDefault
-    }
-
     private var automatedDraftSelectionIsAllowed: Bool {
         automatedSelectionIsAvailable
-            || (selectedImageFamily == .windows && selectedAutomatedReference != nil)
     }
 
     private var automatedAvailabilityHelp: String {
         guard automatedAvailability?.isAvailable == true else {
-            if selectedImageFamily == .windows, selectedAutomatedReference != nil {
-                return "Windows Unattended is available as a disabled qualification profile. It may exercise WinPE/Setup in a disposable VM with a blank local Admin account and compatibility skips, but guest/no-password SMB is not authenticated Q2 evidence and cannot be published."
-            }
             return automatedAvailability?.help
                 ?? "No automated-install adapter is available for this operating-system family."
         }
@@ -1648,11 +1617,9 @@ struct StudioProfileEditor: View {
 
                     Text(
                         profile.installMode == .automated
-                            ? (selectedImageFamily == .windows
-                                ? "Unattended — a Windows qualification profile for repeatable WinPE/Setup testing."
-                                : "Automatic — the client installs without interactive prompts.")
+                            ? "Unattended — the client installs without interactive prompts using the selected verified configuration."
                             : (selectedImageFamily == .windows
-                                ? "Attended — the client opens Windows WinPE/Setup for operator-driven installation."
+                                ? "Manual — the client opens Windows WinPE/Setup for operator-driven installation."
                                 : "Manual — the client opens the interactive installer or live environment.")
                     )
                     .font(.caption)
@@ -1676,13 +1643,6 @@ struct StudioProfileEditor: View {
                                 : "lock.trianglebadge.exclamationmark"
                         )
                         .foregroundStyle(automatedSelectionIsAvailable ? StudioPalette.mint : StudioPalette.amber)
-                        if isWindowsUnattendedLabDraft {
-                            Label(
-                                "The blank local Admin account and compatibility skips are independent from SMB credentials and do not satisfy Q2.",
-                                systemImage: "exclamationmark.shield.fill"
-                            )
-                            .foregroundStyle(StudioPalette.amber)
-                        }
                     }
 
                     windowsSetupOptionsSection
@@ -1739,7 +1699,7 @@ struct StudioProfileEditor: View {
                 } header: {
                     Text("Installation")
                 } footer: {
-                    Text("Automated options appear only when their OS-specific publication, recovery, and qualification path is available. PXEase never silently falls back from Automated to Manual.")
+                    Text("Unattended options appear when the imported image has an exact verified configuration. Client publication qualification is evaluated separately, and PXEase never silently falls back to Manual.")
                 }
 
                 if selectedImageFamily == .windows {

@@ -671,6 +671,13 @@ public actor BootScriptPublisher {
                 guard let image = imageByID[profile.imageID] else {
                     throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
                 }
+                // Profile configuration and client-menu qualification are
+                // separate gates. An enabled Windows profile may be retained
+                // for local or qualification use while its image is still
+                // excluded from the durable production menu.
+                guard publicationBlockReason(for: image, generationID: generationID) == nil else {
+                    continue
+                }
                 let readiness = readinessValidator().assess(
                     image: image,
                     libraryRoot: libraryRoot,
@@ -706,6 +713,9 @@ public actor BootScriptPublisher {
                         assets.append(contentsOf: try collectWindowsPublicationAssets(
                             for: image,
                             context: windowsContext,
+                            unattendedPayload: profile.installMode == .automated
+                                ? profile.unattendedPayload
+                                : nil,
                             generationRoot: stagingURL
                         ))
                     }
@@ -916,7 +926,7 @@ public actor BootScriptPublisher {
             guard let image = images[profile.imageID] else {
                 throw ServiceError.invalidConfiguration("A boot profile references a missing image.")
             }
-            if let reason = BootInstallPublicationPolicy.blockReason(for: profile) {
+            if let reason = BootInstallPublicationPolicy.configurationBlockReason(for: profile) {
                 throw ServiceError.invalidConfiguration(reason.serviceMessage)
             }
             guard profile.customScript == nil else {
@@ -929,7 +939,8 @@ public actor BootScriptPublisher {
             // enabled non-Ready mutations are rejected by CatalogMetadataStore,
             // but an already-active profile must be omitted here so a retry can
             // publish a reduced (or empty) generation and revoke its old route.
-            guard publicationBlockReason(for: image, generationID: generationID) == nil, image.state == .ready else { continue }
+            guard publicationBlockReason(for: image, generationID: generationID) == nil,
+                  image.state == .ready else { continue }
             let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
                 switch firmware {
                 case .bios: .legacyBIOS
@@ -1167,13 +1178,24 @@ public actor BootScriptPublisher {
     ) throws -> [BootGenerationAsset] {
         guard profile.installMode == .automated else { return [] }
         guard let reference = profile.automatedInstall,
-              reference.adapter == .ubuntuAutoinstall,
               recipePackID == reference.recipePack.packID,
               recipePackVersion == reference.recipePack.version.description,
               recipePackManifestSHA256 == reference.recipePackManifestSHA256 else {
             throw ServiceError.invalidConfiguration(
-                "The automated Ubuntu profile is not bound to the active recipe-pack identity."
+                "The unattended profile is not bound to the active recipe-pack identity."
             )
+        }
+
+        // Windows carries its signed answer-file payload in the session
+        // assets assembled for the selected profile. It does not use the
+        // Ubuntu NoCloud HTTP asset pair below.
+        guard reference.adapter == .ubuntuAutoinstall else {
+            guard reference.adapter == .windowsUnattend else {
+                throw ServiceError.invalidConfiguration(
+                    "The unattended profile uses an unsupported configuration adapter."
+                )
+            }
+            return []
         }
 
         let assetRoot = libraryRoot
@@ -1193,7 +1215,7 @@ public actor BootScriptPublisher {
         let sourceDigest = try bootPublicationSHA256(of: sourceURL)
         guard sourceDigest == reference.bundleAsset.sha256 else {
             throw ServiceError.invalidConfiguration(
-                "The automated Ubuntu bundle changed after its recipe-pack validation."
+                "The Ubuntu unattended bundle changed after its recipe-pack validation."
             )
         }
 
@@ -1252,6 +1274,7 @@ public actor BootScriptPublisher {
     func collectWindowsPublicationAssets(
         for image: ManagedBootImage,
         context: WindowsBootPublicationContext,
+        unattendedPayload: PXECore.UnattendedInstallPayload? = nil,
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         guard let wimboot = windowsWimbootURL,
@@ -1294,7 +1317,10 @@ public actor BootScriptPublisher {
             relativePath: "\(prefix)/session/winpeshl.ini",
             generationRoot: generationRoot
         ))
-        if let unattend = context.unattendConfiguration, !unattend.isEmpty {
+        let unattend = unattendedPayload.flatMap {
+            UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
+        } ?? context.unattendConfiguration
+        if let unattend, !unattend.isEmpty {
             assets.append(try writeGeneratedAsset(
                 unattend,
                 route: "/assets/\(image.id.uuidString)/session/unattend.xml",

@@ -164,12 +164,28 @@ public enum AutomatedInstallAdapter: String, Codable, CaseIterable, Hashable, Se
 
     public var isPublicationAvailable: Bool { publicationBlockReason == nil }
 
+    /// Indicates that the imported image can carry a complete, exact
+    /// unattended configuration reference in a profile. This is deliberately
+    /// separate from production client-menu publication: a profile may be
+    /// prepared and enabled for local/qualification use before its full
+    /// firmware-to-installer route is qualified.
+    public var isConfigurationAvailable: Bool {
+        switch self {
+        case .ubuntuAutoinstall, .windowsUnattend:
+            true
+        case .debianPreseed, .fedoraKickstart, .ignition:
+            false
+        }
+    }
+
     public var availabilityHelp: String {
         switch self {
         case .ubuntuAutoinstall:
-            "Ubuntu autoinstall is available only through the signed, hash-bound NoCloud bundle and immutable boot-generation route."
-        case .debianPreseed, .fedoraKickstart, .ignition, .windowsUnattend:
-            "\(displayName) configuration can be prepared as a signed, hash-bound bundle, but its production PXE publication adapter is not yet available."
+            "Ubuntu unattended is available for imported images with the exact signed, hash-bound NoCloud bundle. Client publication remains independently qualified."
+        case .windowsUnattend:
+            "Windows unattended is available for imported images with the exact signed, hash-bound answer-file bundle. Windows client publication remains independently gated by Q2 evidence."
+        case .debianPreseed, .fedoraKickstart, .ignition:
+            "\(displayName) does not yet have a bundled, verified unattended configuration for this image family."
         }
     }
 }
@@ -189,6 +205,27 @@ public enum AutomatedInstallPublicationBlockReason: String, Codable, Hashable, S
 }
 
 public enum BootInstallPublicationPolicy {
+    /// Validates whether the profile has a complete, exact unattended
+    /// configuration reference. This is the profile-editing gate; it is not
+    /// the client-menu qualification gate.
+    public static func configurationBlockReason(
+        for profile: BootProfile
+    ) -> AutomatedInstallPublicationBlockReason? {
+        switch profile.installMode {
+        case .manual:
+            return nil
+        case .automated:
+            guard let reference = profile.automatedInstall else {
+                return .configurationMissing
+            }
+            return reference.adapter.isConfigurationAvailable ? nil : .adapterNotQualified
+        }
+    }
+
+    /// Validates whether the profile's unattended adapter is qualified for
+    /// durable production publication. Keep this stricter than
+    /// `configurationBlockReason` so local and qualification profiles can be
+    /// enabled without making an unqualified network menu claim.
     public static func blockReason(
         for profile: BootProfile
     ) -> AutomatedInstallPublicationBlockReason? {
@@ -328,8 +365,8 @@ public struct BootInstallModeAvailability: Codable, Hashable, Sendable, Identifi
 public enum BootInstallCapabilityCatalog {
     public static func options(for family: OperatingSystemFamily) -> [BootInstallModeAvailability] {
         let adapters = AutomatedInstallAdapter.allCases.filter { $0.supports(family) }
-        let manualTitle = family == .windows ? "Attended" : "Manual"
-        let automatedTitle = family == .windows ? "Unattended (qualification profile)" : "Automated"
+        let manualTitle = "Manual"
+        let automatedTitle = "Unattended"
         let automatedHelp: String
         if adapters.isEmpty {
             automatedHelp = "No automated-install configuration adapter is defined for this operating-system family."
@@ -346,7 +383,7 @@ public enum BootInstallCapabilityCatalog {
             BootInstallModeAvailability(
                 mode: .automated,
                 title: automatedTitle,
-                isAvailable: adapters.contains(where: \.isPublicationAvailable),
+                isAvailable: adapters.contains(where: \.isConfigurationAvailable),
                 help: automatedHelp,
                 adapters: adapters
             ),

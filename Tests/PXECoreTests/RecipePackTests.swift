@@ -18,7 +18,7 @@ struct RecipePackTests {
         )
 
         #expect(verified.manifest.packID == "org.pxestudio.core")
-        #expect(verified.manifest.version == SemanticVersion("1.2.0"))
+        #expect(verified.manifest.version == SemanticVersion("1.3.0"))
         #expect(verified.assets.count == 2)
         let ubuntuAsset = try #require(verified.assets.first)
         #expect(ubuntuAsset.relativePath == RecipePackManifest.builtInUbuntuAutoinstallAssetPath)
@@ -31,13 +31,15 @@ struct RecipePackTests {
         #expect(ubuntuText.contains("PXE_INSTALL_SUCCESS"))
         #expect(ubuntuText.contains("PXE_FIRST_BOOT_SUCCESS"))
         #expect(!ubuntuText.contains("allow-pw: true"))
-        let windowsAsset = try #require(verified.assets.first { $0.relativePath == RecipePackManifest.builtInWindowsUnattendLabAssetPath })
+        let windowsAsset = try #require(verified.assets.first { $0.relativePath == RecipePackManifest.builtInWindowsUnattendQualificationAssetPath })
         let windowsText = String(decoding: windowsAsset.data, as: UTF8.self)
-        #expect(windowsText.contains("PXEase lab draft"))
+        #expect(windowsText.contains("Windows unattended qualification template"))
         #expect(windowsText.contains("BypassTPMCheck"))
         #expect(windowsText.contains("BypassStorageCheck"))
         #expect(windowsText.contains("<Name>Admin</Name>"))
         #expect(windowsText.contains("<Value></Value>"))
+        #expect(windowsText.contains("PXE_WINDOWS_UNATTENDED_COMPLETE"))
+        #expect(!windowsText.contains("PXEase lab draft"))
         #expect(!windowsText.localizedCaseInsensitiveContains("password2026"))
         #expect(verified.manifest.recipes.filter { $0.readinessTier == .ready }.map(\.id) == [
             "org.pxestudio.windows11.ltsc2024",

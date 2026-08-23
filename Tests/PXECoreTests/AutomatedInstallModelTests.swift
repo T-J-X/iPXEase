@@ -7,7 +7,7 @@ struct AutomatedInstallModelTests {
     @Test("bundled Ubuntu unattended reference is exact and payload-free")
     func bundledUbuntuReference() throws {
         let reference = try RecipePackManifest.builtInUbuntuAutomatedInstallReference()
-        let expectedVersion = try #require(SemanticVersion("1.2.0"))
+        let expectedVersion = try #require(SemanticVersion("1.3.0"))
 
         #expect(reference.adapter == .ubuntuAutoinstall)
         #expect(reference.recipePack.packID == "org.pxestudio.core")
@@ -15,6 +15,25 @@ struct AutomatedInstallModelTests {
         #expect(reference.bundleAsset.relativePath.rawValue == "automation/ubuntu/autoinstall.user-data")
         #expect(reference.bundleAsset.byteCount == 802)
         #expect(reference.bundleAsset.sha256 == "d53f74e08551a4cf99a371784be791790a382da55ae13b291956a1ec2990430c")
+        #expect(reference.recipePackManifestSHA256.count == 64)
+    }
+
+    @Test("bundled Windows unattended qualification reference is exact and payload-free")
+    func bundledWindowsReference() throws {
+        let reference = try #require(
+            try RecipePackManifest.builtInAutomatedInstallReference(
+                for: .windows,
+                recipeID: "org.pxestudio.windows11.ltsc2024"
+            )
+        )
+        let expectedVersion = try #require(SemanticVersion("1.3.0"))
+
+        #expect(reference.adapter == .windowsUnattend)
+        #expect(reference.recipePack.packID == "org.pxestudio.core")
+        #expect(reference.recipePack.version == expectedVersion)
+        #expect(reference.bundleAsset.relativePath.rawValue == "automation/windows/unattend-qualification.xml")
+        #expect(reference.bundleAsset.byteCount > 0)
+        #expect(reference.bundleAsset.sha256.count == 64)
         #expect(reference.recipePackManifestSHA256.count == 64)
     }
 
@@ -156,7 +175,7 @@ struct AutomatedInstallModelTests {
         #expect(manual?.isAvailable == true)
         #expect(automated?.isAvailable == true)
         #expect(automated?.adapters == [.ubuntuAutoinstall])
-        #expect(automated?.help.contains("immutable boot-generation route") == true)
+        #expect(automated?.help.contains("exact signed, hash-bound NoCloud bundle") == true)
 
         #expect(AutomatedInstallAdapter.windowsUnattend.supports(.windows))
         #expect(!AutomatedInstallAdapter.windowsUnattend.supports(.ubuntu))
@@ -164,14 +183,41 @@ struct AutomatedInstallModelTests {
             .first(where: { $0.mode == .automated })?.adapters.isEmpty == true)
 
         let windowsOptions = BootInstallCapabilityCatalog.options(for: .windows)
-        #expect(windowsOptions.first(where: { $0.mode == .manual })?.title == "Attended")
-        #expect(windowsOptions.first(where: { $0.mode == .automated })?.title == "Unattended (qualification profile)")
-        #expect(windowsOptions.first(where: { $0.mode == .automated })?.isAvailable == false)
+        #expect(windowsOptions.first(where: { $0.mode == .manual })?.title == "Manual")
+        #expect(windowsOptions.first(where: { $0.mode == .automated })?.title == "Unattended")
+        #expect(windowsOptions.first(where: { $0.mode == .automated })?.isAvailable == true)
         let windowsReference = try? RecipePackManifest.builtInAutomatedInstallReference(
             for: .windows,
             recipeID: "org.pxestudio.windows11.ltsc2024"
         )
         #expect(windowsReference != nil)
+    }
+
+    @Test("verified Windows unattended configuration is enableable before Q2 publication")
+    func windowsConfigurationAndPublicationGatesAreSeparate() throws {
+        let reference = try #require(
+            try RecipePackManifest.builtInAutomatedInstallReference(
+                for: .windows,
+                recipeID: "org.pxestudio.windows11.ltsc2024"
+            )
+        )
+        var profile = BootProfile(
+            name: "Windows unattended profile",
+            imageID: UUID(),
+            isEnabled: true,
+            isDefault: false,
+            allowedFirmware: [.uefiX64],
+            installMode: .automated,
+            windowsSMBMode: .notRequired,
+            automatedInstall: reference,
+            unattendedPayload: .windowsUnattend(WindowsUnattendConfiguration())
+        )
+
+        try profile.validateForPersistence()
+        #expect(BootInstallPublicationPolicy.configurationBlockReason(for: profile) == nil)
+        #expect(BootInstallPublicationPolicy.blockReason(for: profile) == .adapterNotQualified)
+        #expect(AutomatedInstallAdapter.windowsUnattend.isConfigurationAvailable)
+        #expect(!AutomatedInstallAdapter.windowsUnattend.isPublicationAvailable)
     }
 
     @Test("SMB source access is optional for explicit local Windows profiles")

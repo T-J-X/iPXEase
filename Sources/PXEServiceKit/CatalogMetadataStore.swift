@@ -570,7 +570,7 @@ extension CatalogStore {
         database: OpaquePointer
     ) throws {
         guard profile.isEnabled else { return }
-        if let reason = BootInstallPublicationPolicy.blockReason(for: profile) {
+        if let reason = BootInstallPublicationPolicy.configurationBlockReason(for: profile) {
             throw ServiceError.invalidConfiguration(reason.serviceMessage)
         }
         guard profile.customScript == nil else {
