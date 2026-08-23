@@ -703,6 +703,10 @@ public actor BootScriptPublisher {
                     endpoint: endpoint,
                     sourceMode: windowsSourceMode ?? .authenticatedSession
                 )
+                let resolvedUnattendedPayload = try resolvedUnattendedPayload(
+                    for: profile,
+                    image: image
+                )
                 let entryID = "profile-\(profile.id.uuidString.lowercased())"
                 let unattendedAssets = try collectUnattendedAssets(
                     for: profile,
@@ -733,9 +737,7 @@ public actor BootScriptPublisher {
                         case .notRequired:
                             assets.append(contentsOf: try collectWindowsLocalPublicationAssets(
                                 for: image,
-                                unattendedPayload: profile.installMode == .automated
-                                    ? profile.unattendedPayload
-                                    : nil,
+                                unattendedPayload: resolvedUnattendedPayload,
                                 unattendedProfileID: profile.installMode == .automated
                                     ? profile.id
                                     : nil,
@@ -750,9 +752,7 @@ public actor BootScriptPublisher {
                             assets.append(contentsOf: try collectWindowsPublicationAssets(
                                 for: image,
                                 context: windowsContext,
-                                unattendedPayload: profile.installMode == .automated
-                                    ? profile.unattendedPayload
-                                    : nil,
+                                unattendedPayload: resolvedUnattendedPayload,
                                 unattendedProfileID: profile.installMode == .automated
                                     ? profile.id
                                     : nil,
@@ -766,7 +766,7 @@ public actor BootScriptPublisher {
                     }
                     imageIDs.append(image.id)
                 } else if profile.installMode == .automated,
-                          let unattendedPayload = profile.unattendedPayload,
+                          let unattendedPayload = resolvedUnattendedPayload,
                           let windowsSourceMode {
                     // Base image assets are shared by profiles, but the
                     // answer file is profile-bound. A manual profile can be
@@ -1340,6 +1340,57 @@ public actor BootScriptPublisher {
             )
         }
         return context
+    }
+
+    private func resolvedUnattendedPayload(
+        for profile: PXECore.BootProfile,
+        image: ManagedBootImage
+    ) throws -> PXECore.UnattendedInstallPayload? {
+        guard profile.installMode == .automated else { return nil }
+        if let payload = profile.unattendedPayload {
+            switch (image.classification.family, payload) {
+            case (.windows10, .windowsUnattend), (.windows11, .windowsUnattend),
+                 (.ubuntu, .ubuntuNoCloud), (.debian, .ubuntuNoCloud),
+                 (.fedora, .ubuntuNoCloud), (.archLinux, .ubuntuNoCloud):
+                return payload
+            default:
+                throw ServiceError.invalidConfiguration(
+                    "The unattended profile payload does not match the imported image family."
+                )
+            }
+        }
+
+        // Profiles authored before Windows answer-file payloads were persisted
+        // can still carry the exact automation reference without carrying the
+        // optional UI payload. Resolve that legacy shape to the same safe
+        // defaults exposed by the current editor so the generated iPXE route
+        // always has the profile-bound answer file it references.
+        switch image.classification.family {
+        case .windows10, .windows11:
+            return .windowsUnattend(PXECore.WindowsUnattendConfiguration(
+                localAccountUsername: "Admin",
+                localAccountFullName: "Administrator",
+                localAccountPassword: "",
+                hideEULAPage: true,
+                hideLocalAccountScreen: true,
+                hideOnlineAccountScreens: true,
+                hideWirelessSetupInOOBE: true,
+                autoLogon: false,
+                compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(
+                    bypassTPMCheck: true,
+                    bypassSecureBootCheck: true,
+                    bypassRAMCheck: true,
+                    bypassStorageCheck: true,
+                    bypassCPUCheck: true,
+                    preventDeviceEncryption: true
+                ),
+                firstLogonCommands: [
+                    "cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt"
+                ]
+            ))
+        default:
+            return nil
+        }
     }
 
     func collectWindowsPublicationAssets(
