@@ -103,6 +103,8 @@ struct ReleaseToolingTests {
         #expect(!source.contains(#"sleep "$timeout_seconds""#))
         #expect(source.contains("/usr/bin/sudo -n -u"))
         #expect(source.contains("-PXEaseQualificationCapture"))
+        #expect(source.contains("stabilization=60"))
+        #expect(source.contains("startup-stabilization-complete seconds=60"))
         #expect(source.contains("$capture_executable"))
         #expect(source.contains("capture-app-uid"))
         #expect(source.contains("--seabios-code"))

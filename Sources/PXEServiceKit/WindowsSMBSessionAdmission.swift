@@ -1,5 +1,6 @@
 import Foundation
 import NetFS
+import OSLog
 import PXECore
 import Security
 
@@ -318,6 +319,10 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     private let brokerConfiguration: WindowsSMBCredentialBrokerConfiguration?
     private let roleAccounts = MacOSWindowsSMBRoleAccountStore()
     private let sessionACL = MacOSWindowsSMBSessionACL()
+    private static let logger = Logger(
+        subsystem: "dev.pxestudio.smb",
+        category: "session-admission"
+    )
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
 
@@ -388,45 +393,48 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     }
 
     public func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        try await cleanProviderState(admission)
+    }
+
+    public func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        try await cleanProviderState(admission)
+    }
+
+    private func cleanProviderState(_ admission: WindowsSMBSessionAdmission) async throws {
         guard Self.isProviderPrincipal(admission.principal) else {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
         _ = await credentials.remove(for: admission.sessionID)
-        let identity: MacOSWindowsSMBRoleAccountIdentity?
+        var outcome = WindowsSMBCleanupOutcome()
+        var identity: MacOSWindowsSMBRoleAccountIdentity?
         if let retained = roleAccountIdentities.removeValue(forKey: admission.sessionID) {
             identity = retained
         } else {
-            identity = try roleAccounts.identity(for: admission.principal)
+            outcome.attempt {
+                identity = try roleAccounts.identity(for: admission.principal)
+            }
         }
         if let brokerConfiguration, let identity {
-            try sessionACL.remove(identity: identity, grants: Self.aclGrants(for: brokerConfiguration))
+            outcome.attempt {
+                try sessionACL.remove(
+                    identity: identity,
+                    grants: Self.aclGrants(for: brokerConfiguration)
+                )
+            }
         }
-        try roleAccounts.delete(principal: admission.principal)
+        outcome.attempt {
+            try roleAccounts.delete(principal: admission.principal)
+        }
+        outcome.attempt {
+            guard try roleAccounts.identity(for: admission.principal) == nil else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+        }
         if await credentials.isEmpty(), let broker {
             await broker.stop()
             self.broker = nil
         }
-    }
-
-    public func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
-        guard Self.isProviderPrincipal(admission.principal) else {
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        _ = await credentials.remove(for: admission.sessionID)
-        let identity: MacOSWindowsSMBRoleAccountIdentity?
-        if let retained = roleAccountIdentities.removeValue(forKey: admission.sessionID) {
-            identity = retained
-        } else {
-            identity = try roleAccounts.identity(for: admission.principal)
-        }
-        if let brokerConfiguration, let identity {
-            try? sessionACL.remove(identity: identity, grants: Self.aclGrants(for: brokerConfiguration))
-        }
-        try roleAccounts.delete(principal: admission.principal)
-        if let broker {
-            await broker.stop()
-            self.broker = nil
-        }
+        try outcome.requireComplete()
     }
 
     public func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {
@@ -479,6 +487,9 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             )
             mountedPaths?.release()
             guard status == 0 else {
+                Self.logger.error(
+                    "authenticated SMB loopback mount failed netfsStatus=\(status, privacy: .public)"
+                )
                 throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
             }
             mounted = true

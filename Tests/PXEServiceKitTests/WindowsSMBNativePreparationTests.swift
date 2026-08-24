@@ -1,4 +1,6 @@
 import Foundation
+import OpenDirectory
+import PXECore
 import Testing
 @testable import PXEServiceKit
 
@@ -10,6 +12,169 @@ private func testMbrUIDToUUID(
 
 @Suite("Native Windows SMB preparation")
 struct WindowsSMBNativePreparationTests {
+    @Test("native smbd lease starts, proves, and restores an initially disabled service")
+    func nativeServiceLeaseRestoresDisabledState() async throws {
+        let runner = SMBServiceCommandRunner(loaded: false, disabled: true)
+        let probe = SMBServicePortProbe(isReady: true)
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: probe,
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+        let sessionID = UUID()
+
+        try await controller.acquire(
+            sessionID: sessionID,
+            serverAddress: try IPv4Address("192.168.68.107")
+        )
+        #expect(await controller.activeLeaseCount() == 1)
+        #expect(await runner.isLoaded)
+        #expect(!(await runner.isDisabled))
+        #expect(await probe.addresses == ["127.0.0.1", "192.168.68.107"])
+
+        try await controller.release(sessionID: sessionID)
+        #expect(await controller.activeLeaseCount() == 0)
+        #expect(!(await runner.isLoaded))
+        #expect(await runner.isDisabled)
+        let commands = await runner.launchctlArguments
+        #expect(commands.contains(["enable", "system/com.apple.smbd"]))
+        #expect(commands.contains([
+            "bootstrap", "system", "/System/Library/LaunchDaemons/com.apple.smbd.plist",
+        ]))
+        #expect(commands.contains(["kickstart", "-k", "system/com.apple.smbd"]))
+        #expect(commands.contains(["bootout", "system/com.apple.smbd"]))
+        #expect(commands.contains(["disable", "system/com.apple.smbd"]))
+    }
+
+    @Test("native smbd leases are reference counted")
+    func nativeServiceLeasesAreReferenceCounted() async throws {
+        let runner = SMBServiceCommandRunner(loaded: false, disabled: true)
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: true),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+        let first = UUID()
+        let second = UUID()
+        let address = try IPv4Address("192.168.68.107")
+
+        try await controller.acquire(sessionID: first, serverAddress: address)
+        try await controller.acquire(sessionID: second, serverAddress: address)
+        try await controller.release(sessionID: first)
+        #expect(await runner.isLoaded)
+        #expect(await controller.activeLeaseCount() == 1)
+
+        try await controller.release(sessionID: second)
+        #expect(!(await runner.isLoaded))
+        #expect(await runner.isDisabled)
+        #expect(await controller.activeLeaseCount() == 0)
+        #expect(await runner.commandCount(named: "bootstrap") == 1)
+        #expect(await runner.commandCount(named: "bootout") == 1)
+    }
+
+    @Test("native smbd readiness failure restores launchd state")
+    func nativeServiceReadinessFailureRestoresState() async throws {
+        let runner = SMBServiceCommandRunner(loaded: false, disabled: true)
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: false),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+
+        do {
+            try await controller.acquire(
+                sessionID: UUID(),
+                serverAddress: try IPv4Address("192.168.68.107")
+            )
+            Issue.record("Expected native SMB readiness to fail")
+        } catch let failure as WindowsSMBPreparationFailure {
+            #expect(failure.stage == .smbServiceReadiness)
+        }
+        #expect(!(await runner.isLoaded))
+        #expect(await runner.isDisabled)
+        #expect(await controller.activeLeaseCount() == 0)
+    }
+
+    @Test("an existing native smbd service is observed without taking ownership")
+    func existingNativeServiceIsNotStopped() async throws {
+        let runner = SMBServiceCommandRunner(loaded: true, disabled: false)
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: true),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+        let sessionID = UUID()
+
+        try await controller.acquire(
+            sessionID: sessionID,
+            serverAddress: try IPv4Address("192.168.68.107")
+        )
+        try await controller.release(sessionID: sessionID)
+
+        #expect(await runner.isLoaded)
+        #expect(!(await runner.isDisabled))
+        #expect(await runner.commandCount(named: "bootstrap") == 0)
+        #expect(await runner.commandCount(named: "bootout") == 0)
+    }
+
+    @Test("cleanup attempts every operation before reporting failure")
+    func cleanupDoesNotShortCircuit() {
+        var operations: [Int] = []
+        var outcome = WindowsSMBCleanupOutcome()
+        outcome.attempt { operations.append(1) }
+        outcome.attempt {
+            operations.append(2)
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        outcome.attempt { operations.append(3) }
+
+        #expect(operations == [1, 2, 3])
+        #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try outcome.requireComplete()
+        }
+    }
+
+    @Test("launchd disabled state parser accepts native output forms")
+    func launchdDisabledStateParser() {
+        #expect(MacOSSMBServiceController.parseDisabledState(
+            "\"com.apple.smbd\" => disabled"
+        ) == .disabled)
+        #expect(MacOSSMBServiceController.parseDisabledState(
+            "\"com.apple.smbd\" => false"
+        ) == .enabled)
+        #expect(MacOSSMBServiceController.parseDisabledState(
+            "\"unrelated.service\" => disabled"
+        ) == nil)
+    }
+
+    @Test("OpenDirectory create attributes are array-valued")
+    func roleAccountAttributesUseOpenDirectoryCreateShape() throws {
+        let generatedUUID = UUID()
+        let attributes = MacOSWindowsSMBRoleAccountStore.recordAttributes(
+            userID: 450,
+            groupID: 499,
+            generatedUUID: generatedUUID
+        )
+
+        #expect(attributes.count == 7)
+        for value in attributes.values {
+            let values = try #require(value as? [String])
+            #expect(values.count == 1)
+        }
+        #expect((attributes[kODAttributeTypeUniqueID] as? [String]) == ["450"])
+        #expect((attributes[kODAttributeTypePrimaryGroupID] as? [String]) == ["499"])
+        #expect((attributes[kODAttributeTypeGUID] as? [String]) == [generatedUUID.uuidString])
+        #expect((attributes["dsAttrTypeNative:IsHidden"] as? [String]) == ["1"])
+    }
+
     @Test("preparation stages survive their non-secret service-code round trip")
     func preparationStageRoundTrip() throws {
         for stage in WindowsSMBPreparationStage.allCases {
@@ -56,5 +221,68 @@ struct WindowsSMBNativePreparationTests {
         try manager.install(identity: identity, grants: grants)
         try manager.remove(identity: identity, grants: grants)
         try manager.remove(identity: identity, grants: grants)
+    }
+}
+
+private actor SMBServiceCommandRunner: CommandRunning {
+    private(set) var isLoaded: Bool
+    private(set) var isDisabled: Bool
+    private(set) var launchctlArguments: [[String]] = []
+
+    init(loaded: Bool, disabled: Bool) {
+        isLoaded = loaded
+        isDisabled = disabled
+    }
+
+    func run(executable: URL, arguments: [String], timeout _: Duration) async throws -> CommandResult {
+        if executable.lastPathComponent == "sysadminctl" {
+            return result(output: "Guest account disabled.\n")
+        }
+        launchctlArguments.append(arguments)
+        switch arguments.first {
+        case "print":
+            return result(status: isLoaded ? 0 : 113)
+        case "print-disabled":
+            let state = isDisabled ? "disabled" : "enabled"
+            return result(output: "\"com.apple.smbd\" => \(state)\n")
+        case "enable":
+            isDisabled = false
+        case "disable":
+            isDisabled = true
+        case "bootstrap":
+            isLoaded = true
+        case "bootout":
+            isLoaded = false
+        case "kickstart":
+            break
+        default:
+            return result(status: 64)
+        }
+        return result()
+    }
+
+    func commandCount(named name: String) -> Int {
+        launchctlArguments.count { $0.first == name }
+    }
+
+    private func result(status: Int32 = 0, output: String = "") -> CommandResult {
+        CommandResult(
+            status: status,
+            standardOutput: Data(output.utf8),
+            standardError: Data()
+        )
+    }
+}
+
+private actor SMBServicePortProbe: WindowsSMBTCPPortProbing {
+    let isReady: Bool
+    private(set) var addresses: [String] = []
+
+    init(isReady: Bool) { self.isReady = isReady }
+
+    func canConnect(address: String, port: UInt16) async -> Bool {
+        #expect(port == 445)
+        addresses.append(address)
+        return isReady
     }
 }

@@ -63,6 +63,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     /// declared 14,400-second transaction is not silently discarded before
     /// the app reaches preflight.
     static let maximumDurationSeconds = 4 * 60 * 60
+    static let maximumStartupStabilizationSeconds = 120
 
     let imageID: UUID
     let profileID: UUID?
@@ -71,6 +72,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     let durationSeconds: Int
     let windowsSMBMode: PXECore.WindowsSMBProfileMode?
     let clientBinding: String?
+    let startupStabilizationSeconds: Int
 
     static func parse(arguments: [String]) -> Self? {
         guard let marker = arguments.firstIndex(of: "-PXEaseQualificationCapture"),
@@ -83,10 +85,14 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
               (1...65_535).contains(httpPort) else {
             return nil
         }
+        let trailingArguments = Array(arguments[(marker + 7)...])
+        let positionalArguments = trailingArguments.filter {
+            !$0.hasPrefix("client=") && !$0.hasPrefix("stabilization=")
+        }
+        guard positionalArguments.count <= 2 else { return nil }
         let profileID: UUID?
-        if arguments.count > marker + 7,
-           !arguments[marker + 7].hasPrefix("client=") {
-            guard let parsedProfileID = UUID(uuidString: arguments[marker + 7]) else {
+        if let profileArgument = positionalArguments.first {
+            guard let parsedProfileID = UUID(uuidString: profileArgument) else {
                 return nil
             }
             profileID = parsedProfileID
@@ -94,9 +100,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             profileID = nil
         }
         let windowsSMBMode: PXECore.WindowsSMBProfileMode?
-        if arguments.count > marker + 8,
-           !arguments[marker + 8].hasPrefix("client=") {
-            switch arguments[marker + 8].lowercased() {
+        if positionalArguments.count == 2 {
+            switch positionalArguments[1].lowercased() {
             case "local", "notrequired":
                 windowsSMBMode = .notRequired
             case "smb", "authenticated", "authenticatedsession":
@@ -107,13 +112,30 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
         } else {
             windowsSMBMode = nil
         }
-        let clientBinding = arguments[(marker + 7)...]
+        let clientArguments = trailingArguments.filter { $0.hasPrefix("client=") }
+        guard clientArguments.count <= 1 else { return nil }
+        let clientBinding = clientArguments
             .first(where: { $0.hasPrefix("client=") })
             .map { String($0.dropFirst("client=".count)).lowercased() }
         if let clientBinding,
            !(clientBinding.utf8.count == 12
                 && clientBinding.allSatisfy { $0.isHexDigit && !$0.isUppercase }) {
             return nil
+        }
+        let stabilizationArguments = trailingArguments.filter {
+            $0.hasPrefix("stabilization=")
+        }
+        guard stabilizationArguments.count <= 1 else { return nil }
+        let stabilizationArgument = stabilizationArguments.first
+        let startupStabilizationSeconds: Int
+        if let stabilizationArgument {
+            guard let parsed = Int(stabilizationArgument.dropFirst("stabilization=".count)),
+                  (0...Self.maximumStartupStabilizationSeconds).contains(parsed) else {
+                return nil
+            }
+            startupStabilizationSeconds = parsed
+        } else {
+            startupStabilizationSeconds = 0
         }
         let configuration = StudioServerConfiguration(
             interfaceName: arguments[marker + 3],
@@ -130,7 +152,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             configuration: configuration,
             durationSeconds: durationSeconds,
             windowsSMBMode: windowsSMBMode,
-            clientBinding: clientBinding
+            clientBinding: clientBinding,
+            startupStabilizationSeconds: startupStabilizationSeconds
         )
     }
 
@@ -1336,6 +1359,25 @@ final class StudioAppModel {
                 qualificationCaptureLog("catalog-load-failed=\(error.localizedDescription)")
                 presentedError = error.localizedDescription
                 return
+            }
+            if request.startupStabilizationSeconds > 0 {
+                qualificationCaptureLog(
+                    "startup-stabilization-begin seconds=\(request.startupStabilizationSeconds)"
+                )
+                do {
+                    try await Task.sleep(
+                        for: .seconds(request.startupStabilizationSeconds)
+                    )
+                } catch {
+                    diagnosticsOutcome = .failed(error.localizedDescription)
+                    qualificationCaptureLog(
+                        "startup-stabilization-failed=\(error.localizedDescription)"
+                    )
+                    return
+                }
+                qualificationCaptureLog(
+                    "startup-stabilization-complete seconds=\(request.startupStabilizationSeconds)"
+                )
             }
             qualificationCaptureLog(
                 "request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +

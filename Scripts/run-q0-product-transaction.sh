@@ -298,6 +298,46 @@ capture_owned_pids=""
 capture_http_child_executable="$capture_app/Contents/Library/LaunchServices/PXEHTTPServer"
 phase0_preflight_root="$evidence_root/preflight"
 
+smb_role_accounts() {
+  /usr/bin/dscl . -list /Users 2>/dev/null | \
+    /usr/bin/awk 'index($1, "_pxesmb") == 1 { print $1 }' | \
+    /usr/bin/sort
+}
+
+smbd_loaded_state() {
+  if /bin/launchctl print system/com.apple.smbd >/dev/null 2>&1; then
+    print loaded
+  else
+    print unloaded
+  fi
+}
+
+smbd_disabled_state() {
+  /bin/launchctl print-disabled system 2>/dev/null | \
+    /usr/bin/awk '/"com\.apple\.smbd"/ { print $NF; exit }'
+}
+
+smbd_port_state() {
+  if /usr/bin/nc -G 1 -z 127.0.0.1 445 >/dev/null 2>&1; then
+    print listening
+  else
+    print closed
+  fi
+}
+
+smb_role_accounts_before="not-applicable"
+smbd_loaded_before="not-applicable"
+smbd_disabled_before="not-applicable"
+smbd_port_before="not-applicable"
+if [[ "$windows_source_mode" == authenticated-smb ]]; then
+  smb_role_accounts_before="$(smb_role_accounts)"
+  smbd_loaded_before="$(smbd_loaded_state)"
+  smbd_disabled_before="$(smbd_disabled_state)"
+  smbd_port_before="$(smbd_port_state)"
+  [[ -n "$smbd_disabled_before" ]] || \
+    fail "could not capture the native SMB launchd disabled-state baseline"
+fi
+
 menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
        $1 == "chain" && $2 ~ /^https?:/ && $2 ~ /\/boot\/(profile|image)\/[^[:space:]]+$/ { found = 1; exit }
@@ -402,17 +442,42 @@ cleanup() {
   local remaining_listeners=""
   local remaining_capture_processes=""
   local remaining_qemu_processes=""
+  local new_smb_role_accounts=""
+  local smbd_loaded_after="not-applicable"
+  local smbd_disabled_after="not-applicable"
+  local smbd_port_after="not-applicable"
+  local smbd_state_restored="not-applicable"
   for _ in {1..30}; do
     remaining_listeners="$(/usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>/dev/null || true)"
     remaining_capture_processes="$(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; fi)"
     remaining_qemu_processes="$(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
-    if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && -z "$remaining_qemu_processes" ]]; then
+    if [[ "$windows_source_mode" == authenticated-smb ]]; then
+      new_smb_role_accounts="$(
+        /usr/bin/comm -13 \
+          <(print -r -- "$smb_role_accounts_before" | /usr/bin/awk 'NF' | /usr/bin/sort) \
+          <(smb_role_accounts)
+      )"
+      smbd_loaded_after="$(smbd_loaded_state)"
+      smbd_disabled_after="$(smbd_disabled_state)"
+      smbd_port_after="$(smbd_port_state)"
+      smbd_state_restored="FAIL"
+      if [[ "$smbd_loaded_after" == "$smbd_loaded_before" && \
+            "$smbd_disabled_after" == "$smbd_disabled_before" && \
+            "$smbd_port_after" == "$smbd_port_before" ]]; then
+        smbd_state_restored="PASS"
+      fi
+    fi
+    if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && \
+          -z "$remaining_qemu_processes" && -z "$new_smb_role_accounts" && \
+          "$smbd_state_restored" != FAIL ]]; then
       break
     fi
     sleep 0.5
   done
   local transaction_cleanup_result="FAIL"
-  if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && -z "$remaining_qemu_processes" && "$qmp_cleanup_result" == "PASS" ]]; then
+  if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && \
+        -z "$remaining_qemu_processes" && -z "$new_smb_role_accounts" && \
+        "$qmp_cleanup_result" == "PASS" && "$smbd_state_restored" != FAIL ]]; then
     transaction_cleanup_result="PASS"
   fi
   {
@@ -441,6 +506,15 @@ cleanup() {
     fi
     print "remaining-capture-app-processes: ${remaining_capture_processes:-none}"
     print "remaining-transaction-listeners: ${remaining_listeners:-none}"
+    print "smb-role-accounts-before: ${smb_role_accounts_before:-none}"
+    print "new-smb-role-accounts-after: ${new_smb_role_accounts:-none}"
+    print "smbd-loaded-before: $smbd_loaded_before"
+    print "smbd-loaded-after: $smbd_loaded_after"
+    print "smbd-disabled-before: $smbd_disabled_before"
+    print "smbd-disabled-after: $smbd_disabled_after"
+    print "smbd-port-before: $smbd_port_before"
+    print "smbd-port-after: $smbd_port_after"
+    print "smbd-state-restored: $smbd_state_restored"
     print "transaction-cleanup-result: $transaction_cleanup_result"
   } > "$cleanup_log"
   {
@@ -543,6 +617,7 @@ if [[ -n "$capture_image_id" ]]; then
     "$([[ "$windows_source_mode" == local ]] && print local || print authenticated)"
   )
   capture_launch_args+=("client=${${client_mac//:/}:l}")
+  capture_launch_args+=("stabilization=60")
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &
@@ -588,6 +663,34 @@ if [[ -n "$capture_image_id" ]]; then
   done
   (( capture_catalog_ready )) || \
     fail "capture app did not report an authoritative catalog within 45 seconds"
+
+  # Keep the capture request armed but blocked for one full minute after the
+  # authoritative catalog handshake. This gives the app, token store, helper
+  # connection, and profile presentation a deterministic stabilization window
+  # before the image request can consume the launch-scoped SMB capability.
+  print "qualification-capture: startup-stabilization-wait seconds=60"
+  capture_startup_stabilized=0
+  for _ in {1..75}; do
+    if /usr/bin/grep -q \
+      "qualification-capture: startup-stabilization-complete seconds=60" \
+      "$capture_app_log" 2>/dev/null; then
+      capture_startup_stabilized=1
+      break
+    fi
+    if /usr/bin/grep -q \
+      "qualification-capture: startup-stabilization-failed=" \
+      "$capture_app_log" 2>/dev/null; then
+      transaction_failure_reason="$(/usr/bin/grep \
+        "qualification-capture: startup-stabilization-failed=" \
+        "$capture_app_log" | /usr/bin/tail -n 1)"
+      fail "$transaction_failure_reason"
+    fi
+    kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+      fail "capture app exited during its 60-second startup stabilization"
+    sleep 1
+  done
+  (( capture_startup_stabilized )) || \
+    fail "capture app did not complete its 60-second startup stabilization"
 else
   # Non-capture invocations retain a read-only baseline snapshot of the
   # already-running service.

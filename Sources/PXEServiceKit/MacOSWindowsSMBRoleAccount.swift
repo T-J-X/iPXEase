@@ -1,5 +1,6 @@
 import Foundation
 import OpenDirectory
+import OSLog
 
 struct MacOSWindowsSMBRoleAccountIdentity: Equatable, Sendable {
     let principal: String
@@ -16,6 +17,10 @@ struct MacOSWindowsSMBRoleAccountIdentity: Equatable, Sendable {
 struct MacOSWindowsSMBRoleAccountStore: Sendable {
     private static let candidateUserIDs = 450...498
     private static let serviceGroupName = "_pxestudio"
+    private static let logger = Logger(
+        subsystem: "dev.pxestudio.smb",
+        category: "role-account"
+    )
 
     func create(principal: String, password: String) throws -> MacOSWindowsSMBRoleAccountIdentity {
         let node = try localNode()
@@ -24,42 +29,41 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
         }
         let generatedUUID = UUID()
-        let attributes: [AnyHashable: Any] = [
-            kODAttributeTypeUniqueID: String(userID),
-            kODAttributeTypePrimaryGroupID: String(group.pointee.gr_gid),
-            kODAttributeTypeNFSHomeDirectory: "/var/empty",
-            kODAttributeTypeUserShell: "/usr/bin/false",
-            kODAttributeTypeFullName: "PXEase SMB Session",
-            kODAttributeTypeGUID: generatedUUID.uuidString,
-            "dsAttrTypeNative:IsHidden": "1",
-        ]
+        let attributes = Self.recordAttributes(
+            userID: userID,
+            groupID: group.pointee.gr_gid,
+            generatedUUID: generatedUUID
+        )
 
-        let record: ODRecord
+        var record: ODRecord?
+        var operation = "create-record"
         do {
             // The principal is derived from a fresh opaque share UUID. Let
             // Open Directory reject the astronomically unlikely collision;
             // querying it first would seed the same negative-name cache race.
-            record = try node.createRecord(
+            let created = try node.createRecord(
                 withRecordType: kODRecordTypeUsers,
                 name: principal,
                 attributes: attributes
             )
-            try record.changePassword(nil, toPassword: password)
-            try record.synchronize()
+            record = created
+            operation = "set-password"
+            try created.changePassword(nil, toPassword: password)
+            operation = "synchronize"
+            try created.synchronize()
+            operation = "verify-readback"
             try verify(
-                record,
+                created,
                 principal: principal,
                 userID: userID,
                 generatedUUID: generatedUUID
             )
         } catch {
-            if let record = try? node.record(
-                withRecordType: kODRecordTypeUsers,
-                name: principal,
-                attributes: kODAttributeTypeAllAttributes
-            ) {
-                try? record.delete()
-            }
+            if let record { try? record.delete() }
+            let nsError = error as NSError
+            Self.logger.error(
+                "temporary role account failed operation=\(operation, privacy: .public) domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
+            )
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
         }
         return MacOSWindowsSMBRoleAccountIdentity(
@@ -99,6 +103,26 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
 
     private func localNode() throws -> ODNode {
         try ODNode(session: ODSession.default(), name: "/Local/Default")
+    }
+
+    /// OpenDirectory's record-creation contract requires every attribute
+    /// dictionary value to be an array, including single-valued attributes.
+    /// Supplying scalar strings fails with OD error 4200 before a record is
+    /// created.
+    static func recordAttributes(
+        userID: UInt32,
+        groupID: gid_t,
+        generatedUUID: UUID
+    ) -> [AnyHashable: Any] {
+        [
+            kODAttributeTypeUniqueID: [String(userID)],
+            kODAttributeTypePrimaryGroupID: [String(groupID)],
+            kODAttributeTypeNFSHomeDirectory: ["/var/empty"],
+            kODAttributeTypeUserShell: ["/usr/bin/false"],
+            kODAttributeTypeFullName: ["PXEase SMB Session"],
+            kODAttributeTypeGUID: [generatedUUID.uuidString],
+            "dsAttrTypeNative:IsHidden": ["1"],
+        ]
     }
 
     private func nextAvailableUserID(in node: ODNode) throws -> UInt32 {

@@ -18,7 +18,8 @@ struct QualificationCaptureLaunchTests {
             "192.168.68.107",
             "9091",
             "120",
-            profileID.uuidString
+            profileID.uuidString,
+            "stabilization=60"
         ]))
         #expect(request.imageID == imageID)
         #expect(request.profileID == profileID)
@@ -27,6 +28,7 @@ struct QualificationCaptureLaunchTests {
         #expect(request.configuration.address == "192.168.68.107")
         #expect(request.configuration.httpPort == 9091)
         #expect(request.durationSeconds == 120)
+        #expect(request.startupStabilizationSeconds == 60)
     }
 
     @Test("malformed or unbounded capture arguments fail closed")
@@ -43,6 +45,9 @@ struct QualificationCaptureLaunchTests {
         #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["4"]) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["14401"]) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["14400"]) != nil)
+        #expect(QualificationCaptureLaunchRequest.parse(
+            arguments: base + ["14400", "stabilization=121"]
+        ) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: Array(base.dropLast(1))) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: ["PXE Studio"]) == nil)
     }

@@ -104,6 +104,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     }
 
     private let thirdPartyRoot: URL
+    private let smbServiceController: any WindowsSMBServiceControlling
     private let runtimeRoot = URL(
         fileURLWithPath: "/private/var/run/PXEase/WindowsSMB",
         isDirectory: true
@@ -113,6 +114,15 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
 
     public init(thirdPartyRoot: URL) {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
+        self.smbServiceController = MacOSSMBServiceController()
+    }
+
+    init(
+        thirdPartyRoot: URL,
+        smbServiceController: any WindowsSMBServiceControlling
+    ) {
+        self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
+        self.smbServiceController = smbServiceController
     }
 
     public func prepare(
@@ -181,6 +191,10 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             } catch {
                 throw WindowsSMBPreparationFailure(stage: .shareActivation)
             }
+            try await smbServiceController.acquire(
+                sessionID: payload.sessionID,
+                serverAddress: payload.serverAddress
+            )
             try await localProvider.verifyActiveShare(admitted)
             let handoff = try await localProvider.createCredentialHandoff(for: admitted)
             let result = try DaemonWindowsSMBSessionPreparation(
@@ -200,6 +214,10 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         } catch {
             if let shareManager { try? await shareManager.removeShare(named: payload.shareName) }
             if let admission, let provider { try? await provider.revoke(admission) }
+            // `release` is intentionally unconditional. If acquisition failed
+            // while restoring launchd state, this idempotent retry completes
+            // that cleanup without disturbing another session's active lease.
+            try? await smbServiceController.release(sessionID: payload.sessionID)
             try? FileManager.default.removeItem(at: paths.sessionRoot)
             try? FileManager.default.removeItem(at: paths.ledgerURL)
             throw error
@@ -245,6 +263,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 try FileManager.default.removeItem(at: session.ledgerURL)
             }
         } catch { failed = true }
+        do { try await smbServiceController.release(sessionID: sessionID) }
+        catch { failed = true }
         if !failed { sessions.removeValue(forKey: sessionID) }
         guard !failed else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
     }
