@@ -132,8 +132,12 @@ public actor TemporarySMBShareManager {
                   listed.directory == reserved.directory,
                   listed.smbName == name,
                   listed.isSMBShared,
-                  listed.isReadOnly else {
-                throw ServiceError.invalidConfiguration("macOS did not create the requested read-only PXEase SMB share.")
+                  listed.isReadOnly,
+                  !listed.guestAccess,
+                  listed.requiresEncryption else {
+                throw ServiceError.invalidConfiguration(
+                    "macOS did not create the requested read-only, guest-disabled, encrypted PXEase SMB share."
+                )
             }
             let active = TemporarySMBShare(
                 name: reserved.name,
@@ -305,11 +309,20 @@ public actor TemporarySMBShareManager {
               let path = record["path"] as? String,
               let smbName = record["smb_name"] as? String,
               let isShared = Self.integerFlag(record["smb_shared"]),
-              let isReadOnly = Self.integerFlag(record["smb_read_only"]) else {
+              let isReadOnly = Self.integerFlag(record["smb_read_only"]),
+              let guestAccess = Self.integerFlag(record["smb_guest_access"]),
+              let requiresEncryption = Self.integerFlag(record["smb_sealed"]) else {
             throw ServiceError.invalidConfiguration("macOS returned an incomplete SMB sharing record.")
         }
         let directory = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-        return ListedShare(directory: directory, smbName: smbName, isSMBShared: isShared, isReadOnly: isReadOnly)
+        return ListedShare(
+            directory: directory,
+            smbName: smbName,
+            isSMBShared: isShared,
+            isReadOnly: isReadOnly,
+            guestAccess: guestAccess,
+            requiresEncryption: requiresEncryption
+        )
     }
 
     private func isOwnedName(_ name: String) -> Bool {
@@ -344,4 +357,6 @@ private struct ListedShare: Sendable, Equatable {
     let smbName: String
     let isSMBShared: Bool
     let isReadOnly: Bool
+    let guestAccess: Bool
+    let requiresEncryption: Bool
 }

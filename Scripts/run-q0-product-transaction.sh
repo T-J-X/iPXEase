@@ -566,6 +566,28 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_app_ruid" == "$capture_console_uid" && "$capture_app_euid" == "$capture_console_uid" ]] || \
     fail "capture app credentials were ruid=$capture_app_ruid euid=$capture_app_euid; expected console uid $capture_console_uid"
   capture_app_uid="$capture_app_euid"
+
+  # The capture executable is launched directly so the transaction can bind
+  # its exact arguments and identity. Its model still needs one authoritative
+  # helper snapshot before the requested image/profile exists in memory. Wait
+  # for that explicit handshake instead of racing app construction and
+  # misclassifying a valid profile as absent.
+  capture_catalog_ready=0
+  for _ in {1..45}; do
+    if /usr/bin/grep -q "qualification-capture: catalog-ready" "$capture_app_log" 2>/dev/null; then
+      capture_catalog_ready=1
+      break
+    fi
+    if /usr/bin/grep -q "qualification-capture: catalog-load-failed" "$capture_app_log" 2>/dev/null; then
+      transaction_failure_reason="$(/usr/bin/grep "qualification-capture: catalog-load-failed" "$capture_app_log" | /usr/bin/tail -n 1)"
+      fail "$transaction_failure_reason"
+    fi
+    kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+      fail "capture app exited before its catalog became ready"
+    sleep 1
+  done
+  (( capture_catalog_ready )) || \
+    fail "capture app did not report an authoritative catalog within 45 seconds"
 else
   # Non-capture invocations retain a read-only baseline snapshot of the
   # already-running service.
@@ -587,6 +609,14 @@ ready=0
 # ProxyDHCP listener (UDP 4011) and TFTP listener (UDP 69) are bound AND
 # the app has fully completed qualification setup (service-started).
 for attempt in {1..90}; do
+  terminal_capture_failure="$(/usr/bin/grep -E \
+    'qualification-capture: (smb-profile-token-refused|preflight-failed|server-start-refused|service-start-failed)' \
+    "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
+  if [[ -n "$terminal_capture_failure" ]]; then
+    transaction_failure_reason="$terminal_capture_failure"
+    print -u2 -- "q0-product-transaction: closing the transaction-owned capture app after startup failure; this is bounded cleanup, not an application crash"
+    fail "$terminal_capture_failure"
+  fi
   if [[ -z "$capture_image_id" || -f "$capture_app_log" ]] \
     && grep -q "qualification-capture: service-started" "$capture_app_log" 2>/dev/null \
     && curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \

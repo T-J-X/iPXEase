@@ -2013,7 +2013,9 @@ private actor RecordingCommandRunner: CommandRunning {
                 object[name] = [
                     "path": record.path,
                     "smb_name": record.smbName,
+                    "smb_guest_access": 0,
                     "smb_read_only": 1,
+                    "smb_sealed": 1,
                     "smb_shared": 1,
                 ]
             }

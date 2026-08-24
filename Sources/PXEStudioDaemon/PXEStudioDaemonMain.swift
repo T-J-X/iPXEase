@@ -231,6 +231,13 @@ struct PXEStudioDaemonMain {
     }
 
     private static func windowsSMBError(_ error: Error) -> PXECore.ServiceErrorDTO {
+        if let failure = error as? WindowsSMBPreparationFailure {
+            return PXECore.ServiceErrorDTO(
+                code: failure.serviceErrorCode,
+                message: failure.localizedDescription,
+                details: ["stage": failure.stage.rawValue]
+            )
+        }
         if let failure = error as? WindowsSMBSessionAdmissionFailure {
             let code: String
             switch failure {

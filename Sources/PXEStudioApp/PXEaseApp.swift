@@ -14,7 +14,9 @@ struct PXEaseApp: App {
     init() {
         NSWindow.allowsAutomaticWindowTabbing = false
         PXEaseLegacyIdentity.migrateUserDefaults()
-        _model = State(initialValue: StudioAppModel())
+        _model = State(initialValue: StudioAppModel(
+            catalogPresentationCache: StudioCatalogPresentationCache()
+        ))
     }
 
     var body: some Scene {

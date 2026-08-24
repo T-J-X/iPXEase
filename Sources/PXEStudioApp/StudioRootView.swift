@@ -164,7 +164,19 @@ struct StudioRootView: View {
                 StudioInspectorView(content: inspectorContentInWorkspace ?? .server)
                     .inspectorColumnWidth(310)
             }
+
+            if let profileID = model.pendingWindowsSMBTokenRegenerationProfileID {
+                StudioWindowsSMBTokenRenewalBanner(profileID: profileID)
+                    .padding(StudioSpacing.xLarge)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
+            }
         }
+        .animation(
+            .snappy(duration: 0.24, extraBounce: 0.04),
+            value: model.pendingWindowsSMBTokenRegenerationProfileID
+        )
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .fileImporter(
             isPresented: $model.isShowingImporter,

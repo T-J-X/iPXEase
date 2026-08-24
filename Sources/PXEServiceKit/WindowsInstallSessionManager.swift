@@ -535,6 +535,12 @@ public actor WindowsInstallSessionManager {
             }
         } catch let failure as WindowsSMBSessionAdmissionFailure {
             throw failure
+        } catch let failure as WindowsSMBPreparationFailure {
+            // This type contains only a fixed non-secret stage identifier.
+            // Preserve it so live evidence can distinguish account, ACL,
+            // share, verification, and handoff failures without exposing a
+            // path or credential from a provider implementation.
+            throw failure
         } catch {
             // Provider-specific diagnostics never cross the XPC boundary.
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable

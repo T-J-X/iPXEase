@@ -816,10 +816,10 @@ private struct StudioManageISOFoldersButton: View {
 private struct StudioImageCard: View {
     let image: StudioBootImage
     let isSelected: Bool
+    @State private var isHovered = false
 
     var body: some View {
-        StudioCard(padding: 0) {
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .topTrailing) {
                     LinearGradient(
                         colors: [familyTint(image.family).opacity(0.22), StudioPalette.graphite.opacity(0.30)],
@@ -878,7 +878,7 @@ private struct StudioImageCard: View {
                     }
                 }
 
-                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(image.presentationTitle).font(StudioTypography.groupTitle).lineLimit(1)
                         Text(image.metadataSummary)
@@ -942,9 +942,19 @@ private struct StudioImageCard: View {
                 RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
                     .strokeBorder(isSelected ? StudioPalette.cyan : .clear, lineWidth: 2)
             }
-        }
+            .background {
+                ZStack {
+                    StudioSurfaceBackground(surface: .grouped)
+                    StudioInteractiveGlassSurface(
+                        isSelected: isSelected,
+                        isHovered: isHovered,
+                        cornerRadius: StudioRadius.elevated
+                    )
+                }
+            }
         .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
+        .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(image.presentationTitle), \(image.metadataSummary), \(image.readiness.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)

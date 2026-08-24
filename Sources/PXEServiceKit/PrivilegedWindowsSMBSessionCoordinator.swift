@@ -134,6 +134,11 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             sessionID: payload.sessionID,
             ownerUserID: ownerUserID
         )
+        let sourceTraversalRoots = try sourceTraversalACLRoots(
+            source: source,
+            ownerDataRoot: ownerDataRoot,
+            ownerUserID: ownerUserID
+        )
         var shareManager: TemporarySMBShareManager?
         var provider: MacOSLocalWindowsSMBSessionAdmissionProvider?
         var admission: WindowsSMBSessionAdmission?
@@ -152,7 +157,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 expectedClientBinding: payload.clientBinding,
                 bootstrapExecutable: executable,
                 bootstrapSHA256: executableHash,
-                aclRoot: paths.sessionRoot
+                aclRoot: paths.sessionRoot,
+                sourceTraversalRoots: sourceTraversalRoots
             )
             let localShareManager = try TemporarySMBShareManager(
                 allowedRoot: paths.sessionRoot,
@@ -170,7 +176,11 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             provider = localProvider
             let admitted = try await localProvider.admit(request)
             admission = admitted
-            _ = try await localShareManager.activateShare(named: payload.shareName)
+            do {
+                _ = try await localShareManager.activateShare(named: payload.shareName)
+            } catch {
+                throw WindowsSMBPreparationFailure(stage: .shareActivation)
+            }
             try await localProvider.verifyActiveShare(admitted)
             let handoff = try await localProvider.createCredentialHandoff(for: admitted)
             let result = try DaemonWindowsSMBSessionPreparation(
@@ -254,22 +264,64 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         ownerUserID: UInt32,
         ownerDataRoot: URL
     ) throws -> URL {
-        let canonicalDataRoot = ownerDataRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let standardizedDataRoot = ownerDataRoot.standardizedFileURL
+        let canonicalDataRoot = standardizedDataRoot.resolvingSymlinksInPath()
+        guard standardizedDataRoot.path == canonicalDataRoot.path else {
+            throw ServiceError.unsafePath("The Windows SMB managed-data root must not traverse a symbolic link.")
+        }
         let allowedRoot = canonicalDataRoot
             .appendingPathComponent("Library/WindowsSessions/Mounts", isDirectory: true)
             .standardizedFileURL
             .resolvingSymlinksInPath()
-        let canonical = source.standardizedFileURL.resolvingSymlinksInPath()
-        let prefix = allowedRoot.path.hasSuffix("/") ? allowedRoot.path : allowedRoot.path + "/"
-        var metadata = stat()
+        let standardizedSource = source.standardizedFileURL
+        let canonical = standardizedSource.resolvingSymlinksInPath()
+        var allowedRootMetadata = stat()
+        var sourceMetadata = stat()
         var filesystem = statfs()
-        guard canonical.path.hasPrefix(prefix),
-              lstat(canonical.path, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFDIR,
-              metadata.st_uid == uid_t(ownerUserID),
-              statfs(canonical.path, &filesystem) == 0,
-              filesystem.f_flags & UInt32(MNT_RDONLY) != 0 else {
+        guard lstat(allowedRoot.path, &allowedRootMetadata) == 0,
+              lstat(standardizedSource.path, &sourceMetadata) == 0,
+              statfs(standardizedSource.path, &filesystem) == 0 else {
             throw ServiceError.unsafePath("The Windows SMB source is not the caller's exact read-only managed ISO mount.")
+        }
+
+        var mountedAtBuffer = filesystem.f_mntonname
+        var mountedFromBuffer = filesystem.f_mntfromname
+        var filesystemTypeBuffer = filesystem.f_fstypename
+        let mountedAtCapacity = MemoryLayout.size(ofValue: mountedAtBuffer)
+        let mountedFromCapacity = MemoryLayout.size(ofValue: mountedFromBuffer)
+        let filesystemTypeCapacity = MemoryLayout.size(ofValue: filesystemTypeBuffer)
+        let mountedAt = withUnsafePointer(to: &mountedAtBuffer) { pointer in
+            pointer.withMemoryRebound(
+                to: CChar.self,
+                capacity: mountedAtCapacity
+            ) { String(cString: $0) }
+        }
+        let mountedFrom = withUnsafePointer(to: &mountedFromBuffer) { pointer in
+            pointer.withMemoryRebound(
+                to: CChar.self,
+                capacity: mountedFromCapacity
+            ) { String(cString: $0) }
+        }
+        let filesystemType = withUnsafePointer(to: &filesystemTypeBuffer) { pointer in
+            pointer.withMemoryRebound(
+                to: CChar.self,
+                capacity: filesystemTypeCapacity
+            ) { String(cString: $0) }
+        }
+        guard PrivilegedWindowsSMBSourceValidation.permits(
+            sourcePath: standardizedSource.path,
+            canonicalSourcePath: canonical.path,
+            allowedRootPath: allowedRoot.path,
+            allowedRootOwner: allowedRootMetadata.st_uid,
+            allowedRootMode: allowedRootMetadata.st_mode,
+            sourceMode: sourceMetadata.st_mode,
+            filesystemFlags: filesystem.f_flags,
+            mountedAt: mountedAt,
+            mountedFrom: mountedFrom,
+            filesystemType: filesystemType,
+            ownerUserID: ownerUserID
+        ) else {
+            throw ServiceError.unsafePath("The Windows SMB source is not the caller's exact hardened read-only managed ISO mount.")
         }
         return canonical
     }
@@ -296,6 +348,60 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             sessionRoot,
             stateRoot.appendingPathComponent("\(sessionID.uuidString).json")
         )
+    }
+
+    /// Returns the exact owner-controlled ancestor chain needed to follow the
+    /// staging symlinks into the read-only ISO mount. Each directory receives
+    /// search-only access for the one-time role account; list/read access is
+    /// granted only on the transaction-owned share root.
+    private func sourceTraversalACLRoots(
+        source: URL,
+        ownerDataRoot: URL,
+        ownerUserID: UInt32
+    ) throws -> [URL] {
+        let components = ownerDataRoot.standardizedFileURL.pathComponents
+        guard components.count >= 3,
+              components[0] == "/",
+              components[1] == "Users" else {
+            throw ServiceError.unsafePath("The Windows SMB owner data root is outside a local user home.")
+        }
+        let ownerHome = URL(
+            fileURLWithPath: "/Users/\(components[2])",
+            isDirectory: true
+        ).standardizedFileURL
+        let canonicalHome = ownerHome.resolvingSymlinksInPath()
+        let canonicalDataRoot = ownerDataRoot.standardizedFileURL.resolvingSymlinksInPath()
+        guard canonicalHome == ownerHome,
+              canonicalDataRoot.path.hasPrefix(canonicalHome.path + "/") else {
+            throw ServiceError.unsafePath("The Windows SMB owner path traverses an unexpected location.")
+        }
+
+        var roots: [URL] = []
+        var candidate = source.deletingLastPathComponent().standardizedFileURL
+        while true {
+            let canonical = candidate.resolvingSymlinksInPath()
+            var metadata = stat()
+            guard canonical == candidate,
+                  canonical.path == canonicalHome.path
+                    || canonical.path.hasPrefix(canonicalHome.path + "/"),
+                  lstat(canonical.path, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_uid == ownerUserID,
+                  metadata.st_mode & (S_IWGRP | S_IWOTH) == 0 else {
+                throw ServiceError.unsafePath("The Windows SMB source traversal chain is not privately owner-controlled.")
+            }
+            roots.append(canonical)
+            if canonical == canonicalHome { break }
+            let parent = canonical.deletingLastPathComponent().standardizedFileURL
+            guard parent.path.count < canonical.path.count else {
+                throw ServiceError.unsafePath("The Windows SMB source traversal chain did not reach its owner home.")
+            }
+            candidate = parent
+        }
+        guard roots.count <= 16 else {
+            throw ServiceError.unsafePath("The Windows SMB source traversal chain is unexpectedly deep.")
+        }
+        return roots.reversed()
     }
 
     private func secureDirectory(_ url: URL, permissions: Int) throws {

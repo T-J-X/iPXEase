@@ -4752,6 +4752,13 @@ public actor DaemonServiceRuntime {
         if error is CancellationError {
             return PXECore.ServiceErrorDTO(code: "cancelled", message: "The operation was cancelled.")
         }
+        if let windows = error as? WindowsSMBPreparationFailure {
+            return PXECore.ServiceErrorDTO(
+                code: windows.serviceErrorCode,
+                message: windows.localizedDescription,
+                details: ["stage": windows.stage.rawValue]
+            )
+        }
         if let windows = error as? WindowsSMBSessionAdmissionFailure {
             let code = switch windows {
             case .providerUnavailable: "windowsSessionUnavailable"

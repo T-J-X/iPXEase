@@ -42,6 +42,7 @@ let package = Package(
                 .linkedFramework("Security"),
                 .linkedFramework("OpenDirectory"),
                 .linkedFramework("NetFS"),
+                .linkedFramework("Network"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("CoreML")
@@ -53,6 +54,9 @@ let package = Package(
                 "PXECore",
                 "PXEServiceKit",
                 .product(name: "Sparkle", package: "Sparkle"),
+            ],
+            linkerSettings: [
+                .linkedFramework("Security")
             ]
         ),
         .executableTarget(

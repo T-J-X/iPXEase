@@ -125,7 +125,7 @@ struct StudioServiceEvidencePresentation: Equatable, Sendable {
     }
 }
 
-enum StudioImageFamily: String, CaseIterable, Sendable {
+enum StudioImageFamily: String, Codable, CaseIterable, Sendable {
     case ubuntu = "Ubuntu"
     case debian = "Debian"
     case fedora = "Fedora"
@@ -158,7 +158,7 @@ extension StudioImageFamily {
     }
 }
 
-enum StudioImageReadiness: String, Sendable {
+enum StudioImageReadiness: String, Codable, Sendable {
     case ready = "Ready"
     case actionRequired = "Action required"
     case importing = "Importing"
@@ -174,7 +174,7 @@ enum StudioImageReadiness: String, Sendable {
     }
 }
 
-struct StudioBootImage: Identifiable, Hashable, Sendable {
+struct StudioBootImage: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var name: String
     var release: String
@@ -362,7 +362,7 @@ enum StudioImagePreparationState: Equatable, Sendable {
     case failed(String)
 }
 
-struct StudioBootProfile: Identifiable, Hashable, Sendable {
+struct StudioBootProfile: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var name: String
     var subtitle: String

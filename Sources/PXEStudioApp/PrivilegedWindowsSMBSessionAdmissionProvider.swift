@@ -31,15 +31,23 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
         sourceDirectory: URL
     ) async throws -> WindowsSMBSessionAdmission {
         try await connectIfNeeded()
-        let response = try await client.send(
-            payload: .prepareWindowsSMBSession(
-                DaemonWindowsSMBSessionPreparePayload(
-                    request: request,
-                    sourceDirectory: sourceDirectory
-                )
-            ),
-            deadline: Date().addingTimeInterval(120)
-        )
+        let response: DaemonXPCResponsePayload
+        do {
+            response = try await client.send(
+                payload: .prepareWindowsSMBSession(
+                    DaemonWindowsSMBSessionPreparePayload(
+                        request: request,
+                        sourceDirectory: sourceDirectory
+                    )
+                ),
+                deadline: Date().addingTimeInterval(120)
+            )
+        } catch let service as ServiceErrorDTO {
+            if let failure = WindowsSMBPreparationFailure(serviceErrorCode: service.code) {
+                throw failure
+            }
+            throw service
+        }
         guard case .windowsSMBSessionPrepared(let preparation) = response,
               preparation.admission.sessionID == request.sessionID,
               preparation.admission.shareName == request.shareName,

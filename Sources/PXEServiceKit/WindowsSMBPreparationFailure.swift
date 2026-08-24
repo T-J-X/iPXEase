@@ -1,0 +1,53 @@
+import Foundation
+
+/// Non-secret stages in the privileged Windows SMB preparation pipeline.
+///
+/// Stage identifiers are safe to cross XPC and enter qualification evidence;
+/// paths, account passwords, and credential material are deliberately absent.
+public enum WindowsSMBPreparationStage: String, Codable, CaseIterable, Sendable {
+    case roleAccountCreate = "role-account-create"
+    case sessionACLInstall = "session-acl-install"
+    case shareActivation = "share-activation"
+    case loopbackAuthentication = "loopback-authentication"
+    case negotiatedSecurity = "negotiated-security"
+    case bcdRead = "bcd-read"
+    case readOnlyProbe = "read-only-probe"
+    case credentialHandoff = "credential-handoff"
+
+    var displayName: String {
+        switch self {
+        case .roleAccountCreate: "temporary role-account creation"
+        case .sessionACLInstall: "session-scoped ACL installation"
+        case .shareActivation: "read-only SMB share activation"
+        case .loopbackAuthentication: "authenticated SMB loopback mount"
+        case .negotiatedSecurity: "SMB2/3 signing and encryption verification"
+        case .bcdRead: "authenticated boot/BCD read"
+        case .readOnlyProbe: "read-only write rejection"
+        case .credentialHandoff: "protected WinPE credential handoff"
+        }
+    }
+}
+
+public struct WindowsSMBPreparationFailure: Error, Equatable, Sendable, LocalizedError {
+    public static let errorCodePrefix = "windowsSMBPreparation."
+
+    public let stage: WindowsSMBPreparationStage
+
+    public init(stage: WindowsSMBPreparationStage) {
+        self.stage = stage
+    }
+
+    public init?(serviceErrorCode: String) {
+        guard serviceErrorCode.hasPrefix(Self.errorCodePrefix),
+              let stage = WindowsSMBPreparationStage(
+                  rawValue: String(serviceErrorCode.dropFirst(Self.errorCodePrefix.count))
+              ) else { return nil }
+        self.stage = stage
+    }
+
+    public var serviceErrorCode: String { Self.errorCodePrefix + stage.rawValue }
+
+    public var errorDescription: String? {
+        "Windows SMB preparation failed during \(stage.displayName). No Windows source was published, and transaction cleanup was requested."
+    }
+}

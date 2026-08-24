@@ -23,6 +23,23 @@ struct StudioBootProfilesView: View {
                     accessibilityIdentifier: "screen.profiles"
                 )
 
+                if model.snapshot.connectionState != .available,
+                   !model.snapshot.profiles.isEmpty {
+                    StudioNotice(
+                        title: "Profiles loaded · verification catching up",
+                        detail: "PXEase displayed the last local catalog immediately. Enabled state and profile settings are visible now; publication and service authority remain pending until the helper refresh completes.",
+                        symbol: "arrow.trianglehead.2.clockwise.rotate.90",
+                        tint: StudioPalette.cyan
+                    )
+                }
+
+                if let selectedAuthenticatedSMBProfile {
+                    StudioWindowsSMBProfileTokenCard(
+                        profileID: selectedAuthenticatedSMBProfile.id
+                    )
+                    .accessibilityIdentifier("profiles.smbToken.selectedProfile")
+                }
+
                 if !model.canEditProfiles {
                     StudioNotice(
                         title: "Profiles are read-only",
@@ -195,6 +212,8 @@ struct StudioBootProfilesView: View {
             }
         }
         .padding(.vertical, StudioSpacing.xSmall)
+        .foregroundStyle(.primary)
+        .zIndex(1)
         .accessibilityElement(children: .contain)
     }
 
@@ -233,7 +252,7 @@ struct StudioBootProfilesView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if let reason = projection.unavailableReason(for: profile.id) {
-                Label("Client route review", systemImage: "network")
+                Label("Qualification pending", systemImage: "checkmark.circle.badge.questionmark")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(StudioPalette.amber)
                     .help(reason)
@@ -328,6 +347,12 @@ struct StudioBootProfilesView: View {
                     || model.isProfileOrderRunning
                     || publicationFailure != nil
             )
+        }
+        if isAuthenticatedWindowsSMBProfile(profile) {
+            Button("Regenerate SMB Install Token", systemImage: "key.horizontal.fill") {
+                model.regenerateWindowsSMBToken(for: profile.id)
+            }
+            Divider()
         }
         Button(profile.isEnabled ? "Disable" : "Enable", systemImage: profile.isEnabled ? "eye.slash" : "eye") {
             model.setProfileEnabled(profile.id, enabled: !profile.isEnabled)
@@ -528,7 +553,9 @@ struct StudioBootProfilesView: View {
         projection: StudioBootMenuProjection
     ) -> (title: String, symbol: String, color: Color) {
         if projection.unavailableReason(for: profile.id) != nil {
-            return ("Needs client review", "network", StudioPalette.amber)
+            return profile.isEnabled
+                ? ("Enabled · verify", "checkmark.circle.fill", StudioPalette.amber)
+                : ("Verification needed", "checkmark.circle.badge.questionmark", StudioPalette.amber)
         }
         guard let imageID = profile.imageID else {
             return ("Built in", "internaldrive", StudioPalette.cyan)
@@ -546,6 +573,19 @@ struct StudioBootProfilesView: View {
 
     private var enabledProfileCount: Int {
         model.snapshot.profiles.filter(\.isEnabled).count
+    }
+
+    private var selectedAuthenticatedSMBProfile: StudioBootProfile? {
+        guard let selectedProfileID = model.selectedProfileID,
+              let profile = model.snapshot.profiles.first(where: { $0.id == selectedProfileID }),
+              isAuthenticatedWindowsSMBProfile(profile) else { return nil }
+        return profile
+    }
+
+    private func isAuthenticatedWindowsSMBProfile(_ profile: StudioBootProfile) -> Bool {
+        guard profile.windowsSMBMode == .authenticatedSession,
+              let imageID = profile.imageID else { return false }
+        return model.snapshot.images.first(where: { $0.id == imageID })?.family.coreFamily == .windows
     }
 
     private var profileCreationImages: [StudioBootImage] {
@@ -961,73 +1001,13 @@ private struct StudioProfileRowBackground: View {
     let isSelected: Bool
     let isHovered: Bool
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
-    }
-
     var body: some View {
-        Group {
-            if isSelected {
-                shape
-                    .fill(
-                        reduceTransparency
-                            ? AnyShapeStyle(StudioPalette.workspacePanel)
-                            : AnyShapeStyle(.thinMaterial)
-                    )
-                    .studioLiquidControl(
-                        in: shape,
-                        tint: StudioPalette.interactiveTiffany.opacity(0.16),
-                        interactive: true
-                    )
-                    .overlay {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    StudioPalette.activeBlue.opacity(0.24),
-                                    StudioPalette.interactiveTiffany.opacity(0.08),
-                                    .clear,
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                    }
-                    .overlay {
-                        shape.strokeBorder(
-                            StudioPalette.interactiveTiffany.opacity(isHovered ? 0.72 : 0.42),
-                            lineWidth: contrast == .increased ? 1.5 : 1
-                        )
-                    }
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(StudioPalette.interactiveTiffany.opacity(0.82))
-                            .frame(width: 3)
-                            .padding(.vertical, 9)
-                            .padding(.leading, 5)
-                    }
-            } else if isHovered {
-                shape
-                    .fill(
-                        reduceTransparency
-                            ? AnyShapeStyle(StudioPalette.interactiveTiffany.opacity(0.08))
-                            : AnyShapeStyle(.thinMaterial)
-                    )
-                    .studioLiquidControl(
-                        in: shape,
-                        tint: StudioPalette.interactiveTiffany.opacity(0.13),
-                        interactive: true
-                    )
-            } else {
-                Color.clear
-            }
-        }
+        StudioInteractiveGlassSurface(
+            isSelected: isSelected,
+            isHovered: isHovered,
+            cornerRadius: StudioRadius.group
+        )
         .padding(.vertical, 2)
-        .animation(.snappy(duration: 0.18, extraBounce: 0.02), value: isSelected)
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .accessibilityHidden(true)
     }
 }
 
@@ -2183,7 +2163,7 @@ struct StudioProfileInspector: View {
                 Text(profile.subtitle).font(StudioTypography.caption).foregroundStyle(.secondary)
                 StudioStatusPill(
                     text: profile.isEnabled && publicationFailure != nil
-                        ? "Enabled · route review"
+                        ? "Enabled · qualification pending"
                         : (profile.isEnabled ? "Enabled" : "Disabled"),
                     symbol: profile.isEnabled && publicationFailure != nil
                         ? "network"
@@ -2214,13 +2194,25 @@ struct StudioProfileInspector: View {
                         tint: profile.automatedInstall == nil ? StudioPalette.amber : StudioPalette.mint
                     )
                 }
+                if image?.family.coreFamily == .windows,
+                   profile.windowsSMBMode == .authenticatedSession {
+                    StudioWindowsSMBProfileTokenCard(profileID: profile.id)
+                }
                 if let publicationFailure {
                     StudioNotice(
-                        title: "Client publication review",
+                        title: "Enabled; qualification still required",
                         detail: publicationFailure,
-                        symbol: "network",
+                        symbol: "checkmark.circle.badge.questionmark",
                         tint: StudioPalette.amber
                     )
+                    Button("Run Preflight Checks", systemImage: "checkmark.shield") {
+                        model.destination = .diagnostics
+                        model.runDiagnostics()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(StudioPalette.activeBlue)
+                    .disabled(!model.canRunDiagnostics)
+                    .help("Verify the current helper, interface, media, and publication prerequisites. A live Windows SMB install remains the Q2 proof.")
                 }
                 StudioPropertyRow(title: "Image", value: image?.name ?? (profile.imageID == nil ? "Local disk" : "Missing"))
                 StudioPropertyRow(title: "Image readiness", value: image?.readiness.rawValue ?? (profile.imageID == nil ? "Built in" : "Unavailable"))

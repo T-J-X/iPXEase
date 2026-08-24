@@ -192,6 +192,7 @@ private enum QualificationCapturePreflightError: LocalizedError {
     case unavailable
     case failedChecks([String])
     case routerDHCPMissing
+    case catalogReadinessTimedOut(String)
     case serviceReadinessTimedOut
 
     var errorDescription: String? {
@@ -202,8 +203,27 @@ private enum QualificationCapturePreflightError: LocalizedError {
             "Qualification capture preflight failed: \(checks.joined(separator: "; "))."
         case .routerDHCPMissing:
             "Qualification capture preflight did not produce a current Router DHCP check."
+        case .catalogReadinessTimedOut(let detail):
+            "PXEase did not finish loading the requested image and profile before qualification capture: \(detail)"
         case .serviceReadinessTimedOut:
             "Qualification capture started the service, but it did not become fully Online within 30 seconds."
+        }
+    }
+}
+
+private enum QualificationCaptureSMBTokenAdmissionError: LocalizedError {
+    case profileRequired
+    case profileMissing
+    case tokenUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .profileRequired:
+            "Authenticated SMB qualification requires an exact Windows profile UUID."
+        case .profileMissing:
+            "The authenticated SMB qualification profile is not present in the current catalog snapshot."
+        case .tokenUnavailable:
+            "The authenticated SMB profile has no unused app-lifetime install token. Open that profile and regenerate its token before retrying."
         }
     }
 }
@@ -226,6 +246,7 @@ final class StudioAppModel {
     @ObservationIgnored private let interfaceDiscovery: @Sendable () -> [StudioNetworkInterface]
     @ObservationIgnored private let heartbeatInterval: Duration
     @ObservationIgnored private let currentDate: @Sendable () -> Date
+    @ObservationIgnored private let catalogPresentationCache: StudioCatalogPresentationCache?
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var heartbeatConnectionEstablishedOnce = false
@@ -260,6 +281,8 @@ final class StudioAppModel {
     var selectedImageIDs: Set<UUID> = []
     var selectedSessionID: UUID?
     var selectedProfileID: UUID?
+    let windowsSMBProfileTokens = StudioWindowsSMBProfileTokenStore()
+    var pendingWindowsSMBTokenRegenerationProfileID: UUID?
     // Fail closed until the workspace reports its actual restored geometry. This
     // prevents a compact window from briefly presenting an overlapping inspector.
     var inspectorFitsCurrentWindow = false
@@ -418,7 +441,8 @@ final class StudioAppModel {
         preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore(),
         interfaceDiscovery: @escaping @Sendable () -> [StudioNetworkInterface] = StudioNetworkInterfaceDiscovery.activeWiredInterfaces,
         heartbeatInterval: Duration = .seconds(10),
-        currentDate: @escaping @Sendable () -> Date = Date.init
+        currentDate: @escaping @Sendable () -> Date = Date.init,
+        catalogPresentationCache: StudioCatalogPresentationCache? = nil
     ) {
         let preferences = preferencesStore.load()
         // The local development lane completes onboarding and enables its
@@ -431,11 +455,24 @@ final class StudioAppModel {
         self.interfaceDiscovery = interfaceDiscovery
         self.heartbeatInterval = heartbeatInterval
         self.currentDate = currentDate
+        self.catalogPresentationCache = catalogPresentationCache
         let interfaces = interfaceDiscovery()
         let selectedInterface = interfaces.first {
             $0.name == preferences.preferredInterfaceName
         } ?? interfaces.first
-        let initialSnapshot = service.initialSnapshot
+        var initialSnapshot = service.initialSnapshot
+        if initialSnapshot.images.isEmpty,
+           initialSnapshot.profiles.isEmpty,
+           let cachedCatalog = catalogPresentationCache?.load() {
+            initialSnapshot.images = cachedCatalog.images
+            initialSnapshot.profiles = cachedCatalog.profiles
+            initialSnapshot.connectionState = .stale
+            initialSnapshot.interfaceLabel = "Cached catalog visible · verifying with the helper…"
+            initialSnapshot.serviceInstanceID = nil
+            initialSnapshot.revision = 0
+            initialSnapshot.generatedAt = .distantPast
+            initialSnapshot.connectionChangedAt = cachedCatalog.savedAt
+        }
         let initialInterfaceName = selectedInterface?.name ?? ""
         let initialServerAddress = selectedInterface?.address ?? ""
         availableInterfaces = interfaces
@@ -454,6 +491,10 @@ final class StudioAppModel {
         selectedImageIDs = Set(initialSnapshot.images.first.map { [$0.id] } ?? [])
         selectedSessionID = initialSnapshot.sessions.first?.id
         selectedProfileID = initialSnapshot.profiles.first?.id
+        windowsSMBProfileTokens.reconcile(
+            profiles: initialSnapshot.profiles,
+            images: initialSnapshot.images
+        )
         helperStatus = helperRegistration.status
         updater.stateDidChange = { [weak self] state in
             guard let self else { return }
@@ -603,6 +644,27 @@ final class StudioAppModel {
     }
     var selectedSession: StudioClientSession? { snapshot.sessions.first { $0.id == selectedSessionID } }
     var selectedProfile: StudioBootProfile? { snapshot.profiles.first { $0.id == selectedProfileID } }
+
+    func windowsSMBTokenPresentation(
+        for profileID: UUID
+    ) -> StudioWindowsSMBProfileTokenPresentation? {
+        windowsSMBProfileTokens.presentation(for: profileID)
+    }
+
+    func regenerateWindowsSMBToken(for profileID: UUID) {
+        do {
+            _ = try windowsSMBProfileTokens.regenerate(profileID: profileID)
+            pendingWindowsSMBTokenRegenerationProfileID = nil
+            destination = .profiles
+            selectedProfileID = profileID
+        } catch {
+            presentedError = error.localizedDescription
+        }
+    }
+
+    func dismissWindowsSMBTokenRegeneration() {
+        pendingWindowsSMBTokenRegenerationProfileID = nil
+    }
     var inspectorContent: StudioInspectorContent? {
         switch destination {
         case .images:
@@ -840,6 +902,23 @@ final class StudioAppModel {
         if let imageID = managedCopyRemovalConfirmation?.imageID,
            !visibleImageIDs.contains(imageID) {
             managedCopyRemovalConfirmation = nil
+        }
+        windowsSMBProfileTokens.reconcile(
+            profiles: candidate.profiles,
+            images: candidate.images
+        )
+        if candidate.connectionState == .available,
+           let catalogPresentationCache {
+            let images = candidate.images
+            let profiles = candidate.profiles
+            let generatedAt = candidate.generatedAt
+            Task {
+                await catalogPresentationCache.save(
+                    images: images,
+                    profiles: profiles,
+                    at: generatedAt
+                )
+            }
         }
         return true
     }
@@ -1231,20 +1310,15 @@ final class StudioAppModel {
         ) else { return }
         qualificationCaptureActive = true
         qualificationCaptureLog(
-            "request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
+            "launch-request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
             "source=\(request.windowsSMBMode?.rawValue ?? "profile") " +
             "interface=\(request.configuration.interfaceName) address=\(request.configuration.address) " +
             "port=\(request.configuration.httpPort) duration=\(request.durationSeconds)"
         )
         qualificationCaptureLog("initial-phase=\(String(describing: snapshot.phase))")
-        guard snapshot.phase == .offline else {
-            qualificationCaptureLog("refused-existing-phase=\(String(describing: snapshot.phase))")
-            presentedError = "Qualification capture requires the existing PXEase server to be stopped first."
-            return
-        }
         guard let diagnosticsOperationID = beginOperation(
             .diagnostics,
-            label: "Running qualification capture preflight…"
+            label: "Loading qualification profile…"
         ) else { return }
         Task {
             var diagnosticsOutcome: StudioOperationOutcome = .succeeded
@@ -1254,6 +1328,35 @@ final class StudioAppModel {
                     id: diagnosticsOperationID,
                     outcome: diagnosticsOutcome
                 )
+            }
+            do {
+                try await waitForQualificationCaptureCatalog(for: request)
+            } catch {
+                diagnosticsOutcome = .failed(error.localizedDescription)
+                qualificationCaptureLog("catalog-load-failed=\(error.localizedDescription)")
+                presentedError = error.localizedDescription
+                return
+            }
+            qualificationCaptureLog(
+                "request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
+                "source=\(request.windowsSMBMode?.rawValue ?? "profile")"
+            )
+            guard snapshot.phase == .offline else {
+                diagnosticsOutcome = .failed(
+                    "Qualification capture requires the existing PXEase server to be stopped first."
+                )
+                qualificationCaptureLog("refused-existing-phase=\(String(describing: snapshot.phase))")
+                presentedError = "Qualification capture requires the existing PXEase server to be stopped first."
+                return
+            }
+            let smbTokenProfileID: UUID?
+            do {
+                smbTokenProfileID = try authenticatedSMBTokenProfileID(for: request)
+            } catch {
+                diagnosticsOutcome = .failed(error.localizedDescription)
+                qualificationCaptureLog("smb-profile-token-refused=\(error.localizedDescription)")
+                presentedError = error.localizedDescription
+                return
             }
             do {
                 qualificationCaptureLog("preflight-begin phase=offline")
@@ -1289,6 +1392,26 @@ final class StudioAppModel {
                 qualificationCaptureLog("preflight-failed=\(error.localizedDescription)")
                 presentedError = error.localizedDescription
                 return
+            }
+
+            if let smbTokenProfileID {
+                do {
+                    let consumedToken = try windowsSMBProfileTokens.consume(
+                        profileID: smbTokenProfileID,
+                        at: currentDate()
+                    )
+                    qualificationCaptureLog(
+                        "smb-profile-token-consumed profile=\(smbTokenProfileID.uuidString) " +
+                        "fingerprint=\(consumedToken.fingerprint)"
+                    )
+                    destination = .profiles
+                    selectedProfileID = smbTokenProfileID
+                    pendingWindowsSMBTokenRegenerationProfileID = smbTokenProfileID
+                } catch {
+                    qualificationCaptureLog("smb-profile-token-consume-failed=\(error.localizedDescription)")
+                    presentedError = error.localizedDescription
+                    return
+                }
             }
 
             guard let serverOperationID = beginOperation(
@@ -1340,10 +1463,70 @@ final class StudioAppModel {
         }
     }
 
+    /// A capture-mode launch starts before the first authoritative helper
+    /// snapshot can arrive. Refresh until the exact requested image/profile
+    /// are visible, then admit diagnostics and consume the one-time SMB token.
+    /// This prevents a slow app launch from being misclassified as a missing
+    /// profile while retaining a bounded, fail-closed startup path.
+    private func waitForQualificationCaptureCatalog(
+        for request: QualificationCaptureLaunchRequest
+    ) async throws {
+        let maximumAttempts = 30
+        var lastObservation = "no authoritative snapshot was received"
+        for attempt in 1...maximumAttempts {
+            do {
+                let authoritative = try await service.refreshSnapshot()
+                _ = applySnapshot(authoritative)
+                let hasImage = snapshot.images.contains { $0.id == request.imageID }
+                let hasProfile = request.profileID.map { requestedID in
+                    snapshot.profiles.contains { $0.id == requestedID }
+                } ?? true
+                if snapshot.connectionState == .available, hasImage, hasProfile {
+                    qualificationCaptureLog(
+                        "catalog-ready attempt=\(attempt) revision=\(snapshot.revision) " +
+                        "images=\(snapshot.images.count) profiles=\(snapshot.profiles.count)"
+                    )
+                    return
+                }
+                lastObservation =
+                    "connection=\(snapshot.connectionState.rawValue) image=\(hasImage) profile=\(hasProfile)"
+            } catch {
+                lastObservation = error.localizedDescription
+            }
+            if attempt < maximumAttempts {
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        throw QualificationCapturePreflightError.catalogReadinessTimedOut(lastObservation)
+    }
+
     private func qualificationCaptureLog(_ message: String) {
         FileHandle.standardError.write(
             Data("qualification-capture: \(message)\n".utf8)
         )
+    }
+
+    private func authenticatedSMBTokenProfileID(
+        for request: QualificationCaptureLaunchRequest
+    ) throws -> UUID? {
+        let profile = request.profileID.flatMap { requestedID in
+            snapshot.profiles.first { $0.id == requestedID }
+        }
+        let sourceMode = request.windowsSMBMode ?? profile?.windowsSMBMode
+        guard sourceMode == .authenticatedSession else { return nil }
+        guard let profileID = request.profileID else {
+            throw QualificationCaptureSMBTokenAdmissionError.profileRequired
+        }
+        guard profile != nil else {
+            throw QualificationCaptureSMBTokenAdmissionError.profileMissing
+        }
+        guard windowsSMBProfileTokens.isReady(for: profileID) else {
+            destination = .profiles
+            selectedProfileID = profileID
+            pendingWindowsSMBTokenRegenerationProfileID = profileID
+            throw QualificationCaptureSMBTokenAdmissionError.tokenUnavailable
+        }
+        return profileID
     }
 
     /// Launch-argument import hook (-PXEaseImportISO <path>): imports the
@@ -4040,6 +4223,7 @@ final class StudioAppModel {
 
     @discardableResult
     func stopForApplicationTermination() async -> Bool {
+        windowsSMBProfileTokens.dropAll()
         do {
             try await confirmPrivilegedServiceStopped()
         } catch {

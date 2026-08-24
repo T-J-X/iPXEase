@@ -68,6 +68,7 @@ public struct WindowsSMBCredentialBrokerConfiguration: Sendable, Equatable {
     public let bootstrapExecutable: Data
     public let bootstrapSHA256: String
     public let aclRoot: URL
+    public let sourceTraversalRoots: [URL]
 
     public init(
         address: PXECore.IPv4Address,
@@ -75,12 +76,17 @@ public struct WindowsSMBCredentialBrokerConfiguration: Sendable, Equatable {
         expectedClientBinding: String,
         bootstrapExecutable: Data,
         bootstrapSHA256: String,
-        aclRoot: URL
+        aclRoot: URL,
+        sourceTraversalRoots: [URL] = []
     ) throws {
         guard (1024...UInt16.max).contains(port),
               Self.isCanonicalMACBinding(expectedClientBinding),
               aclRoot.isFileURL,
-              aclRoot.path.hasPrefix("/private/var/run/PXEase/WindowsSMB/") else {
+              aclRoot.path.hasPrefix("/private/var/run/PXEase/WindowsSMB/"),
+              sourceTraversalRoots.count <= 16,
+              sourceTraversalRoots.allSatisfy({
+                  $0.isFileURL && $0.path.hasPrefix("/Users/")
+              }) else {
             throw ServiceError.invalidConfiguration("The protected Windows SMB handoff configuration is invalid.")
         }
         self.address = address
@@ -89,6 +95,7 @@ public struct WindowsSMBCredentialBrokerConfiguration: Sendable, Equatable {
         self.bootstrapExecutable = bootstrapExecutable
         self.bootstrapSHA256 = bootstrapSHA256
         self.aclRoot = aclRoot.standardizedFileURL
+        self.sourceTraversalRoots = sourceTraversalRoots.map(\.standardizedFileURL)
         let descriptor = try WindowsSMBCredentialHandoff(
             sessionID: UUID(),
             brokerAddress: address,
@@ -390,13 +397,16 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
         headers.add(name: "cache-control", value: "no-store")
         headers.add(name: "x-content-type-options", value: "nosniff")
         headers.add(name: "connection", value: "close")
-        channel.write(NIOAny(HTTPServerResponsePart.head(.init(version: .http1_1, status: status, headers: headers))), promise: nil)
+        channel.write(
+            HTTPServerResponsePart.head(.init(version: .http1_1, status: status, headers: headers)),
+            promise: nil
+        )
         if !body.isEmpty {
             var buffer = channel.allocator.buffer(capacity: body.count)
             buffer.writeBytes(body)
-            channel.write(NIOAny(HTTPServerResponsePart.body(.byteBuffer(buffer))), promise: nil)
+            channel.write(HTTPServerResponsePart.body(.byteBuffer(buffer)), promise: nil)
         }
-        channel.writeAndFlush(NIOAny(HTTPServerResponsePart.end(nil))).whenComplete { _ in
+        channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in
             channel.close(promise: nil)
         }
     }

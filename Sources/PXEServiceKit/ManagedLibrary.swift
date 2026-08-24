@@ -546,7 +546,7 @@ public actor ManagedLibrary {
             let imageURL = try Self.resolveSourceObservationBookmark(bookmarkData)
             var metadata = stat()
             guard lstat(imageURL.path, &metadata) == 0,
-                  (try? Self.descriptorSeal(metadata)) == expectedSeal else {
+                  Self.descriptorSeal(metadata) == expectedSeal else {
                 return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
             }
             try sourceInspectionMountLedger.recordProvisional(imageURL: imageURL)
@@ -616,14 +616,14 @@ public actor ManagedLibrary {
             )
             let key = GemmaEnrichmentCache.key(
                 for: bundle,
-                modelIdentity: await gemmaClassifier.modelIdentity
+                modelIdentity: gemmaClassifier.modelIdentity
             )
             if let key, let cached = gemmaCache.entry(forKey: key) {
                 return GemmaVerdictEnrichment.apply(
                     verdict: cached,
                     to: classification,
                     bundle: bundle,
-                    modelIdentity: await gemmaClassifier.modelIdentity
+                    modelIdentity: gemmaClassifier.modelIdentity
                 )
             }
             guard let verdict = try await gemmaClassifier.classify(bundle) else {
@@ -636,7 +636,7 @@ public actor ManagedLibrary {
                 verdict: verdict,
                 to: classification,
                 bundle: bundle,
-                modelIdentity: await gemmaClassifier.modelIdentity
+                modelIdentity: gemmaClassifier.modelIdentity
             )
         } catch {
             return classification
