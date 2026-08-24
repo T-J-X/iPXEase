@@ -142,6 +142,57 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
+    @Test("smbutil security evidence accepts active Apple string and numeric forms")
+    func negotiatedSecurityEvidenceNormalizesAppleForms() {
+        let stringForm: [String: Any] = [
+            "SMB_NEGOTIATE": [
+                "SMB_VERSION": "SMB_3.1.1",
+                "SIGNING_ON": "TRUE",
+                "SMB_CURR_ENCRYPT_ALGORITHM": "AES_128_GCM",
+            ],
+        ]
+        let numericForm: [String: Any] = [
+            "SMB_NEGOTIATE_DIALECT": NSNumber(value: 0x0311),
+            "SMB_CURR_SIGN_ALGORITHM": NSNumber(value: 2),
+            "ENCRYPTION_REQUIRED": NSNumber(value: 1),
+        ]
+
+        #expect(WindowsSMBNegotiatedSecurityEvidence.assess(stringForm).isQualified)
+        #expect(WindowsSMBNegotiatedSecurityEvidence.assess(numericForm).isQualified)
+    }
+
+    @Test("smbutil support-only or SMB1 evidence remains non-qualifying")
+    func negotiatedSecurityEvidenceRemainsFailClosed() {
+        let supportOnly: [String: Any] = [
+            "SMB_VERSION": "SMB_3.1.1",
+            "SIGNING_SUPPORTED": 1,
+            "ENCRYPTION_SUPPORTED": 1,
+        ]
+        let smb1: [String: Any] = [
+            "SMB_VERSION": "SMB_1",
+            "SIGNING_ON": 1,
+            "ENCRYPTION_REQUIRED": 1,
+        ]
+
+        #expect(!WindowsSMBNegotiatedSecurityEvidence.assess(supportOnly).isQualified)
+        #expect(!WindowsSMBNegotiatedSecurityEvidence.assess(smb1).isQualified)
+    }
+
+    @Test("role-account lifecycle accepts only the fixed helper-owned identity")
+    func roleAccountPrincipalIsExact() throws {
+        let principal = MacOSWindowsSMBRoleAccountStore.stablePrincipal
+        #expect(principal == "_pxesmbworker")
+        try MacOSWindowsSMBRoleAccountStore.requireStablePrincipal(principal)
+        #expect(throws: WindowsSMBSessionAdmissionFailure.requirementsRejected) {
+            try MacOSWindowsSMBRoleAccountStore.requireStablePrincipal("terry")
+        }
+        #expect(throws: WindowsSMBSessionAdmissionFailure.requirementsRejected) {
+            try MacOSWindowsSMBRoleAccountStore.requireStablePrincipal(
+                "_pxesmb0123456789abcdef01234567"
+            )
+        }
+    }
+
     @Test("launchd disabled state parser accepts native output forms")
     func launchdDisabledStateParser() {
         #expect(MacOSSMBServiceController.parseDisabledState(

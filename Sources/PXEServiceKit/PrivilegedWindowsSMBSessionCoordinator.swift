@@ -111,6 +111,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     )
     private var sessions: [UUID: ActiveSession] = [:]
     private var expiryTasks: [UUID: Task<Void, Never>] = [:]
+    private var preparationInFlight = false
 
     public init(thirdPartyRoot: URL) {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
@@ -130,9 +131,14 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         ownerUserID: UInt32,
         ownerDataRoot: URL
     ) async throws -> DaemonWindowsSMBSessionPreparation {
-        guard geteuid() == 0, ownerUserID > 0, sessions[payload.sessionID] == nil else {
+        guard geteuid() == 0,
+              ownerUserID > 0,
+              sessions.isEmpty,
+              !preparationInFlight else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
+        preparationInFlight = true
+        defer { preparationInFlight = false }
         try payload.validate()
         let source = try validateSource(
             payload.sourceDirectory,
@@ -213,11 +219,13 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             return result
         } catch {
             if let shareManager { try? await shareManager.removeShare(named: payload.shareName) }
-            if let admission, let provider { try? await provider.revoke(admission) }
             // `release` is intentionally unconditional. If acquisition failed
             // while restoring launchd state, this idempotent retry completes
             // that cleanup without disturbing another session's active lease.
             try? await smbServiceController.release(sessionID: payload.sessionID)
+            // Stop native smbd before rotating away the one-transaction
+            // credential so no cached authenticated session can retain it.
+            if let admission, let provider { try? await provider.revoke(admission) }
             try? FileManager.default.removeItem(at: paths.sessionRoot)
             try? FileManager.default.removeItem(at: paths.ledgerURL)
             throw error
@@ -253,6 +261,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         var failed = false
         do { try await session.shareManager.removeShare(named: session.admission.shareName) }
         catch { failed = true }
+        do { try await smbServiceController.release(sessionID: sessionID) }
+        catch { failed = true }
         do { try await session.provider.revoke(session.admission) }
         catch { failed = true }
         do {
@@ -263,8 +273,6 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 try FileManager.default.removeItem(at: session.ledgerURL)
             }
         } catch { failed = true }
-        do { try await smbServiceController.release(sessionID: sessionID) }
-        catch { failed = true }
         if !failed { sessions.removeValue(forKey: sessionID) }
         guard !failed else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
     }

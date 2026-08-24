@@ -8,101 +8,165 @@ struct MacOSWindowsSMBRoleAccountIdentity: Equatable, Sendable {
     let generatedUUID: UUID
 }
 
-/// Creates and removes the one-transaction macOS identity used by SMB.
+/// Owns the single hidden macOS service identity used by Windows SMB sessions.
 ///
-/// UID selection enumerates existing Open Directory records in one query.
-/// It intentionally does not probe candidate UIDs with `getpwuid`: a negative
+/// macOS permits the privileged helper to create and rotate a local account,
+/// but rejects account deletion from the helper's sandbox. The account is
+/// therefore durable infrastructure while its credential is not: admission
+/// assigns a fresh random password and cleanup assigns another random password
+/// that is immediately discarded. The account has no home, no login shell,
+/// and receives filesystem access only through a transaction-owned ACL.
+///
+/// UID selection enumerates existing Open Directory records in one query. It
+/// intentionally does not probe candidate UIDs with `getpwuid`: a negative
 /// libc identity lookup is cached by macOS and can make a newly-created user
 /// temporarily invisible to ACL and SMB authorization.
 struct MacOSWindowsSMBRoleAccountStore: Sendable {
+    static let stablePrincipal = "_pxesmbworker"
     private static let candidateUserIDs = 450...498
     private static let serviceGroupName = "_pxestudio"
+    private static let fullName = "PXEase SMB Worker"
+    private static let hiddenAttribute = "dsAttrTypeNative:IsHidden"
     private static let logger = Logger(
         subsystem: "dev.pxestudio.smb",
         category: "role-account"
     )
 
-    func create(principal: String, password: String) throws -> MacOSWindowsSMBRoleAccountIdentity {
+    // Preserve the injectable initializer used by provider tests. Account
+    // lifecycle no longer shells out because password rotation is performed
+    // directly through OpenDirectory.
+    init(runner _: any CommandRunning = FoundationCommandRunner()) {}
+
+    /// Creates the exact worker identity once, or validates and reuses it,
+    /// then assigns the transaction's new in-memory credential.
+    func activate(
+        principal: String,
+        password: String
+    ) throws -> MacOSWindowsSMBRoleAccountIdentity {
+        try Self.requireStablePrincipal(principal)
         let node = try localNode()
-        let userID = try nextAvailableUserID(in: node)
         guard let group = getgrnam(Self.serviceGroupName) else {
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
         }
+        let groupID = group.pointee.gr_gid
+
+        if let existing = record(in: node, principal: principal) {
+            let identity = try verifiedIdentity(
+                existing,
+                principal: principal,
+                expectedGroupID: groupID
+            )
+            try assignPassword(password, to: existing)
+            _ = try verifiedIdentity(
+                existing,
+                principal: principal,
+                expectedGroupID: groupID
+            )
+            Self.logger.notice("SMB worker credential activated for one transaction")
+            return identity
+        }
+
+        let userID = try nextAvailableUserID(in: node)
         let generatedUUID = UUID()
         let attributes = Self.recordAttributes(
             userID: userID,
-            groupID: group.pointee.gr_gid,
+            groupID: groupID,
             generatedUUID: generatedUUID
         )
-
-        var record: ODRecord?
         var operation = "create-record"
         do {
-            // The principal is derived from a fresh opaque share UUID. Let
-            // Open Directory reject the astronomically unlikely collision;
-            // querying it first would seed the same negative-name cache race.
             let created = try node.createRecord(
                 withRecordType: kODRecordTypeUsers,
                 name: principal,
                 attributes: attributes
             )
-            record = created
             operation = "set-password"
-            try created.changePassword(nil, toPassword: password)
-            operation = "synchronize"
-            try created.synchronize()
+            try assignPassword(password, to: created)
             operation = "verify-readback"
-            try verify(
+            let identity = try verifiedIdentity(
                 created,
                 principal: principal,
-                userID: userID,
-                generatedUUID: generatedUUID
+                expectedGroupID: groupID
             )
+            Self.logger.notice("SMB worker identity created and credential activated")
+            return identity
         } catch {
-            if let record { try? record.delete() }
+            // Do not attempt account deletion here. macOS rejects deletion in
+            // this helper context; a subsequent activation can safely validate
+            // the exact record and replace any unknown partial credential.
             let nsError = error as NSError
             Self.logger.error(
-                "temporary role account failed operation=\(operation, privacy: .public) domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
+                "SMB worker activation failed operation=\(operation, privacy: .public) domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
             )
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
         }
-        return MacOSWindowsSMBRoleAccountIdentity(
+    }
+
+    /// Invalidates the transaction credential by replacing it with a random
+    /// retirement credential that the caller immediately discards.
+    func retire(
+        principal: String,
+        password: String
+    ) throws -> MacOSWindowsSMBRoleAccountIdentity {
+        try Self.requireStablePrincipal(principal)
+        let node = try localNode()
+        guard let group = getgrnam(Self.serviceGroupName),
+              let existing = record(in: node, principal: principal) else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        let identity = try verifiedIdentity(
+            existing,
             principal: principal,
-            userID: userID,
-            generatedUUID: generatedUUID
+            expectedGroupID: group.pointee.gr_gid
         )
+        do {
+            try assignPassword(password, to: existing)
+            _ = try verifiedIdentity(
+                existing,
+                principal: principal,
+                expectedGroupID: group.pointee.gr_gid
+            )
+        } catch {
+            let nsError = error as NSError
+            Self.logger.error(
+                "SMB worker credential retirement failed domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
+            )
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        Self.logger.notice("SMB transaction credential rotated and discarded")
+        return identity
     }
 
     func identity(for principal: String) throws -> MacOSWindowsSMBRoleAccountIdentity? {
+        try Self.requireStablePrincipal(principal)
         let node = try localNode()
-        guard let record = try? node.record(
-            withRecordType: kODRecordTypeUsers,
-            name: principal,
-            attributes: [kODAttributeTypeUniqueID, kODAttributeTypeGUID]
-        ) else { return nil }
-        guard let userID = try integerValue(record, attribute: kODAttributeTypeUniqueID),
-              let generatedUUID = try uuidValue(record, attribute: kODAttributeTypeGUID) else {
-            throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
+        guard let group = getgrnam(Self.serviceGroupName),
+              let existing = record(in: node, principal: principal) else {
+            return nil
         }
-        return MacOSWindowsSMBRoleAccountIdentity(
+        return try verifiedIdentity(
+            existing,
             principal: principal,
-            userID: userID,
-            generatedUUID: generatedUUID
+            expectedGroupID: group.pointee.gr_gid
         )
     }
 
-    func delete(principal: String) throws {
-        let node = try localNode()
-        guard let record = try? node.record(
-            withRecordType: kODRecordTypeUsers,
-            name: principal,
-            attributes: kODAttributeTypeAllAttributes
-        ) else { return }
-        try record.delete()
+    static func requireStablePrincipal(_ principal: String) throws {
+        guard principal == stablePrincipal else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
     }
 
     private func localNode() throws -> ODNode {
         try ODNode(session: ODSession.default(), name: "/Local/Default")
+    }
+
+    private func record(in node: ODNode, principal: String) -> ODRecord? {
+        try? node.record(
+            withRecordType: kODRecordTypeUsers,
+            name: principal,
+            attributes: kODAttributeTypeAllAttributes
+        )
     }
 
     /// OpenDirectory's record-creation contract requires every attribute
@@ -119,9 +183,9 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
             kODAttributeTypePrimaryGroupID: [String(groupID)],
             kODAttributeTypeNFSHomeDirectory: ["/var/empty"],
             kODAttributeTypeUserShell: ["/usr/bin/false"],
-            kODAttributeTypeFullName: ["PXEase SMB Session"],
+            kODAttributeTypeFullName: [fullName],
             kODAttributeTypeGUID: [generatedUUID.uuidString],
-            "dsAttrTypeNative:IsHidden": ["1"],
+            hiddenAttribute: ["1"],
         ]
     }
 
@@ -145,17 +209,37 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
         return UInt32(candidate)
     }
 
-    private func verify(
-        _ record: ODRecord,
-        principal: String,
-        userID: UInt32,
-        generatedUUID: UUID
-    ) throws {
-        guard record.recordName == principal,
-              try integerValue(record, attribute: kODAttributeTypeUniqueID) == userID,
-              try uuidValue(record, attribute: kODAttributeTypeGUID) == generatedUUID else {
+    private func assignPassword(_ password: String, to record: ODRecord) throws {
+        guard password.utf8.count >= 64 else {
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
         }
+        try record.changePassword(nil, toPassword: password)
+        try record.synchronize()
+    }
+
+    private func verifiedIdentity(
+        _ record: ODRecord,
+        principal: String,
+        expectedGroupID: gid_t
+    ) throws -> MacOSWindowsSMBRoleAccountIdentity {
+        guard record.recordName == principal,
+              principal == Self.stablePrincipal,
+              let userID = try integerValue(record, attribute: kODAttributeTypeUniqueID),
+              Self.candidateUserIDs.contains(Int(userID)),
+              try integerValue(record, attribute: kODAttributeTypePrimaryGroupID)
+                == UInt32(expectedGroupID),
+              try stringValue(record, attribute: kODAttributeTypeNFSHomeDirectory) == "/var/empty",
+              try stringValue(record, attribute: kODAttributeTypeUserShell) == "/usr/bin/false",
+              try stringValue(record, attribute: kODAttributeTypeFullName) == Self.fullName,
+              try stringValue(record, attribute: Self.hiddenAttribute) == "1",
+              let generatedUUID = try uuidValue(record, attribute: kODAttributeTypeGUID) else {
+            throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
+        }
+        return MacOSWindowsSMBRoleAccountIdentity(
+            principal: principal,
+            userID: userID,
+            generatedUUID: generatedUUID
+        )
     }
 
     private func integerValue(_ record: ODRecord, attribute: String) throws -> UInt32? {
@@ -165,10 +249,14 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
         return UInt32(string)
     }
 
+    private func stringValue(_ record: ODRecord, attribute: String) throws -> String? {
+        guard let value = try record.values(forAttribute: attribute).first else { return nil }
+        if let string = value as? String { return string }
+        return (value as? NSNumber)?.stringValue
+    }
+
     private func uuidValue(_ record: ODRecord, attribute: String) throws -> UUID? {
-        guard let string = try record.values(forAttribute: attribute).first as? String else {
-            return nil
-        }
+        guard let string = try stringValue(record, attribute: attribute) else { return nil }
         return UUID(uuidString: string)
     }
 }

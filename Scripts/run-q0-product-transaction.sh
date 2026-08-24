@@ -617,7 +617,11 @@ if [[ -n "$capture_image_id" ]]; then
     "$([[ "$windows_source_mode" == local ]] && print local || print authenticated)"
   )
   capture_launch_args+=("client=${${client_mac//:/}:l}")
-  capture_launch_args+=("stabilization=60")
+  # Give the already-launched app ten seconds to finish its first catalog and
+  # token presentation before its in-app preflight starts. The separate full
+  # minute server-online stabilization happens after all listeners and the
+  # exact publication are live, immediately before evidence capture/QEMU.
+  capture_launch_args+=("stabilization=10")
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &
@@ -664,15 +668,13 @@ if [[ -n "$capture_image_id" ]]; then
   (( capture_catalog_ready )) || \
     fail "capture app did not report an authoritative catalog within 45 seconds"
 
-  # Keep the capture request armed but blocked for one full minute after the
-  # authoritative catalog handshake. This gives the app, token store, helper
-  # connection, and profile presentation a deterministic stabilization window
-  # before the image request can consume the launch-scoped SMB capability.
-  print "qualification-capture: startup-stabilization-wait seconds=60"
+  # Let the app finish loading for ten seconds after the authoritative catalog
+  # handshake, then permit its in-app preflight and server-start request.
+  print "qualification-capture: startup-preflight-delay-wait seconds=10"
   capture_startup_stabilized=0
-  for _ in {1..75}; do
+  for _ in {1..25}; do
     if /usr/bin/grep -q \
-      "qualification-capture: startup-stabilization-complete seconds=60" \
+      "qualification-capture: startup-stabilization-complete seconds=10" \
       "$capture_app_log" 2>/dev/null; then
       capture_startup_stabilized=1
       break
@@ -686,11 +688,11 @@ if [[ -n "$capture_image_id" ]]; then
       fail "$transaction_failure_reason"
     fi
     kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
-      fail "capture app exited during its 60-second startup stabilization"
+      fail "capture app exited during its 10-second preflight delay"
     sleep 1
   done
   (( capture_startup_stabilized )) || \
-    fail "capture app did not complete its 60-second startup stabilization"
+    fail "capture app did not complete its 10-second preflight delay"
 else
   # Non-capture invocations retain a read-only baseline snapshot of the
   # already-running service.
@@ -733,6 +735,30 @@ for attempt in {1..90}; do
   sleep 1
 done
 (( ready )) || fail "PXEase did not expose a bootable menu, ProxyDHCP (UDP 4011), and TFTP (UDP 69) listeners within the bounded startup window"
+
+# The app has now completed preflight and server start. Keep the exact Online
+# publication and its owning app stable for one full minute before QEMU can
+# request the image, as required by the Pass 07 operator sequence.
+print "qualification-capture: server-online-stabilization-wait seconds=60"
+for _ in {1..60}; do
+  terminal_capture_failure="$(/usr/bin/grep -E \
+    'qualification-capture: (server-start-refused|service-start-failed)' \
+    "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
+  [[ -z "$terminal_capture_failure" ]] || fail "$terminal_capture_failure"
+  kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+    fail "capture app exited during the 60-second Online stabilization"
+  sleep 1
+done
+curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || \
+  fail "PXEase health endpoint disappeared during Online stabilization"
+curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || \
+  fail "PXEase menu disappeared during Online stabilization"
+menu_contains_boot_entry || fail "exact profile disappeared during Online stabilization"
+/usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || \
+  fail "ProxyDHCP disappeared during Online stabilization"
+/usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || \
+  fail "TFTP disappeared during Online stabilization"
+print "qualification-capture: server-online-stabilization-complete seconds=60"
 
 # Freeze the exact active ProxyDHCP configuration while its owning process is
 # still live. In the current split architecture this config must explicitly
