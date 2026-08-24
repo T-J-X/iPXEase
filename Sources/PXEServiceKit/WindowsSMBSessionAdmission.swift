@@ -544,55 +544,11 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
     }
 
-    /// NetFS may retain final vnode references briefly after the BCD handle
-    /// closes. Retry only this exact private verification mount for a bounded
-    /// five seconds. Never force-unmount and never widen the cleanup target.
+    /// Route the exact helper-owned verification mount through Disk
+    /// Arbitration. The detacher never force-unmounts and confirms namespace
+    /// removal before this provider can publish the source.
     private func detachVerificationMount(at mountPoint: URL) async throws {
-        let exactPath = mountPoint.standardizedFileURL.path
-        var lastErrno: Int32 = 0
-
-        for attempt in 1...50 {
-            if unmount(exactPath, 0) == 0 {
-                Self.logger.notice(
-                    "authenticated SMB verification mount detached attempts=\(attempt, privacy: .public)"
-                )
-                return
-            }
-            lastErrno = errno
-
-            if Self.isExactMountPoint(exactPath) == false {
-                Self.logger.notice(
-                    "authenticated SMB verification mount detached asynchronously attempts=\(attempt, privacy: .public)"
-                )
-                return
-            }
-
-            if attempt < 50 {
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
-
-        Self.logger.error(
-            "authenticated SMB verification unmount failed attempts=50 errno=\(lastErrno, privacy: .public)"
-        )
-        throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-    }
-
-    /// `statfs` resolves an ordinary directory to its parent filesystem. The
-    /// path is still mounted only when it is the exact filesystem mount root.
-    private static func isExactMountPoint(_ path: String) -> Bool? {
-        var filesystem = statfs()
-        guard statfs(path, &filesystem) == 0 else {
-            return errno == ENOENT ? false : nil
-        }
-        var mountPointBuffer = filesystem.f_mntonname
-        let capacity = MemoryLayout.size(ofValue: mountPointBuffer)
-        let observed = withUnsafePointer(to: &mountPointBuffer) { pointer in
-            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) {
-                String(cString: $0)
-            }
-        }
-        return URL(fileURLWithPath: observed).standardizedFileURL.path == path
+        try await MacOSSMBVerificationMountDetacher(runner: runner).detach(mountPoint)
     }
 
     public func createCredentialHandoff(

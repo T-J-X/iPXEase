@@ -3,20 +3,24 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Nonce,
 };
 use hkdf::Hkdf;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::{
     env,
     io::{Read, Write},
-    net::{Ipv4Addr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     process::{Command, Stdio},
     str::FromStr,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
 const PROTOCOL_VERSION: u8 = 1;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024;
+const BROKER_READY_TIMEOUT: Duration = Duration::from_secs(120);
+const BROKER_CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
+const BROKER_CONNECT_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 struct Arguments {
     host: Ipv4Addr,
@@ -98,11 +102,27 @@ fn parse_arguments() -> Result<Arguments, String> {
 }
 
 fn request_handoff(arguments: &Arguments, public_key: &[u8; 32]) -> Result<Vec<u8>, String> {
-    let mut stream = TcpStream::connect_timeout(
-        &(arguments.host, arguments.port).into(),
-        Duration::from_secs(15),
-    )
-    .map_err(|_| "the protected credential broker is unreachable")?;
+    // wimboot can transfer control before WinPE has completed DHCP. Retry the
+    // protected local broker connection within a strict bound so a healthy
+    // e1000e adapter is not mistaken for a missing broker during that window.
+    let broker_address = SocketAddr::from((arguments.host, arguments.port));
+    let deadline = Instant::now() + BROKER_READY_TIMEOUT;
+    let mut reported_wait = false;
+    let mut stream = loop {
+        match TcpStream::connect_timeout(&broker_address, BROKER_CONNECT_ATTEMPT_TIMEOUT) {
+            Ok(stream) => break stream,
+            Err(_) if Instant::now() >= deadline => {
+                return Err("the protected credential broker remained unreachable for 120 seconds".into());
+            }
+            Err(_) => {
+                if !reported_wait {
+                    eprintln!("PXEase is waiting for WinPE networking and the protected credential broker...");
+                    reported_wait = true;
+                }
+                thread::sleep(BROKER_CONNECT_RETRY_INTERVAL);
+            }
+        }
+    };
     stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| "could not bound broker reads")?;
     stream.set_write_timeout(Some(Duration::from_secs(15))).map_err(|_| "could not bound broker writes")?;
     let path = format!("/v1/windows-smb-handoff/{}", arguments.session);
@@ -149,10 +169,7 @@ fn decrypt_response(
     let shared = private_key.diffie_hellman(&peer);
     let aad = associated_data(arguments);
     let token_bytes = decode_hex_32(&arguments.token)?;
-    let salt = Sha256::digest(token_bytes);
-    let hkdf = Hkdf::<Sha256>::new(Some(&salt), shared.as_bytes());
-    let mut key = [0u8; 32];
-    hkdf.expand(&aad, &mut key).map_err(|_| "could not derive the handoff key")?;
+    let mut key = derive_handoff_key(shared.as_bytes(), &token_bytes, &aad)?;
     let cipher = ChaCha20Poly1305::new((&key).into());
     let mut plaintext = cipher
         .decrypt(Nonce::from_slice(&nonce), Payload { msg: &response[45..], aad: &aad })
@@ -161,6 +178,22 @@ fn decrypt_response(
     let parsed = parse_credential_payload(&plaintext);
     plaintext.zeroize();
     parsed
+}
+
+fn derive_handoff_key(
+    shared_secret: &[u8; 32],
+    one_time_token: &[u8; 32],
+    associated_data: &[u8],
+) -> Result<[u8; 32], String> {
+    // CryptoKit's SharedSecret.hkdfDerivedSymmetricKey passes the supplied
+    // salt bytes directly into HKDF-Extract. Hashing the token first changes
+    // the protocol key and makes every otherwise-valid broker response fail
+    // ChaChaPoly authentication.
+    let hkdf = Hkdf::<Sha256>::new(Some(one_time_token), shared_secret);
+    let mut key = [0u8; 32];
+    hkdf.expand(associated_data, &mut key)
+        .map_err(|_| "could not derive the handoff key")?;
+    Ok(key)
 }
 
 fn parse_credential_payload(data: &[u8]) -> Result<CredentialPayload, String> {
@@ -280,4 +313,44 @@ fn is_uuid(value: &str) -> bool {
                 byte.is_ascii_hexdigit()
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handoff_key_matches_swift_cryptokit_vector() {
+        let client_private = decode_hex_32(
+            "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        )
+        .unwrap();
+        let server_public = decode_hex_32(
+            "0d799600f6ffaee2e121e6b8f7a05dc66874b51db3102d0d71f799a09cb4c461",
+        )
+        .unwrap();
+        let token = decode_hex_32(
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        )
+        .unwrap();
+        let expected_shared = decode_hex_32(
+            "53126e95ac6e407e8a412fdf82c87f1be45a2251edf9422ad00df2e83aaebd19",
+        )
+        .unwrap();
+        let expected_key = decode_hex_32(
+            "91088866879058786a730a03aac2e7fc91b28f9f73b22ea53c34aa7d1024508d",
+        )
+        .unwrap();
+        let aad = b"PXEase-Windows-SMB-v1\n01234567-89AB-CDEF-0123-456789ABCDEF\n525400600755\n192.168.68.107\nPXEStudio-0123456789abcdef0123456789abcdef";
+
+        let private_key = StaticSecret::from(client_private);
+        let peer = PublicKey::from(server_public);
+        let shared = private_key.diffie_hellman(&peer);
+
+        assert_eq!(shared.as_bytes(), &expected_shared);
+        assert_eq!(
+            derive_handoff_key(shared.as_bytes(), &token, aad).unwrap(),
+            expected_key
+        );
+    }
 }

@@ -12,6 +12,29 @@ private func testMbrUIDToUUID(
 
 @Suite("Native Windows SMB preparation")
 struct WindowsSMBNativePreparationTests {
+    @Test("ARP client binding restores macOS-suppressed zeroes")
+    func arpClientBindingRestoresSuppressedZeroes() {
+        let output = "? (192.168.68.114) at 52:54:0:60:7:54 on en7 ifscope [ethernet]"
+
+        #expect(
+            WindowsSMBARPClientBinding.canonicalBindings(in: output)
+                == Set(["525400600754"])
+        )
+    }
+
+    @Test("ARP client binding accepts canonical octets and rejects malformed tokens")
+    func arpClientBindingRemainsFailClosed() {
+        let output = """
+        ? (192.168.68.114) at 52:54:00:60:07:54 on en7
+        malformed 52:54:00:60:07 52:54:00:60:07:54:99 52:54:gg:60:07:54
+        """
+
+        #expect(
+            WindowsSMBARPClientBinding.canonicalBindings(in: output)
+                == Set(["525400600754"])
+        )
+    }
+
     @Test("native smbd lease starts, proves, and restores an initially disabled service")
     func nativeServiceLeaseRestoresDisabledState() async throws {
         let runner = SMBServiceCommandRunner(loaded: false, disabled: true)

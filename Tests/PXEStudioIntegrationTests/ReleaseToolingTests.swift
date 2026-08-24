@@ -22,6 +22,7 @@ struct ReleaseToolingTests {
             "Scripts/run-phase0-evidence.sh",
             "Scripts/q0-capture-process-pids.sh",
             "Scripts/run-q0-product-transaction.sh",
+            "Scripts/run-windows-existing-server-qemu.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -105,7 +106,14 @@ struct ReleaseToolingTests {
         #expect(source.contains("-PXEaseQualificationCapture"))
         #expect(source.contains("stabilization=10"))
         #expect(source.contains("startup-stabilization-complete seconds=10"))
-        #expect(source.contains("server-online-stabilization-complete seconds=60"))
+        #expect(source.contains(#"server_online_stabilization_seconds="${PXE_Q0_PRODUCT_SERVER_STABILIZATION:-90}""#))
+        #expect(source.contains("server-online-stabilization-complete seconds=$server_online_stabilization_seconds"))
+        #expect(source.contains(#"windows_smb_broker_port="${PXE_Q0_PRODUCT_WINDOWS_SMB_BROKER_PORT:-9091}""#))
+        #expect(source.contains("authenticated_smb_boundary_ready"))
+        #expect(source.contains("efi-e1000e.rom"))
+        #expect(source.contains(#"nic_device_arg="e1000e,netdev=net0,mac=$client_mac,romfile=$nic_rom_path""#))
+        #expect(source.contains(#"expected_pci_device = 0x10D3"#))
+        #expect(source.contains("runtime-health.log"))
         #expect(source.contains("$capture_executable"))
         #expect(source.contains("capture-app-uid"))
         #expect(source.contains("--seabios-code"))
@@ -161,6 +169,20 @@ struct ReleaseToolingTests {
         #expect(appModel.contains("if snapshot.phase == .online { break }"))
         #expect(appModel.contains("serviceReadinessTimedOut"))
         #expect(appModel.contains("service-started phase="))
+        #expect(!appModel.contains("if self.qualificationCaptureActive {"))
+        #expect(appModel.contains("it still needs the ordinary observation heartbeat"))
+    }
+
+    @Test("existing-server Windows runner waits for the complete SMB boundary and uses a WinPE inbox NIC")
+    func existingServerWindowsRunnerContract() throws {
+        let source = try scriptSource("Scripts/run-windows-existing-server-qemu.sh")
+
+        #expect(source.contains("live_boundary_ready"))
+        #expect(source.contains("PXE_EXISTING_SERVER_BROKER_PORT:-9091"))
+        #expect(source.contains("efi-e1000e.rom"))
+        #expect(source.contains(#"-device "e1000e,netdev=net0,mac=$client_mac,romfile=$nic_rom""#))
+        #expect(source.contains("runtime-health.log"))
+        #expect(!source.contains("sleep \"$stabilization_seconds\""))
     }
 
     @Test("Pass 03 manifest writer cannot force PASS over missing live evidence")

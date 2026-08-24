@@ -113,6 +113,35 @@ public struct WindowsSMBCredentialBrokerConfiguration: Sendable, Equatable {
     }
 }
 
+enum WindowsSMBARPClientBinding {
+    static func canonicalBindings(in output: String) -> Set<String> {
+        Set(
+            output
+                .lowercased()
+                .split(whereSeparator: { $0.isWhitespace || $0 == "(" || $0 == ")" })
+                .compactMap(canonicalBinding(from:))
+        )
+    }
+
+    private static func canonicalBinding(from token: Substring) -> String? {
+        let octets = token.split(separator: ":", omittingEmptySubsequences: false)
+        guard octets.count == 6,
+              octets.allSatisfy({
+                  (1...2).contains($0.utf8.count) && $0.allSatisfy(\.isHexDigit)
+              }) else {
+            return nil
+        }
+
+        let canonical = octets
+            .map { $0.utf8.count == 1 ? "0\($0)" : String($0) }
+            .joined()
+        guard WindowsSMBCredentialBrokerConfiguration.isCanonicalMACBinding(canonical) else {
+            return nil
+        }
+        return canonical
+    }
+}
+
 actor WindowsSMBCredentialVault {
     struct Record: Sendable {
         let principal: String
@@ -430,10 +459,8 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
             timeout: .seconds(5)
         )
         guard result.status == 0 else { return false }
-        return result.outputString
-            .lowercased()
-            .split(whereSeparator: { $0.isWhitespace || $0 == "(" || $0 == ")" })
-            .map { $0.filter { $0.isHexDigit } }
+        return WindowsSMBARPClientBinding
+            .canonicalBindings(in: result.outputString)
             .contains(expectedBinding)
     }
 }

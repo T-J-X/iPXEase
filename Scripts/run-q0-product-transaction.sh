@@ -26,7 +26,9 @@ boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
+server_online_stabilization_seconds="${PXE_Q0_PRODUCT_SERVER_STABILIZATION:-90}"
 windows_source_mode="${PXE_Q0_PRODUCT_WINDOWS_SOURCE_MODE:-profile}"
+windows_smb_broker_port="${PXE_Q0_PRODUCT_WINDOWS_SMB_BROKER_PORT:-9091}"
 local_source_iso="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO:-}"
 local_source_iso_sha256="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO_SHA256:-}"
 evidence_root=""
@@ -87,6 +89,8 @@ Options:
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..14400 seconds; default: 14400)
   --capture-app <path>     Paired PXEase app to launch for capture mode
+  --server-stabilization <seconds>
+                           Continuously healthy Online time before QEMU (default: 90)
   --source-mode <profile|local|authenticated-smb>
                            Windows source policy for this capture
   --local-source-iso <path> Exact local Windows ISO for local-source mode
@@ -154,6 +158,7 @@ while (($#)); do
     --profile) capture_profile_id="${2:?missing profile UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
+    --server-stabilization) server_online_stabilization_seconds="${2:?missing stabilization seconds}"; shift 2 ;;
     --source-mode) windows_source_mode="${2:?missing source mode}"; shift 2 ;;
     --local-source-iso) local_source_iso="${2:?missing local source ISO}"; shift 2 ;;
     --local-source-sha256) local_source_iso_sha256="${2:?missing local source ISO SHA-256}"; shift 2 ;;
@@ -172,12 +177,14 @@ done
 validate_token "$interface_name" interface
 validate_ipv4 "$server_address"
 validate_port "$http_port"
+validate_port "$windows_smb_broker_port"
 validate_mac "$client_mac"
 [[ "$firmware" == seabios || "$firmware" == uefi ]] || fail "firmware must be seabios or uefi"
 [[ "$display_mode" == none || "$display_mode" == cocoa ]] || fail "display must be none or cocoa"
 [[ "$windows_source_mode" == profile || "$windows_source_mode" == local || "$windows_source_mode" == authenticated-smb ]] || \
   fail "source mode must be profile, local, or authenticated-smb"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 14400 )) || fail "timeout must be 5..14400 seconds"
+[[ "$server_online_stabilization_seconds" =~ '^[0-9]+$' ]] && (( server_online_stabilization_seconds >= 10 && server_online_stabilization_seconds <= 300 )) || fail "server stabilization must be 10..300 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
@@ -269,6 +276,7 @@ installed_identity_file="$evidence_root/installed-identities.txt"
 vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
 launcher_stderr="$evidence_root/launcher.stderr.log"
+runtime_health_log="$evidence_root/runtime-health.log"
 
 # Retain launcher diagnostics from the first post-root failure onward while
 # still mirroring them to the attended terminal. The app's own stderr remains
@@ -342,6 +350,12 @@ menu_contains_boot_entry() {
   awk '$1 == "item" && $2 != "--gap" && $2 != "local" { found = 1; exit }
        $1 == "chain" && $2 ~ /^https?:/ && $2 ~ /\/boot\/(profile|image)\/[^[:space:]]+$/ { found = 1; exit }
        END { exit(found ? 0 : 1) }' "$menu_file"
+}
+
+authenticated_smb_boundary_ready() {
+  [[ "$windows_source_mode" != authenticated-smb ]] && return 0
+  /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1 &&
+    /usr/bin/nc -G 3 -z "$server_address" "$windows_smb_broker_port" >/dev/null 2>&1
 }
 
 capture_process_pids() {
@@ -619,7 +633,7 @@ if [[ -n "$capture_image_id" ]]; then
   capture_launch_args+=("client=${${client_mac//:/}:l}")
   # Give the already-launched app ten seconds to finish its first catalog and
   # token presentation before its in-app preflight starts. The separate full
-  # minute server-online stabilization happens after all listeners and the
+  # server-online stabilization happens after all listeners and the
   # exact publication are live, immediately before evidence capture/QEMU.
   capture_launch_args+=("stabilization=10")
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
@@ -709,11 +723,13 @@ fi
 menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
 health_url="http://${server_address}:${http_port}/healthz"
 ready=0
+server_readiness_timeout_seconds=120
 # The guest's iPXE performs its ProxyDHCP exchange immediately after the
 # address DHCP, so the launcher must not start QEMU until the PXEase
 # ProxyDHCP listener (UDP 4011) and TFTP listener (UDP 69) are bound AND
 # the app has fully completed qualification setup (service-started).
-for attempt in {1..90}; do
+print "qualification-capture: server-readiness-wait seconds=$server_readiness_timeout_seconds"
+for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); do
   terminal_capture_failure="$(/usr/bin/grep -E \
     'qualification-capture: (smb-profile-token-refused|preflight-failed|server-start-refused|service-start-failed)' \
     "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
@@ -728,37 +744,41 @@ for attempt in {1..90}; do
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
     && menu_contains_boot_entry \
     && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 \
-    && /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1; then
+    && /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 \
+    && authenticated_smb_boundary_ready; then
     ready=1
     break
   fi
   sleep 1
 done
-(( ready )) || fail "PXEase did not expose a bootable menu, ProxyDHCP (UDP 4011), and TFTP (UDP 69) listeners within the bounded startup window"
+(( ready )) || fail "PXEase did not expose the exact bootable menu and required ProxyDHCP, TFTP, HTTP, SMB, and credential-broker listeners within the ${server_readiness_timeout_seconds}-second startup window"
+print "qualification-capture: server-readiness-complete seconds=$attempt"
 
 # The app has now completed preflight and server start. Keep the exact Online
-# publication and its owning app stable for one full minute before QEMU can
+# publication and its owning app stable for the configured continuous window before QEMU can
 # request the image, as required by the Pass 07 operator sequence.
-print "qualification-capture: server-online-stabilization-wait seconds=60"
-for _ in {1..60}; do
+print "qualification-capture: server-online-stabilization-wait seconds=$server_online_stabilization_seconds"
+for (( second = 1; second <= server_online_stabilization_seconds; second++ )); do
   terminal_capture_failure="$(/usr/bin/grep -E \
     'qualification-capture: (server-start-refused|service-start-failed)' \
     "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
   [[ -z "$terminal_capture_failure" ]] || fail "$terminal_capture_failure"
   kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
-    fail "capture app exited during the 60-second Online stabilization"
+    fail "capture app exited during Online stabilization at second $second"
+  curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || \
+    fail "PXEase health endpoint disappeared during Online stabilization"
+  curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || \
+    fail "PXEase menu disappeared during Online stabilization"
+  menu_contains_boot_entry || fail "exact profile disappeared during Online stabilization"
+  /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || \
+    fail "ProxyDHCP disappeared during Online stabilization"
+  /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || \
+    fail "TFTP disappeared during Online stabilization"
+  authenticated_smb_boundary_ready || \
+    fail "authenticated SMB or its protected credential broker disappeared during Online stabilization"
   sleep 1
 done
-curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || \
-  fail "PXEase health endpoint disappeared during Online stabilization"
-curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || \
-  fail "PXEase menu disappeared during Online stabilization"
-menu_contains_boot_entry || fail "exact profile disappeared during Online stabilization"
-/usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || \
-  fail "ProxyDHCP disappeared during Online stabilization"
-/usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || \
-  fail "TFTP disappeared during Online stabilization"
-print "qualification-capture: server-online-stabilization-complete seconds=60"
+print "qualification-capture: server-online-stabilization-complete seconds=$server_online_stabilization_seconds"
 
 # Freeze the exact active ProxyDHCP configuration while its owning process is
 # still live. In the current split architecture this config must explicitly
@@ -837,6 +857,7 @@ mini_tftp_root="$mini_tftp_root_override"
 if [[ -z "$mini_tftp_root" && -n "${capture_home:-}" ]]; then
   mini_tftp_root="$capture_home/Library/Application Support/PXEase/TFTP"
 fi
+
 [[ -n "$capture_image_id" ]] || fail "canonical mini-TFTP receipt capture requires --capture-image"
 [[ -n "$mini_tftp_root" ]] || fail "could not resolve the live mini-TFTP payload root"
 [[ -d "$mini_tftp_root" && ! -L "$mini_tftp_root" ]] || \
@@ -1424,6 +1445,19 @@ else
   fi
 fi
 
+# Microsoft WinPE includes an inbox Intel e1000e driver but the imported
+# Windows boot.wim has no VirtIO NetKVM driver. iPXE can use the VirtIO option
+# ROM, then lose the NIC when wimboot transfers control to WinPE. Bind e1000e
+# for authenticated Windows so the same adapter survives firmware, iPXE,
+# WinPE credential handoff, SMB reads, and Setup.
+if [[ "$windows_source_mode" == authenticated-smb && "$firmware" == uefi ]]; then
+  [[ -n "$nic_rom_override" ]] || nic_rom_path="/opt/homebrew/share/qemu/efi-e1000e.rom"
+  [[ -f "$nic_rom_path" ]] || fail "WinPE-compatible e1000e UEFI option ROM not found: $nic_rom_path"
+  nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+  nic_device_arg="e1000e,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
+  (( boot_transient )) || nic_device_arg+=",bootindex=1"
+fi
+
 transaction_id="q0-${firmware}-$(/bin/date -u +%Y%m%dT%H%M%SZ)-$$"
 qmp_root_token="$(print -rn -- "$evidence_root" | /usr/bin/shasum -a 256 | /usr/bin/awk '{print substr($1, 1, 12)}')"
 qmp_runtime_dir="$(/usr/bin/mktemp -d "/private/tmp/pxe-q0-qmp.${qmp_root_token}.XXXXXXXX")" || \
@@ -1604,6 +1638,7 @@ fi
   print "capture-image-id: ${capture_image_id:-none}"
   print "capture-profile-id: ${capture_profile_id:-none}"
   print "windows-source-mode: $windows_source_mode"
+  print "windows-smb-broker-port: $windows_smb_broker_port"
   print "local-source-iso: ${local_source_iso:-none}"
   print "local-source-iso-sha256: ${local_source_iso_sha256:-none}"
   print "capture-duration-seconds: ${capture_duration_seconds:-none}"
@@ -1800,11 +1835,45 @@ PYEOF
 qmp_pid=$!
 
 qemu_wait_elapsed=0
+runtime_health_failed=0
+: > "$runtime_health_log"
 while (( qemu_wait_elapsed < timeout_seconds )) && kill -0 "$qemu_pid" >/dev/null 2>&1; do
   sleep 1
   (( qemu_wait_elapsed += 1 ))
+  if [[ "$windows_source_mode" == authenticated-smb ]] && (( qemu_wait_elapsed % 10 == 0 )); then
+    runtime_health_state="PASS"
+    runtime_health_reason="all-transaction-services-ready"
+    if ! kill -0 "$capture_app_pid" >/dev/null 2>&1; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="capture-app-exited"
+    elif ! curl --fail --silent --max-time 5 "$health_url" >/dev/null 2>&1; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="http-health-unavailable"
+    elif ! /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="proxydhcp-unavailable"
+    elif ! /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="tftp-unavailable"
+    elif ! /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="authenticated-smb-unavailable"
+    elif ! /usr/bin/nc -G 3 -z "$server_address" "$windows_smb_broker_port" >/dev/null 2>&1; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="credential-broker-unavailable"
+    fi
+    print "$(date -u +%Y-%m-%dT%H:%M:%SZ) elapsed=$qemu_wait_elapsed state=$runtime_health_state reason=$runtime_health_reason" \
+      >> "$runtime_health_log"
+    if [[ "$runtime_health_state" == FAIL ]]; then
+      runtime_health_failed=1
+      transaction_failure_reason="authenticated SMB transaction health failed: $runtime_health_reason"
+      break
+    fi
+  fi
 done
-if kill -0 "$qemu_pid" >/dev/null 2>&1; then
+if (( runtime_health_failed )); then
+  print "runtime-health-failed: stopping owned QEMU client"
+elif kill -0 "$qemu_pid" >/dev/null 2>&1; then
   print "timeout-reached: stopping owned QEMU client"
 else
   print "qemu-exited-before-timeout"
@@ -1824,6 +1893,10 @@ if [[ ! -s "$serial_log" ]]; then
 fi
 if [[ ! -s "$evidence_root/qemu-runtime-qmp.json" ]]; then
   print -u2 -- "q0-product-transaction: QMP runtime-state capture was not retained"
+  exit 65
+fi
+if (( runtime_health_failed )); then
+  print -u2 -- "q0-product-transaction: $transaction_failure_reason"
   exit 65
 fi
 /usr/bin/python3 - \
@@ -1978,6 +2051,10 @@ elif nic_device.startswith("virtio-net-pci,"):
     nic_model = "virtio-net-pci"
     expected_pci_vendor = 0x1AF4
     expected_pci_device = 0x1000
+elif nic_device.startswith("e1000e,"):
+    nic_model = "e1000e"
+    expected_pci_vendor = 0x8086
+    expected_pci_device = 0x10D3
 else:
     raise SystemExit("effective QEMU argv contains an unsupported NIC model")
 if firmware == "seabios" and nic_model != "e1000":

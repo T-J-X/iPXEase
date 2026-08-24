@@ -4018,12 +4018,12 @@ final class StudioAppModel {
             var backoff: Duration = heartbeatInterval
             var lastAttemptFailed = false
             while !Task.isCancelled {
-                if self.qualificationCaptureActive {
-                    // A capture owns a bounded transaction with its own
-                    // capture-scoped lease; supervision would only disturb it.
-                    try? await Task.sleep(for: self.heartbeatInterval)
-                    continue
-                }
+                // Qualification capture owns the start/stop transaction, but
+                // it still needs the ordinary observation heartbeat. Skipping
+                // this loop let a healthy four-hour capture lease and UI
+                // snapshot age into "Status stale" while services were live.
+                // Heartbeat only renews and observes the existing service; it
+                // does not republish or restart the capture.
                 let phase = self.snapshot.phase
                 if self.isOnline || phase == .starting || phase == .degraded
                     || !self.hasCurrentConnectionEvidence {

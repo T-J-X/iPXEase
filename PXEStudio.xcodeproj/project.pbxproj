@@ -248,6 +248,7 @@
 		D4BD9AD95264839121906BCA /* QualificationPublicationContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3821AE3DC577113E99969A24 /* QualificationPublicationContextTests.swift */; };
 		D680F21CA69F5D35A24451B4 /* RecipePackPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA65D8468621C6B2972858F2 /* RecipePackPresentationTests.swift */; };
 		D72F0FC809C9A727CCBEE088 /* LibrarySourceScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B99C52A14041322AF564F8 /* LibrarySourceScanner.swift */; };
+		D730DB498731C92D514A2E30 /* MacOSSMBVerificationMountDetacher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E6089E986FC2CC9106AB856 /* MacOSSMBVerificationMountDetacher.swift */; };
 		D98E3FF255F60E21F88D9BE3 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		D9D4562B0D9A05193BDB959D /* DNSMasq.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CF578B7457C108B9915DED7 /* DNSMasq.swift */; };
 		DABCD6FD48B1D066BFFD2670 /* WindowsInstallSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52853C9EA5E1CAD3194C1500 /* WindowsInstallSessionManager.swift */; };
@@ -603,6 +604,7 @@
 		6DC0E5100BC2894E3055261D /* StudioPaletteContrastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioPaletteContrastTests.swift; sourceTree = "<group>"; };
 		6E06F4994654D741B3213935 /* QualificationCaptureLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QualificationCaptureLaunchTests.swift; sourceTree = "<group>"; };
 		6E3789EF19B7CF1C5091D9D9 /* HeartbeatMonitoringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatMonitoringTests.swift; sourceTree = "<group>"; };
+		6E6089E986FC2CC9106AB856 /* MacOSSMBVerificationMountDetacher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOSSMBVerificationMountDetacher.swift; sourceTree = "<group>"; };
 		70078B925769ED3E48889AAD /* DownloadPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadPresentationTests.swift; sourceTree = "<group>"; };
 		70892D0921CAB8AF9FFAFB18 /* ImageLocationRuntimeAuthorizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLocationRuntimeAuthorizationTests.swift; sourceTree = "<group>"; };
 		715B7603EFB60DA02A9DCE53 /* GemmaEnrichmentCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GemmaEnrichmentCache.swift; sourceTree = "<group>"; };
@@ -1202,6 +1204,7 @@
 				3372C29334D013F4EB78E3A3 /* ISOEvidenceBundleExtractor.swift */,
 				A0B99C52A14041322AF564F8 /* LibrarySourceScanner.swift */,
 				CEA9DFD1B2EEE1F23CEC455A /* MacOSSMBServiceController.swift */,
+				6E6089E986FC2CC9106AB856 /* MacOSSMBVerificationMountDetacher.swift */,
 				DF77D644E63A0AB7A485E67B /* MacOSWindowsSMBRoleAccount.swift */,
 				ED0EE35ADAD7A754A967C351 /* MacOSWindowsSMBSessionACL.swift */,
 				43C8039A3F21DE02F6DFD507 /* ManagedLibrary.swift */,
@@ -1772,6 +1775,7 @@
 				AB8B2C1EDF6A8B81AFBD5204 /* ImageRemovalTargetProjection.swift in Sources */,
 				D72F0FC809C9A727CCBEE088 /* LibrarySourceScanner.swift in Sources */,
 				C8D150F3819AF18387F57D8F /* MacOSSMBServiceController.swift in Sources */,
+				D730DB498731C92D514A2E30 /* MacOSSMBVerificationMountDetacher.swift in Sources */,
 				C4FCF89BE05729E4D4B7CAAC /* MacOSWindowsSMBRoleAccount.swift in Sources */,
 				B25FC34C9FF9DD1AAC72049E /* MacOSWindowsSMBSessionACL.swift in Sources */,
 				588F7AD2C915CA5890CD3125 /* ManagedLibrary.swift in Sources */,
