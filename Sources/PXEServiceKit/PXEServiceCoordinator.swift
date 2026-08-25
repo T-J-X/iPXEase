@@ -57,6 +57,7 @@ public actor PXEServiceCoordinator {
     private var startedAt: Date?
     private var lastError: String?
     private var activeGeneration: String?
+    private var helperOwnedSMBShares: Set<String> = []
     private var dnsmasqHostsTFTP = false
     private var components: [ServiceComponentKind: ComponentRecord]
     private var expiryTask: Task<Void, Never>?
@@ -231,7 +232,8 @@ public actor PXEServiceCoordinator {
 
     public func snapshot() async -> BackendServiceSnapshot {
         await reconcileChildHealth()
-        let shares = await smb.activeShares().map(\.name)
+        let localShares = await smb.activeShares().map(\.name)
+        let shares = Array(Set(localShares).union(helperOwnedSMBShares)).sorted()
         observeSMB(shares: shares, at: Date())
         return BackendServiceSnapshot(
             state: state,
@@ -242,6 +244,19 @@ public actor PXEServiceCoordinator {
             services: ServiceComponentKind.allCases.compactMap { components[$0]?.snapshot },
             activeGeneration: activeGeneration
         )
+    }
+
+    /// The app-side manager intentionally keeps its reservation inactive when
+    /// the root helper owns the real macOS share. Project that exact active
+    /// session into service health without pretending the user process owns or
+    /// may remove the external share.
+    public func updateHelperOwnedSMBShares(_ names: [String]) {
+        helperOwnedSMBShares = Set(names.filter { name in
+            let suffix = name.dropFirst("PXEStudio-".count)
+            return name.hasPrefix("PXEStudio-") &&
+                suffix.count == 32 &&
+                suffix.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+        })
     }
 
     /// Updates the immutable generation currently served by the running

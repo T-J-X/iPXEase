@@ -216,6 +216,17 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
+    @Test("native worker password change keeps the credential out of argv")
+    func roleAccountPasswordChangeUsesStdinPrompt() {
+        let arguments = MacOSWindowsSMBRoleAccountStore.passwordChangeArguments(
+            for: MacOSWindowsSMBRoleAccountStore.stablePrincipal
+        )
+        #expect(arguments == [
+            ".", "-passwd", "/Users/_pxesmbworker",
+        ])
+        #expect(!arguments.contains(where: { $0.count >= 64 }))
+    }
+
     @Test("launchd disabled state parser accepts native output forms")
     func launchdDisabledStateParser() {
         #expect(MacOSSMBServiceController.parseDisabledState(
@@ -238,7 +249,7 @@ struct WindowsSMBNativePreparationTests {
             generatedUUID: generatedUUID
         )
 
-        #expect(attributes.count == 7)
+        #expect(attributes.count == 8)
         for value in attributes.values {
             let values = try #require(value as? [String])
             #expect(values.count == 1)
@@ -247,6 +258,9 @@ struct WindowsSMBNativePreparationTests {
         #expect((attributes[kODAttributeTypePrimaryGroupID] as? [String]) == ["499"])
         #expect((attributes[kODAttributeTypeGUID] as? [String]) == [generatedUUID.uuidString])
         #expect((attributes["dsAttrTypeNative:IsHidden"] as? [String]) == ["1"])
+        let auth = try #require(attributes[kODAttributeTypeAuthenticationAuthority] as? [String])
+        #expect(auth.first?.contains("ShadowHash") == true)
+        #expect(auth.first?.contains("SMB-NT") == true)
     }
 
     @Test("preparation stages survive their non-secret service-code round trip")

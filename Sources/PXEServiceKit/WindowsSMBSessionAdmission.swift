@@ -280,6 +280,47 @@ public protocol WindowsSMBSessionAdmissionVerifying: Sendable {
     func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws
 }
 
+/// The result of a provider that owns the complete source-side transaction.
+///
+/// A full-preparation provider performs admission, share activation, native
+/// SMB verification, and credential-broker creation as one atomic operation.
+/// The handoff is an in-memory publication capability; it is not a durable
+/// credential record and must never be written to the admission ledger.
+public struct WindowsSMBSessionProviderPreparation: Codable, Equatable, Sendable {
+    public let admission: WindowsSMBSessionAdmission
+    public let credentialHandoff: WindowsSMBCredentialHandoff
+
+    public init(
+        admission: WindowsSMBSessionAdmission,
+        credentialHandoff: WindowsSMBCredentialHandoff
+    ) throws {
+        self.admission = admission
+        self.credentialHandoff = credentialHandoff
+        try admission.validate()
+        try credentialHandoff.validate()
+        guard admission.sessionID == credentialHandoff.sessionID,
+              WindowsSMBCredentialBrokerConfiguration.isCanonicalMACBinding(
+                  admission.clientBinding
+              ) else {
+            throw ServiceError.invalidConfiguration(
+                "The Windows SMB provider preparation is not bound to one client session."
+            )
+        }
+    }
+}
+
+/// Optional full-transaction refinement for a provider backed by a privileged
+/// helper. The session manager reserves only a local, inactive identity before
+/// calling this method. The provider then owns the real share, SMB service,
+/// credential broker, and reverse-order cleanup. This prevents two layers from
+/// registering the same share name against different directories.
+public protocol WindowsSMBSessionPreparationProviding: WindowsSMBSessionAdmissionProviding {
+    func prepare(
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory: URL
+    ) async throws -> WindowsSMBSessionProviderPreparation
+}
+
 /// Safe default until a real, target-compatible one-time credential and ACL
 /// provider has been qualified. Keeping this explicit prevents a caller from
 /// accidentally turning a local share primitive into a Windows capability.
@@ -373,7 +414,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         let grants = Self.aclGrants(for: brokerConfiguration)
         var identity: MacOSWindowsSMBRoleAccountIdentity?
         do {
-            let created = try roleAccounts.activate(principal: principal, password: password)
+            let created = try await roleAccounts.activate(principal: principal, password: password)
             identity = created
             try sessionACL.install(identity: created, grants: grants)
             await credentials.insert(record, for: request.sessionID)
@@ -391,7 +432,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         } catch {
             if let identity { try? sessionACL.remove(identity: identity, grants: grants) }
             if identity != nil, let retirementPassword = try? Self.randomPassword() {
-                _ = try? roleAccounts.retire(
+                _ = try? await roleAccounts.retire(
                     principal: principal,
                     password: retirementPassword
                 )
@@ -431,15 +472,17 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 )
             }
         }
-        outcome.attempt {
+        do {
             let retirementPassword = try Self.randomPassword()
-            let retired = try roleAccounts.retire(
+            let retired = try await roleAccounts.retire(
                 principal: admission.principal,
                 password: retirementPassword
             )
             if let identity, retired != identity {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
+        } catch {
+            outcome.recordFailure()
         }
         if await credentials.isEmpty(), let broker {
             await broker.stop()

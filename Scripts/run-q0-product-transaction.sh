@@ -278,6 +278,21 @@ capture_app_log="$evidence_root/capture-app.log"
 launcher_stderr="$evidence_root/launcher.stderr.log"
 runtime_health_log="$evidence_root/runtime-health.log"
 
+# A package upgrade changes installed code; it must not inherit a still-running
+# transaction from an older package. Supersede only an exact same
+# image/profile/source tuple, and protect this q0 process and its ancestors.
+stale_cleanup_script="$project_root/Scripts/cleanup-stale-q0-transactions.sh"
+if [[ -n "$capture_profile_id" && -n "$capture_image_id" && -x "$stale_cleanup_script" ]]; then
+  "$stale_cleanup_script" \
+    --profile "$capture_profile_id" \
+    --capture-image "$capture_image_id" \
+    --source-mode "$windows_source_mode" \
+    --evidence-base "$evidence_base" \
+    --exclude-root "$evidence_root" \
+    --exclude-pid "$$" \
+    --log "$evidence_root/stale-transaction-cleanup.txt"
+fi
+
 # Retain launcher diagnostics from the first post-root failure onward while
 # still mirroring them to the attended terminal. The app's own stderr remains
 # separately captured in capture-app.log.

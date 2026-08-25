@@ -7,6 +7,7 @@ import PXEServiceKit
 /// password never crosses into the app process.
 actor PrivilegedWindowsSMBSessionAdmissionProvider:
     WindowsSMBSourceSessionAdmissionProviding,
+    WindowsSMBSessionPreparationProviding,
     WindowsSMBSessionAdmissionVerifying,
     WindowsSMBSessionCredentialHandoffProviding {
     private let client: ServiceXPCClient
@@ -30,6 +31,16 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
         _ request: WindowsSMBSessionAdmissionRequest,
         sourceDirectory: URL
     ) async throws -> WindowsSMBSessionAdmission {
+        try await prepare(request, sourceDirectory: sourceDirectory).admission
+    }
+
+    /// Performs the complete privileged source transaction in one XPC call.
+    /// The helper owns the real share and credential lifecycle; the app-side
+    /// install-session manager retains only the returned publication metadata.
+    func prepare(
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory: URL
+    ) async throws -> WindowsSMBSessionProviderPreparation {
         try await connectIfNeeded()
         let response: DaemonXPCResponsePayload
         do {
@@ -48,14 +59,37 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
             }
             throw service
         }
-        guard case .windowsSMBSessionPrepared(let preparation) = response,
-              preparation.admission.sessionID == request.sessionID,
-              preparation.admission.shareName == request.shareName,
-              preparation.admission.clientBinding == request.clientBinding else {
+        guard case .windowsSMBSessionPrepared(let preparation) = response else {
             throw DaemonXPCContractError.kindMismatch
         }
-        preparations[request.sessionID] = preparation
-        return preparation.admission
+
+        // A prepared response represents a real helper-owned share. Validate
+        // it before caching it, but do not strand that share if the response
+        // is malformed or the publication contract has drifted. The session
+        // UUID is the only safe cleanup selector available from an untrusted
+        // response; the helper still requires the exact admission it issued.
+        let belongsToRequest = preparation.admission.sessionID == request.sessionID
+        do {
+            guard belongsToRequest,
+                  preparation.admission.shareName == request.shareName,
+                  preparation.admission.clientBinding == request.clientBinding else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            let result = try WindowsSMBSessionProviderPreparation(
+                admission: preparation.admission,
+                credentialHandoff: preparation.credentialHandoff
+            )
+            preparations[request.sessionID] = preparation
+            return result
+        } catch {
+            guard belongsToRequest else { throw error }
+            do {
+                try await revokeExact(preparation.admission)
+            } catch {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            throw error
+        }
     }
 
     func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {

@@ -352,6 +352,8 @@ if [[ -n "$sign_identity" ]]; then
   /usr/bin/plutil -replace components.dnsmasq.binarySHA256 \
     -string "$signed_dnsmasq_sha" \
     "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+  /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" \
+    --check --root "$archived_app/Contents/Resources/ThirdParty"
   verify_embedded_runtime_hashes "$archived_app"
   /usr/bin/codesign --verify --strict --verbose=2 \
     "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
@@ -371,6 +373,8 @@ if [[ -n "$sign_identity" ]]; then
     RUNTIME_MANIFEST_PATH="$archived_app/Contents/Resources/ThirdParty/manifest.json" \
     "$project_root/Scripts/fetch-source-offer.sh"
 else
+  /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" \
+    --check --root "$archived_app/Contents/Resources/ThirdParty"
   verify_embedded_runtime_hashes "$archived_app"
   echo "Built an unsigned local archive. Helper registration and notarization require SIGN_IDENTITY." >&2
 fi

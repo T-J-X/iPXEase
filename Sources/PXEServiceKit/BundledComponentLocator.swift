@@ -322,7 +322,9 @@ public actor BundledComponentLocator {
         let url = try resolver.resolve(relativePath: relativePath)
         let actual = try await Self.sha256(of: url)
         guard actual.caseInsensitiveCompare(digest) == .orderedSame else {
-            throw ServiceError.invalidConfiguration("Digest verification failed for \(relativePath).")
+            throw ServiceError.invalidConfiguration(
+                "Digest verification failed for \(relativePath): expected \(digest), received \(actual)."
+            )
         }
         return url
     }

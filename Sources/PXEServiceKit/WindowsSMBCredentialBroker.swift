@@ -209,17 +209,14 @@ actor WindowsSMBCredentialVault {
               let token = record.token,
               tokenHex.utf8.count == 64,
               let receivedToken = Data(strictLowercaseHex: tokenHex),
-              Self.constantTimeEqual(token, receivedToken),
-              clientPublicKey.count == 32 else {
+              WindowsSMBWireContract.constantTimeEqual(token, receivedToken),
+              clientPublicKey.count == WindowsSMBWireContract.publicKeyByteCount else {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
         if let claimed = record.claimedClientPublicKey {
-            guard Self.constantTimeEqual(claimed, clientPublicKey) else {
+            guard WindowsSMBWireContract.constantTimeEqual(claimed, clientPublicKey) else {
                 throw WindowsSMBSessionAdmissionFailure.clientConflict
             }
-        } else {
-            record.claimedClientPublicKey = clientPublicKey
-            records[sessionID] = record
         }
 
         let clientKey: Curve25519.KeyAgreement.PublicKey
@@ -230,14 +227,31 @@ actor WindowsSMBCredentialVault {
         }
         let serverKey = Curve25519.KeyAgreement.PrivateKey()
         let shared = try serverKey.sharedSecretFromKeyAgreement(with: clientKey)
-        let associatedData = Self.associatedData(sessionID: sessionID, record: record)
+        let associatedData = WindowsSMBWireContract.associatedData(
+            sessionID: sessionID,
+            clientBinding: record.clientBinding,
+            serverAddress: record.serverAddress,
+            shareName: record.shareName
+        )
         let symmetricKey = shared.hkdfDerivedSymmetricKey(
             using: SHA256.self,
             salt: token,
             sharedInfo: associatedData,
             outputByteCount: 32
         )
-        let plaintext = try Self.credentialPayload(record)
+        let plaintext: Data
+        do {
+            plaintext = try WindowsSMBWireContract.encodeCredentialPayload(
+                principal: record.principal,
+                password: record.password,
+                unc: WindowsSMBWireContract.unc(
+                    serverAddress: record.serverAddress,
+                    shareName: record.shareName
+                )
+            )
+        } catch {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
         let nonce = ChaChaPoly.Nonce()
         let sealed = try ChaChaPoly.seal(
             plaintext,
@@ -245,42 +259,21 @@ actor WindowsSMBCredentialVault {
             nonce: nonce,
             authenticating: associatedData
         )
-        var response = Data([1])
+        var response = Data([WindowsSMBWireContract.protocolVersion])
         response.append(serverKey.publicKey.rawRepresentation)
         response.append(nonce.withUnsafeBytes { Data($0) })
         response.append(sealed.ciphertext)
         response.append(sealed.tag)
+        // Commit the one-time claim only after the public key, key agreement,
+        // payload encoding, and AEAD seal all succeed. A malformed first
+        // request must not poison a valid retry with a different ephemeral key.
+        record.claimedClientPublicKey = clientPublicKey
         record.password = ""
         record.token = nil
         records[sessionID] = record
         return response
     }
 
-    private static func associatedData(sessionID: UUID, record: Record) -> Data {
-        Data(
-            "PXEase-Windows-SMB-v1\n\(sessionID.uuidString)\n\(record.clientBinding)\n\(record.serverAddress)\n\(record.shareName)".utf8
-        )
-    }
-
-    private static func credentialPayload(_ record: Record) throws -> Data {
-        let unc = "\\\\\(record.serverAddress)\\\(record.shareName)"
-        var result = Data([1])
-        for value in [record.principal, record.password, unc] {
-            let bytes = Data(value.utf8)
-            guard !bytes.isEmpty, bytes.count <= Int(UInt16.max) else {
-                throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-            }
-            var length = UInt16(bytes.count).bigEndian
-            withUnsafeBytes(of: &length) { result.append(contentsOf: $0) }
-            result.append(bytes)
-        }
-        return result
-    }
-
-    private static func constantTimeEqual(_ lhs: Data, _ rhs: Data) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        return zip(lhs, rhs).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
-    }
 }
 
 final class WindowsSMBCredentialBroker: @unchecked Sendable {
@@ -348,6 +341,12 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
     private var request: HTTPRequestHead?
     private var body = ByteBuffer()
 
+    private enum Rejection: String, Error {
+        case clientBinding = "client-binding"
+        case credential = "credential"
+        case broker = "broker-error"
+    }
+
     init(vault: WindowsSMBCredentialVault, runner: any CommandRunning) {
         self.vault = vault
         self.runner = runner
@@ -358,24 +357,25 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
         case .head(let head):
             guard request == nil,
                   head.method == .POST,
-                  head.headers.first(name: "content-length") == "32",
+                  head.headers.first(name: "content-length") == "\(WindowsSMBWireContract.handoffRequestContentLength)",
                   head.headers.first(name: "transfer-encoding") == nil else {
                 send(status: .badRequest, body: Data(), context: context)
                 return
             }
             request = head
         case .body(var buffer):
-            guard request != nil, body.readableBytes + buffer.readableBytes <= 32 else {
+            guard request != nil,
+                  body.readableBytes + buffer.readableBytes <= WindowsSMBWireContract.handoffRequestContentLength else {
                 send(status: .payloadTooLarge, body: Data(), context: context)
                 return
             }
             body.writeBuffer(&buffer)
         case .end:
             guard let request,
-                  body.readableBytes == 32,
+                  body.readableBytes == WindowsSMBWireContract.handoffRequestContentLength,
                   let sessionID = Self.sessionID(from: request.uri),
-                  let token = request.headers.first(name: "x-pxease-token"),
-                  let publicKeyBytes = body.readBytes(length: 32),
+                  let token = request.headers.first(name: WindowsSMBWireContract.tokenHeader),
+                  let publicKeyBytes = body.readBytes(length: WindowsSMBWireContract.publicKeyByteCount),
                   let remoteAddress = context.remoteAddress?.ipAddress else {
                 send(status: .badRequest, body: Data(), context: context)
                 return
@@ -383,7 +383,7 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
             let publicKey = Data(publicKeyBytes)
             let channel = context.channel
             Task { [vault, runner] in
-                let response: (HTTPResponseStatus, Data)
+                let response: (HTTPResponseStatus, Data, String?)
                 do {
                     guard let binding = await vault.expectedClientBinding(for: sessionID),
                           try await Self.verifyRemoteClient(
@@ -391,7 +391,7 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
                               expectedBinding: binding,
                               runner: runner
                           ) else {
-                        throw WindowsSMBSessionAdmissionFailure.clientConflict
+                        throw Rejection.clientBinding
                     }
                     response = (
                         .ok,
@@ -400,12 +400,26 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
                             tokenHex: token,
                             clientPublicKey: publicKey
                         )
+                        , nil
                     )
                 } catch {
-                    response = (.forbidden, Data())
+                    let reason: String
+                    if let rejection = error as? Rejection {
+                        reason = rejection.rawValue
+                    } else if error is WindowsSMBSessionAdmissionFailure {
+                        reason = Rejection.credential.rawValue
+                    } else {
+                        reason = Rejection.broker.rawValue
+                    }
+                    response = (.forbidden, Data(), reason)
                 }
                 channel.eventLoop.execute {
-                    Self.send(status: response.0, body: response.1, channel: channel)
+                    Self.send(
+                        status: response.0,
+                        body: response.1,
+                        rejection: response.2,
+                        channel: channel
+                    )
                 }
             }
         }
@@ -416,16 +430,24 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
     }
 
     private func send(status: HTTPResponseStatus, body: Data, context: ChannelHandlerContext) {
-        Self.send(status: status, body: body, channel: context.channel)
+        Self.send(status: status, body: body, rejection: nil, channel: context.channel)
     }
 
-    private static func send(status: HTTPResponseStatus, body: Data, channel: Channel) {
+    private static func send(
+        status: HTTPResponseStatus,
+        body: Data,
+        rejection: String?,
+        channel: Channel
+    ) {
         var headers = HTTPHeaders()
         headers.add(name: "content-length", value: "\(body.count)")
         headers.add(name: "content-type", value: "application/octet-stream")
         headers.add(name: "cache-control", value: "no-store")
         headers.add(name: "x-content-type-options", value: "nosniff")
         headers.add(name: "connection", value: "close")
+        if let rejection {
+            headers.add(name: "x-pxease-rejection", value: rejection)
+        }
         channel.write(
             HTTPServerResponsePart.head(.init(version: .http1_1, status: status, headers: headers)),
             promise: nil
@@ -441,7 +463,7 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
     }
 
     private static func sessionID(from uri: String) -> UUID? {
-        let prefix = "/v1/windows-smb-handoff/"
+        let prefix = WindowsSMBWireContract.brokerRoutePrefix
         guard uri.hasPrefix(prefix), !uri.dropFirst(prefix.count).contains("/") else { return nil }
         return UUID(uuidString: String(uri.dropFirst(prefix.count)))
     }
@@ -453,15 +475,36 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
     ) async throws -> Bool {
         guard WindowsSMBCredentialBrokerConfiguration.isCanonicalMACBinding(expectedBinding),
               (try? PXECore.IPv4Address(address)) != nil else { return false }
-        let result = try await runner.run(
-            executable: URL(fileURLWithPath: "/usr/sbin/arp"),
-            arguments: ["-n", address],
-            timeout: .seconds(5)
-        )
-        guard result.status == 0 else { return false }
-        return WindowsSMBARPClientBinding
-            .canonicalBindings(in: result.outputString)
-            .contains(expectedBinding)
+
+        // WinPE can complete the TCP connection to the broker before the
+        // bridged host has committed the client's MAC to its ARP cache. A
+        // single lookup turns that normal transition into a false client
+        // conflict. Keep the binding fail-closed, but allow the cache a short
+        // bounded window to settle. This does not accept a different MAC and
+        // does not change the one-time token or public-key checks.
+        for attempt in 0..<12 {
+            do {
+                let result = try await runner.run(
+                    executable: URL(fileURLWithPath: "/usr/sbin/arp"),
+                    arguments: ["-n", address],
+                    timeout: .seconds(5)
+                )
+                if result.status == 0,
+                   WindowsSMBARPClientBinding
+                       .canonicalBindings(in: result.outputString)
+                       .contains(expectedBinding) {
+                    return true
+                }
+            } catch {
+                // A transient arp invocation failure is treated the same as
+                // a missing entry and retried within the same bounded window.
+            }
+
+            if attempt < 11 {
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        return false
     }
 }
 

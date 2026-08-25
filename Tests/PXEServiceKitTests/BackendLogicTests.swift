@@ -1643,6 +1643,19 @@ func commandTimeoutCleanup() async {
     }
 }
 
+@Test("command runner writes standard input and closes it")
+func commandStandardInputIsDeliveredWithoutShell() async throws {
+    let runner = FoundationCommandRunner()
+    let result = try await runner.run(
+        executable: URL(fileURLWithPath: "/bin/cat"),
+        arguments: [],
+        standardInput: Data("PXEase-stdin-test\n".utf8),
+        timeout: .seconds(5)
+    )
+    #expect(result.status == 0)
+    #expect(result.outputString == "PXEase-stdin-test\n")
+}
+
 private actor StaticCommandRunner: CommandRunning {
     let result: CommandResult
 

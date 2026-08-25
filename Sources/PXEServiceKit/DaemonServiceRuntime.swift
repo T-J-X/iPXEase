@@ -2105,6 +2105,10 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        if let coordinator {
+            let helperShares = await windowsInstallSessions?.activeContexts().map(\.shareName) ?? []
+            await coordinator.updateHelperOwnedSMBShares(helperShares)
+        }
         let backend = await coordinator?.snapshot()
         let selectionState = ImageLocationPrimarySelectionState(
             backendState: backend?.state,
@@ -2744,19 +2748,34 @@ public actor DaemonServiceRuntime {
     private func runDiagnostics(_ proposed: DaemonDiagnosticPayload) async throws {
         try proposed.validate()
         let dnsmasqURL: URL
+        var runtimeManifestFailure: String?
         do {
             dnsmasqURL = try await BundledComponentLocator(thirdPartyRoot: thirdPartyRoot).locateAndValidate().dnsmasq
         } catch {
-            dnsmasqURL = baseRoot.appendingPathComponent("Unavailable/dnsmasq")
+            // Keep diagnostics useful when a different bundled component is
+            // stale. The old Unavailable/dnsmasq sentinel hid the real
+            // manifest failure behind a second, unrelated-looking error.
+            runtimeManifestFailure = error.localizedDescription
+            dnsmasqURL = thirdPartyRoot?.appendingPathComponent("dnsmasq")
+                ?? baseRoot.appendingPathComponent("Unavailable/dnsmasq")
         }
         let ownedPorts = await ownedDiagnosticPorts()
-        let reports = await diagnosticEngine.run(DiagnosticConfiguration(
+        var reports = await diagnosticEngine.run(DiagnosticConfiguration(
             selectedInterface: proposed.selectedInterface,
             requiredPorts: [.udp(67), .udp(69), .udp(4011), .tcp(proposed.httpPort)],
             ownedPorts: ownedPorts,
             dnsmasqExecutable: dnsmasqURL,
             libraryRoot: library?.root
         ))
+        if let runtimeManifestFailure {
+            reports.append(BackendDiagnostic(
+                id: "runtime-manifest",
+                title: "Bundled runtime manifest",
+                detail: runtimeManifestFailure,
+                severity: .error,
+                remediation: "Rebuild the app so every declared third-party payload hash matches its bytes."
+            ))
+        }
         let report = mapDiagnostics(reports)
         diagnosticReports = [report]
         revision &+= 1

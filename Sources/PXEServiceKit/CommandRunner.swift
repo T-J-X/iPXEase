@@ -25,8 +25,19 @@ public protocol CommandRunning: Sendable {
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult
 }
 
+/// A command runner variant that can provide secret input without placing it
+/// in the child command line or the process list.
+public protocol CommandRunningWithStandardInput: CommandRunning {
+    func run(
+        executable: URL,
+        arguments: [String],
+        standardInput: Data,
+        timeout: Duration
+    ) async throws -> CommandResult
+}
+
 /// Runs a fixed executable directly. It never invokes a shell, expands variables, or interprets arguments.
-public actor FoundationCommandRunner: CommandRunning {
+public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandardInput {
     public let maximumCapturedBytes: Int
 
     public init(maximumCapturedBytes: Int = 2 * 1_024 * 1_024) {
@@ -37,6 +48,34 @@ public actor FoundationCommandRunner: CommandRunning {
         executable: URL,
         arguments: [String],
         timeout: Duration = .seconds(15)
+    ) async throws -> CommandResult {
+        try await execute(
+            executable: executable,
+            arguments: arguments,
+            standardInput: nil,
+            timeout: timeout
+        )
+    }
+
+    public func run(
+        executable: URL,
+        arguments: [String],
+        standardInput: Data,
+        timeout: Duration = .seconds(15)
+    ) async throws -> CommandResult {
+        try await execute(
+            executable: executable,
+            arguments: arguments,
+            standardInput: standardInput,
+            timeout: timeout
+        )
+    }
+
+    private func execute(
+        executable: URL,
+        arguments: [String],
+        standardInput: Data?,
+        timeout: Duration
     ) async throws -> CommandResult {
         guard executable.isFileURL, executable.path.hasPrefix("/"), !executable.path.contains("\0") else {
             throw ServiceError.invalidConfiguration("Commands require an absolute executable path.")
@@ -72,9 +111,32 @@ public actor FoundationCommandRunner: CommandRunning {
             process.arguments = arguments
             process.standardOutput = stdoutHandle
             process.standardError = stderrHandle
+            let inputPipe: Pipe?
+            if standardInput != nil {
+                let pipe = Pipe()
+                inputPipe = pipe
+                process.standardInput = pipe
+            } else {
+                inputPipe = nil
+            }
             try process.run()
             cancellation.register(process.processIdentifier)
             defer { cancellation.clear() }
+
+            if let standardInput, let inputPipe {
+                var input = standardInput
+                defer {
+                    input.resetBytes(in: input.startIndex..<input.endIndex)
+                    try? inputPipe.fileHandleForWriting.close()
+                }
+                do {
+                    try inputPipe.fileHandleForWriting.write(contentsOf: input)
+                    try inputPipe.fileHandleForWriting.close()
+                } catch {
+                    try Self.terminateAndReap(process, executable: executable)
+                    throw error
+                }
+            }
 
             let timeoutSeconds = max(0.1, timeout.timeInterval)
             let deadline = Date().addingTimeInterval(timeoutSeconds)

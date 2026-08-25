@@ -178,6 +178,8 @@ fi
 signed_dnsmasq_sha="$(/usr/bin/shasum -a 256 "$archived_app/Contents/Resources/ThirdParty/dnsmasq" | /usr/bin/awk '{print $1}')"
 /usr/bin/plutil -replace components.dnsmasq.binarySHA256 -string "$signed_dnsmasq_sha" \
   "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+/usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" \
+  --check --root "$archived_app/Contents/Resources/ThirdParty"
 /usr/bin/codesign --force --sign - --timestamp=none --options runtime \
   --identifier dev.pxestudio.app \
   --entitlements "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements" \

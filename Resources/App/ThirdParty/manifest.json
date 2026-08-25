@@ -1,99 +1,113 @@
 {
-  "schemaVersion": 2,
-  "components": {
-    "dnsmasq": {
-      "version": "2.93",
-      "sourceURL": "https://thekelleys.org.uk/dnsmasq/dnsmasq-2.93.tar.gz",
-      "sourceSHA256": "cc967771abdafeb43d10db18932d6b59fd4bed2c69c22acf8cb96aff6920d55f",
-      "binaryPath": "dnsmasq",
-      "binarySHA256": "180e3937cf148e549bf60cebe2edbe9806c7701eeae8c6d3e2c128e491cb9f3c",
-      "architectures": ["arm64", "x86_64"],
-      "features": ["DHCP", "DHCPv6", "TFTP"],
-      "disabledFeatures": ["DNSSEC", "DBus", "IDN", "inotify", "Lua", "UBus"]
+  "components" : {
+    "dnsmasq" : {
+      "architectures" : [
+        "arm64",
+        "x86_64"
+      ],
+      "binaryPath" : "dnsmasq",
+      "binarySHA256" : "180e3937cf148e549bf60cebe2edbe9806c7701eeae8c6d3e2c128e491cb9f3c",
+      "disabledFeatures" : [
+        "DNSSEC",
+        "DBus",
+        "IDN",
+        "inotify",
+        "Lua",
+        "UBus"
+      ],
+      "features" : [
+        "DHCP",
+        "DHCPv6",
+        "TFTP"
+      ],
+      "sourceSHA256" : "cc967771abdafeb43d10db18932d6b59fd4bed2c69c22acf8cb96aff6920d55f",
+      "sourceURL" : "https:\/\/thekelleys.org.uk\/dnsmasq\/dnsmasq-2.93.tar.gz",
+      "version" : "2.93"
     },
-    "ipxe": {
-      "version": "2.0.0",
-      "releaseURL": "https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz",
-      "releaseSHA256": "01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1",
-      "artifacts": {
-        "bios": {
-          "path": "ipxeboot/x86_64/undionly.kpxe",
-          "sha256": "4186562d21ff54e970d905751c9f36d628e73a51a94afe4a6a42f925b0df448c"
+    "ipxe" : {
+      "artifacts" : {
+        "bios" : {
+          "path" : "ipxeboot\/x86_64\/undionly.kpxe",
+          "sha256" : "4186562d21ff54e970d905751c9f36d628e73a51a94afe4a6a42f925b0df448c"
         },
-        "uefiSNP": {
-          "path": "ipxeboot/x86_64/snponly.efi",
-          "sha256": "f61c2ce34e05d7d857633df2e512d547df75b6aa18b2da152a7c9af222cfe28f"
+        "secureBootFull" : {
+          "path" : "ipxeboot\/x86_64-sb\/ipxe.efi",
+          "sha256" : "6558e37887516b246d6a97122e8d18bedfe4197b7ba7f67bf1bf102a16678d33"
         },
-        "uefiFull": {
-          "path": "ipxeboot/x86_64/ipxe.efi",
-          "sha256": "868aa34057ff416ebf2fdfb5781de035e2c540477c04039198a9f8a9c6130034"
+        "secureBootShim" : {
+          "path" : "ipxeboot\/x86_64-sb\/shimx64.efi",
+          "sha256" : "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885"
         },
-        "secureBootShim": {
-          "path": "ipxeboot/x86_64-sb/shimx64.efi",
-          "sha256": "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885"
+        "secureBootSNP" : {
+          "path" : "ipxeboot\/x86_64-sb\/snponly.efi",
+          "sha256" : "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a"
         },
-        "secureBootSNP": {
-          "path": "ipxeboot/x86_64-sb/snponly.efi",
-          "sha256": "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a"
+        "uefiFull" : {
+          "path" : "ipxeboot\/x86_64\/ipxe.efi",
+          "sha256" : "868aa34057ff416ebf2fdfb5781de035e2c540477c04039198a9f8a9c6130034"
         },
-        "secureBootFull": {
-          "path": "ipxeboot/x86_64-sb/ipxe.efi",
-          "sha256": "6558e37887516b246d6a97122e8d18bedfe4197b7ba7f67bf1bf102a16678d33"
+        "uefiSNP" : {
+          "path" : "ipxeboot\/x86_64\/snponly.efi",
+          "sha256" : "f61c2ce34e05d7d857633df2e512d547df75b6aa18b2da152a7c9af222cfe28f"
         }
+      },
+      "releaseSHA256" : "01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1",
+      "releaseURL" : "https:\/\/github.com\/ipxe\/ipxe\/releases\/download\/v2.0.0\/ipxeboot.tar.gz",
+      "version" : "2.0.0"
+    },
+    "secureBoot" : {
+      "activationState" : "actionRequired",
+      "fallbackChildFilename" : "ipxe.efi",
+      "firmwareTrustAnchor" : "Microsoft Corporation UEFI CA 2011",
+      "firmwareTrustAnchorNotAfter" : "2026-06-27T21:32:45Z",
+      "firstStage" : {
+        "artifactKey" : "secureBootShim",
+        "authenticodeDigestSHA256" : "bff12745e039fb28e7dff8b4888a6d48aa7b635fc031b5af3dc6b2c242805894",
+        "fileSHA256" : "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885",
+        "signedAt" : "2025-11-11T18:09:18Z",
+        "signerIssuer" : "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+        "signerNotAfter" : "2026-05-15T18:47:47Z",
+        "signerSubject" : "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US"
+      },
+      "limitations" : [
+        "The first-stage firmware trust anchor is Microsoft Corporation UEFI CA 2011, which expired on 2026-06-27.",
+        "Firmware db\/dbx compatibility and the complete OS payload chain require retained Q2 evidence.",
+        "TFTP and HTTP payload transport is intended only for the selected trusted home LAN."
+      ],
+      "networkBootstrapFilename" : "shimx64.efi",
+      "qualificationID" : "ipxe-2.0.0-x86_64-sb-ca2011",
+      "secondStage" : {
+        "artifactKey" : "secureBootSNP",
+        "authenticodeDigestSHA256" : "fd4537cd2b5bcec57f3b09489d73b0ce790b31ce08682e1367a6bc79b7359ded",
+        "fileSHA256" : "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a",
+        "signedAt" : "2026-03-06T16:10:05Z",
+        "signerIssuer" : "CN=iPXE Secure Boot Intermediate G1A",
+        "signerNotAfter" : "2027-01-01T15:39:26Z",
+        "signerSubject" : "CN=iPXE Secure Boot Automatic Code Signing G1A"
+      },
+      "wimboot" : {
+        "artifactKey" : "wimboot",
+        "authenticodeDigestSHA256" : "d2af9436c5160c4284e626fe357bf95edc567d4222f510aca9c3be1aedaeae76",
+        "fileSHA256" : "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
+        "signedAt" : "2025-11-25T18:58:35Z",
+        "signerIssuer" : "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
+        "signerNotAfter" : "2026-05-15T18:47:47Z",
+        "signerSubject" : "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US"
       }
     },
-    "wimboot": {
-      "version": "2.9.0",
-      "releaseURL": "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot",
-      "releaseSHA256": "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
-      "binaryPath": "wimboot"
+    "wimboot" : {
+      "binaryPath" : "wimboot",
+      "releaseSHA256" : "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
+      "releaseURL" : "https:\/\/github.com\/ipxe\/wimboot\/releases\/download\/v2.9.0\/wimboot",
+      "version" : "2.9.0"
     },
-    "windowsSMBCredentialBootstrap": {
-      "version": "0.1.0",
-      "binaryPath": "winpe/pxease-winpe-bootstrap.exe",
-      "binarySHA256": "189c7240b6f21f255a35b09a6bb49bd0bf0a935174b09f81e3133606b1a51c3e",
-      "architecture": "x86_64",
-      "protocolVersion": 1
-    },
-    "secureBoot": {
-      "qualificationID": "ipxe-2.0.0-x86_64-sb-ca2011",
-      "activationState": "actionRequired",
-      "networkBootstrapFilename": "shimx64.efi",
-      "fallbackChildFilename": "ipxe.efi",
-      "firmwareTrustAnchor": "Microsoft Corporation UEFI CA 2011",
-      "firmwareTrustAnchorNotAfter": "2026-06-27T21:32:45Z",
-      "firstStage": {
-        "artifactKey": "secureBootShim",
-        "fileSHA256": "83ad71c7d4f2cf328b75b653d09bf3bea5f29bee2e67ca058f37d83c07133885",
-        "authenticodeDigestSHA256": "bff12745e039fb28e7dff8b4888a6d48aa7b635fc031b5af3dc6b2c242805894",
-        "signerSubject": "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
-        "signerIssuer": "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
-        "signerNotAfter": "2026-05-15T18:47:47Z",
-        "signedAt": "2025-11-11T18:09:18Z"
-      },
-      "secondStage": {
-        "artifactKey": "secureBootSNP",
-        "fileSHA256": "b1e67c3e4a1e8708ddfd0079ad4505e3a02245acb55ee9a95437ab3c507be82a",
-        "authenticodeDigestSHA256": "fd4537cd2b5bcec57f3b09489d73b0ce790b31ce08682e1367a6bc79b7359ded",
-        "signerSubject": "CN=iPXE Secure Boot Automatic Code Signing G1A",
-        "signerIssuer": "CN=iPXE Secure Boot Intermediate G1A",
-        "signerNotAfter": "2027-01-01T15:39:26Z",
-        "signedAt": "2026-03-06T16:10:05Z"
-      },
-      "wimboot": {
-        "artifactKey": "wimboot",
-        "fileSHA256": "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3",
-        "authenticodeDigestSHA256": "d2af9436c5160c4284e626fe357bf95edc567d4222f510aca9c3be1aedaeae76",
-        "signerSubject": "CN=Microsoft Windows UEFI Driver Publisher,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
-        "signerIssuer": "CN=Microsoft Corporation UEFI CA 2011,O=Microsoft Corporation,L=Redmond,ST=Washington,C=US",
-        "signerNotAfter": "2026-05-15T18:47:47Z",
-        "signedAt": "2025-11-25T18:58:35Z"
-      },
-      "limitations": [
-        "The first-stage firmware trust anchor is Microsoft Corporation UEFI CA 2011, which expired on 2026-06-27.",
-        "Firmware db/dbx compatibility and the complete OS payload chain require retained Q2 evidence.",
-        "TFTP and HTTP payload transport is intended only for the selected trusted home LAN."
-      ]
+    "windowsSMBCredentialBootstrap" : {
+      "architecture" : "x86_64",
+      "binaryPath" : "winpe\/pxease-winpe-bootstrap.exe",
+      "binarySHA256" : "10ee34b4396fdcf0dcce86f57e3d6b56caaddfaa5ae67514da9f42f1f0868ab9",
+      "protocolVersion" : 1,
+      "version" : "0.1.0"
     }
-  }
+  },
+  "schemaVersion" : 2
 }

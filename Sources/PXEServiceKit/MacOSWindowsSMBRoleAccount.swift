@@ -32,17 +32,30 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
         category: "role-account"
     )
 
-    // Preserve the injectable initializer used by provider tests. Account
-    // lifecycle no longer shells out because password rotation is performed
-    // directly through OpenDirectory.
-    init(runner _: any CommandRunning = FoundationCommandRunner()) {}
+    private let runner: any CommandRunning
+    private let dscl: URL
+
+    private static let smbAuthenticationAuthority = ";ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2,SMB-NT>"
+
+    // Password activation must use the local directory's native password
+    // command. sysadminctl is not usable from a root launchd helper on this
+    // host: macOS requires a secure-token unlock even when the caller is root.
+    // `dscl` accepts the new password through its prompt on standard input and
+    // creates the ShadowHash authority with SMB-NT that smbd needs for NTLM authentication.
+    init(
+        runner: any CommandRunning = FoundationCommandRunner(),
+        dscl: URL = URL(fileURLWithPath: "/usr/bin/dscl")
+    ) {
+        self.runner = runner
+        self.dscl = dscl
+    }
 
     /// Creates the exact worker identity once, or validates and reuses it,
     /// then assigns the transaction's new in-memory credential.
     func activate(
         principal: String,
         password: String
-    ) throws -> MacOSWindowsSMBRoleAccountIdentity {
+    ) async throws -> MacOSWindowsSMBRoleAccountIdentity {
         try Self.requireStablePrincipal(principal)
         let node = try localNode()
         guard let group = getgrnam(Self.serviceGroupName) else {
@@ -56,7 +69,8 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
                 principal: principal,
                 expectedGroupID: groupID
             )
-            try assignPassword(password, to: existing)
+            try ensureAuthenticationAuthority(on: existing)
+            try await assignPassword(password, to: existing)
             _ = try verifiedIdentity(
                 existing,
                 principal: principal,
@@ -81,7 +95,7 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
                 attributes: attributes
             )
             operation = "set-password"
-            try assignPassword(password, to: created)
+            try await assignPassword(password, to: created)
             operation = "verify-readback"
             let identity = try verifiedIdentity(
                 created,
@@ -107,7 +121,7 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
     func retire(
         principal: String,
         password: String
-    ) throws -> MacOSWindowsSMBRoleAccountIdentity {
+    ) async throws -> MacOSWindowsSMBRoleAccountIdentity {
         try Self.requireStablePrincipal(principal)
         let node = try localNode()
         guard let group = getgrnam(Self.serviceGroupName),
@@ -120,7 +134,7 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
             expectedGroupID: group.pointee.gr_gid
         )
         do {
-            try assignPassword(password, to: existing)
+            try await assignPassword(password, to: existing)
             _ = try verifiedIdentity(
                 existing,
                 principal: principal,
@@ -186,7 +200,20 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
             kODAttributeTypeFullName: [fullName],
             kODAttributeTypeGUID: [generatedUUID.uuidString],
             hiddenAttribute: ["1"],
+            kODAttributeTypeAuthenticationAuthority: [smbAuthenticationAuthority],
         ]
+    }
+
+    private func ensureAuthenticationAuthority(on record: ODRecord) throws {
+        let values = (try? record.values(forAttribute: kODAttributeTypeAuthenticationAuthority)) ?? []
+        let hasSmbAuthority = values.contains { value in
+            let str = String(describing: value)
+            return str.contains("ShadowHash") && str.contains("SMB-NT")
+        }
+        if !hasSmbAuthority {
+            try record.setValue([Self.smbAuthenticationAuthority], forAttribute: kODAttributeTypeAuthenticationAuthority)
+            try record.synchronize()
+        }
     }
 
     private func nextAvailableUserID(in node: ODNode) throws -> UInt32 {
@@ -209,12 +236,65 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
         return UInt32(candidate)
     }
 
-    private func assignPassword(_ password: String, to record: ODRecord) throws {
+    static func passwordChangeArguments(for principal: String) -> [String] {
+        [".", "-passwd", "/Users/\(principal)"]
+    }
+
+    private func assignPassword(_ password: String, to record: ODRecord) async throws {
         guard password.utf8.count >= 64 else {
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
         }
-        try record.changePassword(nil, toPassword: password)
+
+        guard let runner = runner as? any CommandRunningWithStandardInput else {
+            throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
+        }
+
+        var passwordInput = Data(password.utf8)
+        passwordInput.append(0x0A)
+        defer {
+            passwordInput.resetBytes(in: passwordInput.startIndex..<passwordInput.endIndex)
+        }
+        let result = try await runner.run(
+            executable: dscl,
+            arguments: Self.passwordChangeArguments(for: record.recordName),
+            standardInput: passwordInput,
+            timeout: .seconds(15)
+        )
+        let commandOutput = String(
+            decoding: result.standardOutput + result.standardError,
+            as: UTF8.self
+        )
+        guard result.status == 0,
+              !commandOutput.contains("DS Error:"),
+              !commandOutput.contains("Invalid Path") else {
+            Self.logger.error(
+                "Native SMB worker password activation failed status=\(result.status, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
+        }
         try record.synchronize()
+
+        // A successful directory write is not sufficient: Windows SMB needs
+        // password authentication material, not only a visible Password
+        // attribute. Read the record again and fail closed unless Apple's
+        // ShadowHash authority with SMB-NT is present after dscl completes.
+        let node = try localNode()
+        guard let refreshed = try? node.record(
+            withRecordType: kODRecordTypeUsers,
+            name: record.recordName,
+            attributes: kODAttributeTypeAllAttributes
+        ), try hasPasswordAuthenticationAuthority(refreshed) else {
+            Self.logger.error("Native SMB worker password activation produced no ShadowHash authority")
+            throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
+        }
+    }
+
+    private func hasPasswordAuthenticationAuthority(_ record: ODRecord) throws -> Bool {
+        let values = (try? record.values(forAttribute: kODAttributeTypeAuthenticationAuthority)) ?? []
+        return values.contains { value in
+            let str = String(describing: value)
+            return str.contains("ShadowHash") && str.contains("SMB-NT")
+        }
     }
 
     private func verifiedIdentity(

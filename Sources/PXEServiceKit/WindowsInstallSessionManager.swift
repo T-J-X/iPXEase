@@ -75,6 +75,7 @@ public actor WindowsInstallSessionManager {
     private var durableAdmissions: [UUID: WindowsSMBSessionAdmission] = [:]
     private var batchPreparationInFlight = false
     private let admissionTimeout: Duration
+    private let sourcePreparationTimeout: Duration
 
     public init(
         libraryRoot: URL,
@@ -84,6 +85,7 @@ public actor WindowsInstallSessionManager {
         admissionProvider: any WindowsSMBSessionAdmissionProviding = UnavailableWindowsSMBSessionAdmissionProvider(),
         timeToLive: TimeInterval = WindowsInstallSessionManager.defaultTimeToLive,
         admissionTimeout: Duration = .seconds(15),
+        sourcePreparationTimeout: Duration = .seconds(180),
         now: @escaping @Sendable () -> Date = Date.init,
         qualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
     ) throws {
@@ -100,6 +102,7 @@ public actor WindowsInstallSessionManager {
         self.now = now
         self.qualifications = qualifications
         self.admissionTimeout = admissionTimeout
+        self.sourcePreparationTimeout = sourcePreparationTimeout
         self.admissionLedgerURL = self.stateRoot.appendingPathComponent("windows-admissions.json")
         self.mounter = mounter ?? SystemDiskImageMounter(
             stagingRoot: self.libraryRoot.appendingPathComponent("WindowsSessions/Mounts", isDirectory: true)
@@ -398,6 +401,7 @@ public actor WindowsInstallSessionManager {
         let requestedExpiry = createdAt.addingTimeInterval(timeToLive)
         let sessionID = UUID()
         let admission: WindowsSMBSessionAdmission
+        var providerPreparation: WindowsSMBSessionProviderPreparation?
         var admittedCandidate: WindowsSMBSessionAdmission?
         do {
             let request = try WindowsSMBSessionAdmissionRequest(
@@ -407,10 +411,23 @@ public actor WindowsInstallSessionManager {
                 clientBinding: clientBinding,
                 expiresAt: requestedExpiry
             )
-            admission = try await admitWithinBound(
-                request,
-                sourceDirectory: mounted.mountPoint
-            )
+            if let preparationProvider = admissionProvider as? any WindowsSMBSessionPreparationProviding {
+                // The helper-backed provider owns the real share lifecycle.
+                // It stages its own immutable view and returns only the
+                // validated non-secret admission plus the in-memory handoff.
+                providerPreparation = try await prepareWithinBound(
+                    preparationProvider,
+                    request,
+                    sourceDirectory: mounted.mountPoint
+                )
+                admission = providerPreparation!.admission
+            } else {
+                providerPreparation = nil
+                admission = try await admitWithinBound(
+                    request,
+                    sourceDirectory: mounted.mountPoint
+                )
+            }
             admittedCandidate = admission
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             // Retain the non-secret candidate before checking its binding so a
@@ -444,14 +461,23 @@ public actor WindowsInstallSessionManager {
             durableAdmissions[admission.sessionID] = admission
             try persistAdmissions()
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
-            _ = try await smb.activateShare(named: share.name)
-            if let verifier = admissionProvider as? any WindowsSMBSessionAdmissionVerifying {
-                try await verifier.verifyActiveShare(admission)
+            let credentialHandoff: WindowsSMBCredentialHandoff
+            if let providerPreparation {
+                // Full-preparation providers have already activated and
+                // verified the exact helper-owned share. Activating the
+                // manager's inactive reservation here would register the
+                // same opaque name a second time against the mounted ISO.
+                credentialHandoff = providerPreparation.credentialHandoff
+            } else {
+                _ = try await smb.activateShare(named: share.name)
+                if let verifier = admissionProvider as? any WindowsSMBSessionAdmissionVerifying {
+                    try await verifier.verifyActiveShare(admission)
+                }
+                guard let handoffProvider = admissionProvider as? any WindowsSMBSessionCredentialHandoffProviding else {
+                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                }
+                credentialHandoff = try await handoffProvider.createCredentialHandoff(for: admission)
             }
-            guard let handoffProvider = admissionProvider as? any WindowsSMBSessionCredentialHandoffProviding else {
-                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
-            }
-            let credentialHandoff = try await handoffProvider.createCredentialHandoff(for: admission)
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             let context = try Self.publicationContext(
                 imageID: image.id,
@@ -543,6 +569,38 @@ public actor WindowsInstallSessionManager {
             throw failure
         } catch {
             // Provider-specific diagnostics never cross the XPC boundary.
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+
+    private func prepareWithinBound(
+        _ provider: any WindowsSMBSessionPreparationProviding,
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory: URL
+    ) async throws -> WindowsSMBSessionProviderPreparation {
+        let timeout = sourcePreparationTimeout
+        do {
+            return try await withThrowingTaskGroup(
+                of: WindowsSMBSessionProviderPreparation.self
+            ) { group in
+                group.addTask {
+                    try await provider.prepare(request, sourceDirectory: sourceDirectory)
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                }
+                guard let result = try await group.next() else {
+                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                }
+                group.cancelAll()
+                return result
+            }
+        } catch let failure as WindowsSMBSessionAdmissionFailure {
+            throw failure
+        } catch let failure as WindowsSMBPreparationFailure {
+            throw failure
+        } catch {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
     }

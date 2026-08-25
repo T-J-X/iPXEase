@@ -917,6 +917,35 @@ struct WindowsInstallTests {
         #expect(await smb.activeShares().isEmpty)
         #expect(await mounter.unmountedDevices.count == 1)
     }
+
+    @Test("full-preparation providers are not activated a second time by the manager")
+    func fullPreparationProviderOwnsExternalShareLifecycle() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeFullPreparationWindowsManager(fixture: fixture)
+
+        let contexts = try await prepared.manager.prepare(
+            images: [prepared.image],
+            serverAddress: "192.168.50.2",
+            clientBinding: "525400600735"
+        )
+        let context = try #require(contexts[prepared.image.id])
+        #expect(context.admission.clientBinding == "525400600735")
+        #expect(context.credentialHandoff.brokerPort == 9091)
+        #expect(await prepared.provider.prepared.count == 1)
+
+        // The helper-backed provider has already activated its own share.
+        // The manager's reservation remains inactive, so a second
+        // `sharing -a` call would be both unnecessary and dangerous. Service
+        // health projects the helper-owned session separately.
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.runner.addedNames.isEmpty)
+
+        try await prepared.manager.stopAll()
+        #expect(await prepared.provider.revoked.count == 1)
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+    }
 }
 
 private struct WindowsPublicationFixture {
@@ -1123,10 +1152,67 @@ private actor WindowsAdmissionProvider:
 
 }
 
+private actor WindowsFullPreparationProvider: WindowsSMBSessionPreparationProviding {
+    private(set) var prepared: [WindowsSMBSessionAdmission] = []
+    private(set) var revoked: [WindowsSMBSessionAdmission] = []
+
+    func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
+        _ = request
+        throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+    }
+
+    func prepare(
+        _ request: WindowsSMBSessionAdmissionRequest,
+        sourceDirectory _: URL
+    ) async throws -> WindowsSMBSessionProviderPreparation {
+        let admission = try WindowsSMBSessionAdmission(
+            sessionID: request.sessionID,
+            shareName: request.shareName,
+            principal: "session-user",
+            clientBinding: request.clientBinding,
+            credentialReference: UUID(),
+            expiresAt: request.expiresAt
+        )
+        let bootstrap = Data(repeating: 0x42, count: 64 * 1_024)
+        let handoff = try WindowsSMBCredentialHandoff(
+            sessionID: request.sessionID,
+            brokerAddress: request.serverAddress,
+            brokerPort: 9_091,
+            oneTimeToken: String(repeating: "a", count: 64),
+            tokenFingerprint: String(repeating: "b", count: 16),
+            bootstrapExecutable: bootstrap,
+            bootstrapSHA256: windowsDigest(bootstrap)
+        )
+        let result = try WindowsSMBSessionProviderPreparation(
+            admission: admission,
+            credentialHandoff: handoff
+        )
+        prepared.append(admission)
+        return result
+    }
+
+    func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        revoked.append(admission)
+    }
+
+    func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        revoked.append(admission)
+    }
+}
+
 private struct PreparedWindowsManager {
     let manager: WindowsInstallSessionManager
     let provider: WindowsAdmissionProvider
     let smb: TemporarySMBShareManager
+    let mounter: WindowsFakeMounter
+    let image: ManagedBootImage
+}
+
+private struct FullPreparedWindowsManager {
+    let manager: WindowsInstallSessionManager
+    let provider: WindowsFullPreparationProvider
+    let smb: TemporarySMBShareManager
+    let runner: WindowsSharingRunner
     let mounter: WindowsFakeMounter
     let image: ManagedBootImage
 }
@@ -1175,6 +1261,59 @@ private func makeWindowsManager(
         qualifications: [qualification]
     )
     return PreparedWindowsManager(manager: manager, provider: provider, smb: smb, mounter: mounter, image: image)
+}
+
+private func makeFullPreparationWindowsManager(
+    fixture: WindowsPublicationFixture
+) async throws -> FullPreparedWindowsManager {
+    let library = fixture.root.appendingPathComponent("Library", isDirectory: true)
+    let images = library.appendingPathComponent("Images", isDirectory: true)
+    try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+    let sourceData = Data("qualified-test-iso".utf8)
+    let source = images.appendingPathComponent("\(fixture.image.id.uuidString).iso")
+    try sourceData.write(to: source)
+    var image = fixture.image
+    image.storedFilename = source.lastPathComponent
+    image.byteCount = Int64(sourceData.count)
+    image.sha256 = windowsDigest(sourceData)
+    image.classification = fixture.qualification.classification()
+    let qualification = WindowsMediaQualification(
+        isoSHA256: image.sha256 ?? "",
+        isoByteCount: image.byteCount,
+        displayName: "Test Windows",
+        metadata: testWindowsMetadata(),
+        requiredFiles: []
+    )
+    let mount = library.appendingPathComponent("WindowsSessions/Mounts/qualified/Volume", isDirectory: true)
+    try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+    try Data("setup".utf8).write(to: mount.appendingPathComponent("setup.exe"))
+    let state = fixture.root.appendingPathComponent("State", isDirectory: true)
+    let runner = WindowsSharingRunner()
+    let smb = try TemporarySMBShareManager(
+        allowedRoot: library,
+        ledgerURL: state.appendingPathComponent("smb-shares.json"),
+        runner: runner
+    )
+    let mounter = WindowsFakeMounter(mountPoint: mount)
+    let provider = WindowsFullPreparationProvider()
+    let manager = try WindowsInstallSessionManager(
+        libraryRoot: library,
+        stateRoot: state,
+        smb: smb,
+        mounter: mounter,
+        admissionProvider: provider,
+        timeToLive: 60,
+        sourcePreparationTimeout: .seconds(2),
+        qualifications: [qualification]
+    )
+    return FullPreparedWindowsManager(
+        manager: manager,
+        provider: provider,
+        smb: smb,
+        runner: runner,
+        mounter: mounter,
+        image: image
+    )
 }
 
 private func testWindowsMetadata() -> WindowsMediaMetadata {
