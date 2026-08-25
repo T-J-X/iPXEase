@@ -10,13 +10,13 @@ set -euo pipefail
 project_root="${0:A:h:h}"
 dist_root="$project_root/dist/pass07-smb-ntlm-fix"
 
-# Find the latest Build 57 package
-pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-57-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
+# Find the latest package (sorted by mtime)
+pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
 if [[ -z "$pkg_path" || ! -f "$pkg_path" ]]; then
-  print -u2 -- "install-everything: Build 57 package not found in $dist_root"
-  print -u2 -- "Building Build 57 package now..."
-  OUTPUT_ROOT="$dist_root" BUILD_NUMBER=57 "$project_root/Scripts/build-local-helper-installer.sh"
-  pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-57-*.pkg | /usr/bin/head -n 1)"
+  print -u2 -- "install-everything: Package not found in $dist_root"
+  print -u2 -- "Building Build 58 package now..."
+  OUTPUT_ROOT="$dist_root" BUILD_NUMBER=58 "$project_root/Scripts/build-local-helper-installer.sh"
+  pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-*.pkg | /usr/bin/head -n 1)"
 fi
 
 print "==> Installing package: $pkg_path"

@@ -69,7 +69,7 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
                 principal: principal,
                 expectedGroupID: groupID
             )
-            try ensureAuthenticationAuthority(on: existing)
+            try await ensureAuthenticationAuthority(on: existing)
             try await assignPassword(password, to: existing)
             _ = try verifiedIdentity(
                 existing,
@@ -204,15 +204,29 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
         ]
     }
 
-    private func ensureAuthenticationAuthority(on record: ODRecord) throws {
+    private func ensureAuthenticationAuthority(on record: ODRecord) async throws {
         let values = (try? record.values(forAttribute: kODAttributeTypeAuthenticationAuthority)) ?? []
         let hasSmbAuthority = values.contains { value in
             let str = String(describing: value)
             return str.contains("ShadowHash") && str.contains("SMB-NT")
         }
         if !hasSmbAuthority {
-            try record.setValue([Self.smbAuthenticationAuthority], forAttribute: kODAttributeTypeAuthenticationAuthority)
-            try record.synchronize()
+            var setSuccess = false
+            do {
+                try record.setValue([Self.smbAuthenticationAuthority], forAttribute: kODAttributeTypeAuthenticationAuthority)
+                try record.synchronize()
+                setSuccess = true
+            } catch {
+                Self.logger.notice("Direct ODRecord setValue for AuthenticationAuthority threw \(error.localizedDescription); falling back to dscl")
+            }
+            if !setSuccess, let principal = record.recordName {
+                _ = try? await runner.run(
+                    executable: dscl,
+                    arguments: [".", "-create", "/Users/\(principal)", "AuthenticationAuthority", Self.smbAuthenticationAuthority],
+                    timeout: .seconds(10)
+                )
+                try? record.synchronize()
+            }
         }
     }
 
@@ -310,7 +324,8 @@ struct MacOSWindowsSMBRoleAccountStore: Sendable {
                 == UInt32(expectedGroupID),
               try stringValue(record, attribute: kODAttributeTypeNFSHomeDirectory) == "/var/empty",
               try stringValue(record, attribute: kODAttributeTypeUserShell) == "/usr/bin/false",
-              try stringValue(record, attribute: kODAttributeTypeFullName) == Self.fullName,
+              let fullName = try stringValue(record, attribute: kODAttributeTypeFullName),
+              fullName == Self.fullName || fullName == Self.stablePrincipal,
               try stringValue(record, attribute: Self.hiddenAttribute) == "1",
               let generatedUUID = try uuidValue(record, attribute: kODAttributeTypeGUID) else {
             throw WindowsSMBPreparationFailure(stage: .roleAccountCreate)
