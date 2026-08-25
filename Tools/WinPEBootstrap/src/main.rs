@@ -387,6 +387,9 @@ fn cancel_share_windows(drive: &str) {
     local_name.fill(0);
 }
 
+const SMB_MAP_TIMEOUT: Duration = Duration::from_secs(60);
+const SMB_MAP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
 #[cfg(windows)]
 fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Result<(), String> {
     let expected_unc = wire_contract::unc(&arguments.server.to_string(), &arguments.share);
@@ -400,22 +403,33 @@ fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Resu
     // The password remains in process memory only and is zeroized after each
     // API call; it is never placed in a command line, batch file, or log.
     let usernames = mapping_usernames(arguments.server, &credentials.principal);
-    let mut statuses = Vec::new();
-    for username in usernames {
-        match add_share_windows(arguments, &username, &credentials.password) {
-            Ok(()) => {
-                credentials.password.zeroize();
-                return Ok(());
-            }
-            Err(status) => {
-                statuses.push(status);
-                cancel_share_windows(&arguments.drive);
+    cancel_share_windows(&arguments.drive);
+    let deadline = Instant::now() + SMB_MAP_TIMEOUT;
+    let mut last_statuses = Vec::new();
+    let mut reported_wait = false;
+    while Instant::now() < deadline {
+        last_statuses.clear();
+        for username in &usernames {
+            match add_share_windows(arguments, username, &credentials.password) {
+                Ok(()) => {
+                    credentials.password.zeroize();
+                    return Ok(());
+                }
+                Err(status) => {
+                    last_statuses.push(status);
+                    cancel_share_windows(&arguments.drive);
+                }
             }
         }
+        if !reported_wait {
+            eprintln!("PXEase is waiting for Windows SMB network provider to connect...");
+            reported_wait = true;
+        }
+        thread::sleep(SMB_MAP_RETRY_INTERVAL);
     }
     credentials.password.zeroize();
     Err(format!(
-        "authenticated SMB mapping was rejected by Windows network provider (status codes: {statuses:?})"
+        "authenticated SMB mapping was rejected by Windows network provider after 60s (status codes: {last_statuses:?})"
     ))
 }
 
@@ -431,13 +445,14 @@ fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Resu
 
 fn mapping_usernames(server: Ipv4Addr, principal: &str) -> Vec<String> {
     // macOS local SMB accounts authenticate most reliably without a domain
-    // prefix. Keep the server-qualified form as a bounded compatibility retry
-    // for providers that require an explicit authority.
+    // prefix. Keep the server-qualified and local-dot forms as bounded compatibility
+    // retries for providers that require an explicit authority.
     let qualified = format!("{server}\\{principal}");
+    let dot_qualified = format!(".\\{principal}");
     if qualified == principal {
         vec![principal.to_owned()]
     } else {
-        vec![principal.to_owned(), qualified]
+        vec![principal.to_owned(), qualified, dot_qualified]
     }
 }
 
@@ -519,7 +534,8 @@ mod tests {
             mapping_usernames(Ipv4Addr::new(192, 168, 68, 107), "_pxesmbworker"),
             vec![
                 "_pxesmbworker".to_owned(),
-                "192.168.68.107\\_pxesmbworker".to_owned()
+                "192.168.68.107\\_pxesmbworker".to_owned(),
+                ".\\_pxesmbworker".to_owned(),
             ]
         );
     }

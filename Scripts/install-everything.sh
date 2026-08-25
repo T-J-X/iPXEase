@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Complete installer script for PXE Studio Build 57 & privileged helper daemon.
+# Complete installer script for PXE Studio Build 59 & privileged helper daemon.
 (( EUID == 0 )) || {
   print -u2 -- 'install-everything: run with sudo (sudo ./Scripts/install-everything.sh)'
   exit 64
@@ -14,8 +14,8 @@ dist_root="$project_root/dist/pass07-smb-ntlm-fix"
 pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
 if [[ -z "$pkg_path" || ! -f "$pkg_path" ]]; then
   print -u2 -- "install-everything: Package not found in $dist_root"
-  print -u2 -- "Building Build 58 package now..."
-  OUTPUT_ROOT="$dist_root" BUILD_NUMBER=58 "$project_root/Scripts/build-local-helper-installer.sh"
+  print -u2 -- "Building Build 59 package now..."
+  OUTPUT_ROOT="$dist_root" BUILD_NUMBER=59 "$project_root/Scripts/build-local-helper-installer.sh"
   pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-*.pkg | /usr/bin/head -n 1)"
 fi
 

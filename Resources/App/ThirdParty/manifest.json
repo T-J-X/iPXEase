@@ -104,7 +104,7 @@
     "windowsSMBCredentialBootstrap" : {
       "architecture" : "x86_64",
       "binaryPath" : "winpe\/pxease-winpe-bootstrap.exe",
-      "binarySHA256" : "10ee34b4396fdcf0dcce86f57e3d6b56caaddfaa5ae67514da9f42f1f0868ab9",
+      "binarySHA256" : "b5a29308366038b5eab318e281476554679bd01f58a37bc325f820a8a840f9a3",
       "protocolVersion" : 1,
       "version" : "0.1.0"
     }
