@@ -1963,6 +1963,12 @@ public actor DaemonServiceRuntime {
     public func stopServiceIfOwnerDisconnected(client: DaemonXPCClientIdentity) async {
         guard let owner, owner.processIdentifier == client.processIdentifier,
               coordinator != nil else { return }
+        let ownerProcessAlive = client.processIdentifier > 0
+            && (kill(client.processIdentifier, 0) == 0 || errno == EPERM)
+        if ownerProcessAlive {
+            print("[pxedaemon] owner connection invalidated but process pid=\(client.processIdentifier) is still alive; keeping service running")
+            return
+        }
         guard mutationPhase == nil else {
             pendingDisconnectedOwnerIdentity = client
             return

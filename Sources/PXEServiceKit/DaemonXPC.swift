@@ -1144,9 +1144,14 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         connection.invalidationHandler = { [weak self, weak exportedService] in
             exportedService?.invalidate()
             if let identity = self?.takeIdentity(for: connectionID) {
-                self?.onConnectionInvalidated?(identity)
+                self?.removeConnection(connectionID)
+                let hasOtherConnections = self?.hasActiveConnection(for: identity.processIdentifier) ?? false
+                if !hasOtherConnections {
+                    self?.onConnectionInvalidated?(identity)
+                }
+            } else {
+                self?.removeConnection(connectionID)
             }
-            self?.removeConnection(connectionID)
         }
         let registered = lifecycleLock.withLock { () -> Bool in
             guard !isInvalidated else { return false }
@@ -1184,6 +1189,12 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
 
     private func takeIdentity(for connectionID: UUID) -> DaemonXPCClientIdentity? {
         lifecycleLock.withLock { activeConnections[connectionID]?.identity }
+    }
+
+    private func hasActiveConnection(for processIdentifier: Int32) -> Bool {
+        lifecycleLock.withLock {
+            activeConnections.values.contains { $0.identity.processIdentifier == processIdentifier }
+        }
     }
 }
 
