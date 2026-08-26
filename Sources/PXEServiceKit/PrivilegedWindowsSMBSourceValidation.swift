@@ -10,7 +10,7 @@ import Foundation
 /// read-only flags.
 enum PrivilegedWindowsSMBSourceValidation {
     static let requiredMountFlags = UInt32(
-        MNT_RDONLY | MNT_NODEV | MNT_NOEXEC | MNT_NOSUID | MNT_DONTBROWSE | MNT_QUARANTINE
+        MNT_RDONLY | MNT_NODEV | MNT_NOEXEC | MNT_NOSUID | MNT_DONTBROWSE
     )
 
     static func permits(
