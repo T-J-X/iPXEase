@@ -20,10 +20,15 @@ chmod -N "/Users/terry/Library/Application Support/PXEase" 2>/dev/null || true
 chmod -N "/Users/terry/Library/Application Support/PXEase/Library" 2>/dev/null || true
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
-if [[ "$receipt_version" != 72 ]]; then
-  print "==> Installing Build 72 package..."
-  pkg_path="$(/bin/ls -1t "$project_root"/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-72-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
-  [[ -n "$pkg_path" && -f "$pkg_path" ]] || { print -u2 -- "Build 72 package is missing."; exit 66; }
+if [[ "$receipt_version" != 74 ]]; then
+  print "==> Installing hash-bound Build 74 package..."
+  pkg_path="$project_root/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-74-20260826T205949Z.pkg"
+  [[ -f "$pkg_path" ]] || { print -u2 -- "Build 74 package is missing: $pkg_path"; exit 66; }
+  observed_pkg_sha256="$(/usr/bin/shasum -a 256 "$pkg_path" | /usr/bin/awk '{print $1}')"
+  [[ "$observed_pkg_sha256" == 'e1a305894e13a5f4792d8b1849805a503acdae876c54a95bcfe3300278a5f799' ]] || {
+    print -u2 -- "Build 74 package SHA-256 mismatch: $observed_pkg_sha256"
+    exit 66
+  }
   /usr/sbin/installer -pkg "$pkg_path" -target /
 fi
 
@@ -37,8 +42,5 @@ if [[ -f "$daemon_plist" ]]; then
   /bin/launchctl kickstart -k system/dev.pxestudio.daemon 2>/dev/null || true
 fi
 
-print "==> Waiting 90 seconds for the newly restarted app/helper stack to settle..."
-sleep 90
-
-print "==> [3/3] Starting attended Windows SMB installation session..."
-exec "$project_root/Scripts/run-pass07-windows-attended-smb-build72.sh"
+print "==> [3/3] Opening PXE Studio and starting the attended Windows SMB transaction..."
+exec "$project_root/Scripts/run-pass07-windows-attended-smb-build74.sh"

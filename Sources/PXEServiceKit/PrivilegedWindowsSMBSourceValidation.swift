@@ -10,7 +10,7 @@ import Foundation
 /// read-only flags.
 enum PrivilegedWindowsSMBSourceValidation {
     static let requiredMountFlags = UInt32(
-        MNT_RDONLY | MNT_NODEV | MNT_NOEXEC | MNT_NOSUID | MNT_DONTBROWSE
+        MNT_RDONLY | MNT_NODEV | MNT_NOEXEC | MNT_NOSUID | MNT_DONTBROWSE | MNT_QUARANTINE
     )
 
     static func permits(
@@ -57,21 +57,6 @@ enum PrivilegedWindowsSMBSourceValidation {
             && !components[1].isEmpty
             && components[0].allSatisfy(\.isNumber)
             && components[1].allSatisfy(\.isNumber)
-    }
-}
-
-/// Selects the filesystem tree that a Windows SMB client is allowed to see.
-///
-/// The qualified ISO mount is already immutable. Publishing a directory of
-/// POSIX symlinks to that mount is not equivalent: SMB2 exposes those links as
-/// client-visible reparse points, including server-local absolute paths that a
-/// Windows client cannot resolve. Keep the direct-source decision explicit and
-/// validate the Setup topology before the share can be activated.
-enum PrivilegedWindowsSMBPublicationSource {
-    static func directSource(_ source: URL) throws -> URL {
-        let standardized = source.standardizedFileURL
-        try WindowsSMBClientVisibleSourceValidation.validate(at: standardized)
-        return standardized
     }
 }
 

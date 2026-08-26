@@ -85,7 +85,7 @@ public actor WindowsInstallSessionManager {
         admissionProvider: any WindowsSMBSessionAdmissionProviding = UnavailableWindowsSMBSessionAdmissionProvider(),
         timeToLive: TimeInterval = WindowsInstallSessionManager.defaultTimeToLive,
         admissionTimeout: Duration = .seconds(15),
-        sourcePreparationTimeout: Duration = .seconds(180),
+        sourcePreparationTimeout: Duration = .seconds(600),
         now: @escaping @Sendable () -> Date = Date.init,
         qualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
     ) throws {

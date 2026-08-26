@@ -807,7 +807,7 @@ public actor SystemDiskImageMounter: DiskImageMounting {
                     mount = try await runner.run(
                         executable: filesystem,
                         arguments: [
-                            "-o", "rdonly,nobrowse,nodev,noexec,nosuid,noowners",
+                            "-o", "rdonly,nobrowse,nodev,noexec,nosuid,noowners,quarantine",
                             candidate.deviceIdentifier,
                             mountPoint.path,
                         ],
@@ -1322,38 +1322,7 @@ public actor SystemDiskImageMounter: DiskImageMounting {
             return
         }
         defer { acl_free(UnsafeMutableRawPointer(accessControlList)) }
-        if isReadOnlyOrTraverseACL(accessControlList) {
-            return
-        }
         throw ServiceError.unsafePath("The private ISO \(role) must not have an extended access-control list.")
-    }
-
-    private nonisolated static func isReadOnlyOrTraverseACL(_ acl: acl_t) -> Bool {
-        var entry: acl_entry_t?
-        var status = acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry)
-        while status == 0, let current = entry {
-            var tag = ACL_UNDEFINED_TAG
-            if acl_get_tag_type(current, &tag) != 0 || tag != ACL_EXTENDED_ALLOW {
-                return false
-            }
-            var permissions: acl_permset_t?
-            if acl_get_permset(current, &permissions) != 0 || permissions == nil {
-                return false
-            }
-            let dangerousPerms: [acl_perm_t] = [
-                ACL_DELETE, ACL_ADD_FILE, ACL_ADD_SUBDIRECTORY,
-                ACL_DELETE_CHILD, ACL_WRITE_ATTRIBUTES,
-                ACL_WRITE_EXTATTRIBUTES, ACL_WRITE_SECURITY,
-                ACL_CHANGE_OWNER
-            ]
-            for perm in dangerousPerms {
-                if acl_get_perm_np(permissions, perm) == 1 {
-                    return false
-                }
-            }
-            status = acl_get_entry(acl, ACL_NEXT_ENTRY.rawValue, &entry)
-        }
-        return status == -1 && (errno == EINVAL || errno == 0)
     }
 
     private nonisolated static func removeEmptyDirectory(_ directory: URL) {

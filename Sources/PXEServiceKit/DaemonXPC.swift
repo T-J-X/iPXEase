@@ -328,7 +328,8 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .start, .stop: 300
         case .launchTestClient: 300
         case .installRecipePack: 120
-        case .installMiniTFTPPayload, .prepareWindowsSMBSession: 120
+        case .installMiniTFTPPayload: 120
+        case .prepareWindowsSMBSession: 600
         case .diagnostics: 120
         default: 30
         }

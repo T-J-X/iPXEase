@@ -51,7 +51,7 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
                         sourceDirectory: sourceDirectory
                     )
                 ),
-                deadline: Date().addingTimeInterval(120)
+                deadline: Date().addingTimeInterval(600)
             )
         } catch let service as ServiceErrorDTO {
             if let failure = WindowsSMBPreparationFailure(serviceErrorCode: service.code) {

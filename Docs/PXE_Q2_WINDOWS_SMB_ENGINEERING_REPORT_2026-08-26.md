@@ -6,7 +6,7 @@
 
 ---
 
-> **Correction:** The Build 70 junction hypothesis in this historical report is disproved by the captured SMB reparse-point topology and Microsoft protocol documentation. Do not use the `fsutil`/`mklink /J` workaround. The implemented Build 72 server-side fix and current live-gate status are recorded in [PXE_Q2_WINDOWS_SMB_ENGINEERING_RESOLUTION_2026-08-26.md](PXE_Q2_WINDOWS_SMB_ENGINEERING_RESOLUTION_2026-08-26.md).
+> **Correction:** The Build 70 junction hypothesis in this historical report is disproved by the captured SMB reparse-point topology and Microsoft protocol documentation. Do not use the `fsutil`/`mklink /J` workaround. Build 73 then disproved direct UDF publication because macOS `smbd` negotiated the protected session but stalled on file-content I/O. Build 74's private APFS publication reached signed/encrypted SMB3 and ordinary Setup topology in its first live run, then failed closed when the authenticated BCD `open` returned `EPERM`; QEMU was not launched and cleanup passed. The implementation, bounded startup timing, and current live-gate status are recorded in [PXE_Q2_WINDOWS_SMB_ENGINEERING_RESOLUTION_2026-08-26.md](PXE_Q2_WINDOWS_SMB_ENGINEERING_RESOLUTION_2026-08-26.md).
 
 ---
 

@@ -26,6 +26,7 @@ boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
+capture_startup_stabilization_seconds="${PXE_Q0_PRODUCT_CAPTURE_STARTUP_STABILIZATION:-10}"
 server_online_stabilization_seconds="${PXE_Q0_PRODUCT_SERVER_STABILIZATION:-90}"
 windows_source_mode="${PXE_Q0_PRODUCT_WINDOWS_SOURCE_MODE:-profile}"
 windows_smb_broker_port="${PXE_Q0_PRODUCT_WINDOWS_SMB_BROKER_PORT:-9091}"
@@ -89,6 +90,8 @@ Options:
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..14400 seconds; default: 14400)
   --capture-app <path>     Paired PXEase app to launch for capture mode
+  --capture-startup-stabilization <seconds>
+                           App-open settle before preflight/server start (default: 10)
   --server-stabilization <seconds>
                            Continuously healthy Online time before QEMU (default: 90)
   --source-mode <profile|local|authenticated-smb>
@@ -158,6 +161,7 @@ while (($#)); do
     --profile) capture_profile_id="${2:?missing profile UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
+    --capture-startup-stabilization) capture_startup_stabilization_seconds="${2:?missing capture startup stabilization seconds}"; shift 2 ;;
     --server-stabilization) server_online_stabilization_seconds="${2:?missing stabilization seconds}"; shift 2 ;;
     --source-mode) windows_source_mode="${2:?missing source mode}"; shift 2 ;;
     --local-source-iso) local_source_iso="${2:?missing local source ISO}"; shift 2 ;;
@@ -184,6 +188,7 @@ validate_mac "$client_mac"
 [[ "$windows_source_mode" == profile || "$windows_source_mode" == local || "$windows_source_mode" == authenticated-smb ]] || \
   fail "source mode must be profile, local, or authenticated-smb"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 14400 )) || fail "timeout must be 5..14400 seconds"
+[[ "$capture_startup_stabilization_seconds" =~ '^[0-9]+$' ]] && (( capture_startup_stabilization_seconds >= 10 && capture_startup_stabilization_seconds <= 300 )) || fail "capture startup stabilization must be 10..300 seconds"
 [[ "$server_online_stabilization_seconds" =~ '^[0-9]+$' ]] && (( server_online_stabilization_seconds >= 10 && server_online_stabilization_seconds <= 300 )) || fail "server stabilization must be 10..300 seconds"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
@@ -646,11 +651,11 @@ if [[ -n "$capture_image_id" ]]; then
     "$([[ "$windows_source_mode" == local ]] && print local || print authenticated)"
   )
   capture_launch_args+=("client=${${client_mac//:/}:l}")
-  # Give the already-launched app ten seconds to finish its first catalog and
-  # token presentation before its in-app preflight starts. The separate full
+  # Give the already-launched app the configured bounded settle to finish its
+  # first catalog and token presentation before its in-app preflight starts. The separate full
   # server-online stabilization happens after all listeners and the
   # exact publication are live, immediately before evidence capture/QEMU.
-  capture_launch_args+=("stabilization=10")
+  capture_launch_args+=("stabilization=$capture_startup_stabilization_seconds")
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &
@@ -697,13 +702,13 @@ if [[ -n "$capture_image_id" ]]; then
   (( capture_catalog_ready )) || \
     fail "capture app did not report an authoritative catalog within 45 seconds"
 
-  # Let the app finish loading for ten seconds after the authoritative catalog
+  # Let the app finish loading for the configured bounded interval after the authoritative catalog
   # handshake, then permit its in-app preflight and server-start request.
-  print "qualification-capture: startup-preflight-delay-wait seconds=10"
+  print "qualification-capture: startup-preflight-delay-wait seconds=$capture_startup_stabilization_seconds"
   capture_startup_stabilized=0
-  for _ in {1..25}; do
+  for (( second = 1; second <= capture_startup_stabilization_seconds + 15; second++ )); do
     if /usr/bin/grep -q \
-      "qualification-capture: startup-stabilization-complete seconds=10" \
+      "qualification-capture: startup-stabilization-complete seconds=$capture_startup_stabilization_seconds" \
       "$capture_app_log" 2>/dev/null; then
       capture_startup_stabilized=1
       break
@@ -717,11 +722,11 @@ if [[ -n "$capture_image_id" ]]; then
       fail "$transaction_failure_reason"
     fi
     kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
-      fail "capture app exited during its 10-second preflight delay"
+      fail "capture app exited during its ${capture_startup_stabilization_seconds}-second preflight delay"
     sleep 1
   done
   (( capture_startup_stabilized )) || \
-    fail "capture app did not complete its 10-second preflight delay"
+    fail "capture app did not complete its ${capture_startup_stabilization_seconds}-second preflight delay"
 else
   # Non-capture invocations retain a read-only baseline snapshot of the
   # already-running service.
@@ -738,7 +743,7 @@ fi
 menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
 health_url="http://${server_address}:${http_port}/healthz"
 ready=0
-server_readiness_timeout_seconds=120
+server_readiness_timeout_seconds=360
 # The guest's iPXE performs its ProxyDHCP exchange immediately after the
 # address DHCP, so the launcher must not start QEMU until the PXEase
 # ProxyDHCP listener (UDP 4011) and TFTP listener (UDP 69) are bound AND

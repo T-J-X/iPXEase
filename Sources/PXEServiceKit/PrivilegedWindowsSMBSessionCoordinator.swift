@@ -1,7 +1,15 @@
 import CryptoKit
 import Darwin
 import Foundation
+import OSLog
 import PXECore
+
+enum PrivilegedWindowsSMBTiming {
+    /// macOS publishes a newly registered share and refreshes account/ACL
+    /// authorization asynchronously. Keep that exact protected share alive
+    /// before the helper's first authenticated NetFS verification mount.
+    static let shareActivationStabilizationSeconds = 90
+}
 
 public struct DaemonWindowsSMBSessionPreparePayload: Codable, Sendable, Equatable {
     public let sessionID: UUID
@@ -94,6 +102,11 @@ public struct DaemonWindowsSMBSessionRevokePayload: Codable, Sendable, Equatable
 /// local role account, filesystem ACL, real SMB share, credential vault,
 /// encrypted handoff broker, and their reverse-order cleanup.
 public actor PrivilegedWindowsSMBSessionCoordinator {
+    private static let logger = Logger(
+        subsystem: "dev.pxestudio.smb",
+        category: "privileged-session"
+    )
+
     private struct ActiveSession: Sendable {
         let ownerUserID: UInt32
         let provider: MacOSLocalWindowsSMBSessionAdmissionProvider
@@ -145,21 +158,37 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             ownerUserID: ownerUserID,
             ownerDataRoot: ownerDataRoot
         )
-        let publicationSource = try PrivilegedWindowsSMBPublicationSource.directSource(source)
         let request = try payload.admissionRequest()
         let paths = try prepareRuntimeDirectories(
             sessionID: payload.sessionID,
-            ownerUserID: ownerUserID
-        )
-        let sourceTraversalRoots = try sourceTraversalACLRoots(
-            source: source,
-            ownerDataRoot: ownerDataRoot,
             ownerUserID: ownerUserID
         )
         var shareManager: TemporarySMBShareManager?
         var provider: MacOSLocalWindowsSMBSessionAdmissionProvider?
         var admission: WindowsSMBSessionAdmission?
         do {
+            let publicationSource: URL
+            do {
+                Self.logger.notice("private APFS Windows SMB publication snapshot started")
+                let snapshot = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+                    from: source,
+                    at: paths.sessionRoot
+                )
+                publicationSource = snapshot.root
+                Self.logger.notice(
+                    "private APFS Windows SMB publication snapshot ready entries=\(snapshot.entryCount, privacy: .public) bytes=\(snapshot.logicalByteCount, privacy: .public)"
+                )
+            } catch let cancellation as CancellationError {
+                throw cancellation
+            } catch let failure as PrivilegedWindowsSMBPublicationSnapshotFailure {
+                Self.logger.error(
+                    "private APFS Windows SMB publication snapshot failed stage=\(failure.stage.rawValue, privacy: .public) errno=\(failure.errnoCode ?? 0, privacy: .public)"
+                )
+                throw WindowsSMBPreparationFailure(stage: .publicationSnapshot)
+            } catch {
+                Self.logger.error("private APFS Windows SMB publication snapshot failed unexpectedly")
+                throw WindowsSMBPreparationFailure(stage: .publicationSnapshot)
+            }
             let components = try await BundledComponentLocator(
                 thirdPartyRoot: thirdPartyRoot
             ).locateAndValidate()
@@ -173,8 +202,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 expectedClientBinding: payload.clientBinding,
                 bootstrapExecutable: executable,
                 bootstrapSHA256: executableHash,
-                aclRoot: paths.sessionRoot,
-                sourceTraversalRoots: sourceTraversalRoots
+                aclRoot: paths.sessionRoot
             )
             let localShareManager = try TemporarySMBShareManager(
                 allowedRoot: publicationSource,
@@ -201,6 +229,13 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 sessionID: payload.sessionID,
                 serverAddress: payload.serverAddress
             )
+            Self.logger.notice(
+                "APFS snapshot SMB share stabilization started seconds=\(PrivilegedWindowsSMBTiming.shareActivationStabilizationSeconds, privacy: .public)"
+            )
+            try await Task.sleep(
+                for: .seconds(PrivilegedWindowsSMBTiming.shareActivationStabilizationSeconds)
+            )
+            Self.logger.notice("APFS snapshot SMB share stabilization completed")
             try await localProvider.verifyActiveShare(admitted)
             let handoff = try await localProvider.createCredentialHandoff(for: admitted)
             let result = try DaemonWindowsSMBSessionPreparation(
@@ -376,60 +411,6 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             sessionRoot,
             stateRoot.appendingPathComponent("\(sessionID.uuidString).json")
         )
-    }
-
-    /// Returns the exact owner-controlled ancestor chain needed to reach the
-    /// directly shared read-only ISO mount. Each directory receives
-    /// search-only access for the one-time role account; the optical-media
-    /// root itself remains immutable and is verified through authenticated SMB.
-    private func sourceTraversalACLRoots(
-        source: URL,
-        ownerDataRoot: URL,
-        ownerUserID: UInt32
-    ) throws -> [URL] {
-        let components = ownerDataRoot.standardizedFileURL.pathComponents
-        guard components.count >= 3,
-              components[0] == "/",
-              components[1] == "Users" else {
-            throw ServiceError.unsafePath("The Windows SMB owner data root is outside a local user home.")
-        }
-        let ownerHome = URL(
-            fileURLWithPath: "/Users/\(components[2])",
-            isDirectory: true
-        ).standardizedFileURL
-        let canonicalHome = ownerHome.resolvingSymlinksInPath()
-        let canonicalDataRoot = ownerDataRoot.standardizedFileURL.resolvingSymlinksInPath()
-        guard canonicalHome == ownerHome,
-              canonicalDataRoot.path.hasPrefix(canonicalHome.path + "/") else {
-            throw ServiceError.unsafePath("The Windows SMB owner path traverses an unexpected location.")
-        }
-
-        var roots: [URL] = []
-        var candidate = source.deletingLastPathComponent().standardizedFileURL
-        while true {
-            let canonical = candidate.resolvingSymlinksInPath()
-            var metadata = stat()
-            guard canonical == candidate,
-                  canonical.path == canonicalHome.path
-                    || canonical.path.hasPrefix(canonicalHome.path + "/"),
-                  lstat(canonical.path, &metadata) == 0,
-                  metadata.st_mode & S_IFMT == S_IFDIR,
-                  metadata.st_uid == ownerUserID,
-                  metadata.st_mode & (S_IWGRP | S_IWOTH) == 0 else {
-                throw ServiceError.unsafePath("The Windows SMB source traversal chain is not privately owner-controlled.")
-            }
-            roots.append(canonical)
-            if canonical == canonicalHome { break }
-            let parent = canonical.deletingLastPathComponent().standardizedFileURL
-            guard parent.path.count < canonical.path.count else {
-                throw ServiceError.unsafePath("The Windows SMB source traversal chain did not reach its owner home.")
-            }
-            candidate = parent
-        }
-        guard roots.count <= 16 else {
-            throw ServiceError.unsafePath("The Windows SMB source traversal chain is unexpectedly deep.")
-        }
-        return roots.reversed()
     }
 
     private func secureDirectory(_ url: URL, permissions: Int) throws {

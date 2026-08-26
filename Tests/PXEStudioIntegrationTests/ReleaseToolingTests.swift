@@ -28,6 +28,10 @@ struct ReleaseToolingTests {
             "Scripts/run-unattended.sh",
             "Scripts/run-pass07-windows-attended-smb-build72.sh",
             "Scripts/run-pass07-windows-unattended-smb-build72.sh",
+            "Scripts/run-pass07-windows-attended-smb-build73.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build73.sh",
+            "Scripts/run-pass07-windows-attended-smb-build74.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build74.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -109,9 +113,33 @@ struct ReleaseToolingTests {
         #expect(!source.contains(#"sleep "$timeout_seconds""#))
         #expect(source.contains("/usr/bin/sudo -n -u"))
         #expect(source.contains("-PXEaseQualificationCapture"))
-        #expect(source.contains("stabilization=10"))
-        #expect(source.contains("startup-stabilization-complete seconds=10"))
+        #expect(source.contains("stabilization=$capture_startup_stabilization_seconds"))
+        #expect(source.contains("startup-stabilization-complete seconds=$capture_startup_stabilization_seconds"))
+        #expect(source.contains("capture startup stabilization must be 10..300 seconds"))
+        #expect(try scriptSource("Scripts/run-pass07-windows-attended-smb-build72.sh").contains("--server-stabilization 240"))
+        #expect(try scriptSource("Scripts/run-pass07-windows-unattended-smb-build72.sh").contains("--server-stabilization 240"))
+        let build73Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build73.sh")
+        let build73Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build73.sh")
+        let build74Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build74.sh")
+        let build74Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build74.sh")
+        let convenienceRunner = try scriptSource("Scripts/run.sh")
+        let unattendedConvenienceRunner = try scriptSource("Scripts/run-unattended.sh")
+        #expect(build73Attended.contains("--capture-startup-stabilization 90"))
+        #expect(build73Unattended.contains("--capture-startup-stabilization 90"))
+        #expect(build73Attended.contains("--server-stabilization 240"))
+        #expect(build73Unattended.contains("--server-stabilization 240"))
+        #expect(build74Attended.contains("--capture-startup-stabilization 90"))
+        #expect(build74Unattended.contains("--capture-startup-stabilization 90"))
+        #expect(build74Attended.contains("--server-stabilization 240"))
+        #expect(build74Unattended.contains("--server-stabilization 240"))
+        #expect(build74Attended.contains("expected 74"))
+        #expect(build74Unattended.contains("expected 74"))
+        #expect(!convenienceRunner.contains("sleep 90"))
+        #expect(!unattendedConvenienceRunner.contains("sleep 90"))
+        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build74.sh\""))
+        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build74.sh\""))
         #expect(source.contains(#"server_online_stabilization_seconds="${PXE_Q0_PRODUCT_SERVER_STABILIZATION:-90}""#))
+        #expect(source.contains("server_readiness_timeout_seconds=360"))
         #expect(source.contains("server-online-stabilization-complete seconds=$server_online_stabilization_seconds"))
         #expect(source.contains(#"windows_smb_broker_port="${PXE_Q0_PRODUCT_WINDOWS_SMB_BROKER_PORT:-9091}""#))
         #expect(source.contains("authenticated_smb_boundary_ready"))
@@ -154,6 +182,22 @@ struct ReleaseToolingTests {
         #expect(source.contains("pid,ppid,ruid,uid,user,command"))
         #expect(!source.contains("pid,ppid,ruid,euid,user,command"))
         #expect(!source.contains(#"pkill -TERM -f "Contents/MacOS/PXE Studio""#))
+
+        let phase0Complete = try #require(source.range(of: "qualification-capture: phase0-preflight-complete")?.lowerBound)
+        let appLaunch = try #require(source.range(of: "launchctl asuser")?.lowerBound)
+        let catalogReady = try #require(source.range(of: "qualification-capture: catalog-ready")?.lowerBound)
+        let startupComplete = try #require(source.range(of: "qualification-capture: startup-stabilization-complete")?.lowerBound)
+        let serviceStarted = try #require(source.range(of: "qualification-capture: service-started")?.lowerBound)
+        let serverStabilization = try #require(source.range(of: "qualification-capture: server-online-stabilization-wait")?.lowerBound)
+        let serverStabilizationComplete = try #require(source.range(of: "qualification-capture: server-online-stabilization-complete")?.lowerBound)
+        let qemuSpawn = try #require(source.range(of: "Starting bounded QEMU client")?.lowerBound)
+        #expect(phase0Complete < appLaunch)
+        #expect(appLaunch < catalogReady)
+        #expect(catalogReady < startupComplete)
+        #expect(startupComplete < serviceStarted)
+        #expect(serviceStarted < serverStabilization)
+        #expect(serverStabilization < serverStabilizationComplete)
+        #expect(serverStabilizationComplete < qemuSpawn)
     }
 
     @Test("qualification capture retains the actual mini-TFTP XPC install receipt")

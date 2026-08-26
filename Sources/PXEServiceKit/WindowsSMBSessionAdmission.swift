@@ -551,22 +551,16 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             do { try await verifyNegotiatedSessionSecurity(at: mountPoint) }
             catch { throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity) }
 
-            do { try WindowsSMBClientVisibleSourceValidation.validate(at: mountPoint) }
-            catch { throw WindowsSMBPreparationFailure(stage: .bcdRead) }
-
-            let bootBCD = mountPoint.appendingPathComponent("boot/bcd")
-            let handle = try FileHandle(forReadingFrom: bootBCD)
-            let firstByte = try handle.read(upToCount: 1)
-            try handle.close()
-            guard firstByte?.isEmpty == false else {
+            do {
+                try WindowsSMBClientVisibleSourceValidation.validate(at: mountPoint)
+                Self.logger.notice("authenticated SMB Setup topology verified")
+            } catch {
+                Self.logger.error("authenticated SMB Setup topology verification failed")
                 throw WindowsSMBPreparationFailure(stage: .bcdRead)
             }
 
-            let writeProbe = mountPoint.appendingPathComponent(".pxease-read-only-probe")
-            guard !FileManager.default.createFile(atPath: writeProbe.path, contents: Data([0])) else {
-                try? FileManager.default.removeItem(at: writeProbe)
-                throw WindowsSMBPreparationFailure(stage: .readOnlyProbe)
-            }
+            try Self.verifyBootBCDRead(at: mountPoint)
+            try Self.verifyReadOnlyMount(at: mountPoint)
         } catch {
             failure = error
         }
@@ -585,6 +579,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         try? FileManager.default.removeItem(at: mountPoint)
         if let failure {
             if let preparation = failure as? WindowsSMBPreparationFailure { throw preparation }
+            Self.logger.error("authenticated SMB verification failed with an unmapped error")
             throw (failure as? WindowsSMBSessionAdmissionFailure)
                 ?? WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
         }
@@ -662,6 +657,71 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
         Self.logger.notice(
             "negotiated SMB security verified smb2Or3=true signing=true encryption=true"
+        )
+    }
+
+    private static func verifyBootBCDRead(at mountPoint: URL) throws {
+        let bootBCD = mountPoint.appendingPathComponent("boot/bcd")
+        let descriptor = open(bootBCD.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            logger.error(
+                "authenticated boot/BCD read failed operation=open errno=\(errno, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        var descriptorOpen = true
+        defer { if descriptorOpen { _ = close(descriptor) } }
+
+        var byte: UInt8 = 0
+        let count: Int
+        while true {
+            let result = withUnsafeMutableBytes(of: &byte) { buffer in
+                read(descriptor, buffer.baseAddress, buffer.count)
+            }
+            if result < 0, errno == EINTR { continue }
+            count = result
+            break
+        }
+        guard count == 1 else {
+            let code = count < 0 ? errno : 0
+            logger.error(
+                "authenticated boot/BCD read failed operation=read result=\(count, privacy: .public) errno=\(code, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        let closeStatus = close(descriptor)
+        descriptorOpen = false
+        guard closeStatus == 0 else {
+            logger.error(
+                "authenticated boot/BCD read failed operation=close errno=\(errno, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        logger.notice("authenticated boot/BCD one-byte read verified")
+    }
+
+    private static func verifyReadOnlyMount(at mountPoint: URL) throws {
+        let writeProbe = mountPoint.appendingPathComponent(".pxease-read-only-probe")
+        let descriptor = open(
+            writeProbe.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        if descriptor >= 0 {
+            _ = close(descriptor)
+            _ = unlink(writeProbe.path)
+            logger.error("authenticated SMB read-only probe unexpectedly created a file")
+            throw WindowsSMBPreparationFailure(stage: .readOnlyProbe)
+        }
+        let code = errno
+        guard [EROFS, EACCES, EPERM].contains(code) else {
+            logger.error(
+                "authenticated SMB read-only probe failed unexpectedly errno=\(code, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .readOnlyProbe)
+        }
+        logger.notice(
+            "authenticated SMB read-only write rejection verified errno=\(code, privacy: .public)"
         )
     }
 

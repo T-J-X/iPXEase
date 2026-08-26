@@ -7,6 +7,7 @@ import Foundation
 public enum WindowsSMBPreparationStage: String, Codable, CaseIterable, Sendable {
     case roleAccountCreate = "role-account-create"
     case sessionACLInstall = "session-acl-install"
+    case publicationSnapshot = "publication-snapshot"
     case shareActivation = "share-activation"
     case hostGuestAccessValidation = "host-guest-access-validation"
     case smbServiceActivation = "smb-service-activation"
@@ -21,6 +22,7 @@ public enum WindowsSMBPreparationStage: String, Codable, CaseIterable, Sendable 
         switch self {
         case .roleAccountCreate: "temporary role-account creation"
         case .sessionACLInstall: "session-scoped ACL installation"
+        case .publicationSnapshot: "private APFS publication snapshot"
         case .shareActivation: "read-only SMB share activation"
         case .hostGuestAccessValidation: "host guest-access validation"
         case .smbServiceActivation: "native SMB2/3 service activation"

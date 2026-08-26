@@ -5,6 +5,11 @@ import Testing
 
 @Suite("Privileged Windows SMB source validation")
 struct PrivilegedWindowsSMBSourceValidationTests {
+    @Test("new native SMB shares settle before loopback verification")
+    func nativeSharePropagationTiming() {
+        #expect(PrivilegedWindowsSMBTiming.shareActivationStabilizationSeconds == 90)
+    }
+
     private let owner: UInt32 = 501
     private let root = "/Users/operator/Library/Application Support/PXEase/Library/WindowsSessions/Mounts"
     private let source = "/Users/operator/Library/Application Support/PXEase/Library/WindowsSessions/Mounts/01234567-89AB-CDEF-0123-456789ABCDEF"
@@ -32,21 +37,58 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         #expect(!permits(mountedAt: source + "-different"))
     }
 
-    @Test("Windows clients receive the qualified ISO tree directly")
-    func publishesDirectClientVisibleSource() throws {
+    @Test("Windows clients receive an independent read-only APFS snapshot")
+    func publishesAPFSClientVisibleSnapshot() async throws {
         let media = try makeClientVisibleMedia()
-        defer { try? FileManager.default.removeItem(at: media) }
+        let snapshotRoot = try makeSnapshotRoot()
+        defer {
+            try? FileManager.default.removeItem(at: media)
+            removeSnapshot(at: snapshotRoot)
+        }
 
-        let published = try PrivilegedWindowsSMBPublicationSource.directSource(media)
+        let snapshot = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+            from: media,
+            at: snapshotRoot,
+            limits: .init(
+                maximumEntryCount: 100,
+                maximumLogicalByteCount: 1_024,
+                minimumFreeSpaceReserve: 0
+            )
+        )
 
-        #expect(published == media.standardizedFileURL)
-        try WindowsSMBClientVisibleSourceValidation.validate(at: published)
+        #expect(snapshot.root.path == snapshotRoot.path)
+        #expect(snapshot.entryCount == 5)
+        #expect(snapshot.logicalByteCount == 15)
+        try WindowsSMBClientVisibleSourceValidation.validate(at: snapshot.root)
+        #expect(
+            try Data(contentsOf: snapshot.root.appendingPathComponent("boot/bcd"))
+                == Data("bcd".utf8)
+        )
+
+        var sourceMetadata = stat()
+        var snapshotMetadata = stat()
+        #expect(lstat(media.appendingPathComponent("setup.exe").path, &sourceMetadata) == 0)
+        #expect(lstat(snapshot.root.appendingPathComponent("setup.exe").path, &snapshotMetadata) == 0)
+        #expect(snapshotMetadata.st_mode & S_IFMT == S_IFREG)
+        #expect(snapshotMetadata.st_mode & mode_t(0o7777) == mode_t(0o444))
+        #expect(snapshotMetadata.st_nlink == 1)
+        #expect(
+            sourceMetadata.st_dev != snapshotMetadata.st_dev
+                || sourceMetadata.st_ino != snapshotMetadata.st_ino
+        )
+        var directoryMetadata = stat()
+        #expect(lstat(snapshot.root.appendingPathComponent("sources").path, &directoryMetadata) == 0)
+        #expect(directoryMetadata.st_mode & mode_t(0o7777) == mode_t(0o555))
     }
 
     @Test("a symlink staging view is rejected before SMB activation")
-    func rejectsClientVisibleReparsePoints() throws {
+    func rejectsClientVisibleReparsePoints() async throws {
         let media = try makeClientVisibleMedia()
-        defer { try? FileManager.default.removeItem(at: media) }
+        let snapshotRoot = try makeSnapshotRoot()
+        defer {
+            try? FileManager.default.removeItem(at: media)
+            removeSnapshot(at: snapshotRoot)
+        }
         let realSetup = media.appendingPathComponent("real-setup.exe")
         try Data("real setup".utf8).write(to: realSetup)
         let setup = media.appendingPathComponent("setup.exe")
@@ -56,9 +98,112 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         #expect(throws: ServiceError.self) {
             try WindowsSMBClientVisibleSourceValidation.validate(at: media)
         }
-        #expect(throws: ServiceError.self) {
-            _ = try PrivilegedWindowsSMBPublicationSource.directSource(media)
+        do {
+            _ = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+                from: media,
+                at: snapshotRoot,
+                limits: .init(
+                    maximumEntryCount: 100,
+                    maximumLogicalByteCount: 1_024,
+                    minimumFreeSpaceReserve: 0
+                )
+            )
+            Issue.record("A symbolic source entry was copied into the SMB snapshot.")
+        } catch let failure as PrivilegedWindowsSMBPublicationSnapshotFailure {
+            #expect(failure.stage == .unsupportedSourceEntry)
         }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: snapshotRoot.path).isEmpty)
+    }
+
+    @Test("snapshot bounds are enforced before destination payload creation")
+    func enforcesSnapshotBoundsBeforeCopying() async throws {
+        let media = try makeClientVisibleMedia()
+        let snapshotRoot = try makeSnapshotRoot()
+        defer {
+            try? FileManager.default.removeItem(at: media)
+            removeSnapshot(at: snapshotRoot)
+        }
+
+        do {
+            _ = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+                from: media,
+                at: snapshotRoot,
+                limits: .init(
+                    maximumEntryCount: 100,
+                    maximumLogicalByteCount: 14,
+                    minimumFreeSpaceReserve: 0
+                )
+            )
+            Issue.record("A source larger than the snapshot bound was copied.")
+        } catch let failure as PrivilegedWindowsSMBPublicationSnapshotFailure {
+            #expect(failure.stage == .byteLimit)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: snapshotRoot.path).isEmpty)
+    }
+
+    @Test("snapshot traversal depth is bounded before destination payload creation")
+    func enforcesSnapshotDepthBeforeCopying() async throws {
+        let media = try makeClientVisibleMedia()
+        let snapshotRoot = try makeSnapshotRoot()
+        defer {
+            try? FileManager.default.removeItem(at: media)
+            removeSnapshot(at: snapshotRoot)
+        }
+        var directory = media.appendingPathComponent("bounded-depth", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        for index in 0..<65 {
+            directory.appendPathComponent(String(index), isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        }
+
+        do {
+            _ = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+                from: media,
+                at: snapshotRoot,
+                limits: .init(
+                    maximumEntryCount: 200,
+                    maximumLogicalByteCount: 1_024,
+                    minimumFreeSpaceReserve: 0
+                )
+            )
+            Issue.record("A source deeper than the snapshot traversal bound was copied.")
+        } catch let failure as PrivilegedWindowsSMBPublicationSnapshotFailure {
+            #expect(failure.stage == .depthLimit)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: snapshotRoot.path).isEmpty)
+    }
+
+    @Test("the explicitly supplied Q2 LTSC mount snapshots with its exact topology")
+    func snapshotsExactQualificationMediaWhenSupplied() async throws {
+        guard let mountPath = ProcessInfo.processInfo.environment["PXE_TEST_WINDOWS_SMB_MOUNT"],
+              !mountPath.isEmpty else { return }
+        let media = URL(fileURLWithPath: mountPath, isDirectory: true)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+        let snapshotRoot = try makeSnapshotRoot()
+        defer { removeSnapshot(at: snapshotRoot) }
+
+        let snapshot = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+            from: media,
+            at: snapshotRoot
+        )
+
+        #expect(snapshot.entryCount == 1_062)
+        #expect(snapshot.logicalByteCount == 5_139_192_405)
+        try WindowsSMBClientVisibleSourceValidation.validate(at: snapshot.root)
+        #expect(
+            try Data(contentsOf: snapshot.root.appendingPathComponent("boot/bcd")).count
+                == 16_384
+        )
+        var installMetadata = stat()
+        #expect(
+            lstat(
+                snapshot.root.appendingPathComponent("sources/install.wim").path,
+                &installMetadata
+            ) == 0
+        )
+        #expect(installMetadata.st_mode & S_IFMT == S_IFREG)
+        #expect(installMetadata.st_size == 4_332_322_774)
     }
 
     private func permits(
@@ -90,6 +235,8 @@ struct PrivilegedWindowsSMBSourceValidationTests {
     private func makeClientVisibleMedia() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PXEase-SMB-Source-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("boot", isDirectory: true),
             withIntermediateDirectories: true
@@ -102,5 +249,42 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         try Data("bcd".utf8).write(to: root.appendingPathComponent("boot/bcd"))
         try Data("install".utf8).write(to: root.appendingPathComponent("sources/install.wim"))
         return root
+    }
+
+    private func makeSnapshotRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEase-SMB-Snapshot-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: root.path
+        )
+        return root
+    }
+
+    private func removeSnapshot(at root: URL) {
+        var directories = [root]
+        if let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: nil
+        ) {
+            for case let candidate as URL in enumerator {
+                var metadata = stat()
+                if lstat(candidate.path, &metadata) == 0,
+                   metadata.st_mode & S_IFMT == S_IFDIR {
+                    directories.append(candidate)
+                }
+            }
+        }
+        for directory in directories {
+            _ = chmod(directory.path, mode_t(0o700))
+        }
+        try? FileManager.default.removeItem(at: root)
     }
 }

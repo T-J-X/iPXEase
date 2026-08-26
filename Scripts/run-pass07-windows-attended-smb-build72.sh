@@ -52,7 +52,8 @@ exec "$project_root/Scripts/run-q0-product-transaction.sh" \
   --timeout 14400 --memory 20480 --smp 4 --disk 61440 \
   --capture-image B6F0B93D-374A-4E28-B4AF-5C02B5B1B49B \
   --capture-duration 14400 --capture-app '/Applications/PXE Studio.app' \
-  --server-stabilization 120 --root "$evidence_root" \
+  --capture-startup-stabilization 90 \
+  --server-stabilization 240 --root "$evidence_root" \
   --qemu /opt/homebrew/bin/qemu-system-x86_64 \
   --ovmf-code "$ovmf_root/OVMF_CODE_4M.fd" \
   --ovmf-vars "$ovmf_root/OVMF_VARS_4M.fd" \
