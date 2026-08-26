@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import Testing
 @testable import PXEServiceKit
 
@@ -31,6 +32,35 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         #expect(!permits(mountedAt: source + "-different"))
     }
 
+    @Test("Windows clients receive the qualified ISO tree directly")
+    func publishesDirectClientVisibleSource() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        let published = try PrivilegedWindowsSMBPublicationSource.directSource(media)
+
+        #expect(published == media.standardizedFileURL)
+        try WindowsSMBClientVisibleSourceValidation.validate(at: published)
+    }
+
+    @Test("a symlink staging view is rejected before SMB activation")
+    func rejectsClientVisibleReparsePoints() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+        let realSetup = media.appendingPathComponent("real-setup.exe")
+        try Data("real setup".utf8).write(to: realSetup)
+        let setup = media.appendingPathComponent("setup.exe")
+        try FileManager.default.removeItem(at: setup)
+        try FileManager.default.createSymbolicLink(at: setup, withDestinationURL: realSetup)
+
+        #expect(throws: ServiceError.self) {
+            try WindowsSMBClientVisibleSourceValidation.validate(at: media)
+        }
+        #expect(throws: ServiceError.self) {
+            _ = try PrivilegedWindowsSMBPublicationSource.directSource(media)
+        }
+    }
+
     private func permits(
         sourcePath: String? = nil,
         canonicalSourcePath: String? = nil,
@@ -55,5 +85,22 @@ struct PrivilegedWindowsSMBSourceValidationTests {
             filesystemType: filesystemType,
             ownerUserID: owner
         )
+    }
+
+    private func makeClientVisibleMedia() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEase-SMB-Source-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("boot", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("sources", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try Data("setup".utf8).write(to: root.appendingPathComponent("setup.exe"))
+        try Data("bcd".utf8).write(to: root.appendingPathComponent("boot/bcd"))
+        try Data("install".utf8).write(to: root.appendingPathComponent("sources/install.wim"))
+        return root
     }
 }

@@ -26,20 +26,18 @@ timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 
 toolchain_root="${DEVELOPER_DIR:-}"
 if [[ -z "$toolchain_root" ]]; then
-  if [[ -d "/Applications/Xcode-beta.app/Contents/Developer" ]]; then
-    toolchain_root="/Applications/Xcode-beta.app/Contents/Developer"
-  elif command -v /usr/bin/xcode-select >/dev/null 2>&1; then
+  if command -v /usr/bin/xcode-select >/dev/null 2>&1; then
     toolchain_root="$(/usr/bin/xcode-select -p 2>/dev/null || true)"
   fi
 fi
-toolchain_root="${toolchain_root:-/Applications/Xcode-beta.app/Contents/Developer}"
+[[ -n "$toolchain_root" ]] || {
+  echo "No selected Xcode developer directory. Set DEVELOPER_DIR or run xcode-select first." >&2
+  exit 69
+}
 xcodebuild_bin="${toolchain_root}/usr/bin/xcodebuild"
 lipo_bin="${toolchain_root}/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo"
 otool_bin="${toolchain_root}/Toolchains/XcodeDefault.xctoolchain/usr/bin/otool"
 
-if [[ ! -x "$xcodebuild_bin" ]]; then
-  xcodebuild_bin="xcodebuild"
-fi
 if [[ ! -x "$lipo_bin" ]]; then
   lipo_bin="/usr/bin/lipo"
 fi

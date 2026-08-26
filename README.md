@@ -217,7 +217,7 @@ For the private personal helper/install lane:
 
 ```sh
 OUTPUT_ROOT="$PWD/dist/local-helper" \
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
+DEVELOPER_DIR="$(xcode-select -p)" \
 ./Scripts/build-local-helper-installer.sh
 ```
 

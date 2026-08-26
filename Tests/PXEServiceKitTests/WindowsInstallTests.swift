@@ -909,6 +909,10 @@ struct WindowsInstallTests {
         #expect(context.admission.shareName == context.shareName)
         #expect(context.admission.sessionID != PXECoreContractIdentifiers.zeroUUID)
         #expect(!context.installScript.contains(Data("password".utf8)))
+        let installScript = try #require(String(data: context.installScript, encoding: .utf8))
+        #expect(installScript.contains("if not exist Z:\\setup.exe goto media_missing"))
+        #expect(!installScript.contains("SymlinkEvaluation"))
+        #expect(!installScript.contains("mklink"))
         #expect(await provider.admitted.count == 1)
         #expect(await smb.activeShares().count == 1)
 

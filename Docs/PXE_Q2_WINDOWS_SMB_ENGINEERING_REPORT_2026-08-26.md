@@ -1,8 +1,12 @@
 # PXE Studio — Q2 Protected Windows SMB Engineering Report
 
 **Date:** 2026-08-26  
-**Status:** Build 70 Ready  
+**Status:** Superseded Build 70 investigation record  
 **Milestone:** Pass 07 / Q2 Windows Attended & Unattended Protected SMB Qualification  
+
+---
+
+> **Correction:** The Build 70 junction hypothesis in this historical report is disproved by the captured SMB reparse-point topology and Microsoft protocol documentation. Do not use the `fsutil`/`mklink /J` workaround. The implemented Build 72 server-side fix and current live-gate status are recorded in [PXE_Q2_WINDOWS_SMB_ENGINEERING_RESOLUTION_2026-08-26.md](PXE_Q2_WINDOWS_SMB_ENGINEERING_RESOLUTION_2026-08-26.md).
 
 ---
 

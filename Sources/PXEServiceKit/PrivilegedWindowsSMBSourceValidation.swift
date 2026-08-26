@@ -59,3 +59,62 @@ enum PrivilegedWindowsSMBSourceValidation {
             && components[1].allSatisfy(\.isNumber)
     }
 }
+
+/// Selects the filesystem tree that a Windows SMB client is allowed to see.
+///
+/// The qualified ISO mount is already immutable. Publishing a directory of
+/// POSIX symlinks to that mount is not equivalent: SMB2 exposes those links as
+/// client-visible reparse points, including server-local absolute paths that a
+/// Windows client cannot resolve. Keep the direct-source decision explicit and
+/// validate the Setup topology before the share can be activated.
+enum PrivilegedWindowsSMBPublicationSource {
+    static func directSource(_ source: URL) throws -> URL {
+        let standardized = source.standardizedFileURL
+        try WindowsSMBClientVisibleSourceValidation.validate(at: standardized)
+        return standardized
+    }
+}
+
+/// Proves that the paths consumed by WinPE are real files/directories in the
+/// client-visible namespace, rather than symbolic links that SMB would export
+/// as reparse points.
+enum WindowsSMBClientVisibleSourceValidation {
+    private struct RequiredEntry {
+        let relativePath: String
+        let expectedType: mode_t
+    }
+
+    private static let requiredEntries: [RequiredEntry] = [
+        RequiredEntry(relativePath: "setup.exe", expectedType: S_IFREG),
+        RequiredEntry(relativePath: "boot", expectedType: S_IFDIR),
+        RequiredEntry(relativePath: "boot/bcd", expectedType: S_IFREG),
+        RequiredEntry(relativePath: "sources", expectedType: S_IFDIR),
+        RequiredEntry(relativePath: "sources/install.wim", expectedType: S_IFREG),
+    ]
+
+    static func validate(at root: URL) throws {
+        let standardizedRoot = root.standardizedFileURL
+        let canonicalRoot = standardizedRoot.resolvingSymlinksInPath()
+        var rootMetadata = stat()
+        guard root.isFileURL,
+              standardizedRoot.path == canonicalRoot.path,
+              lstat(standardizedRoot.path, &rootMetadata) == 0,
+              rootMetadata.st_mode & S_IFMT == S_IFDIR else {
+            throw ServiceError.unsafePath(
+                "The Windows SMB publication root is not an exact local directory."
+            )
+        }
+
+        for required in requiredEntries {
+            let candidate = standardizedRoot.appendingPathComponent(required.relativePath)
+            var metadata = stat()
+            guard lstat(candidate.path, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == required.expectedType,
+                  required.expectedType != S_IFREG || metadata.st_size > 0 else {
+                throw ServiceError.unsafePath(
+                    "The Windows SMB publication contains a missing, empty, or symbolic Setup path."
+                )
+            }
+        }
+    }
+}

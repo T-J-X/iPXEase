@@ -551,6 +551,9 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             do { try await verifyNegotiatedSessionSecurity(at: mountPoint) }
             catch { throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity) }
 
+            do { try WindowsSMBClientVisibleSourceValidation.validate(at: mountPoint) }
+            catch { throw WindowsSMBPreparationFailure(stage: .bcdRead) }
+
             let bootBCD = mountPoint.appendingPathComponent("boot/bcd")
             let handle = try FileHandle(forReadingFrom: bootBCD)
             let firstByte = try handle.read(upToCount: 1)

@@ -10,10 +10,13 @@ marketing_version="${MARKETING_VERSION:-0.1.0}"
 build_number="${BUILD_NUMBER:-1}"
 architectures="${ARCHS:-arm64 x86_64}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
-toolchain_root="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+toolchain_root="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p 2>/dev/null || true)}"
+[[ -n "$toolchain_root" ]] || {
+  echo "No selected Xcode developer directory. Set DEVELOPER_DIR or run xcode-select first." >&2
+  exit 69
+}
 xcodebuild_bin="$toolchain_root/usr/bin/xcodebuild"
 lipo_bin="$toolchain_root/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo"
-[[ -x "$xcodebuild_bin" ]] || xcodebuild_bin="xcodebuild"
 [[ -x "$lipo_bin" ]] || lipo_bin="/usr/bin/lipo"
 
 require_command() {

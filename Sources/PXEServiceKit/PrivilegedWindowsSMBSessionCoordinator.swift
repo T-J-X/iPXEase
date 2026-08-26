@@ -99,7 +99,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         let provider: MacOSLocalWindowsSMBSessionAdmissionProvider
         let shareManager: TemporarySMBShareManager
         let admission: WindowsSMBSessionAdmission
-        let stagingRoot: URL
+        let runtimeRoot: URL
         let ledgerURL: URL
     }
 
@@ -145,6 +145,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             ownerUserID: ownerUserID,
             ownerDataRoot: ownerDataRoot
         )
+        let publicationSource = try PrivilegedWindowsSMBPublicationSource.directSource(source)
         let request = try payload.admissionRequest()
         let paths = try prepareRuntimeDirectories(
             sessionID: payload.sessionID,
@@ -159,7 +160,6 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         var provider: MacOSLocalWindowsSMBSessionAdmissionProvider?
         var admission: WindowsSMBSessionAdmission?
         do {
-            try stageReadOnlyView(from: source, at: paths.sessionRoot)
             let components = try await BundledComponentLocator(
                 thirdPartyRoot: thirdPartyRoot
             ).locateAndValidate()
@@ -177,14 +177,14 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 sourceTraversalRoots: sourceTraversalRoots
             )
             let localShareManager = try TemporarySMBShareManager(
-                allowedRoot: paths.sessionRoot,
+                allowedRoot: publicationSource,
                 ledgerURL: paths.ledgerURL,
                 canMutateExternalShares: true
             )
             shareManager = localShareManager
             _ = try await localShareManager.adoptReservation(
                 named: payload.shareName,
-                directory: paths.sessionRoot
+                directory: publicationSource
             )
             let localProvider = MacOSLocalWindowsSMBSessionAdmissionProvider(
                 configuration: configuration
@@ -212,7 +212,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 provider: localProvider,
                 shareManager: localShareManager,
                 admission: admitted,
-                stagingRoot: paths.sessionRoot,
+                runtimeRoot: paths.sessionRoot,
                 ledgerURL: paths.ledgerURL
             )
             scheduleExpiry(sessionID: payload.sessionID, expiresAt: payload.expiresAt)
@@ -266,8 +266,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         do { try await session.provider.revoke(session.admission) }
         catch { failed = true }
         do {
-            if FileManager.default.fileExists(atPath: session.stagingRoot.path) {
-                try FileManager.default.removeItem(at: session.stagingRoot)
+            if FileManager.default.fileExists(atPath: session.runtimeRoot.path) {
+                try FileManager.default.removeItem(at: session.runtimeRoot)
             }
             if FileManager.default.fileExists(atPath: session.ledgerURL.path) {
                 try FileManager.default.removeItem(at: session.ledgerURL)
@@ -378,10 +378,10 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         )
     }
 
-    /// Returns the exact owner-controlled ancestor chain needed to follow the
-    /// staging symlinks into the read-only ISO mount. Each directory receives
-    /// search-only access for the one-time role account; list/read access is
-    /// granted only on the transaction-owned share root.
+    /// Returns the exact owner-controlled ancestor chain needed to reach the
+    /// directly shared read-only ISO mount. Each directory receives
+    /// search-only access for the one-time role account; the optical-media
+    /// root itself remains immutable and is verified through authenticated SMB.
     private func sourceTraversalACLRoots(
         source: URL,
         ownerDataRoot: URL,
@@ -451,29 +451,4 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
     }
 
-    private func stageReadOnlyView(from source: URL, at destination: URL) throws {
-        let entries = try FileManager.default.contentsOfDirectory(
-            at: source,
-            includingPropertiesForKeys: nil,
-            options: []
-        )
-        guard !entries.isEmpty, entries.count <= 512 else {
-            throw ServiceError.invalidConfiguration("The Windows ISO root has an invalid bounded entry count.")
-        }
-        for entry in entries {
-            let name = entry.lastPathComponent
-            guard name != ".", name != "..", !name.contains("/") else {
-                throw ServiceError.unsafePath("The Windows ISO contains an unsafe root entry.")
-            }
-            var metadata = stat()
-            guard lstat(entry.path, &metadata) == 0,
-                  metadata.st_mode & S_IFMT != S_IFLNK else {
-                throw ServiceError.unsafePath("The Windows ISO contains an unexpected symbolic link.")
-            }
-            try FileManager.default.createSymbolicLink(
-                at: destination.appendingPathComponent(name),
-                withDestinationURL: entry
-            )
-        }
-    }
 }

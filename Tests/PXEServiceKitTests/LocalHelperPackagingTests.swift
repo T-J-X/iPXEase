@@ -47,7 +47,11 @@ struct LocalHelperPackagingTests {
         #expect(localBuild.contains("archived_marketing_version="))
         #expect(localBuild.contains("archived_build_number="))
         #expect(localBuild.contains("The local app identity does not match the requested package version."))
+        #expect(localBuild.contains("/usr/bin/xcode-select -p"))
+        #expect(!localBuild.contains("DEVELOPER_DIR:-/Applications/Xcode-beta.app"))
         #expect(!releaseBuild.contains("PXEStudioLocalAdHoc"))
+        #expect(releaseBuild.contains("/usr/bin/xcode-select -p"))
+        #expect(!releaseBuild.contains("/Applications/Xcode-beta.app/Contents/Developer"))
         #expect(!releaseBuild.contains("disable-library-validation"))
         #expect(!releaseInstaller.contains("local-helper"))
 

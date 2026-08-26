@@ -23,6 +23,11 @@ struct ReleaseToolingTests {
             "Scripts/q0-capture-process-pids.sh",
             "Scripts/run-q0-product-transaction.sh",
             "Scripts/run-windows-existing-server-qemu.sh",
+            "Scripts/install-everything.sh",
+            "Scripts/run.sh",
+            "Scripts/run-unattended.sh",
+            "Scripts/run-pass07-windows-attended-smb-build72.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build72.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -467,7 +472,11 @@ struct ReleaseToolingTests {
         #expect(localBuild.contains("archived_marketing_version="))
         #expect(localBuild.contains("archived_build_number="))
         #expect(localBuild.contains("The local app identity does not match the requested package version."))
+        #expect(localBuild.contains("/usr/bin/xcode-select -p"))
+        #expect(!localBuild.contains("DEVELOPER_DIR:-/Applications/Xcode-beta.app"))
         #expect(!releaseBuild.contains("PXEStudioLocalAdHoc"))
+        #expect(releaseBuild.contains("/usr/bin/xcode-select -p"))
+        #expect(!releaseBuild.contains("/Applications/Xcode-beta.app/Contents/Developer"))
         #expect(!releaseBuild.contains("disable-library-validation"))
         #expect(!releaseInstaller.contains("local-helper"))
 

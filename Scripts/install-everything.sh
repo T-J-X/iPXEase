@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Complete installer script for PXE Studio Build 60 & privileged helper daemon.
+# Complete installer script for PXE Studio Build 72 and privileged helper daemon.
 (( EUID == 0 )) || {
   print -u2 -- 'install-everything: run with sudo (sudo ./Scripts/install-everything.sh)'
   exit 64
@@ -11,12 +11,12 @@ project_root="${0:A:h:h}"
 dist_root="$project_root/dist/pass07-smb-ntlm-fix"
 
 # Find the latest package (sorted by mtime)
-pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
+pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-72-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
 if [[ -z "$pkg_path" || ! -f "$pkg_path" ]]; then
   print -u2 -- "install-everything: Package not found in $dist_root"
-  print -u2 -- "Building Build 60 package now..."
-  OUTPUT_ROOT="$dist_root" BUILD_NUMBER=60 "$project_root/Scripts/build-local-helper-installer.sh"
-  pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-*.pkg | /usr/bin/head -n 1)"
+  print -u2 -- "Building Build 72 package now..."
+  OUTPUT_ROOT="$dist_root" BUILD_NUMBER=72 "$project_root/Scripts/build-local-helper-installer.sh"
+  pkg_path="$(/bin/ls -1t "$dist_root"/PXEStudio-local-helper-0.1.0-72-*.pkg | /usr/bin/head -n 1)"
 fi
 
 print "==> Installing package: $pkg_path"
@@ -58,4 +58,5 @@ else
 fi
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
+[[ "$receipt_version" == 72 ]] || { print -u2 -- "Expected installed receipt 72, got '${receipt_version:-none}'."; exit 66; }
 print "==> Installation complete! Installed receipt version: $receipt_version"

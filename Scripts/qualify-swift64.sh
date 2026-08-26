@@ -7,15 +7,15 @@ fi
 set -uo pipefail
 
 project_root="${0:A:h:h}"
-developer_dir="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+developer_dir="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p 2>/dev/null || true)}"
 evidence_dir=""
 
 usage() {
   cat <<'EOF'
 Usage: Scripts/qualify-swift64.sh --evidence-dir PATH
 
-Captures and executes the PXEase Swift 6.4 qualification gate with Xcode
-27 beta 5. The evidence directory must not already exist.
+Captures and executes the PXEase Swift 6.4 qualification gate with the
+selected Xcode 27 toolchain. The evidence directory must not already exist.
 EOF
 }
 
