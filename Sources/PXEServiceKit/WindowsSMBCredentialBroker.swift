@@ -3,6 +3,7 @@ import Foundation
 import NIOCore
 import NIOHTTP1
 import NIOPosix
+import os
 import PXECore
 import Security
 
@@ -336,6 +337,10 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
+    private static let logger = Logger(
+        subsystem: "dev.pxestudio.smb",
+        category: "credential-broker"
+    )
     private let vault: WindowsSMBCredentialVault
     private let runner: any CommandRunning
     private var request: HTTPRequestHead?
@@ -376,32 +381,37 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
                   let sessionID = Self.sessionID(from: request.uri),
                   let token = request.headers.first(name: WindowsSMBWireContract.tokenHeader),
                   let publicKeyBytes = body.readBytes(length: WindowsSMBWireContract.publicKeyByteCount),
-                  let remoteAddress = context.remoteAddress?.ipAddress else {
+                  let rawRemoteAddress = context.remoteAddress?.ipAddress else {
+                Self.logger.error("Received malformed credential handoff request or missing headers")
                 send(status: .badRequest, body: Data(), context: context)
                 return
             }
+            let remoteAddress = rawRemoteAddress.hasPrefix("::ffff:") ? String(rawRemoteAddress.dropFirst(7)) : rawRemoteAddress
+            Self.logger.info("Processing credential handoff request session=\(sessionID.uuidString, privacy: .public) from remoteAddress=\(remoteAddress, privacy: .public)")
             let publicKey = Data(publicKeyBytes)
             let channel = context.channel
             Task { [vault, runner] in
                 let response: (HTTPResponseStatus, Data, String?)
                 do {
-                    guard let binding = await vault.expectedClientBinding(for: sessionID),
-                          try await Self.verifyRemoteClient(
-                              address: remoteAddress,
-                              expectedBinding: binding,
-                              runner: runner
-                          ) else {
+                    guard let binding = await vault.expectedClientBinding(for: sessionID) else {
+                        Self.logger.error("No active vault record for session=\(sessionID.uuidString, privacy: .public)")
+                        throw Rejection.credential
+                    }
+                    guard try await Self.verifyRemoteClient(
+                        address: remoteAddress,
+                        expectedBinding: binding,
+                        runner: runner
+                    ) else {
+                        Self.logger.error("Client MAC binding mismatch for session=\(sessionID.uuidString, privacy: .public) remoteAddress=\(remoteAddress, privacy: .public)")
                         throw Rejection.clientBinding
                     }
-                    response = (
-                        .ok,
-                        try await vault.sealCredential(
-                            sessionID: sessionID,
-                            tokenHex: token,
-                            clientPublicKey: publicKey
-                        )
-                        , nil
+                    let sealed = try await vault.sealCredential(
+                        sessionID: sessionID,
+                        tokenHex: token,
+                        clientPublicKey: publicKey
                     )
+                    Self.logger.info("Successfully sealed and granted SMB credential handoff for session=\(sessionID.uuidString, privacy: .public)")
+                    response = (.ok, sealed, nil)
                 } catch {
                     let reason: String
                     if let rejection = error as? Rejection {
@@ -411,6 +421,7 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
                     } else {
                         reason = Rejection.broker.rawValue
                     }
+                    Self.logger.error("Rejected credential handoff session=\(sessionID.uuidString, privacy: .public): reason=\(reason, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
                     response = (.forbidden, Data(), reason)
                 }
                 channel.eventLoop.execute {
@@ -473,8 +484,12 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
         expectedBinding: String,
         runner: any CommandRunning
     ) async throws -> Bool {
+        let normalized = address.hasPrefix("::ffff:") ? String(address.dropFirst(7)) : address
         guard WindowsSMBCredentialBrokerConfiguration.isCanonicalMACBinding(expectedBinding),
-              (try? PXECore.IPv4Address(address)) != nil else { return false }
+              (try? PXECore.IPv4Address(normalized)) != nil else {
+            Self.logger.error("verifyRemoteClient rejected non-canonical binding or invalid IPv4: address=\(normalized, privacy: .public) binding=\(expectedBinding, privacy: .public)")
+            return false
+        }
 
         // WinPE can complete the TCP connection to the broker before the
         // bridged host has committed the client's MAC to its ARP cache. A
@@ -486,24 +501,24 @@ private final class WindowsSMBCredentialBrokerHandler: ChannelInboundHandler, @u
             do {
                 let result = try await runner.run(
                     executable: URL(fileURLWithPath: "/usr/sbin/arp"),
-                    arguments: ["-n", address],
+                    arguments: ["-n", normalized],
                     timeout: .seconds(5)
                 )
-                if result.status == 0,
-                   WindowsSMBARPClientBinding
-                       .canonicalBindings(in: result.outputString)
-                       .contains(expectedBinding) {
+                let bindings = WindowsSMBARPClientBinding.canonicalBindings(in: result.outputString)
+                if result.status == 0, bindings.contains(expectedBinding) {
+                    Self.logger.info("verifyRemoteClient matched expected binding=\(expectedBinding, privacy: .public) on attempt \(attempt)")
                     return true
                 }
+                Self.logger.debug("verifyRemoteClient attempt \(attempt) observed bindings: \(bindings.joined(separator: ","), privacy: .public) status=\(result.status)")
             } catch {
-                // A transient arp invocation failure is treated the same as
-                // a missing entry and retried within the same bounded window.
+                Self.logger.error("verifyRemoteClient arp invocation error on attempt \(attempt): \(error.localizedDescription, privacy: .public)")
             }
 
             if attempt < 11 {
                 try await Task.sleep(for: .seconds(1))
             }
         }
+        Self.logger.error("verifyRemoteClient could not verify expectedBinding=\(expectedBinding, privacy: .public) for address=\(normalized, privacy: .public) after 12 attempts")
         return false
     }
 }

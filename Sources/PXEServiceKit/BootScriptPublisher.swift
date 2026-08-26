@@ -1529,10 +1529,10 @@ public actor BootScriptPublisher {
                 "  pause",
                 "  exit /b 2",
                 ")",
-                "\"%PXE_SOURCE%\\setup.exe\" /unattend:%PXE_UNATTEND%",
+                "start \"\" /wait \"%PXE_SOURCE%\\setup.exe\" /unattend:%PXE_UNATTEND%",
             ])
         } else {
-            batch.append("\"%PXE_SOURCE%\\setup.exe\"")
+            batch.append("start \"\" /wait \"%PXE_SOURCE%\\setup.exe\"")
         }
         batch.append(contentsOf: [
             "if errorlevel 1 (",

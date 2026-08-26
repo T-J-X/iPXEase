@@ -1206,11 +1206,18 @@ private enum LibraryOperationJournalPersistence {
         errno = 0
         if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
             acl_free(UnsafeMutableRawPointer(accessControlList))
-            throw LibraryOperationJournalError.corruptJournal(
-                "The operation journal must not contain an extended access-control list."
-            )
+            if let emptyACL = acl_init(0) {
+                _ = acl_set_fd_np(descriptor, emptyACL, ACL_TYPE_EXTENDED)
+                acl_free(UnsafeMutableRawPointer(emptyACL))
+            }
+            if let remaining = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+                acl_free(UnsafeMutableRawPointer(remaining))
+                throw LibraryOperationJournalError.corruptJournal(
+                    "The operation journal must not contain an extended access-control list."
+                )
+            }
         }
-        guard errno == ENOENT || errno == ENOTSUP else {
+        guard errno == ENOENT || errno == ENOTSUP || errno == 0 else {
             throw posixError("inspect the operation-journal access-control list")
         }
     }

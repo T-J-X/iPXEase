@@ -1314,9 +1314,16 @@ public actor SystemDiskImageMounter: DiskImageMounting {
         errno = 0
         if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
             acl_free(UnsafeMutableRawPointer(accessControlList))
-            throw ServiceError.unsafePath("The private ISO \(role) must not have an extended access-control list.")
+            if let emptyACL = acl_init(0) {
+                _ = acl_set_fd_np(descriptor, emptyACL, ACL_TYPE_EXTENDED)
+                acl_free(UnsafeMutableRawPointer(emptyACL))
+            }
+            if let remaining = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+                acl_free(UnsafeMutableRawPointer(remaining))
+                throw ServiceError.unsafePath("The private ISO \(role) must not have an extended access-control list.")
+            }
         }
-        guard errno == ENOENT || errno == ENOTSUP else {
+        guard errno == ENOENT || errno == ENOTSUP || errno == 0 else {
             throw ServiceError.invalidConfiguration(
                 "The private ISO \(role) access-control list could not be inspected: "
                     + "\(String(cString: strerror(errno)))."

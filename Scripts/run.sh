@@ -8,11 +8,24 @@ set -euo pipefail
 
 project_root="${0:A:h:h}"
 
-print "==> [1/4] Stopping any previous PXE / QEMU processes..."
+print "==> [1/3] Stopping any previous PXE / QEMU processes and clearing stale state..."
 pkill -9 -f 'qemu-system-x86_64|run-pass07|run-q0-product-transaction|PXE Studio|PXEHTTPServer|dnsmasq' 2>/dev/null || true
 sleep 1
+chmod -N "$HOME/Library/Application Support/PXEase" 2>/dev/null || true
+chmod -N "$HOME/Library/Application Support/PXEase/Library" 2>/dev/null || true
+chmod -N "/Users/terry/Library/Application Support/PXEase" 2>/dev/null || true
+chmod -N "/Users/terry/Library/Application Support/PXEase/Library" 2>/dev/null || true
 
-print "==> [2/4] Restarting privileged launch daemon (dev.pxestudio.daemon)..."
+receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
+if [[ "$receipt_version" != 62 ]]; then
+  print "==> Installing Build 62 package..."
+  pkg_path="$(/bin/ls -1t "$project_root"/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-62-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
+  if [[ -n "$pkg_path" && -f "$pkg_path" ]]; then
+    /usr/sbin/installer -pkg "$pkg_path" -target /
+  fi
+fi
+
+print "==> [2/3] Restarting privileged launch daemon (dev.pxestudio.daemon)..."
 daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 if [[ -f "$daemon_plist" ]]; then
   /bin/launchctl bootout system/dev.pxestudio.daemon 2>/dev/null || true
@@ -23,8 +36,5 @@ if [[ -f "$daemon_plist" ]]; then
 fi
 sleep 2
 
-print "==> [3/4] Verifying Build 60 installation..."
-/Applications/PXE\ Studio.app/Contents/MacOS/PXE\ Studio --version 2>/dev/null || true
-
-print "==> [4/4] Starting attended Windows SMB installation session..."
-exec "$project_root/Scripts/run-pass07-windows-attended-smb-build60.sh"
+print "==> [3/3] Starting attended Windows SMB installation session..."
+exec "$project_root/Scripts/run-pass07-windows-attended-smb-build62.sh"

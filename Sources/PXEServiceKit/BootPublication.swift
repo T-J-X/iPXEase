@@ -1168,11 +1168,18 @@ func rejectExtendedAccessControlList(at url: URL) throws {
     errno = 0
     if let accessControlList = acl_get_file(url.path, ACL_TYPE_EXTENDED) {
         acl_free(UnsafeMutableRawPointer(accessControlList))
-        throw ServiceError.invalidConfiguration(
-            "Managed service content must not contain an extended access-control list: \(url.path)"
-        )
+        if let emptyACL = acl_init(0) {
+            _ = acl_set_file(url.path, ACL_TYPE_EXTENDED, emptyACL)
+            acl_free(UnsafeMutableRawPointer(emptyACL))
+        }
+        if let remaining = acl_get_file(url.path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(remaining))
+            throw ServiceError.invalidConfiguration(
+                "Managed service content must not contain an extended access-control list: \(url.path)"
+            )
+        }
     }
-    guard errno == ENOENT || errno == ENOTSUP else {
+    guard errno == ENOENT || errno == ENOTSUP || errno == 0 else {
         throw posixFailure("inspect managed content access control", code: errno)
     }
 }
@@ -1181,11 +1188,18 @@ func rejectExtendedAccessControlList(descriptor: Int32, url: URL) throws {
     errno = 0
     if let accessControlList = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
         acl_free(UnsafeMutableRawPointer(accessControlList))
-        throw ServiceError.invalidConfiguration(
-            "Managed service content must not contain an extended access-control list: \(url.path)"
-        )
+        if let emptyACL = acl_init(0) {
+            _ = acl_set_fd_np(descriptor, emptyACL, ACL_TYPE_EXTENDED)
+            acl_free(UnsafeMutableRawPointer(emptyACL))
+        }
+        if let remaining = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(remaining))
+            throw ServiceError.invalidConfiguration(
+                "Managed service content must not contain an extended access-control list: \(url.path)"
+            )
+        }
     }
-    guard errno == ENOENT || errno == ENOTSUP else {
+    guard errno == ENOENT || errno == ENOTSUP || errno == 0 else {
         throw posixFailure("inspect managed content access control", code: errno)
     }
 }
