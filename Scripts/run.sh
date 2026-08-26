@@ -20,9 +20,9 @@ chmod -N "/Users/terry/Library/Application Support/PXEase" 2>/dev/null || true
 chmod -N "/Users/terry/Library/Application Support/PXEase/Library" 2>/dev/null || true
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
-if [[ "$receipt_version" != 67 ]]; then
-  print "==> Installing Build 67 package..."
-  pkg_path="$(/bin/ls -1t "$project_root"/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-67-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
+if [[ "$receipt_version" != 70 ]]; then
+  print "==> Installing Build 70 package..."
+  pkg_path="$(/bin/ls -1t "$project_root"/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-70-*.pkg 2>/dev/null | /usr/bin/head -n 1 || true)"
   if [[ -n "$pkg_path" && -f "$pkg_path" ]]; then
     /usr/sbin/installer -pkg "$pkg_path" -target /
   fi
@@ -40,4 +40,4 @@ fi
 sleep 2
 
 print "==> [3/3] Starting attended Windows SMB installation session..."
-exec "$project_root/Scripts/run-pass07-windows-attended-smb-build67.sh"
+exec "$project_root/Scripts/run-pass07-windows-attended-smb-build70.sh"

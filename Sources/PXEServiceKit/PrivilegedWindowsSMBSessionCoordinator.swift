@@ -159,6 +159,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         var provider: MacOSLocalWindowsSMBSessionAdmissionProvider?
         var admission: WindowsSMBSessionAdmission?
         do {
+            try stageReadOnlyView(from: source, at: paths.sessionRoot)
             let components = try await BundledComponentLocator(
                 thirdPartyRoot: thirdPartyRoot
             ).locateAndValidate()
@@ -176,14 +177,14 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 sourceTraversalRoots: sourceTraversalRoots
             )
             let localShareManager = try TemporarySMBShareManager(
-                allowedRoot: source,
+                allowedRoot: paths.sessionRoot,
                 ledgerURL: paths.ledgerURL,
                 canMutateExternalShares: true
             )
             shareManager = localShareManager
             _ = try await localShareManager.adoptReservation(
                 named: payload.shareName,
-                directory: source
+                directory: paths.sessionRoot
             )
             let localProvider = MacOSLocalWindowsSMBSessionAdmissionProvider(
                 configuration: configuration
