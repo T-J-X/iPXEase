@@ -83,7 +83,7 @@ public struct WindowsSMBCredentialBrokerConfiguration: Sendable, Equatable {
         guard (1024...UInt16.max).contains(port),
               Self.isCanonicalMACBinding(expectedClientBinding),
               aclRoot.isFileURL,
-              aclRoot.path.hasPrefix("/private/var/run/PXEase/WindowsSMB/"),
+              aclRoot.path.hasPrefix("/Users/Shared/PXEase/WindowsSMB/"),
               sourceTraversalRoots.count <= 16,
               sourceTraversalRoots.allSatisfy({
                   $0.isFileURL && $0.path.hasPrefix("/Users/")

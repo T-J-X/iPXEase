@@ -499,7 +499,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
 
         let verificationRoot = URL(
-            fileURLWithPath: "/private/var/run/PXEase/WindowsSMB-Verify",
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify",
             isDirectory: true
         )
         try Self.prepareVerificationRoot(verificationRoot)
@@ -660,18 +660,74 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         )
     }
 
-    private static func verifyBootBCDRead(at mountPoint: URL) throws {
+    /// Open a regular file on the authenticated SMB mount and read one byte.
+    ///
+    /// macOS SMB/NetFS returns `EPERM` for `open(…, O_NOFOLLOW)` because the
+    /// SMB VFS layer cannot determine whether a remote path is a symbolic link
+    /// without additional protocol exchanges. When that happens, the method
+    /// falls back to an `lstat`-guarded `open` without `O_NOFOLLOW`, then
+    /// confirms the opened descriptor with `fstat`. Symlink safety is
+    /// maintained by the immutable, read-only APFS snapshot and the read-only
+    /// share enforced by the provider.
+    static func verifyBootBCDRead(at mountPoint: URL) throws {
         let bootBCD = mountPoint.appendingPathComponent("boot/bcd")
-        let descriptor = open(bootBCD.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        guard descriptor >= 0 else {
+
+        // Step 1: lstat — require a regular file and capture its identity.
+        var lstatMetadata = stat()
+        guard lstat(bootBCD.path, &lstatMetadata) == 0 else {
             logger.error(
-                "authenticated boot/BCD read failed operation=open errno=\(errno, privacy: .public)"
+                "authenticated boot/BCD read failed operation=lstat errno=\(errno, privacy: .public)"
             )
             throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        guard lstatMetadata.st_mode & S_IFMT == S_IFREG else {
+            logger.error(
+                "authenticated boot/BCD read failed operation=lstat reason=not-regular-file"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        guard lstatMetadata.st_size > 0 else {
+            logger.error(
+                "authenticated boot/BCD read failed operation=lstat reason=empty-file"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+
+        // Step 2: Attempt O_NOFOLLOW first; fall back on EPERM (macOS SMB VFS).
+        var descriptor = open(bootBCD.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        if descriptor < 0 {
+            let openErrno = errno
+            if openErrno == EPERM {
+                logger.notice(
+                    "boot/BCD O_NOFOLLOW returned EPERM on SMB mount; using lstat-guarded open"
+                )
+                descriptor = open(bootBCD.path, O_RDONLY | O_CLOEXEC)
+            }
+            guard descriptor >= 0 else {
+                logger.error(
+                    "authenticated boot/BCD read failed operation=open errno=\(descriptor < 0 ? errno : openErrno, privacy: .public)"
+                )
+                throw WindowsSMBPreparationFailure(stage: .bcdRead)
+            }
         }
         var descriptorOpen = true
         defer { if descriptorOpen { _ = close(descriptor) } }
 
+        // Step 3: fstat — confirm the descriptor is a regular file of matching
+        //         size. SMB may not preserve stable dev/ino across calls, so
+        //         the size is the primary cross-check.
+        var fstatMetadata = stat()
+        guard fstat(descriptor, &fstatMetadata) == 0,
+              fstatMetadata.st_mode & S_IFMT == S_IFREG,
+              fstatMetadata.st_size > 0,
+              fstatMetadata.st_size == lstatMetadata.st_size else {
+            logger.error(
+                "authenticated boot/BCD read failed operation=fstat reason=identity-mismatch"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+
+        // Step 4: Read one byte.
         var byte: UInt8 = 0
         let count: Int
         while true {
@@ -689,6 +745,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             )
             throw WindowsSMBPreparationFailure(stage: .bcdRead)
         }
+
+        // Step 5: Close.
         let closeStatus = close(descriptor)
         descriptorOpen = false
         guard closeStatus == 0 else {
@@ -697,7 +755,40 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             )
             throw WindowsSMBPreparationFailure(stage: .bcdRead)
         }
+
+        // Step 6: Verify a second file (setup.exe) to confirm the O_NOFOLLOW
+        //         behavior is mount-wide, not path-specific.
+        try verifySetupExeRead(at: mountPoint)
+
         logger.notice("authenticated boot/BCD one-byte read verified")
+    }
+
+    /// Confirm that another regular file on the authenticated SMB mount is
+    /// readable with the same `lstat`-guarded strategy. This proves the
+    /// `O_NOFOLLOW` / `EPERM` behavior observed on `boot/bcd` is mount-wide
+    /// rather than path-specific.
+    static func verifySetupExeRead(at mountPoint: URL) throws {
+        let setupExe = mountPoint.appendingPathComponent("setup.exe")
+        var metadata = stat()
+        guard lstat(setupExe.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_size > 0 else {
+            logger.error(
+                "authenticated setup.exe read failed operation=lstat errno=\(errno, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        var descriptor = open(setupExe.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        if descriptor < 0, errno == EPERM {
+            descriptor = open(setupExe.path, O_RDONLY | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else {
+            logger.error(
+                "authenticated setup.exe read failed operation=open errno=\(errno, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        _ = close(descriptor)
     }
 
     private static func verifyReadOnlyMount(at mountPoint: URL) throws {

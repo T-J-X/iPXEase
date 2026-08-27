@@ -119,7 +119,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     private let thirdPartyRoot: URL
     private let smbServiceController: any WindowsSMBServiceControlling
     private let runtimeRoot = URL(
-        fileURLWithPath: "/private/var/run/PXEase/WindowsSMB",
+        fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB",
         isDirectory: true
     )
     private var sessions: [UUID: ActiveSession] = [:]

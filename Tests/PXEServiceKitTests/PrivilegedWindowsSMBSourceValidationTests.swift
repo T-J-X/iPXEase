@@ -287,4 +287,71 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         }
         try? FileManager.default.removeItem(at: root)
     }
+
+    @Test("verifyBootBCDRead succeeds when the exact topology and readable files exist")
+    func verifyBootBCDReadSuccess() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        // verifyBootBCDRead should succeed on a standard readable file layout
+        try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(at: media)
+    }
+
+    @Test("verifyBootBCDRead fails when boot/bcd is missing")
+    func verifyBootBCDReadMissingFile() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        try FileManager.default.removeItem(at: media.appendingPathComponent("boot/bcd"))
+
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(at: media)
+        }
+    }
+
+    @Test("verifyBootBCDRead fails when boot/bcd is a directory")
+    func verifyBootBCDReadIsDirectory() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        try FileManager.default.removeItem(at: media.appendingPathComponent("boot/bcd"))
+        try FileManager.default.createDirectory(
+            at: media.appendingPathComponent("boot/bcd"),
+            withIntermediateDirectories: false
+        )
+
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(at: media)
+        }
+    }
+
+    @Test("verifyBootBCDRead fails when boot/bcd is a symlink")
+    func verifyBootBCDReadIsSymlink() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        let target = media.appendingPathComponent("boot/bcd")
+        let destination = media.appendingPathComponent("setup.exe")
+        try FileManager.default.removeItem(at: target)
+        try FileManager.default.createSymbolicLink(at: target, withDestinationURL: destination)
+
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(at: media)
+        }
+    }
+
+    @Test("verifyBootBCDRead fails when boot/bcd is empty")
+    func verifyBootBCDReadIsEmpty() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        let target = media.appendingPathComponent("boot/bcd")
+        try FileManager.default.removeItem(at: target)
+        try Data().write(to: target)
+
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(at: media)
+        }
+    }
 }
+

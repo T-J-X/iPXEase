@@ -14,19 +14,15 @@ sleep 1
 for share in $(/usr/sbin/sharing -l 2>/dev/null | /usr/bin/awk '/^name:[[:space:]]+PXEStudio-/ { print $2 }'); do
   /usr/sbin/sharing -r "$share" 2>/dev/null || true
 done
-chmod -N "$HOME/Library/Application Support/PXEase" 2>/dev/null || true
-chmod -N "$HOME/Library/Application Support/PXEase/Library" 2>/dev/null || true
-chmod -N "/Users/terry/Library/Application Support/PXEase" 2>/dev/null || true
-chmod -N "/Users/terry/Library/Application Support/PXEase/Library" 2>/dev/null || true
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
-if [[ "$receipt_version" != 74 ]]; then
-  print "==> Installing hash-bound Build 74 package..."
-  pkg_path="$project_root/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-74-20260826T205949Z.pkg"
-  [[ -f "$pkg_path" ]] || { print -u2 -- "Build 74 package is missing: $pkg_path"; exit 66; }
+if [[ "$receipt_version" != 75 ]]; then
+  print "==> Installing hash-bound Build 75 package..."
+  pkg_path="$project_root/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-75-20260827T002344Z.pkg"
+  [[ -f "$pkg_path" ]] || { print -u2 -- "Build 75 package is missing: $pkg_path"; exit 66; }
   observed_pkg_sha256="$(/usr/bin/shasum -a 256 "$pkg_path" | /usr/bin/awk '{print $1}')"
-  [[ "$observed_pkg_sha256" == 'e1a305894e13a5f4792d8b1849805a503acdae876c54a95bcfe3300278a5f799' ]] || {
-    print -u2 -- "Build 74 package SHA-256 mismatch: $observed_pkg_sha256"
+  [[ "$observed_pkg_sha256" == '03e3cfef78a5ff254ea596aa2c2b9f42c28f62128a8512d8f339164d18fb0ad3' ]] || {
+    print -u2 -- "Build 75 package SHA-256 mismatch: $observed_pkg_sha256"
     exit 66
   }
   /usr/sbin/installer -pkg "$pkg_path" -target /
@@ -43,4 +39,4 @@ if [[ -f "$daemon_plist" ]]; then
 fi
 
 print "==> [3/3] Opening PXE Studio and starting the unattended Windows SMB transaction..."
-exec "$project_root/Scripts/run-pass07-windows-unattended-smb-build74.sh"
+exec "$project_root/Scripts/run-pass07-windows-unattended-smb-build75.sh"

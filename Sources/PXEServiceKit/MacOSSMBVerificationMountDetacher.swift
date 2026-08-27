@@ -13,7 +13,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     typealias MountInspector = @Sendable (String) -> Bool?
 
     private static let verificationRoot = URL(
-        fileURLWithPath: "/private/var/run/PXEase/WindowsSMB-Verify",
+        fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify",
         isDirectory: true
     ).standardizedFileURL
     private static let logger = Logger(

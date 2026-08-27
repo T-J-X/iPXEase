@@ -630,18 +630,6 @@ if [[ -n "$capture_image_id" ]]; then
     fail "an exact prior capture app/HTTP process survived bounded cleanup"
   sleep 1
 
-  # Establish the same-transaction baseline only after prior user-facing
-  # capture processes are gone. The launchd-managed root helper is never
-  # killed here; its ownership is retained by phase-0 and the app's
-  # authenticated qualification path. The app performs its own read-only
-  # Diagnostics pass immediately before requesting server start.
-  print "qualification-capture: phase0-preflight-begin"
-  "$project_root/Scripts/run-phase0-evidence.sh" \
-    --interface "$interface_name" \
-    --root "$phase0_preflight_root" \
-    preflight
-  print "qualification-capture: phase0-preflight-complete"
-
   capture_launch_args=(
     -PXEaseQualificationCapture "$capture_image_id" "$capture_firmware"
     "$interface_name" "$server_address" "$http_port" "$capture_duration_seconds"
@@ -727,6 +715,18 @@ if [[ -n "$capture_image_id" ]]; then
   done
   (( capture_startup_stabilized )) || \
     fail "capture app did not complete its ${capture_startup_stabilization_seconds}-second preflight delay"
+
+  # Establish the same-transaction baseline only after prior user-facing
+  # capture processes are gone. The launchd-managed root helper is never
+  # killed here; its ownership is retained by phase-0 and the app's
+  # authenticated qualification path. The app performs its own read-only
+  # Diagnostics pass immediately before requesting server start.
+  print "qualification-capture: phase0-preflight-begin"
+  "$project_root/Scripts/run-phase0-evidence.sh" \
+    --interface "$interface_name" \
+    --root "$phase0_preflight_root" \
+    preflight
+  print "qualification-capture: phase0-preflight-complete"
 else
   # Non-capture invocations retain a read-only baseline snapshot of the
   # already-running service.
@@ -777,14 +777,16 @@ print "qualification-capture: server-readiness-complete seconds=$attempt"
 # The app has now completed preflight and server start. Keep the exact Online
 # publication and its owning app stable for the configured continuous window before QEMU can
 # request the image, as required by the Pass 07 operator sequence.
+stabilization_start_epoch="$(date +%s)"
+stabilization_deadline_epoch=$(( stabilization_start_epoch + server_online_stabilization_seconds ))
 print "qualification-capture: server-online-stabilization-wait seconds=$server_online_stabilization_seconds"
-for (( second = 1; second <= server_online_stabilization_seconds; second++ )); do
+while (( $(date +%s) < stabilization_deadline_epoch )); do
   terminal_capture_failure="$(/usr/bin/grep -E \
     'qualification-capture: (server-start-refused|service-start-failed)' \
     "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
   [[ -z "$terminal_capture_failure" ]] || fail "$terminal_capture_failure"
   kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
-    fail "capture app exited during Online stabilization at second $second"
+    fail "capture app exited during Online stabilization"
   curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || \
     fail "PXEase health endpoint disappeared during Online stabilization"
   curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || \
@@ -798,7 +800,8 @@ for (( second = 1; second <= server_online_stabilization_seconds; second++ )); d
     fail "authenticated SMB or its protected credential broker disappeared during Online stabilization"
   sleep 1
 done
-print "qualification-capture: server-online-stabilization-complete seconds=$server_online_stabilization_seconds"
+stabilization_elapsed=$(( $(date +%s) - stabilization_start_epoch ))
+print "qualification-capture: server-online-stabilization-complete seconds=$stabilization_elapsed"
 
 # Freeze the exact active ProxyDHCP configuration while its owning process is
 # still live. In the current split architecture this config must explicitly
