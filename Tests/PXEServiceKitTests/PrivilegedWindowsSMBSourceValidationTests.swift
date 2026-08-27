@@ -297,6 +297,63 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(at: media)
     }
 
+    @Test("verifyBootBCDRead qualifies plain reads when NetFS rejects only O_NOFOLLOW")
+    func verifyBootBCDReadAcceptsNetFSNoFollowEPERM() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+        var observedNoFollowFlags: [Bool] = []
+
+        try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(
+            at: media,
+            opener: { path, flags in
+                let usesNoFollow = flags & O_NOFOLLOW != 0
+                observedNoFollowFlags.append(usesNoFollow)
+                if usesNoFollow {
+                    errno = EPERM
+                    return -1
+                }
+                return Darwin.open(path, flags)
+            }
+        )
+
+        #expect(observedNoFollowFlags == [false, true, false, true])
+    }
+
+    @Test("verifyBootBCDRead rejects a plain-read EPERM")
+    func verifyBootBCDReadRejectsPlainEPERM() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(
+                at: media,
+                opener: { _, _ in
+                    errno = EPERM
+                    return -1
+                }
+            )
+        }
+    }
+
+    @Test("verifyBootBCDRead rejects an unexpected O_NOFOLLOW errno")
+    func verifyBootBCDReadRejectsUnexpectedNoFollowFailure() throws {
+        let media = try makeClientVisibleMedia()
+        defer { try? FileManager.default.removeItem(at: media) }
+
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSLocalWindowsSMBSessionAdmissionProvider.verifyBootBCDRead(
+                at: media,
+                opener: { path, flags in
+                    if flags & O_NOFOLLOW != 0 {
+                        errno = EACCES
+                        return -1
+                    }
+                    return Darwin.open(path, flags)
+                }
+            )
+        }
+    }
+
     @Test("verifyBootBCDRead fails when boot/bcd is missing")
     func verifyBootBCDReadMissingFile() throws {
         let media = try makeClientVisibleMedia()
@@ -354,4 +411,3 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         }
     }
 }
-

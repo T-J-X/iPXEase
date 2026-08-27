@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import Foundation
 import NetFS
 import OSLog
@@ -649,146 +651,168 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
         let evidence = WindowsSMBNegotiatedSecurityEvidence.assess(object)
+        let evidenceSHA256 = SHA256.hash(data: result.standardOutput)
+            .map { String(format: "%02x", $0) }
+            .joined()
         guard evidence.isQualified else {
             Self.logger.error(
-                "negotiated SMB security rejected smb2Or3=\(evidence.usesSMB2Or3, privacy: .public) signing=\(evidence.signingActive, privacy: .public) encryption=\(evidence.encryptionActive, privacy: .public)"
+                "smbutil statshares evidence rejected bytes=\(result.standardOutput.count, privacy: .public) sha256=\(evidenceSHA256, privacy: .public) smb2Or3=\(evidence.usesSMB2Or3, privacy: .public) signing=\(evidence.signingActive, privacy: .public) encryption=\(evidence.encryptionActive, privacy: .public)"
             )
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
         Self.logger.notice(
-            "negotiated SMB security verified smb2Or3=true signing=true encryption=true"
+            "smbutil statshares evidence verified bytes=\(result.standardOutput.count, privacy: .public) sha256=\(evidenceSHA256, privacy: .public) smb2Or3=true signing=true encryption=true"
         )
+        Self.logger.notice("negotiated SMB security verified smb2Or3=true signing=true encryption=true")
     }
 
-    /// Open a regular file on the authenticated SMB mount and read one byte.
-    ///
-    /// macOS SMB/NetFS returns `EPERM` for `open(…, O_NOFOLLOW)` because the
-    /// SMB VFS layer cannot determine whether a remote path is a symbolic link
-    /// without additional protocol exchanges. When that happens, the method
-    /// falls back to an `lstat`-guarded `open` without `O_NOFOLLOW`, then
-    /// confirms the opened descriptor with `fstat`. Symlink safety is
-    /// maintained by the immutable, read-only APFS snapshot and the read-only
-    /// share enforced by the provider.
-    static func verifyBootBCDRead(at mountPoint: URL) throws {
-        let bootBCD = mountPoint.appendingPathComponent("boot/bcd")
+    typealias AuthenticatedSMBReadOpener = (String, Int32) -> Int32
 
-        // Step 1: lstat — require a regular file and capture its identity.
-        var lstatMetadata = stat()
-        guard lstat(bootBCD.path, &lstatMetadata) == 0 else {
-            logger.error(
-                "authenticated boot/BCD read failed operation=lstat errno=\(errno, privacy: .public)"
-            )
-            throw WindowsSMBPreparationFailure(stage: .bcdRead)
-        }
-        guard lstatMetadata.st_mode & S_IFMT == S_IFREG else {
-            logger.error(
-                "authenticated boot/BCD read failed operation=lstat reason=not-regular-file"
-            )
-            throw WindowsSMBPreparationFailure(stage: .bcdRead)
-        }
-        guard lstatMetadata.st_size > 0 else {
-            logger.error(
-                "authenticated boot/BCD read failed operation=lstat reason=empty-file"
-            )
-            throw WindowsSMBPreparationFailure(stage: .bcdRead)
-        }
-
-        // Step 2: Attempt O_NOFOLLOW first; fall back on EPERM (macOS SMB VFS).
-        var descriptor = open(bootBCD.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        if descriptor < 0 {
-            let openErrno = errno
-            if openErrno == EPERM {
-                logger.notice(
-                    "boot/BCD O_NOFOLLOW returned EPERM on SMB mount; using lstat-guarded open"
-                )
-                descriptor = open(bootBCD.path, O_RDONLY | O_CLOEXEC)
-            }
-            guard descriptor >= 0 else {
-                logger.error(
-                    "authenticated boot/BCD read failed operation=open errno=\(descriptor < 0 ? errno : openErrno, privacy: .public)"
-                )
-                throw WindowsSMBPreparationFailure(stage: .bcdRead)
-            }
-        }
-        var descriptorOpen = true
-        defer { if descriptorOpen { _ = close(descriptor) } }
-
-        // Step 3: fstat — confirm the descriptor is a regular file of matching
-        //         size. SMB may not preserve stable dev/ino across calls, so
-        //         the size is the primary cross-check.
-        var fstatMetadata = stat()
-        guard fstat(descriptor, &fstatMetadata) == 0,
-              fstatMetadata.st_mode & S_IFMT == S_IFREG,
-              fstatMetadata.st_size > 0,
-              fstatMetadata.st_size == lstatMetadata.st_size else {
-            logger.error(
-                "authenticated boot/BCD read failed operation=fstat reason=identity-mismatch"
-            )
-            throw WindowsSMBPreparationFailure(stage: .bcdRead)
-        }
-
-        // Step 4: Read one byte.
-        var byte: UInt8 = 0
-        let count: Int
-        while true {
-            let result = withUnsafeMutableBytes(of: &byte) { buffer in
-                read(descriptor, buffer.baseAddress, buffer.count)
-            }
-            if result < 0, errno == EINTR { continue }
-            count = result
-            break
-        }
-        guard count == 1 else {
-            let code = count < 0 ? errno : 0
-            logger.error(
-                "authenticated boot/BCD read failed operation=read result=\(count, privacy: .public) errno=\(code, privacy: .public)"
-            )
-            throw WindowsSMBPreparationFailure(stage: .bcdRead)
-        }
-
-        // Step 5: Close.
-        let closeStatus = close(descriptor)
-        descriptorOpen = false
-        guard closeStatus == 0 else {
-            logger.error(
-                "authenticated boot/BCD read failed operation=close errno=\(errno, privacy: .public)"
-            )
-            throw WindowsSMBPreparationFailure(stage: .bcdRead)
-        }
-
-        // Step 6: Verify a second file (setup.exe) to confirm the O_NOFOLLOW
-        //         behavior is mount-wide, not path-specific.
-        try verifySetupExeRead(at: mountPoint)
-
+    /// Execute the controlled NetFS A/B diagnostic required by the protected
+    /// Windows source contract. The plain read is the qualifying operation;
+    /// O_NOFOLLOW is then measured separately so an SMB-specific EPERM can be
+    /// distinguished from a content or ACL failure. Both descriptors are
+    /// checked with fstat and perform a real one-byte read.
+    static func verifyBootBCDRead(
+        at mountPoint: URL,
+        opener: AuthenticatedSMBReadOpener = { Darwin.open($0, $1) }
+    ) throws {
+        let bcdNoFollowErrno = try verifyAuthenticatedSMBFileRead(
+            at: mountPoint.appendingPathComponent("boot/bcd"),
+            label: "boot/bcd",
+            opener: opener
+        )
+        let setupNoFollowErrno = try verifySetupExeRead(at: mountPoint, opener: opener)
+        let behavior = bcdNoFollowErrno == setupNoFollowErrno ? "consistent" : "path-specific"
+        logger.notice(
+            "authenticated SMB O_NOFOLLOW comparison behavior=\(behavior, privacy: .public) bootBCD_errno=\(bcdNoFollowErrno ?? 0, privacy: .public) setupExe_errno=\(setupNoFollowErrno ?? 0, privacy: .public)"
+        )
         logger.notice("authenticated boot/BCD one-byte read verified")
     }
 
-    /// Confirm that another regular file on the authenticated SMB mount is
-    /// readable with the same `lstat`-guarded strategy. This proves the
-    /// `O_NOFOLLOW` / `EPERM` behavior observed on `boot/bcd` is mount-wide
-    /// rather than path-specific.
-    static func verifySetupExeRead(at mountPoint: URL) throws {
-        let setupExe = mountPoint.appendingPathComponent("setup.exe")
-        var metadata = stat()
-        guard lstat(setupExe.path, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFREG,
-              metadata.st_size > 0 else {
-            logger.error(
-                "authenticated setup.exe read failed operation=lstat errno=\(errno, privacy: .public)"
-            )
+    @discardableResult
+    static func verifySetupExeRead(
+        at mountPoint: URL,
+        opener: AuthenticatedSMBReadOpener = { Darwin.open($0, $1) }
+    ) throws -> Int32? {
+        try verifyAuthenticatedSMBFileRead(
+            at: mountPoint.appendingPathComponent("setup.exe"),
+            label: "setup.exe",
+            opener: opener
+        )
+    }
+
+    /// Returns EPERM when only the O_NOFOLLOW probe is rejected, or nil when
+    /// both flag sets are supported. Every other result fails closed.
+    private static func verifyAuthenticatedSMBFileRead(
+        at file: URL,
+        label: String,
+        opener: AuthenticatedSMBReadOpener
+    ) throws -> Int32? {
+        var pathMetadata = stat()
+        let lstatStatus = lstat(file.path, &pathMetadata)
+        let lstatErrno = lstatStatus == 0 ? 0 : errno
+        logger.notice(
+            "authenticated SMB read probe file=\(label, privacy: .public) operation=lstat status=\(lstatStatus, privacy: .public) errno=\(lstatErrno, privacy: .public) mode=\(String(format: "%o", pathMetadata.st_mode), privacy: .public) size=\(pathMetadata.st_size, privacy: .public) uid=\(pathMetadata.st_uid, privacy: .public) gid=\(pathMetadata.st_gid, privacy: .public)"
+        )
+        guard lstatStatus == 0,
+              pathMetadata.st_mode & S_IFMT == S_IFREG,
+              pathMetadata.st_size > 0 else {
             throw WindowsSMBPreparationFailure(stage: .bcdRead)
         }
-        var descriptor = open(setupExe.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        if descriptor < 0, errno == EPERM {
-            descriptor = open(setupExe.path, O_RDONLY | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else {
-            logger.error(
-                "authenticated setup.exe read failed operation=open errno=\(errno, privacy: .public)"
-            )
+
+        let plainErrno = try performAuthenticatedSMBReadProbe(
+            at: file,
+            label: label,
+            variant: "plain",
+            flags: O_RDONLY | O_CLOEXEC,
+            expectedMetadata: pathMetadata,
+            opener: opener
+        )
+        guard plainErrno == nil else {
             throw WindowsSMBPreparationFailure(stage: .bcdRead)
         }
-        _ = close(descriptor)
+
+        let noFollowErrno = try performAuthenticatedSMBReadProbe(
+            at: file,
+            label: label,
+            variant: "nofollow",
+            flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW,
+            expectedMetadata: pathMetadata,
+            opener: opener
+        )
+        guard noFollowErrno == nil || noFollowErrno == EPERM else {
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        if noFollowErrno == EPERM {
+            logger.notice(
+                "authenticated SMB read probe file=\(label, privacy: .public) variant=nofollow accepted-rejection errno=\(EPERM, privacy: .public) safety=lstat-fstat-read-only-snapshot"
+            )
+        }
+        return noFollowErrno
+    }
+
+    /// A non-nil return is the exact errno from open. Once open succeeds,
+    /// fstat, read, and close are all mandatory and any failure throws.
+    private static func performAuthenticatedSMBReadProbe(
+        at file: URL,
+        label: String,
+        variant: String,
+        flags: Int32,
+        expectedMetadata: stat,
+        opener: AuthenticatedSMBReadOpener
+    ) throws -> Int32? {
+        let descriptor = opener(file.path, flags)
+        let openErrno = descriptor >= 0 ? 0 : errno
+        logger.notice(
+            "authenticated SMB read probe file=\(label, privacy: .public) variant=\(variant, privacy: .public) operation=open descriptor=\(descriptor, privacy: .public) errno=\(openErrno, privacy: .public)"
+        )
+        guard descriptor >= 0 else { return openErrno }
+
+        var descriptorMetadata = stat()
+        let fstatStatus = fstat(descriptor, &descriptorMetadata)
+        let fstatErrno = fstatStatus == 0 ? 0 : errno
+        logger.notice(
+            "authenticated SMB read probe file=\(label, privacy: .public) variant=\(variant, privacy: .public) operation=fstat status=\(fstatStatus, privacy: .public) errno=\(fstatErrno, privacy: .public) mode=\(String(format: "%o", descriptorMetadata.st_mode), privacy: .public) size=\(descriptorMetadata.st_size, privacy: .public)"
+        )
+
+        var byte: UInt8 = 0
+        var readCount = -1
+        var readErrno: Int32 = 0
+        if fstatStatus == 0 {
+            while true {
+                readCount = withUnsafeMutableBytes(of: &byte) { buffer in
+                    read(descriptor, buffer.baseAddress, buffer.count)
+                }
+                readErrno = readCount < 0 ? errno : 0
+                if readCount < 0, readErrno == EINTR { continue }
+                break
+            }
+            logger.notice(
+                "authenticated SMB read probe file=\(label, privacy: .public) variant=\(variant, privacy: .public) operation=read result=\(readCount, privacy: .public) errno=\(readErrno, privacy: .public)"
+            )
+        } else {
+            logger.error(
+                "authenticated SMB read probe file=\(label, privacy: .public) variant=\(variant, privacy: .public) operation=read result=skipped errno=0"
+            )
+        }
+
+        let closeStatus = close(descriptor)
+        let closeErrno = closeStatus == 0 ? 0 : errno
+        logger.notice(
+            "authenticated SMB read probe file=\(label, privacy: .public) variant=\(variant, privacy: .public) operation=close status=\(closeStatus, privacy: .public) errno=\(closeErrno, privacy: .public)"
+        )
+
+        guard fstatStatus == 0,
+              descriptorMetadata.st_mode & S_IFMT == S_IFREG,
+              descriptorMetadata.st_size > 0,
+              descriptorMetadata.st_size == expectedMetadata.st_size,
+              readCount == 1,
+              readErrno == 0,
+              closeStatus == 0 else {
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+        return nil
     }
 
     private static func verifyReadOnlyMount(at mountPoint: URL) throws {

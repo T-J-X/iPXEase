@@ -9,6 +9,7 @@ struct QualificationCaptureLaunchTests {
     func parsesBoundedCaptureArguments() throws {
         let imageID = UUID()
         let profileID = UUID()
+        let approvalFile = "/private/tmp/pxe-qualification/phase0-preflight.ready"
         let request = try #require(QualificationCaptureLaunchRequest.parse(arguments: [
             "PXE Studio",
             "-PXEaseQualificationCapture",
@@ -19,7 +20,8 @@ struct QualificationCaptureLaunchTests {
             "9091",
             "120",
             profileID.uuidString,
-            "stabilization=60"
+            "stabilization=60",
+            "phase0-ready-file=\(approvalFile)"
         ]))
         #expect(request.imageID == imageID)
         #expect(request.profileID == profileID)
@@ -29,6 +31,7 @@ struct QualificationCaptureLaunchTests {
         #expect(request.configuration.httpPort == 9091)
         #expect(request.durationSeconds == 120)
         #expect(request.startupStabilizationSeconds == 60)
+        #expect(request.outerPreflightApprovalFile?.path == approvalFile)
     }
 
     @Test("malformed or unbounded capture arguments fail closed")
@@ -47,6 +50,19 @@ struct QualificationCaptureLaunchTests {
         #expect(QualificationCaptureLaunchRequest.parse(arguments: base + ["14400"]) != nil)
         #expect(QualificationCaptureLaunchRequest.parse(
             arguments: base + ["14400", "stabilization=121"]
+        ) == nil)
+        #expect(QualificationCaptureLaunchRequest.parse(
+            arguments: base + ["14400", "phase0-ready-file=relative/phase0-preflight.ready"]
+        ) == nil)
+        #expect(QualificationCaptureLaunchRequest.parse(
+            arguments: base + ["14400", "phase0-ready-file=/private/tmp/wrong-name.ready"]
+        ) == nil)
+        #expect(QualificationCaptureLaunchRequest.parse(
+            arguments: base + [
+                "14400",
+                "phase0-ready-file=/private/tmp/one/phase0-preflight.ready",
+                "phase0-ready-file=/private/tmp/two/phase0-preflight.ready",
+            ]
         ) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: Array(base.dropLast(1))) == nil)
         #expect(QualificationCaptureLaunchRequest.parse(arguments: ["PXE Studio"]) == nil)

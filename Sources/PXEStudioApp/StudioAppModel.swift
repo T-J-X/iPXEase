@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import Observation
 import PXECore
@@ -64,6 +65,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     /// the app reaches preflight.
     static let maximumDurationSeconds = 4 * 60 * 60
     static let maximumStartupStabilizationSeconds = 120
+    static let outerPreflightApprovalFilename = "phase0-preflight.ready"
 
     let imageID: UUID
     let profileID: UUID?
@@ -73,6 +75,7 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     let windowsSMBMode: PXECore.WindowsSMBProfileMode?
     let clientBinding: String?
     let startupStabilizationSeconds: Int
+    let outerPreflightApprovalFile: URL?
 
     static func parse(arguments: [String]) -> Self? {
         guard let marker = arguments.firstIndex(of: "-PXEaseQualificationCapture"),
@@ -87,7 +90,9 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
         }
         let trailingArguments = Array(arguments[(marker + 7)...])
         let positionalArguments = trailingArguments.filter {
-            !$0.hasPrefix("client=") && !$0.hasPrefix("stabilization=")
+            !$0.hasPrefix("client=")
+                && !$0.hasPrefix("stabilization=")
+                && !$0.hasPrefix("phase0-ready-file=")
         }
         guard positionalArguments.count <= 2 else { return nil }
         let profileID: UUID?
@@ -137,6 +142,25 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
         } else {
             startupStabilizationSeconds = 0
         }
+        let outerPreflightArguments = trailingArguments.filter {
+            $0.hasPrefix("phase0-ready-file=")
+        }
+        guard outerPreflightArguments.count <= 1 else { return nil }
+        let outerPreflightApprovalFile: URL?
+        if let argument = outerPreflightArguments.first {
+            let rawPath = String(argument.dropFirst("phase0-ready-file=".count))
+            let candidate = URL(fileURLWithPath: rawPath).standardizedFileURL
+            guard rawPath.hasPrefix("/"),
+                  rawPath.utf8.count <= 1_024,
+                  !rawPath.contains("\0"),
+                  candidate.path == rawPath,
+                  candidate.lastPathComponent == Self.outerPreflightApprovalFilename else {
+                return nil
+            }
+            outerPreflightApprovalFile = candidate
+        } else {
+            outerPreflightApprovalFile = nil
+        }
         let configuration = StudioServerConfiguration(
             interfaceName: arguments[marker + 3],
             address: arguments[marker + 4],
@@ -153,7 +177,8 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
             durationSeconds: durationSeconds,
             windowsSMBMode: windowsSMBMode,
             clientBinding: clientBinding,
-            startupStabilizationSeconds: startupStabilizationSeconds
+            startupStabilizationSeconds: startupStabilizationSeconds,
+            outerPreflightApprovalFile: outerPreflightApprovalFile
         )
     }
 
@@ -216,6 +241,8 @@ private enum QualificationCapturePreflightError: LocalizedError {
     case failedChecks([String])
     case routerDHCPMissing
     case catalogReadinessTimedOut(String)
+    case outerPreflightApprovalInvalid
+    case outerPreflightApprovalTimedOut
     case serviceReadinessTimedOut
 
     var errorDescription: String? {
@@ -228,6 +255,10 @@ private enum QualificationCapturePreflightError: LocalizedError {
             "Qualification capture preflight did not produce a current Router DHCP check."
         case .catalogReadinessTimedOut(let detail):
             "PXEase did not finish loading the requested image and profile before qualification capture: \(detail)"
+        case .outerPreflightApprovalInvalid:
+            "The qualification outer-preflight approval marker was invalid or unsafe."
+        case .outerPreflightApprovalTimedOut:
+            "The qualification outer preflight did not approve server preparation within 120 seconds."
         case .serviceReadinessTimedOut:
             "Qualification capture started the service, but it did not become fully Online within 30 seconds."
         }
@@ -1379,6 +1410,20 @@ final class StudioAppModel {
                     "startup-stabilization-complete seconds=\(request.startupStabilizationSeconds)"
                 )
             }
+            if let approvalFile = request.outerPreflightApprovalFile {
+                qualificationCaptureLog("outer-preflight-wait-begin")
+                do {
+                    try await waitForQualificationOuterPreflightApproval(at: approvalFile)
+                } catch {
+                    diagnosticsOutcome = .failed(error.localizedDescription)
+                    qualificationCaptureLog(
+                        "outer-preflight-wait-failed=\(error.localizedDescription)"
+                    )
+                    presentedError = error.localizedDescription
+                    return
+                }
+                qualificationCaptureLog("outer-preflight-approved")
+            }
             qualificationCaptureLog(
                 "request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
                 "source=\(request.windowsSMBMode?.rawValue ?? "profile")"
@@ -1542,9 +1587,72 @@ final class StudioAppModel {
         throw QualificationCapturePreflightError.catalogReadinessTimedOut(lastObservation)
     }
 
+    /// The root transaction runner creates a fresh, non-writable evidence
+    /// directory before launch and publishes this exact marker only after its
+    /// offline phase-0 preflight passes. Waiting here prevents the app from
+    /// racing into in-app diagnostics or server preparation while that outer
+    /// preflight is still running.
+    private func waitForQualificationOuterPreflightApproval(at file: URL) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(120))
+        while clock.now < deadline {
+            if try qualificationOuterPreflightApprovalIsPresent(at: file) {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw QualificationCapturePreflightError.outerPreflightApprovalTimedOut
+    }
+
+    private func qualificationOuterPreflightApprovalIsPresent(at file: URL) throws -> Bool {
+        let expected = Data("phase0-preflight-complete\n".utf8)
+        var pathMetadata = stat()
+        guard lstat(file.path, &pathMetadata) == 0 else {
+            if errno == ENOENT { return false }
+            throw QualificationCapturePreflightError.outerPreflightApprovalInvalid
+        }
+        guard pathMetadata.st_mode & S_IFMT == S_IFREG,
+              pathMetadata.st_uid == 0,
+              pathMetadata.st_mode & (S_IWGRP | S_IWOTH) == 0,
+              pathMetadata.st_size == expected.count else {
+            throw QualificationCapturePreflightError.outerPreflightApprovalInvalid
+        }
+
+        let descriptor = open(file.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw QualificationCapturePreflightError.outerPreflightApprovalInvalid
+        }
+        var descriptorMetadata = stat()
+        var bytes = [UInt8](repeating: 0, count: expected.count + 1)
+        let count = bytes.withUnsafeMutableBytes { buffer in
+            read(descriptor, buffer.baseAddress, buffer.count)
+        }
+        let readErrno = count < 0 ? errno : 0
+        let metadataStatus = fstat(descriptor, &descriptorMetadata)
+        let metadataErrno = metadataStatus == 0 ? 0 : errno
+        let closeStatus = close(descriptor)
+        guard metadataStatus == 0,
+              metadataErrno == 0,
+              descriptorMetadata.st_mode & S_IFMT == S_IFREG,
+              descriptorMetadata.st_dev == pathMetadata.st_dev,
+              descriptorMetadata.st_ino == pathMetadata.st_ino,
+              descriptorMetadata.st_size == pathMetadata.st_size,
+              count == expected.count,
+              readErrno == 0,
+              closeStatus == 0,
+              Data(bytes.prefix(expected.count)) == expected else {
+            throw QualificationCapturePreflightError.outerPreflightApprovalInvalid
+        }
+        return true
+    }
+
     private func qualificationCaptureLog(_ message: String) {
+        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let uptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
         FileHandle.standardError.write(
-            Data("qualification-capture: \(message)\n".utf8)
+            Data(
+                "qualification-capture: \(message) event-utc=\(timestamp) uptime-ns=\(uptimeNanoseconds)\n".utf8
+            )
         )
     }
 

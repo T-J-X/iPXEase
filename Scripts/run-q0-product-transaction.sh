@@ -28,6 +28,7 @@ capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
 capture_startup_stabilization_seconds="${PXE_Q0_PRODUCT_CAPTURE_STARTUP_STABILIZATION:-10}"
 server_online_stabilization_seconds="${PXE_Q0_PRODUCT_SERVER_STABILIZATION:-90}"
+restart_helper_before_launch="${PXE_Q0_PRODUCT_RESTART_HELPER_BEFORE_LAUNCH:-0}"
 windows_source_mode="${PXE_Q0_PRODUCT_WINDOWS_SOURCE_MODE:-profile}"
 windows_smb_broker_port="${PXE_Q0_PRODUCT_WINDOWS_SMB_BROKER_PORT:-9091}"
 local_source_iso="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO:-}"
@@ -94,6 +95,9 @@ Options:
                            App-open settle before preflight/server start (default: 10)
   --server-stabilization <seconds>
                            Continuously healthy Online time before QEMU (default: 90)
+  --restart-helper-before-launch
+                           Restart the privileged helper only after all launch
+                           prerequisites are complete, immediately before app launch
   --source-mode <profile|local|authenticated-smb>
                            Windows source policy for this capture
   --local-source-iso <path> Exact local Windows ISO for local-source mode
@@ -120,6 +124,10 @@ fail() {
   transaction_failure_reason="$*"
   print -u2 -- "q0-product-transaction: $*"
   exit 64
+}
+
+monotonic_now_ns() {
+  /usr/bin/python3 -c 'import time; print(time.monotonic_ns())'
 }
 
 validate_token() {
@@ -163,6 +171,7 @@ while (($#)); do
     --capture-app) capture_app="${2:?missing capture app path}"; shift 2 ;;
     --capture-startup-stabilization) capture_startup_stabilization_seconds="${2:?missing capture startup stabilization seconds}"; shift 2 ;;
     --server-stabilization) server_online_stabilization_seconds="${2:?missing stabilization seconds}"; shift 2 ;;
+    --restart-helper-before-launch) restart_helper_before_launch=1; shift ;;
     --source-mode) windows_source_mode="${2:?missing source mode}"; shift 2 ;;
     --local-source-iso) local_source_iso="${2:?missing local source ISO}"; shift 2 ;;
     --local-source-sha256) local_source_iso_sha256="${2:?missing local source ISO SHA-256}"; shift 2 ;;
@@ -190,6 +199,7 @@ validate_mac "$client_mac"
 [[ "$timeout_seconds" =~ '^[0-9]+$' ]] && (( timeout_seconds >= 5 && timeout_seconds <= 14400 )) || fail "timeout must be 5..14400 seconds"
 [[ "$capture_startup_stabilization_seconds" =~ '^[0-9]+$' ]] && (( capture_startup_stabilization_seconds >= 10 && capture_startup_stabilization_seconds <= 300 )) || fail "capture startup stabilization must be 10..300 seconds"
 [[ "$server_online_stabilization_seconds" =~ '^[0-9]+$' ]] && (( server_online_stabilization_seconds >= 10 && server_online_stabilization_seconds <= 300 )) || fail "server stabilization must be 10..300 seconds"
+[[ "$restart_helper_before_launch" == 0 || "$restart_helper_before_launch" == 1 ]] || fail "helper restart flag must be 0 or 1"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
@@ -282,6 +292,41 @@ vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
 launcher_stderr="$evidence_root/launcher.stderr.log"
 runtime_health_log="$evidence_root/runtime-health.log"
+transaction_event_log="$evidence_root/transaction-events.log"
+smb_helper_pre_qemu_log="$evidence_root/smb-helper-pre-qemu.log"
+smb_helper_complete_log="$evidence_root/smb-helper-complete.log"
+phase0_gate_directory="$evidence_root/phase0-gate"
+phase0_gate_file="$phase0_gate_directory/phase0-preflight.ready"
+/bin/mkdir -m 0755 "$phase0_gate_directory"
+[[ ! -e "$phase0_gate_file" && ! -L "$phase0_gate_file" ]] || \
+  fail "fresh phase-0 approval marker unexpectedly exists"
+transaction_monotonic_origin_ns="$(monotonic_now_ns)"
+transaction_log_start_utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+: > "$transaction_event_log"
+/bin/chmod 0644 "$transaction_event_log"
+
+transaction_event() {
+  local event="$*" now_ns offset_ms utc line
+  now_ns="$(monotonic_now_ns)"
+  offset_ms=$(( (now_ns - transaction_monotonic_origin_ns) / 1000000 ))
+  utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+  line="transaction-event: utc=$utc monotonic-ns=$now_ns offset-ms=$offset_ms event=$event"
+  print -r -- "$line"
+  print -r -- "$line" >> "$transaction_event_log"
+}
+
+capture_smb_helper_log() {
+  local destination="$1" end_utc
+  [[ "$windows_source_mode" == authenticated-smb ]] || return 0
+  end_utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+  /usr/bin/log show --style compact \
+    --start "$transaction_log_start_utc" \
+    --end "$end_utc" \
+    --predicate 'subsystem == "dev.pxestudio.smb"' \
+    > "$destination" 2>&1
+}
+
+transaction_event "evidence-root-created server-offline-required"
 
 # A package upgrade changes installed code; it must not inherit a still-running
 # transaction from an older package. Supersede only an exact same
@@ -372,6 +417,20 @@ menu_contains_boot_entry() {
        END { exit(found ? 0 : 1) }' "$menu_file"
 }
 
+menu_contains_required_boot_entry() {
+  menu_contains_boot_entry || return 1
+  [[ -z "$capture_profile_id" ]] && return 0
+  /usr/bin/awk -v target="${capture_profile_id:l}" '
+    $1 == "chain" && $2 ~ /^https?:\/\/[^[:space:]]+\/boot\/profile\/[0-9A-Fa-f-]+[.]ipxe$/ {
+      profile = $2
+      sub(/^https?:\/\/[^\/]+\/boot\/profile\//, "", profile)
+      sub(/[.]ipxe$/, "", profile)
+      if (tolower(profile) == target) count++
+    }
+    END { exit(count == 1 ? 0 : 1) }
+  ' "$menu_file"
+}
+
 authenticated_smb_boundary_ready() {
   [[ "$windows_source_mode" != authenticated-smb ]] && return 0
   /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1 &&
@@ -382,6 +441,12 @@ capture_process_pids() {
   [[ -n "${capture_executable:-}" && -n "${capture_console_uid:-}" ]] || return 0
   "$project_root/Scripts/q0-capture-process-pids.sh" \
     "$capture_executable" "$capture_console_uid" "$capture_http_child_executable"
+}
+
+capture_app_process_pids() {
+  [[ -n "${capture_executable:-}" && -n "${capture_console_uid:-}" ]] || return 0
+  "$project_root/Scripts/q0-capture-process-pids.sh" \
+    "$capture_executable" "$capture_console_uid"
 }
 
 capture_pid_is_owned() {
@@ -408,6 +473,7 @@ terminate_owned_process_pid() {
 cleanup() {
   (( cleanup_done )) && return
   cleanup_done=1
+  transaction_event "cleanup-begin failure=${transaction_failure_reason:-none}" || true
   local cleanup_state="not-running"
   local qmp_cleanup_result="PASS"
   local qmp_socket_removed="not-created"
@@ -481,6 +547,7 @@ cleanup() {
   local smbd_disabled_after="not-applicable"
   local smbd_port_after="not-applicable"
   local smbd_state_restored="not-applicable"
+  local smb_helper_log_status="not-applicable"
   for _ in {1..30}; do
     remaining_listeners="$(/usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>/dev/null || true)"
     remaining_capture_processes="$(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; fi)"
@@ -513,6 +580,12 @@ cleanup() {
         -z "$remaining_qemu_processes" && -z "$new_smb_role_accounts" && \
         "$qmp_cleanup_result" == "PASS" && "$smbd_state_restored" != FAIL ]]; then
     transaction_cleanup_result="PASS"
+  fi
+  if [[ "$windows_source_mode" == authenticated-smb ]]; then
+    smb_helper_log_status="failed"
+    if capture_smb_helper_log "$smb_helper_complete_log"; then
+      smb_helper_log_status="retained"
+    fi
   fi
   {
     print "ended-utc: $(date -u)"
@@ -549,6 +622,8 @@ cleanup() {
     print "smbd-port-before: $smbd_port_before"
     print "smbd-port-after: $smbd_port_after"
     print "smbd-state-restored: $smbd_state_restored"
+    print "smb-helper-log: $smb_helper_complete_log"
+    print "smb-helper-log-status: $smb_helper_log_status"
     print "transaction-cleanup-result: $transaction_cleanup_result"
   } > "$cleanup_log"
   {
@@ -590,9 +665,10 @@ cleanup() {
     for table_name in $(sqlite3 -readonly "$app_events_db" ".tables" 2>/dev/null); do
       sqlite3 -readonly "$app_events_db" \
         "SELECT * FROM \"$table_name\" ORDER BY rowid DESC LIMIT 120;" \
-        > "$evidence_root/app-service-events-${table_name}.tail" 2>/dev/null || true
+      > "$evidence_root/app-service-events-${table_name}.tail" 2>/dev/null || true
     done
   fi
+  transaction_event "cleanup-complete result=$transaction_cleanup_result smb-helper-log=$smb_helper_log_status" || true
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -614,9 +690,8 @@ if [[ -n "$capture_image_id" ]]; then
   [[ -x "$project_root/Scripts/q0-capture-process-pids.sh" ]] || fail "capture process matcher is unavailable"
 
   # Close only exact prior console-user app/HTTP processes selected by the
-  # reviewed matcher. The launchd-managed root helper is never killed here
-  # (PASS 10 discipline); its authenticated lease cleanup handles data-plane
-  # children after an app owner exits.
+  # reviewed matcher. All integrity, firmware, stale-transaction, account, and
+  # process prerequisites complete before the optional helper restart below.
   prior_capture_pids="$(capture_process_pids || true)"
   for prior_capture_pid in ${(f)prior_capture_pids}; do
     [[ -n "$prior_capture_pid" ]] || continue
@@ -628,6 +703,144 @@ if [[ -n "$capture_image_id" ]]; then
   done
   [[ -z "$(capture_process_pids || true)" ]] || \
     fail "an exact prior capture app/HTTP process survived bounded cleanup"
+  existing_qemu_pids="$(/usr/bin/pgrep -x qemu-system-x86_64 2>/dev/null || true)"
+  [[ -z "$existing_qemu_pids" ]] || \
+    fail "a QEMU client already exists before qualification launch: $existing_qemu_pids"
+
+  # Complete every local QEMU prerequisite before the final helper restart.
+  # After app launch, the runner is limited to readiness/preflight, Online
+  # liveness, evidence retention, and the one final transaction-owned spawn.
+  if [[ "$firmware" == uefi ]]; then
+    cp -p "$ovmf_vars" "$vars_copy"
+  fi
+
+  nic_rom_path="$nic_rom_override"
+  nic_rom_sha256=""
+  seabios_sha256=""
+  if [[ "$firmware" == seabios ]]; then
+    # SeaBIOS has no built-in NIC PXE implementation in this fixture. Bind the
+    # exact legacy iPXE NIC ROM at the QEMU device boundary so its origin is
+    # retained and independently hashable in the canonical manifest.
+    [[ -n "$nic_rom_path" ]] || nic_rom_path="/opt/homebrew/share/qemu/pxe-e1000.rom"
+    [[ -f "$nic_rom_path" ]] || fail "SeaBIOS NIC option ROM not found: $nic_rom_path"
+    nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+    seabios_sha256="$(shasum -a 256 "$seabios_code" | awk '{print $1}')"
+  fi
+  if (( boot_transient )); then
+    nic_device_arg="e1000,netdev=net0,mac=$client_mac"
+    if [[ -n "$nic_rom_path" ]]; then
+      nic_device_arg+=",romfile=$nic_rom_path"
+    fi
+    if [[ "$firmware" == uefi ]]; then
+      if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
+        nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
+        nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
+      elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
+        nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
+        nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
+      fi
+      [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+    fi
+  else
+    nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
+    if [[ -n "$nic_rom_path" ]]; then
+      nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+    fi
+    if [[ "$firmware" == uefi ]]; then
+      if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
+        nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
+        nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+      elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
+        nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
+        nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
+      fi
+      [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+    fi
+  fi
+
+  # Microsoft WinPE includes an inbox Intel e1000e driver but the imported
+  # Windows boot.wim has no VirtIO NetKVM driver. Bind e1000e so one adapter
+  # survives firmware, iPXE, WinPE credential handoff, SMB reads, and Setup.
+  if [[ "$windows_source_mode" == authenticated-smb && "$firmware" == uefi ]]; then
+    [[ -n "$nic_rom_override" ]] || nic_rom_path="/opt/homebrew/share/qemu/efi-e1000e.rom"
+    [[ -f "$nic_rom_path" ]] || fail "WinPE-compatible e1000e UEFI option ROM not found: $nic_rom_path"
+    nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
+    nic_device_arg="e1000e,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
+    (( boot_transient )) || nic_device_arg+=",bootindex=1"
+  fi
+
+  transaction_id="q0-${firmware}-$(/bin/date -u +%Y%m%dT%H%M%SZ)-$$"
+  qmp_root_token="$(print -rn -- "$evidence_root" | /usr/bin/shasum -a 256 | /usr/bin/awk '{print substr($1, 1, 12)}')"
+  qmp_runtime_dir="$(/usr/bin/mktemp -d "/private/tmp/pxe-q0-qmp.${qmp_root_token}.XXXXXXXX")" || \
+    fail "could not create the transaction-bound QMP runtime directory"
+  [[ "${qmp_runtime_dir:h}" == "/private/tmp" && "${qmp_runtime_dir:t}" == pxe-q0-qmp.${qmp_root_token}.* ]] || \
+    fail "QMP runtime directory escaped the bounded private temporary root"
+  [[ -d "$qmp_runtime_dir" && ! -L "$qmp_runtime_dir" ]] || \
+    fail "QMP runtime directory is not a real directory"
+  [[ "$(stat -f '%u:%Lp' "$qmp_runtime_dir")" == "0:700" ]] || \
+    fail "QMP runtime directory does not have root-owned mode 0700"
+  qmp_socket="$qmp_runtime_dir/qmp.sock"
+  qmp_socket_byte_count="${#qmp_socket}"
+  (( qmp_socket_byte_count < 104 )) || \
+    fail "QMP runtime socket exceeds the macOS AF_UNIX path bound"
+
+  qemu_args=(
+    "$qemu_bin" -machine q35,accel=tcg -cpu "$guest_cpu_model" -m "$guest_memory_mb" -smp "$guest_smp_count"
+    -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
+    -device "$nic_device_arg"
+    -qmp "unix:$qmp_socket,server=on,wait=off"
+  )
+  if [[ "$firmware" == seabios ]]; then
+    qemu_args+=(-bios "$seabios_code")
+  fi
+  if (( boot_transient )); then
+    qemu_args+=(-boot once=n)
+  fi
+  if [[ "$display_mode" == cocoa ]]; then
+    qemu_args+=(-vga std -display cocoa -serial mon:stdio -monitor none)
+  else
+    qemu_args+=(-vga std -display none -nographic -serial mon:stdio -monitor none)
+  fi
+  if [[ -n "$local_source_iso" ]]; then
+    qemu_args+=(
+      -drive "if=ide,format=raw,media=cdrom,readonly=on,file=$local_source_iso"
+    )
+  fi
+  install_disk=""
+  disk_device_arg=""
+  has_install_disk=0
+  if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
+    has_install_disk=1
+    if [[ -n "$guest_disk_file" ]]; then
+      install_disk="$guest_disk_file"
+      [[ -r "$install_disk" ]] || fail "reused install disk not readable: $install_disk"
+    else
+      install_disk="$evidence_root/install-disk.img"
+      /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
+        || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
+    fi
+    if [[ "$install_disk_controller" == nvme ]]; then
+      disk_serial="PXE${client_mac//:/}"
+      disk_device_arg="nvme,drive=install,serial=$disk_serial"
+    else
+      disk_device_arg="virtio-blk-pci,drive=install"
+    fi
+    qemu_args+=(
+      -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
+      -device "$disk_device_arg"
+    )
+  fi
+  if (( has_install_disk )); then
+    (( boot_transient )) || fail "attended install requires transient network boot"
+    [[ "$nic_device_arg" != *bootindex=* ]] || fail "attended install NIC retains a persistent bootindex"
+    [[ "$disk_device_arg" != *bootindex=* ]] || fail "attended install disk retains a device bootindex"
+  fi
+  if [[ "$firmware" == uefi ]]; then
+    qemu_args+=(
+      -drive "if=pflash,format=raw,file=$ovmf_code,readonly=on"
+      -drive "if=pflash,format=raw,file=$vars_copy"
+    )
+  fi
   sleep 1
 
   capture_launch_args=(
@@ -644,6 +857,23 @@ if [[ -n "$capture_image_id" ]]; then
   # server-online stabilization happens after all listeners and the
   # exact publication are live, immediately before evidence capture/QEMU.
   capture_launch_args+=("stabilization=$capture_startup_stabilization_seconds")
+  capture_launch_args+=("phase0-ready-file=$phase0_gate_file")
+
+  # This is the final prerequisite boundary. Once restart begins, no phase-0
+  # preflight, integrity sweep, firmware hashing, or other long operation may
+  # occur before the one transaction-owned app is launched.
+  if (( restart_helper_before_launch )); then
+    daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+    [[ -f "$daemon_plist" && ! -L "$daemon_plist" ]] || \
+      fail "privileged helper launch daemon plist is missing or symbolic"
+    transaction_event "helper-restart-begin label=dev.pxestudio.daemon"
+    /bin/launchctl bootout system/dev.pxestudio.daemon 2>/dev/null || true
+    /bin/launchctl bootstrap system "$daemon_plist"
+    /bin/launchctl enable system/dev.pxestudio.daemon
+    /bin/launchctl kickstart -k system/dev.pxestudio.daemon
+    transaction_event "helper-restart-complete label=dev.pxestudio.daemon"
+  fi
+  transaction_event "launch-request exactly-one-app-required"
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
     "$capture_executable" "${capture_launch_args[@]}" \
     > >(tee "$capture_app_log") 2>&1 &
@@ -667,6 +897,7 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$capture_app_ruid" == "$capture_console_uid" && "$capture_app_euid" == "$capture_console_uid" ]] || \
     fail "capture app credentials were ruid=$capture_app_ruid euid=$capture_app_euid; expected console uid $capture_console_uid"
   capture_app_uid="$capture_app_euid"
+  transaction_event "app-identity-ready pid=$capture_app_pid count=1 uid=$capture_app_uid"
 
   # The capture executable is launched directly so the transaction can bind
   # its exact arguments and identity. Its model still needs one authoritative
@@ -689,10 +920,11 @@ if [[ -n "$capture_image_id" ]]; then
   done
   (( capture_catalog_ready )) || \
     fail "capture app did not report an authoritative catalog within 45 seconds"
+  transaction_event "catalog-ready observed=1"
 
   # Let the app finish loading for the configured bounded interval after the authoritative catalog
   # handshake, then permit its in-app preflight and server-start request.
-  print "qualification-capture: startup-preflight-delay-wait seconds=$capture_startup_stabilization_seconds"
+  transaction_event "startup-stabilization-wait seconds=$capture_startup_stabilization_seconds"
   capture_startup_stabilized=0
   for (( second = 1; second <= capture_startup_stabilization_seconds + 15; second++ )); do
     if /usr/bin/grep -q \
@@ -715,18 +947,67 @@ if [[ -n "$capture_image_id" ]]; then
   done
   (( capture_startup_stabilized )) || \
     fail "capture app did not complete its ${capture_startup_stabilization_seconds}-second preflight delay"
+  transaction_event "startup-stabilization-complete seconds=$capture_startup_stabilization_seconds"
 
-  # Establish the same-transaction baseline only after prior user-facing
-  # capture processes are gone. The launchd-managed root helper is never
-  # killed here; its ownership is retained by phase-0 and the app's
-  # authenticated qualification path. The app performs its own read-only
-  # Diagnostics pass immediately before requesting server start.
-  print "qualification-capture: phase0-preflight-begin"
+  # Require the app to be blocked on the explicit outer-preflight gate before
+  # running phase 0. Any in-app preflight or server-start marker before the
+  # root-owned approval file exists is an ordering violation.
+  capture_outer_preflight_waiting=0
+  for _ in {1..15}; do
+    if /usr/bin/grep -q "qualification-capture: outer-preflight-wait-begin" "$capture_app_log" 2>/dev/null; then
+      capture_outer_preflight_waiting=1
+      break
+    fi
+    kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+      fail "capture app exited before waiting for outer preflight"
+    sleep 0.2
+  done
+  (( capture_outer_preflight_waiting )) || \
+    fail "capture app did not enter the outer-preflight wait gate"
+  if /usr/bin/grep -Eq \
+    'qualification-capture: (preflight-begin|preflight-approved server-start-begin|service-started)' \
+    "$capture_app_log" 2>/dev/null; then
+    fail "capture app advanced past the outer-preflight gate before approval"
+  fi
+  transaction_event "outer-preflight-wait-begin app-blocked=1"
+
+  transaction_event "phase0-preflight-begin server=offline"
   "$project_root/Scripts/run-phase0-evidence.sh" \
     --interface "$interface_name" \
     --root "$phase0_preflight_root" \
     preflight
-  print "qualification-capture: phase0-preflight-complete"
+  transaction_event "phase0-preflight-complete state=passed server=offline"
+  kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+    fail "capture app exited during outer phase-0 preflight"
+  if /usr/bin/grep -Eq \
+    'qualification-capture: (preflight-begin|preflight-approved server-start-begin|service-started)' \
+    "$capture_app_log" 2>/dev/null; then
+    fail "capture app advanced before the successful phase-0 preflight was released"
+  fi
+
+  phase0_gate_temporary="$phase0_gate_directory/.phase0-preflight.ready.$$"
+  print -r -- 'phase0-preflight-complete' > "$phase0_gate_temporary"
+  /bin/chmod 0444 "$phase0_gate_temporary"
+  /bin/mv "$phase0_gate_temporary" "$phase0_gate_file"
+  transaction_event "phase0-preflight-gate-released owner=root mode=0444"
+
+  capture_outer_preflight_approved=0
+  for _ in {1..30}; do
+    if /usr/bin/grep -q "qualification-capture: outer-preflight-approved" "$capture_app_log" 2>/dev/null; then
+      capture_outer_preflight_approved=1
+      break
+    fi
+    if /usr/bin/grep -q "qualification-capture: outer-preflight-wait-failed=" "$capture_app_log" 2>/dev/null; then
+      transaction_failure_reason="$(/usr/bin/grep "qualification-capture: outer-preflight-wait-failed=" "$capture_app_log" | /usr/bin/tail -n 1)"
+      fail "$transaction_failure_reason"
+    fi
+    kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+      fail "capture app exited while consuming outer-preflight approval"
+    sleep 0.2
+  done
+  (( capture_outer_preflight_approved )) || \
+    fail "capture app did not consume the successful outer-preflight approval"
+  transaction_event "outer-preflight-approved observed=1"
 else
   # Non-capture invocations retain a read-only baseline snapshot of the
   # already-running service.
@@ -736,19 +1017,44 @@ else
     preflight
 fi
 
-if [[ "$firmware" == uefi ]]; then
-  cp -p "$ovmf_vars" "$vars_copy"
-fi
-
 menu_url="http://${server_address}:${http_port}/boot/menu.ipxe"
 health_url="http://${server_address}:${http_port}/healthz"
+
+require_online_boundary() {
+  local stage="$1" terminal_failure app_only_pids app_only_count
+  terminal_failure="$(/usr/bin/grep -E \
+    'qualification-capture: (outer-preflight-wait-failed|preflight-failed|server-start-refused|service-start-failed)' \
+    "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
+  [[ -z "$terminal_failure" ]] || fail "$terminal_failure"
+  kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
+    fail "capture app exited during $stage"
+  app_only_pids="$(capture_app_process_pids || true)"
+  app_only_count="$(print -r -- "$app_only_pids" | /usr/bin/awk 'NF { count++ } END { print count + 0 }')"
+  (( app_only_count == 1 )) && [[ "$app_only_pids" == "$capture_app_pid" ]] || \
+    fail "transaction-owned app identity changed during $stage (count=$app_only_count pids=${app_only_pids:-none})"
+  /usr/bin/grep -q "qualification-capture: service-started phase=online" "$capture_app_log" 2>/dev/null || \
+    fail "service-started phase=online disappeared during $stage"
+  curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || \
+    fail "PXEase health endpoint disappeared during $stage"
+  curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || \
+    fail "PXEase menu disappeared during $stage"
+  menu_contains_required_boot_entry || \
+    fail "exact profile disappeared during $stage"
+  /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || \
+    fail "ProxyDHCP disappeared during $stage"
+  /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || \
+    fail "TFTP disappeared during $stage"
+  authenticated_smb_boundary_ready || \
+    fail "authenticated SMB or its protected credential broker disappeared during $stage"
+}
+
 ready=0
 server_readiness_timeout_seconds=360
 # The guest's iPXE performs its ProxyDHCP exchange immediately after the
 # address DHCP, so the launcher must not start QEMU until the PXEase
 # ProxyDHCP listener (UDP 4011) and TFTP listener (UDP 69) are bound AND
 # the app has fully completed qualification setup (service-started).
-print "qualification-capture: server-readiness-wait seconds=$server_readiness_timeout_seconds"
+transaction_event "server-readiness-wait seconds=$server_readiness_timeout_seconds"
 for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); do
   terminal_capture_failure="$(/usr/bin/grep -E \
     'qualification-capture: (smb-profile-token-refused|preflight-failed|server-start-refused|service-start-failed)' \
@@ -759,10 +1065,10 @@ for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); d
     fail "$terminal_capture_failure"
   fi
   if [[ -z "$capture_image_id" || -f "$capture_app_log" ]] \
-    && grep -q "qualification-capture: service-started" "$capture_app_log" 2>/dev/null \
+    && grep -q "qualification-capture: service-started phase=online" "$capture_app_log" 2>/dev/null \
     && curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
-    && menu_contains_boot_entry \
+    && menu_contains_required_boot_entry \
     && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 \
     && /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 \
     && authenticated_smb_boundary_ready; then
@@ -772,36 +1078,117 @@ for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); d
   sleep 1
 done
 (( ready )) || fail "PXEase did not expose the exact bootable menu and required ProxyDHCP, TFTP, HTTP, SMB, and credential-broker listeners within the ${server_readiness_timeout_seconds}-second startup window"
-print "qualification-capture: server-readiness-complete seconds=$attempt"
+transaction_event "server-readiness-complete seconds=$attempt"
+
+# Prove the app's internal half of the transaction order exactly once before
+# starting the four-minute clock. The root-owned gate above supplies the
+# cross-process ordering edge between startup stabilization, outer phase 0,
+# and this in-app preflight sequence.
+/usr/bin/python3 - \
+  "$capture_app_log" "$evidence_root/app-order-pre-qemu.json" \
+  "$windows_source_mode" "$capture_startup_stabilization_seconds" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+log_path = pathlib.Path(sys.argv[1])
+output_path = pathlib.Path(sys.argv[2])
+source_mode = sys.argv[3]
+startup_seconds = int(sys.argv[4])
+lines = log_path.read_text(encoding="utf-8", errors="strict").splitlines()
+markers = [
+    "qualification-capture: launch-request",
+    "qualification-capture: catalog-ready",
+    "qualification-capture: startup-stabilization-begin seconds=%d" % startup_seconds,
+    "qualification-capture: startup-stabilization-complete seconds=%d" % startup_seconds,
+    "qualification-capture: outer-preflight-wait-begin",
+    "qualification-capture: outer-preflight-approved",
+    "qualification-capture: preflight-begin phase=offline",
+    "qualification-capture: preflight-complete state=passed checks=10",
+]
+if source_mode == "authenticated-smb":
+    markers.append("qualification-capture: smb-profile-token-consumed")
+markers.extend([
+    "qualification-capture: preflight-approved server-start-begin",
+    "qualification-capture: server-start-complete phase=online",
+    "qualification-capture: service-started phase=online",
+])
+observations = []
+for marker in markers:
+    matches = [index for index, line in enumerate(lines) if marker in line]
+    if len(matches) != 1:
+        raise SystemExit("expected exactly one app marker %r, found %d" % (marker, len(matches)))
+    observations.append({"marker": marker, "line": matches[0] + 1})
+indices = [item["line"] for item in observations]
+if indices != sorted(indices) or len(indices) != len(set(indices)):
+    raise SystemExit("qualification app markers are out of order")
+for forbidden in (
+    "qualification-capture: outer-preflight-wait-failed=",
+    "qualification-capture: preflight-failed=",
+    "qualification-capture: server-start-refused=",
+    "qualification-capture: service-start-failed=",
+):
+    if any(forbidden in line for line in lines):
+        raise SystemExit("terminal app failure marker is present: " + forbidden)
+output_path.write_text(json.dumps({
+    "schema_version": "1.0",
+    "result": "PASS",
+    "source_mode": source_mode,
+    "markers": observations,
+}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PYEOF
+transaction_event "in-app-order-verified state=passed"
 
 # The app has now completed preflight and server start. Keep the exact Online
 # publication and its owning app stable for the configured continuous window before QEMU can
 # request the image, as required by the Pass 07 operator sequence.
-stabilization_start_epoch="$(date +%s)"
-stabilization_deadline_epoch=$(( stabilization_start_epoch + server_online_stabilization_seconds ))
-print "qualification-capture: server-online-stabilization-wait seconds=$server_online_stabilization_seconds"
-while (( $(date +%s) < stabilization_deadline_epoch )); do
-  terminal_capture_failure="$(/usr/bin/grep -E \
-    'qualification-capture: (server-start-refused|service-start-failed)' \
-    "$capture_app_log" 2>/dev/null | /usr/bin/tail -n 1 || true)"
-  [[ -z "$terminal_capture_failure" ]] || fail "$terminal_capture_failure"
-  kill -0 "$capture_app_pid" >/dev/null 2>&1 || \
-    fail "capture app exited during Online stabilization"
-  curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" || \
-    fail "PXEase health endpoint disappeared during Online stabilization"
-  curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" || \
-    fail "PXEase menu disappeared during Online stabilization"
-  menu_contains_boot_entry || fail "exact profile disappeared during Online stabilization"
-  /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || \
-    fail "ProxyDHCP disappeared during Online stabilization"
-  /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || \
-    fail "TFTP disappeared during Online stabilization"
-  authenticated_smb_boundary_ready || \
-    fail "authenticated SMB or its protected credential broker disappeared during Online stabilization"
-  sleep 1
+require_online_boundary "four-minute timer start boundary"
+stabilization_start_ns="$(monotonic_now_ns)"
+stabilization_duration_ns=$(( server_online_stabilization_seconds * 1000000000 ))
+stabilization_deadline_ns=$(( stabilization_start_ns + stabilization_duration_ns ))
+transaction_event "server-online-stabilization-wait seconds=$server_online_stabilization_seconds start-ns=$stabilization_start_ns deadline-ns=$stabilization_deadline_ns"
+while true; do
+  stabilization_now_ns="$(monotonic_now_ns)"
+  (( stabilization_now_ns < stabilization_deadline_ns )) || break
+  require_online_boundary "Online stabilization"
+  stabilization_after_check_ns="$(monotonic_now_ns)"
+  stabilization_remaining_ns=$(( stabilization_deadline_ns - stabilization_after_check_ns ))
+  (( stabilization_remaining_ns > 0 )) || continue
+  if (( stabilization_remaining_ns >= 1000000000 )); then
+    /bin/sleep 1
+  else
+    /usr/bin/python3 - "$stabilization_remaining_ns" <<'PYEOF'
+import sys
+import time
+time.sleep(max(0, int(sys.argv[1])) / 1_000_000_000)
+PYEOF
+  fi
 done
-stabilization_elapsed=$(( $(date +%s) - stabilization_start_epoch ))
-print "qualification-capture: server-online-stabilization-complete seconds=$stabilization_elapsed"
+
+# This is the explicit deadline health check required by the operator order.
+# It is separate from all periodic liveness checks above.
+require_online_boundary "240-second deadline final health check"
+stabilization_complete_ns="$(monotonic_now_ns)"
+stabilization_elapsed_ms=$(( (stabilization_complete_ns - stabilization_start_ns) / 1000000 ))
+(( stabilization_complete_ns >= stabilization_deadline_ns )) || \
+  fail "monotonic Online stabilization ended before its deadline"
+transaction_event "server-online-stabilization-final-health state=passed elapsed-ms=$stabilization_elapsed_ms"
+transaction_event "server-online-stabilization-complete seconds=$server_online_stabilization_seconds elapsed-ms=$stabilization_elapsed_ms"
+
+capture_smb_helper_log "$smb_helper_pre_qemu_log" || \
+  fail "could not retain the SMB helper's same-transaction pre-QEMU unified log"
+if [[ "$windows_source_mode" == authenticated-smb ]]; then
+  for required_smb_log_marker in \
+    'Windows SMB APFS snapshot completed' \
+    'smbutil statshares evidence verified' \
+    'authenticated SMB Setup topology verified' \
+    'authenticated boot/BCD one-byte read verified' \
+    'authenticated SMB read-only write rejection verified'; do
+    /usr/bin/grep -Fq "$required_smb_log_marker" "$smb_helper_pre_qemu_log" || \
+      fail "retained SMB helper log is missing: $required_smb_log_marker"
+  done
+fi
+transaction_event "smb-helper-pre-qemu-log-retained bytes=$(wc -c < "$smb_helper_pre_qemu_log" | tr -d ' ')"
 
 # Freeze the exact active ProxyDHCP configuration while its owning process is
 # still live. In the current split architecture this config must explicitly
@@ -1413,165 +1800,6 @@ pathlib.Path(output_path).write_text(
 )
 PYEOF
 
-# Clean up any lingering QEMU process on this MAC from a previous aborted run.
-if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
-  /usr/bin/pkill -TERM -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" 2>/dev/null || true
-  sleep 1
-  /usr/bin/pkill -KILL -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" 2>/dev/null || true
-  sleep 1
-fi
-if /usr/bin/pgrep -f "qemu-system-x86_64.*mac=$client_mac([, ]|$)" >/dev/null 2>&1; then
-  fail "could not terminate prior qemu-system-x86_64 process owning client MAC $client_mac"
-fi
-
-nic_rom_path="$nic_rom_override"
-nic_rom_sha256=""
-seabios_sha256=""
-if [[ "$firmware" == seabios ]]; then
-  # SeaBIOS has no built-in NIC PXE implementation in this fixture. Bind the
-  # exact legacy iPXE NIC ROM at the QEMU device boundary so its origin is
-  # retained and independently hashable in the canonical manifest.
-  [[ -n "$nic_rom_path" ]] || nic_rom_path="/opt/homebrew/share/qemu/pxe-e1000.rom"
-  [[ -f "$nic_rom_path" ]] || fail "SeaBIOS NIC option ROM not found: $nic_rom_path"
-  nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
-  seabios_sha256="$(shasum -a 256 "$seabios_code" | awk '{print $1}')"
-fi
-if (( boot_transient )); then
-  nic_device_arg="e1000,netdev=net0,mac=$client_mac"
-  if [[ -n "$nic_rom_path" ]]; then
-    nic_device_arg+=",romfile=$nic_rom_path"
-  fi
-  if [[ "$firmware" == uefi ]]; then
-    if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
-      nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
-      nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
-    elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
-      nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
-      nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
-    fi
-    [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
-  fi
-else
-  nic_device_arg="e1000,netdev=net0,mac=$client_mac,bootindex=1"
-  if [[ -n "$nic_rom_path" ]]; then
-    nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
-  fi
-  if [[ "$firmware" == uefi ]]; then
-    if [[ -f /opt/homebrew/share/qemu/efi-virtio.rom ]]; then
-      nic_rom_path="/opt/homebrew/share/qemu/efi-virtio.rom"
-      nic_device_arg="virtio-net-pci,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
-    elif [[ -f /opt/homebrew/share/qemu/efi-e1000.rom ]]; then
-      nic_rom_path="/opt/homebrew/share/qemu/efi-e1000.rom"
-      nic_device_arg="e1000,netdev=net0,mac=$client_mac,romfile=$nic_rom_path,bootindex=1"
-    fi
-    [[ -n "$nic_rom_path" ]] && nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
-  fi
-fi
-
-# Microsoft WinPE includes an inbox Intel e1000e driver but the imported
-# Windows boot.wim has no VirtIO NetKVM driver. iPXE can use the VirtIO option
-# ROM, then lose the NIC when wimboot transfers control to WinPE. Bind e1000e
-# for authenticated Windows so the same adapter survives firmware, iPXE,
-# WinPE credential handoff, SMB reads, and Setup.
-if [[ "$windows_source_mode" == authenticated-smb && "$firmware" == uefi ]]; then
-  [[ -n "$nic_rom_override" ]] || nic_rom_path="/opt/homebrew/share/qemu/efi-e1000e.rom"
-  [[ -f "$nic_rom_path" ]] || fail "WinPE-compatible e1000e UEFI option ROM not found: $nic_rom_path"
-  nic_rom_sha256="$(shasum -a 256 "$nic_rom_path" | awk '{print $1}')"
-  nic_device_arg="e1000e,netdev=net0,mac=$client_mac,romfile=$nic_rom_path"
-  (( boot_transient )) || nic_device_arg+=",bootindex=1"
-fi
-
-transaction_id="q0-${firmware}-$(/bin/date -u +%Y%m%dT%H%M%SZ)-$$"
-qmp_root_token="$(print -rn -- "$evidence_root" | /usr/bin/shasum -a 256 | /usr/bin/awk '{print substr($1, 1, 12)}')"
-qmp_runtime_dir="$(/usr/bin/mktemp -d "/private/tmp/pxe-q0-qmp.${qmp_root_token}.XXXXXXXX")" || \
-  fail "could not create the transaction-bound QMP runtime directory"
-[[ "${qmp_runtime_dir:h}" == "/private/tmp" && "${qmp_runtime_dir:t}" == pxe-q0-qmp.${qmp_root_token}.* ]] || \
-  fail "QMP runtime directory escaped the bounded private temporary root"
-[[ -d "$qmp_runtime_dir" && ! -L "$qmp_runtime_dir" ]] || \
-  fail "QMP runtime directory is not a real directory"
-[[ "$(stat -f '%u:%Lp' "$qmp_runtime_dir")" == "0:700" ]] || \
-  fail "QMP runtime directory does not have root-owned mode 0700"
-qmp_socket="$qmp_runtime_dir/qmp.sock"
-qmp_socket_byte_count="${#qmp_socket}"
-(( qmp_socket_byte_count < 104 )) || \
-  fail "QMP runtime socket exceeds the macOS AF_UNIX path bound"
-
-qemu_args=(
-  "$qemu_bin" -machine q35,accel=tcg -cpu "$guest_cpu_model" -m "$guest_memory_mb" -smp "$guest_smp_count"
-  -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
-  -device "$nic_device_arg"
-  -qmp "unix:$qmp_socket,server=on,wait=off"
-)
-if [[ "$firmware" == seabios ]]; then
-  qemu_args+=(-bios "$seabios_code")
-fi
-# Installation validation uses one QEMU boot-order mechanism only. Diskless
-# acquisition keeps the NIC bootindex assembled above; disk-backed runs remove
-# every device bootindex and use the one-shot firmware network order here.
-if (( boot_transient )); then
-  qemu_args+=(-boot once=n)
-fi
-if [[ "$display_mode" == cocoa ]]; then
-  # Attended lane: the guest's VGA opens in an interactive QEMU window.
-  qemu_args+=(-vga std -display cocoa -serial mon:stdio -monitor none)
-else
-  qemu_args+=(-vga std -display none -nographic -serial mon:stdio -monitor none)
-fi
-if [[ -n "$local_source_iso" ]]; then
-  # Local/Rufus source only: the firmware still boots the NIC first via iPXE.
-  # The ISO is a read-only Setup source visible to WinPE after wimboot; it is
-  # never selected as the first boot device and no USB seed is attached.
-  qemu_args+=(
-    -drive "if=ide,format=raw,media=cdrom,readonly=on,file=$local_source_iso"
-  )
-fi
-install_disk=""
-disk_device_arg=""
-has_install_disk=0
-if (( guest_disk_mb > 0 )) || [[ -n "$guest_disk_file" ]]; then
-  has_install_disk=1
-  # Attended installs need a target disk: a sparse raw image retained with
-  # the evidence. Windows uses QEMU NVMe because WinPE carries its inbox
-  # driver; legacy Linux qualification keeps the established virtio device.
-  # --disk-file reuses an existing image so an interrupted install can resume.
-  if [[ -n "$guest_disk_file" ]]; then
-    install_disk="$guest_disk_file"
-    [[ -r "$install_disk" ]] || fail "reused install disk not readable: $install_disk"
-  else
-    install_disk="$evidence_root/install-disk.img"
-    /usr/bin/mkfile -n "${guest_disk_mb}m" "$install_disk" 2>/dev/null \
-      || /usr/bin/truncate -s "${guest_disk_mb}m" "$install_disk"
-  fi
-  if [[ "$install_disk_controller" == nvme ]]; then
-    disk_serial="PXE${client_mac//:/}"
-    disk_device_arg="nvme,drive=install,serial=$disk_serial"
-  else
-    disk_device_arg="virtio-blk-pci,drive=install"
-  fi
-  qemu_args+=(
-    -drive "if=none,id=install,format=raw,file=$install_disk,cache=unsafe"
-    -device "$disk_device_arg"
-  )
-fi
-# Fail closed if the attended-install boot contract is ever regressed. QEMU
-# forbids combining -boot once= with any device bootindex. The first boot is
-# one-time network PXE; after it expires, the installed UEFI entry/default disk
-# discovery must select the guest disk and that outcome is proved live.
-if (( has_install_disk )); then
-  (( boot_transient )) || fail "attended install requires transient network boot"
-  [[ "$nic_device_arg" != *bootindex=* ]] || fail "attended install NIC retains a persistent bootindex"
-  [[ "$disk_device_arg" != *bootindex=* ]] || fail "attended install disk retains a device bootindex"
-fi
-# Canonical S21: OVMF must acquire the first-stage NBP over the network.
-# No -kernel/-cdrom/loader shortcut is allowed here; the only firmware inputs
-# are the OVMF pflash CODE image and a writable per-run VARS copy.
-if [[ "$firmware" == uefi ]]; then
-  qemu_args+=(
-    -drive "if=pflash,format=raw,file=$ovmf_code,readonly=on"
-    -drive "if=pflash,format=raw,file=$vars_copy"
-  )
-fi
-
 {
   print "PXEase Slice J product transaction"
   print "started-utc: $(date -u)"
@@ -1610,8 +1838,8 @@ fi
   print "publication-verification: $evidence_root/publication-live/verification.json"
   print "publication-verification-sha256: $(shasum -a 256 "$evidence_root/publication-live/verification.json" | awk '{print $1}')"
   print "publication-generation: not exposed by the HTTP health/menu contract"
-  if menu_contains_boot_entry; then
-    print "menu-eligibility: at least one boot entry present"
+  if menu_contains_required_boot_entry; then
+    print "menu-eligibility: exact required boot entry present"
   else
     print "menu-eligibility: no boot entry present"
   fi
@@ -1675,15 +1903,82 @@ fi
   print "capture-console-uid: ${capture_console_uid:-none}"
   print "capture-app-log: ${capture_app_log:-none}"
   print "launcher-stderr: ${launcher_stderr:-none}"
+  print "transaction-events: $transaction_event_log"
+  print "app-order-pre-qemu: $evidence_root/app-order-pre-qemu.json"
+  print "smb-helper-pre-qemu: $smb_helper_pre_qemu_log"
+  print "server-online-stabilization-start-monotonic-ns: $stabilization_start_ns"
+  print "server-online-stabilization-deadline-monotonic-ns: $stabilization_deadline_ns"
+  print "server-online-stabilization-complete-monotonic-ns: $stabilization_complete_ns"
+  print "server-online-stabilization-elapsed-ms: $stabilization_elapsed_ms"
 } > "$manifest"
 
-print "PXEase Slice J transaction: $firmware"
-print "Live menu: $menu_url"
-print "Evidence: $evidence_root"
-print "Starting bounded QEMU client; serial output is retained in $serial_log"
+transaction_event "pre-qemu-evidence-retained manifest=$manifest"
+require_online_boundary "pre-QEMU evidence completion boundary"
+transaction_event "pre-qemu-final-boundary state=passed"
+
+/usr/bin/python3 - \
+  "$transaction_event_log" "$evidence_root/transaction-order-pre-qemu.json" \
+  "$restart_helper_before_launch" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+event_path = pathlib.Path(sys.argv[1])
+output_path = pathlib.Path(sys.argv[2])
+restart_helper = sys.argv[3] == "1"
+lines = event_path.read_text(encoding="utf-8", errors="strict").splitlines()
+markers = ["event=evidence-root-created"]
+if restart_helper:
+    markers.extend([
+        "event=helper-restart-begin",
+        "event=helper-restart-complete",
+    ])
+markers.extend([
+    "event=launch-request",
+    "event=app-identity-ready",
+    "event=catalog-ready",
+    "event=startup-stabilization-wait",
+    "event=startup-stabilization-complete",
+    "event=outer-preflight-wait-begin",
+    "event=phase0-preflight-begin",
+    "event=phase0-preflight-complete",
+    "event=phase0-preflight-gate-released",
+    "event=outer-preflight-approved",
+    "event=server-readiness-wait",
+    "event=server-readiness-complete",
+    "event=in-app-order-verified",
+    "event=server-online-stabilization-wait",
+    "event=server-online-stabilization-final-health",
+    "event=server-online-stabilization-complete",
+    "event=smb-helper-pre-qemu-log-retained",
+    "event=pre-qemu-evidence-retained",
+    "event=pre-qemu-final-boundary",
+])
+observations = []
+for marker in markers:
+    matches = [index for index, line in enumerate(lines) if marker in line]
+    if len(matches) != 1:
+        raise SystemExit("expected exactly one runner marker %r, found %d" % (marker, len(matches)))
+    observations.append({"marker": marker, "line": matches[0] + 1})
+indices = [item["line"] for item in observations]
+if indices != sorted(indices) or len(indices) != len(set(indices)):
+    raise SystemExit("qualification runner markers are out of order")
+output_path.write_text(json.dumps({
+    "schema_version": "1.0",
+    "result": "PASS",
+    "helper_restart_required": restart_helper,
+    "markers": observations,
+}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PYEOF
+
+existing_qemu_pids="$(/usr/bin/pgrep -x qemu-system-x86_64 2>/dev/null || true)"
+[[ -z "$existing_qemu_pids" ]] || \
+  fail "a QEMU client appeared before the transaction-owned launch: $existing_qemu_pids"
+require_online_boundary "immediate pre-QEMU launch boundary"
+transaction_event "Starting bounded QEMU client exactly-one-required serial=$serial_log"
 "${qemu_args[@]}" > >(tee "$serial_log") 2>&1 &
 qemu_pid=$!
-print "qemu-pid: $qemu_pid"
+transaction_event "qemu-started pid=$qemu_pid"
 
 # Spawn-boundary effective argv record, bound to the spawned child PID.
 /usr/bin/python3 - "$evidence_root/qemu-effective-argv.json" "$qemu_pid" "$transaction_id" "${qemu_args[@]}" <<'PYEOF'
