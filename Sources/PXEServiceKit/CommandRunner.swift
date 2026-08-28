@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Foundation
 
 public struct CommandResult: Sendable, Equatable {
@@ -107,10 +108,14 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
             }
 
             let process = Process()
+            let termination = ProcessTerminationLatch()
             process.executableURL = executable
             process.arguments = arguments
             process.standardOutput = stdoutHandle
             process.standardError = stderrHandle
+            process.terminationHandler = { _ in
+                termination.signal()
+            }
             let inputPipe: Pipe?
             if standardInput != nil {
                 let pipe = Pipe()
@@ -139,19 +144,21 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
             }
 
             let timeoutSeconds = max(0.1, timeout.timeInterval)
-            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            let timeoutMilliseconds = Int(
+                min(Double(Int.max), ceil(timeoutSeconds * 1_000))
+            )
             do {
-                while process.isRunning && Date() < deadline {
-                    try Task.checkCancellation()
-                    try await Task.sleep(for: .milliseconds(25))
+                let didTerminate = await termination.wait(
+                    for: .milliseconds(timeoutMilliseconds)
+                )
+                try Task.checkCancellation()
+                if !didTerminate, !termination.hasTerminated {
+                    try Self.terminateAndReap(process, executable: executable)
+                    throw ServiceError.commandTimedOut(executable: executable.path)
                 }
             } catch {
                 try Self.terminateAndReap(process, executable: executable)
                 throw error
-            }
-            if process.isRunning {
-                try Self.terminateAndReap(process, executable: executable)
-                throw ServiceError.commandTimedOut(executable: executable.path)
             }
             cancellation.clear()
             try stdoutHandle.synchronize()
@@ -205,6 +212,72 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
     private nonisolated static func wait(_ process: Process, seconds: TimeInterval) {
         let deadline = Date().addingTimeInterval(seconds)
         while process.isRunning && Date() < deadline { usleep(25_000) }
+    }
+}
+
+/// A one-shot child termination event that does not depend on repeatedly
+/// polling Foundation's `Process.isRunning`. The latter can lag behind child
+/// exit under the Xcode 27 app-host runtime. Cancellation wakes the waiter;
+/// the command runner then performs its existing bounded terminate-and-reap.
+final class ProcessTerminationLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didTerminate = false
+    private var waitCancelled = false
+    private var waiter: CheckedContinuation<Bool, Never>?
+    private var timeoutWorkItem: DispatchWorkItem?
+
+    func signal() {
+        resolve(terminated: true, cancelled: false)
+    }
+
+    func wait(for timeout: DispatchTimeInterval) async -> Bool {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if didTerminate {
+                    lock.unlock()
+                    continuation.resume(returning: true)
+                    return
+                }
+                if waitCancelled {
+                    lock.unlock()
+                    continuation.resume(returning: false)
+                    return
+                }
+                precondition(waiter == nil)
+                waiter = continuation
+                let timeoutWorkItem = DispatchWorkItem { [weak self] in
+                    self?.resolve(terminated: false, cancelled: false)
+                }
+                self.timeoutWorkItem = timeoutWorkItem
+                lock.unlock()
+
+                DispatchQueue.global(qos: .utility).asyncAfter(
+                    deadline: .now() + timeout,
+                    execute: timeoutWorkItem
+                )
+            }
+        } onCancel: {
+            self.resolve(terminated: false, cancelled: true)
+        }
+    }
+
+    var hasTerminated: Bool {
+        lock.withLock { didTerminate }
+    }
+
+    private func resolve(terminated: Bool, cancelled: Bool) {
+        let resolved = lock.withLock { () -> (CheckedContinuation<Bool, Never>?, DispatchWorkItem?) in
+            if terminated { didTerminate = true }
+            if cancelled { waitCancelled = true }
+            let continuation = waiter
+            let timeoutWorkItem = self.timeoutWorkItem
+            waiter = nil
+            self.timeoutWorkItem = nil
+            return (continuation, timeoutWorkItem)
+        }
+        resolved.1?.cancel()
+        resolved.0?.resume(returning: terminated)
     }
 }
 

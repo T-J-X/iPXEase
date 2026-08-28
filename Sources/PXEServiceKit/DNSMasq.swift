@@ -214,49 +214,6 @@ struct DNSMasqOutputFramer: Sendable {
     }
 }
 
-private final class DNSMasqProcessTerminationLatch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var didTerminate = false
-    private var waiter: CheckedContinuation<Bool, Never>?
-
-    func signal() {
-        resolve(terminated: true)
-    }
-
-    func wait(for timeout: DispatchTimeInterval) async -> Bool {
-        return await withCheckedContinuation { continuation in
-            lock.lock()
-            if didTerminate {
-                lock.unlock()
-                continuation.resume(returning: true)
-                return
-            }
-            precondition(waiter == nil)
-            waiter = continuation
-            lock.unlock()
-
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                self.resolve(terminated: false)
-            }
-        }
-    }
-
-    var hasTerminated: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return didTerminate
-    }
-
-    private func resolve(terminated: Bool) {
-        lock.lock()
-        if terminated { didTerminate = true }
-        let continuation = waiter
-        waiter = nil
-        lock.unlock()
-        continuation?.resume(returning: terminated)
-    }
-}
-
 public actor DNSMasqSupervisor {
     public let executableURL: URL
     public let configurationURL: URL
@@ -388,7 +345,7 @@ public actor DNSMasqSupervisor {
 
         let pipe = Pipe()
         let newProcess = Process()
-        let termination = DNSMasqProcessTerminationLatch()
+        let termination = ProcessTerminationLatch()
         newProcess.executableURL = executableURL
         var arguments = ["--keep-in-foreground", "--conf-file=\(configurationURL.path)", "--pid-file="]
         if let leaseFileURL {

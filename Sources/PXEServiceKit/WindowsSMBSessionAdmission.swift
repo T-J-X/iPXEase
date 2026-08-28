@@ -371,6 +371,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     private struct PendingAppVerification: Sendable {
         let challenge: DaemonWindowsSMBVerificationChallenge
         let expectedDigests: [UUID: Data]
+        let ownerUserID: UInt32
     }
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
@@ -618,7 +619,12 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             try mountResult.validate(for: mountRequest)
             mounted = true
 
-            do { try await verifyNegotiatedSessionSecurity(at: mountPoint) }
+            do {
+                try await verifyNegotiatedSessionSecurity(
+                    at: mountPoint,
+                    ownerUserID: ownerUserID
+                )
+            }
             catch { throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity) }
             do {
                 try WindowsSMBClientVisibleSourceValidation.validate(at: mountPoint)
@@ -628,7 +634,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
 
             pendingAppVerifications[admission.sessionID] = PendingAppVerification(
                 challenge: challenge,
-                expectedDigests: expectedDigests
+                expectedDigests: expectedDigests,
+                ownerUserID: ownerUserID
             )
             Self.logger.notice(
                 "authenticated SMB app verification challenge issued probes=\(challenge.readProbes.count, privacy: .public)"
@@ -637,7 +644,12 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         } catch {
             var cleanupComplete = true
             if mounted || FileManager.default.fileExists(atPath: mountPoint.path) {
-                do { try await detachVerificationMount(at: mountPoint) }
+                do {
+                    try await detachVerificationMount(
+                        at: mountPoint,
+                        ownerUserID: ownerUserID
+                    )
+                }
                 catch { cleanupComplete = false }
             }
             if cleanupComplete,
@@ -685,7 +697,10 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
 
         do {
-            try await detachVerificationMount(at: pending.challenge.mountPoint)
+            try await detachVerificationMount(
+                at: pending.challenge.mountPoint,
+                ownerUserID: pending.ownerUserID
+            )
             try FileManager.default.removeItem(at: pending.challenge.mountPoint)
             pendingAppVerifications.removeValue(forKey: admission.sessionID)
         } catch {
@@ -713,7 +728,10 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         for admission: WindowsSMBSessionAdmission
     ) async throws {
         guard let pending = pendingAppVerifications[admission.sessionID] else { return }
-        try await detachVerificationMount(at: pending.challenge.mountPoint)
+        try await detachVerificationMount(
+            at: pending.challenge.mountPoint,
+            ownerUserID: pending.ownerUserID
+        )
         if FileManager.default.fileExists(atPath: pending.challenge.mountPoint.path) {
             try FileManager.default.removeItem(at: pending.challenge.mountPoint)
         }
@@ -819,8 +837,14 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     /// Route the exact helper-owned verification mount through Disk
     /// Arbitration. The detacher never force-unmounts and confirms namespace
     /// removal before this provider can publish the source.
-    private func detachVerificationMount(at mountPoint: URL) async throws {
-        try await MacOSSMBVerificationMountDetacher(runner: runner).detach(mountPoint)
+    private func detachVerificationMount(
+        at mountPoint: URL,
+        ownerUserID: UInt32? = nil
+    ) async throws {
+        try await MacOSSMBVerificationMountDetacher(runner: runner).detach(
+            mountPoint,
+            ownerUserID: ownerUserID
+        )
     }
 
     public func createCredentialHandoff(
@@ -857,12 +881,20 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
     }
 
-    private func verifyNegotiatedSessionSecurity(at mountPoint: URL) async throws {
+    private func verifyNegotiatedSessionSecurity(
+        at mountPoint: URL,
+        ownerUserID: UInt32? = nil
+    ) async throws {
         let result: CommandResult
         do {
-            result = try await runner.run(
+            let command = try MacOSUserAuditSessionCommand(
                 executable: URL(fileURLWithPath: "/usr/bin/smbutil"),
                 arguments: ["statshares", "-m", mountPoint.path, "-f", "json"],
+                ownerUserID: ownerUserID
+            )
+            result = try await runner.run(
+                executable: command.executable,
+                arguments: command.arguments,
                 timeout: .seconds(10)
             )
         } catch {

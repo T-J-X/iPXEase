@@ -367,6 +367,8 @@ def main() -> int:
         fail("bounded QEMU client did not retain exit status 0")
     if cleanup_values.get("transaction-cleanup-result") != "PASS":
         fail("transaction-owned process/listener cleanup did not pass")
+    if cleanup_values.get("remaining-smb-verification-mounts") != "none":
+        fail("transaction SMB verification mount cleanup did not pass")
     if cleanup_values.get("qmp-socket-removed") != "yes":
         fail("transaction QMP socket cleanup did not pass")
     if cleanup_values.get("qmp-runtime-directory-removed") != "yes":

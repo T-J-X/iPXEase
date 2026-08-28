@@ -1656,6 +1656,19 @@ func commandStandardInputIsDeliveredWithoutShell() async throws {
     #expect(result.outputString == "PXEase-stdin-test\n")
 }
 
+@Test("command runner observes short child termination events")
+func commandRunnerObservesShortChildTerminationEvents() async throws {
+    let runner = FoundationCommandRunner()
+    for _ in 0..<3 {
+        let result = try await runner.run(
+            executable: URL(fileURLWithPath: "/usr/bin/true"),
+            arguments: [],
+            timeout: .seconds(2)
+        )
+        #expect(result.status == 0)
+    }
+}
+
 private actor StaticCommandRunner: CommandRunning {
     let result: CommandResult
 

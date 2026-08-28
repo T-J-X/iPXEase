@@ -2,6 +2,42 @@ import Darwin
 import Foundation
 import OSLog
 
+/// Runs a fixed tool either directly or in the login/audit session that owns
+/// a user-mounted network volume. A root helper has a different audit session
+/// from the GUI user; macOS 27 can otherwise stall both `smbutil` inspection
+/// and Disk Arbitration teardown for that user's SMB mount.
+struct MacOSUserAuditSessionCommand: Equatable, Sendable {
+    let executable: URL
+    let arguments: [String]
+
+    init(
+        executable targetExecutable: URL,
+        arguments targetArguments: [String],
+        ownerUserID: UInt32?
+    ) throws {
+        guard targetExecutable.isFileURL,
+              targetExecutable.path.hasPrefix("/"),
+              !targetExecutable.path.contains("\0"),
+              targetArguments.allSatisfy({ !$0.contains("\0") }) else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        guard let ownerUserID else {
+            executable = targetExecutable
+            arguments = targetArguments
+            return
+        }
+        guard ownerUserID > 0 else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        executable = URL(fileURLWithPath: "/bin/launchctl")
+        arguments = [
+            "asuser", String(ownerUserID),
+            "/usr/bin/sudo", "-n", "-H", "-u", "#\(ownerUserID)", "--",
+            targetExecutable.path,
+        ] + targetArguments
+    }
+}
+
 /// Detaches only the helper-owned SMB loopback verification mount.
 ///
 /// macOS can reject a direct `unmount(2)` call for an SMB volume with EPERM
@@ -41,7 +77,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         self.confirmationDelay = confirmationDelay
     }
 
-    func detach(_ mountPoint: URL) async throws {
+    func detach(_ mountPoint: URL, ownerUserID: UInt32? = nil) async throws {
         let exactURL = mountPoint.standardizedFileURL
         guard exactURL.isFileURL,
               exactURL.deletingLastPathComponent() == Self.verificationRoot,
@@ -62,9 +98,14 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
 
         var commandStatus: Int32?
         do {
-            let result = try await runner.run(
+            let command = try MacOSUserAuditSessionCommand(
                 executable: diskutilURL,
                 arguments: ["unmount", exactPath],
+                ownerUserID: ownerUserID
+            )
+            let result = try await runner.run(
+                executable: command.executable,
+                arguments: command.arguments,
                 timeout: .seconds(30)
             )
             commandStatus = result.status

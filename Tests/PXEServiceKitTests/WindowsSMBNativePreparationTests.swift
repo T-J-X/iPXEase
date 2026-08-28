@@ -201,6 +201,67 @@ struct WindowsSMBNativePreparationTests {
         #expect(!WindowsSMBNegotiatedSecurityEvidence.assess(smb1).isQualified)
     }
 
+    @Test("SMB verification tools inherit the mount owner's audit session")
+    func verificationCommandsUseMountOwnerAuditSession() throws {
+        let target = URL(fileURLWithPath: "/usr/bin/smbutil")
+        let targetArguments = ["statshares", "-m", "/private/tmp/mount", "-f", "json"]
+
+        let direct = try MacOSUserAuditSessionCommand(
+            executable: target,
+            arguments: targetArguments,
+            ownerUserID: nil
+        )
+        #expect(direct.executable == target)
+        #expect(direct.arguments == targetArguments)
+
+        let attributed = try MacOSUserAuditSessionCommand(
+            executable: target,
+            arguments: targetArguments,
+            ownerUserID: 501
+        )
+        #expect(attributed.executable.path == "/bin/launchctl")
+        #expect(attributed.arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/usr/bin/smbutil",
+        ] + targetArguments)
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.self) {
+            _ = try MacOSUserAuditSessionCommand(
+                executable: target,
+                arguments: targetArguments,
+                ownerUserID: 0
+            )
+        }
+    }
+
+    @Test("SMB verification detach runs in the mount owner's audit session")
+    func verificationDetachUsesMountOwnerAuditSession() async throws {
+        let runner = SMBVerificationCommandRunner()
+        let inspection = SMBMountInspectionSequence([true, false])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try await detacher.detach(mountPoint, ownerUserID: 501)
+
+        let invocations = await runner.invocations
+        #expect(invocations.count == 1)
+        #expect(invocations.first?.executablePath == "/bin/launchctl")
+        #expect(invocations.first?.arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/usr/sbin/diskutil", "unmount", mountPoint.path,
+        ])
+    }
+
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")
     func roleAccountPrincipalIsExact() throws {
         let principal = MacOSWindowsSMBRoleAccountStore.stablePrincipal
@@ -309,6 +370,43 @@ struct WindowsSMBNativePreparationTests {
         try manager.install(identity: identity, grants: grants)
         try manager.remove(identity: identity, grants: grants)
         try manager.remove(identity: identity, grants: grants)
+    }
+}
+
+private struct SMBVerificationCommandInvocation: Equatable, Sendable {
+    let executablePath: String
+    let arguments: [String]
+}
+
+private actor SMBVerificationCommandRunner: CommandRunning {
+    private(set) var invocations: [SMBVerificationCommandInvocation] = []
+
+    func run(
+        executable: URL,
+        arguments: [String],
+        timeout _: Duration
+    ) async throws -> CommandResult {
+        invocations.append(SMBVerificationCommandInvocation(
+            executablePath: executable.path,
+            arguments: arguments
+        ))
+        return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+    }
+}
+
+private final class SMBMountInspectionSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Bool?]
+
+    init(_ values: [Bool?]) {
+        self.values = values
+    }
+
+    func next() -> Bool? {
+        lock.withLock {
+            guard !values.isEmpty else { return false }
+            return values.removeFirst()
+        }
     }
 }
 

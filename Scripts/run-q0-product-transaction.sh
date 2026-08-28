@@ -395,6 +395,12 @@ smb_role_accounts() {
     /usr/bin/sort
 }
 
+smb_verification_mounts() {
+  /sbin/mount | /usr/bin/awk \
+    -v prefix=" on /Users/Shared/PXEase/WindowsSMB-Verify/" \
+    'index($0, prefix) > 0 { print }'
+}
+
 smbd_loaded_state() {
   if /bin/launchctl print system/com.apple.smbd >/dev/null 2>&1; then
     print loaded
@@ -417,11 +423,15 @@ smbd_port_state() {
 }
 
 smb_role_accounts_before="not-applicable"
+smb_verification_mounts_before=""
 smbd_loaded_before="not-applicable"
 smbd_disabled_before="not-applicable"
 smbd_port_before="not-applicable"
 if [[ "$windows_source_mode" == authenticated-smb ]]; then
   smb_role_accounts_before="$(smb_role_accounts)"
+  smb_verification_mounts_before="$(smb_verification_mounts)"
+  [[ -z "$smb_verification_mounts_before" ]] || \
+    fail "an SMB verification mount exists before the authenticated transaction"
   smbd_loaded_before="$(smbd_loaded_state)"
   smbd_disabled_before="$(smbd_disabled_state)"
   smbd_port_before="$(smbd_port_state)"
@@ -561,6 +571,7 @@ cleanup() {
   local remaining_capture_processes=""
   local remaining_qemu_processes=""
   local new_smb_role_accounts=""
+  local remaining_smb_verification_mounts=""
   local smbd_loaded_after="not-applicable"
   local smbd_disabled_after="not-applicable"
   local smbd_port_after="not-applicable"
@@ -576,6 +587,7 @@ cleanup() {
           <(print -r -- "$smb_role_accounts_before" | /usr/bin/awk 'NF' | /usr/bin/sort) \
           <(smb_role_accounts)
       )"
+      remaining_smb_verification_mounts="$(smb_verification_mounts)"
       smbd_loaded_after="$(smbd_loaded_state)"
       smbd_disabled_after="$(smbd_disabled_state)"
       smbd_port_after="$(smbd_port_state)"
@@ -588,14 +600,18 @@ cleanup() {
     fi
     if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && \
           -z "$remaining_qemu_processes" && -z "$new_smb_role_accounts" && \
+          -z "$remaining_smb_verification_mounts" && \
           "$smbd_state_restored" != FAIL ]]; then
       break
     fi
     sleep 0.5
   done
   local transaction_cleanup_result="FAIL"
+  local smb_verification_cleanup_state="none"
+  [[ -n "$remaining_smb_verification_mounts" ]] && smb_verification_cleanup_state="present"
   if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && \
         -z "$remaining_qemu_processes" && -z "$new_smb_role_accounts" && \
+        -z "$remaining_smb_verification_mounts" && \
         "$qmp_cleanup_result" == "PASS" && "$smbd_state_restored" != FAIL ]]; then
     transaction_cleanup_result="PASS"
   fi
@@ -633,6 +649,8 @@ cleanup() {
     print "remaining-transaction-listeners: ${remaining_listeners:-none}"
     print "smb-role-accounts-before: ${smb_role_accounts_before:-none}"
     print "new-smb-role-accounts-after: ${new_smb_role_accounts:-none}"
+    print "smb-verification-mounts-before: ${smb_verification_mounts_before:-none}"
+    print "remaining-smb-verification-mounts: ${remaining_smb_verification_mounts:-none}"
     print "smbd-loaded-before: $smbd_loaded_before"
     print "smbd-loaded-after: $smbd_loaded_after"
     print "smbd-disabled-before: $smbd_disabled_before"
@@ -651,6 +669,8 @@ cleanup() {
     print "transaction-processes:"
     print -r -- "${remaining_capture_processes:-none}"
     print -r -- "${remaining_qemu_processes:-none}"
+    print "smb-verification-mounts:"
+    print -r -- "${remaining_smb_verification_mounts:-none}"
     print "persistent-helper:"
     /bin/ps -axo pid,ppid,ruid,uid,user,command 2>&1 | \
       /usr/bin/grep -F "PXEStudioDaemon --runner-only" | \
@@ -686,7 +706,7 @@ cleanup() {
       > "$evidence_root/app-service-events-${table_name}.tail" 2>/dev/null || true
     done
   fi
-  transaction_event "cleanup-complete result=$transaction_cleanup_result smb-helper-log=$smb_helper_log_status" || true
+  transaction_event "cleanup-complete result=$transaction_cleanup_result smb-helper-log=$smb_helper_log_status smb-verification-mounts=$smb_verification_cleanup_state" || true
 }
 trap cleanup EXIT INT TERM HUP
 
