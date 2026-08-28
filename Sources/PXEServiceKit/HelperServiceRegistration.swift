@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import ServiceManagement
 
@@ -75,16 +76,30 @@ public final class HelperServiceRegistration: HelperServiceManaging {
 
     static func legacyLaunchDaemonIsLoaded(
         label: String = expectedLabel,
-        launchctlURL: URL = URL(fileURLWithPath: "/bin/launchctl")
+        launchctlURL: URL = URL(fileURLWithPath: "/bin/launchctl"),
+        timeout: DispatchTimeInterval = .seconds(2)
     ) -> Bool {
         let process = Process()
         process.executableURL = launchctlURL
         process.arguments = ["print", "system/\(label)"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let termination = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            termination.signal()
+        }
         do {
             try process.run()
-            process.waitUntilExit()
+            // `Process.waitUntilExit()` services the caller's run loop. This
+            // probe runs on the main actor, so that behavior can re-enter app
+            // startup (and XCTest injection) before the status read returns.
+            // A bounded semaphore wait observes the same process exit without
+            // permitting nested main-run-loop work or an unbounded UI stall.
+            guard termination.wait(timeout: .now() + timeout) == .success else {
+                process.terminate()
+                _ = termination.wait(timeout: .now() + .milliseconds(250))
+                return false
+            }
             return process.terminationStatus == 0
         } catch {
             return false

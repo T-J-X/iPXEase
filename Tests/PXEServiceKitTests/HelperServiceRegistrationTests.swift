@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import ServiceManagement
 import Testing
@@ -97,6 +98,21 @@ struct HelperServiceRegistrationTests {
         #expect(!HelperServiceRegistration.legacyLaunchDaemonIsLoaded(
             label: "dev.pxestudio.daemon.does-not-exist-\(UUID().uuidString)"
         ))
+    }
+
+    @Test("launchd load probing has a bounded non-reentrant wait")
+    @MainActor
+    func legacyLaunchDaemonLoadProbeTimeout() {
+        let clock = ContinuousClock()
+        let start = clock.now
+
+        let loaded = HelperServiceRegistration.legacyLaunchDaemonIsLoaded(
+            launchctlURL: URL(fileURLWithPath: "/usr/bin/yes"),
+            timeout: .milliseconds(50)
+        )
+
+        #expect(!loaded)
+        #expect(start.duration(to: clock.now) < .seconds(1))
     }
 
     @Test("only the exact in-bundle launch daemon layout is retryable")
