@@ -236,9 +236,12 @@ targets:
           set -eu
           fixture_root="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures"
           rm -rf "$fixture_root"
-          mkdir -p "$fixture_root"
+          mkdir -p "$fixture_root/Sources/PXEStudioApp"
           ditto "$SRCROOT/Scripts" "$fixture_root/Scripts"
           ditto "$SRCROOT/Resources" "$fixture_root/Resources"
+          ditto "$SRCROOT/Sources/PXEStudioApp/InProcessStudioService.swift" "$fixture_root/Sources/PXEStudioApp/InProcessStudioService.swift"
+          ditto "$SRCROOT/Sources/PXEStudioApp/StudioService.swift" "$fixture_root/Sources/PXEStudioApp/StudioService.swift"
+          ditto "$SRCROOT/Sources/PXEStudioApp/StudioAppModel.swift" "$fixture_root/Sources/PXEStudioApp/StudioAppModel.swift"
           ditto "$SRCROOT/project.yml" "$fixture_root/project.yml"
           ditto "$SRCROOT/THIRD_PARTY_NOTICES.md" "$fixture_root/THIRD_PARTY_NOTICES.md"
     dependencies:

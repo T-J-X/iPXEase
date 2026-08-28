@@ -1689,7 +1689,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nfixture_root=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures\"\nrm -rf \"$fixture_root\"\nmkdir -p \"$fixture_root\"\nditto \"$SRCROOT/Scripts\" \"$fixture_root/Scripts\"\nditto \"$SRCROOT/Resources\" \"$fixture_root/Resources\"\nditto \"$SRCROOT/project.yml\" \"$fixture_root/project.yml\"\nditto \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$fixture_root/THIRD_PARTY_NOTICES.md\"\n";
+			shellScript = "set -eu\nfixture_root=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures\"\nrm -rf \"$fixture_root\"\nmkdir -p \"$fixture_root/Sources/PXEStudioApp\"\nditto \"$SRCROOT/Scripts\" \"$fixture_root/Scripts\"\nditto \"$SRCROOT/Resources\" \"$fixture_root/Resources\"\nditto \"$SRCROOT/Sources/PXEStudioApp/InProcessStudioService.swift\" \"$fixture_root/Sources/PXEStudioApp/InProcessStudioService.swift\"\nditto \"$SRCROOT/Sources/PXEStudioApp/StudioService.swift\" \"$fixture_root/Sources/PXEStudioApp/StudioService.swift\"\nditto \"$SRCROOT/Sources/PXEStudioApp/StudioAppModel.swift\" \"$fixture_root/Sources/PXEStudioApp/StudioAppModel.swift\"\nditto \"$SRCROOT/project.yml\" \"$fixture_root/project.yml\"\nditto \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$fixture_root/THIRD_PARTY_NOTICES.md\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
