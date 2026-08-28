@@ -267,6 +267,8 @@ struct ReleaseToolingTests {
         #expect(source.contains("no_unexpected_files"))
         #expect(source.contains("data-plane-topology.json"))
         #expect(source.contains("transaction-cleanup-result: PASS"))
+        #expect(source.contains("cleanup-helper-recovery-begin label=dev.pxestudio.daemon"))
+        #expect(source.contains("helper-cleanup-recovery: $helper_cleanup_recovery"))
         #expect(source.contains("remaining-smb-verification-mounts"))
         #expect(source.contains("smb_verification_mounts"))
         #expect(source.contains("transaction-completed-utc"))
@@ -329,6 +331,89 @@ struct ReleaseToolingTests {
         #expect(smbEvidence < preQEMUEvidence)
         #expect(preQEMUEvidence < preQEMUFinalBoundary)
         #expect(preQEMUFinalBoundary < qemuSpawn)
+    }
+
+    @Test("pre-QEMU order verifier executes its retained-event fixture")
+    func preQEMUOrderVerifierExecutes() throws {
+        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+        let blockStartMarker = #""$restart_helper_before_launch" <<'PYEOF'"#
+        let blockStart = try #require(source.range(of: blockStartMarker)?.upperBound)
+        let blockEnd = try #require(
+            source.range(
+                of: "\nPYEOF\n\nexisting_qemu_pids",
+                range: blockStart..<source.endIndex
+            )?.lowerBound
+        )
+        let verifier = String(source[blockStart..<blockEnd])
+        let regexImport = try #require(verifier.range(of: "import re")?.lowerBound)
+        let regexUse = try #require(verifier.range(of: "re.search")?.lowerBound)
+        #expect(regexImport < regexUse)
+
+        let fixtureRoot = try temporaryDirectory(named: "pre-qemu-order-verifier")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let verifierURL = fixtureRoot.appendingPathComponent("verify.py")
+        let eventsURL = fixtureRoot.appendingPathComponent("transaction-events.log")
+        let outputURL = fixtureRoot.appendingPathComponent("result.json")
+        try verifier.write(to: verifierURL, atomically: true, encoding: .utf8)
+        let markers = [
+            "evidence-root-created",
+            "helper-restart-begin",
+            "helper-restart-complete",
+            "launch-request",
+            "app-identity-ready",
+            "catalog-ready",
+            "startup-stabilization-wait",
+            "startup-stabilization-complete",
+            "outer-preflight-wait-begin",
+            "phase0-preflight-begin",
+            "phase0-preflight-complete",
+            "phase0-preflight-gate-released",
+            "outer-preflight-approved",
+            "server-readiness-wait",
+            "server-readiness-complete",
+            "in-app-order-verified",
+            "server-online-stabilization-wait",
+            "server-online-stabilization-final-health",
+            "server-online-stabilization-complete",
+            "smb-helper-pre-qemu-log-retained",
+            "pre-qemu-evidence-retained",
+            "pre-qemu-final-boundary",
+        ]
+        let events = markers.enumerated().map { index, marker in
+            "transaction-event: utc=2026-08-28T00:00:00Z monotonic-ns=\(1_000_000 + index) offset-ms=\(index) event=\(marker)"
+        }.joined(separator: "\n") + "\n"
+        try events.write(to: eventsURL, atomically: true, encoding: .utf8)
+
+        let result = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: [verifierURL.path, eventsURL.path, outputURL.path, "1"],
+            environment: [:]
+        )
+        #expect(result.status == 0, Comment(rawValue: result.output))
+        let retainedResult = try String(contentsOf: outputURL, encoding: .utf8)
+        #expect(retainedResult.contains(#""result": "PASS""#))
+    }
+
+    @Test("owner disconnect teardown is connection-bound without a process-exit race")
+    func ownerDisconnectTeardownContract() throws {
+        let runtime = try scriptSource("Sources/PXEServiceKit/DaemonServiceRuntime.swift")
+        let listener = try scriptSource("Sources/PXEServiceKit/DaemonXPC.swift")
+        let methodStart = try #require(
+            runtime.range(of: "public func stopServiceIfOwnerDisconnected")?.lowerBound
+        )
+        let methodEnd = try #require(
+            runtime.range(
+                of: "\n    private func preflightImageRemoval",
+                range: methodStart..<runtime.endIndex
+            )?.lowerBound
+        )
+        let method = runtime[methodStart..<methodEnd]
+
+        #expect(listener.contains("hasOtherConnections"))
+        #expect(listener.contains("if !hasOtherConnections"))
+        #expect(method.contains("try await stop("))
+        #expect(!method.contains("kill(client.processIdentifier, 0)"))
+        #expect(!method.contains("keeping service running"))
     }
 
     @Test("qualification capture retains the actual mini-TFTP XPC install receipt")

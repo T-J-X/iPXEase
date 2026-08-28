@@ -1960,16 +1960,13 @@ public actor DaemonServiceRuntime {
     /// instead of leaving a healthy service orphaned or waiting for a lease.
     /// A stop must never interleave an admitted start mutation (the stop
     /// generation guard would cancel it), so it defers until the mutation
-    /// drains.
+    /// drains. The listener suppresses invalidation while another connection
+    /// from this PID remains; process liveness is not a substitute for the
+    /// last connection because app termination can invalidate XPC just before
+    /// the process exits.
     public func stopServiceIfOwnerDisconnected(client: DaemonXPCClientIdentity) async {
         guard let owner, owner.processIdentifier == client.processIdentifier,
               coordinator != nil else { return }
-        let ownerProcessAlive = client.processIdentifier > 0
-            && (kill(client.processIdentifier, 0) == 0 || errno == EPERM)
-        if ownerProcessAlive {
-            print("[pxedaemon] owner connection invalidated but process pid=\(client.processIdentifier) is still alive; keeping service running")
-            return
-        }
         guard mutationPhase == nil else {
             pendingDisconnectedOwnerIdentity = client
             return

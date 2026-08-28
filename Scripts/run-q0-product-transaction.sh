@@ -577,7 +577,13 @@ cleanup() {
   local smbd_port_after="not-applicable"
   local smbd_state_restored="not-applicable"
   local smb_helper_log_status="not-applicable"
-  for _ in {1..30}; do
+  local helper_cleanup_recovery="not-needed"
+  local helper_cleanup_recovery_attempted=0
+  # Give the ordinary connection-bound stop a full 30 seconds. If an owned
+  # helper data-plane boundary still survives, recycle only the exact sealed
+  # launchd job once and retain that recovery in cleanup evidence. A second
+  # 30-second window must then prove every transaction boundary is gone.
+  for cleanup_attempt in {1..120}; do
     remaining_listeners="$(/usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>/dev/null || true)"
     remaining_capture_processes="$(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; fi)"
     remaining_qemu_processes="$(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
@@ -603,6 +609,24 @@ cleanup() {
           -z "$remaining_smb_verification_mounts" && \
           "$smbd_state_restored" != FAIL ]]; then
       break
+    fi
+    if (( cleanup_attempt == 60 && capture_started == 1 && \
+          restart_helper_before_launch == 1 && helper_cleanup_recovery_attempted == 0 )) && \
+       { [[ -n "$remaining_listeners" || -n "$new_smb_role_accounts" || \
+            -n "$remaining_smb_verification_mounts" || "$smbd_state_restored" == FAIL ]]; }; then
+      helper_cleanup_recovery_attempted=1
+      helper_cleanup_recovery="failed"
+      local cleanup_daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+      transaction_event "cleanup-helper-recovery-begin label=dev.pxestudio.daemon" || true
+      if [[ -f "$cleanup_daemon_plist" && ! -L "$cleanup_daemon_plist" ]]; then
+        /bin/launchctl bootout system/dev.pxestudio.daemon 2>/dev/null || true
+        if /bin/launchctl bootstrap system "$cleanup_daemon_plist" && \
+           /bin/launchctl enable system/dev.pxestudio.daemon && \
+           /bin/launchctl kickstart -k system/dev.pxestudio.daemon; then
+          helper_cleanup_recovery="completed"
+        fi
+      fi
+      transaction_event "cleanup-helper-recovery-complete result=$helper_cleanup_recovery" || true
     fi
     sleep 0.5
   done
@@ -660,6 +684,7 @@ cleanup() {
     print "smbd-state-restored: $smbd_state_restored"
     print "smb-helper-log: $smb_helper_complete_log"
     print "smb-helper-log-status: $smb_helper_log_status"
+    print "helper-cleanup-recovery: $helper_cleanup_recovery"
     print "transaction-cleanup-result: $transaction_cleanup_result"
   } > "$cleanup_log"
   {
@@ -1972,6 +1997,7 @@ transaction_event "pre-qemu-final-boundary state=passed"
   "$restart_helper_before_launch" <<'PYEOF'
 import json
 import pathlib
+import re
 import sys
 
 event_path = pathlib.Path(sys.argv[1])
