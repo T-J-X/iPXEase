@@ -46,6 +46,8 @@ struct ReleaseToolingTests {
             "Scripts/run-pass07-windows-unattended-smb-build80.sh",
             "Scripts/run-pass07-windows-attended-smb-build81.sh",
             "Scripts/run-pass07-windows-unattended-smb-build81.sh",
+            "Scripts/run-pass07-windows-attended-smb-build82.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build82.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -150,6 +152,8 @@ struct ReleaseToolingTests {
         let build80Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build80.sh")
         let build81Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build81.sh")
         let build81Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build81.sh")
+        let build82Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build82.sh")
+        let build82Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build82.sh")
         let convenienceRunner = try scriptSource("Scripts/run.sh")
         let unattendedConvenienceRunner = try scriptSource("Scripts/run-unattended.sh")
         #expect(build73Attended.contains("--capture-startup-stabilization 90"))
@@ -216,12 +220,22 @@ struct ReleaseToolingTests {
         #expect(build81Unattended.contains("expected 81"))
         #expect(build81Attended.contains("--restart-helper-before-launch"))
         #expect(build81Unattended.contains("--restart-helper-before-launch"))
+        #expect(build82Attended.contains("--capture-startup-stabilization 90"))
+        #expect(build82Unattended.contains("--capture-startup-stabilization 90"))
+        #expect(build82Attended.contains("--server-stabilization 240"))
+        #expect(build82Unattended.contains("--server-stabilization 240"))
+        #expect(build82Attended.contains("expected 82"))
+        #expect(build82Unattended.contains("expected 82"))
+        #expect(build82Attended.contains("--restart-helper-before-launch"))
+        #expect(build82Unattended.contains("--restart-helper-before-launch"))
+        #expect(build82Attended.contains("3967a402d38e22a3bab4548a8129f7eb09ee3651470f3db6fe51f34489426a81"))
+        #expect(build82Unattended.contains("3967a402d38e22a3bab4548a8129f7eb09ee3651470f3db6fe51f34489426a81"))
         #expect(!convenienceRunner.contains("sleep 90"))
         #expect(!unattendedConvenienceRunner.contains("sleep 90"))
-        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build81.sh\""))
-        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build81.sh\""))
-        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-81-20260828T213357Z.pkg"))
-        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-81-20260828T213357Z.pkg"))
+        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build82.sh\""))
+        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build82.sh\""))
+        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-82-20260828T220524Z.pkg"))
+        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-82-20260828T220524Z.pkg"))
         #expect(!convenienceRunner.contains("pkill"))
         #expect(!unattendedConvenienceRunner.contains("pkill"))
         #expect(!convenienceRunner.contains("sharing -r"))
