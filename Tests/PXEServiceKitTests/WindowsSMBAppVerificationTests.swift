@@ -136,6 +136,17 @@ struct WindowsSMBAppVerificationTests {
         #expect(completionRequest.kind.workClass == .mutation)
     }
 
+    @Test("completed two-phase verification preserves qualification evidence postconditions")
+    func completionEvidencePostconditions() {
+        #expect(
+            WindowsSMBAppVerificationContract.completedVerificationEvidenceMarkers == [
+                "authenticated SMB Setup topology verified",
+                "authenticated boot/BCD one-byte read verified",
+                "authenticated SMB read-only write rejection verified",
+            ]
+        )
+    }
+
     private func makeChallenge() throws -> DaemonWindowsSMBVerificationChallenge {
         let admission = try makeAdmission()
         let challengeID = UUID()

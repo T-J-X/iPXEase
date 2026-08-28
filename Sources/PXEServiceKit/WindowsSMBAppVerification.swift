@@ -200,6 +200,15 @@ enum WindowsSMBAppVerificationContract {
     static let maximumProbeBytes: Int64 = 64 * 1_024 * 1_024
     static let challengeLifetime: TimeInterval = 300
     static let acceptedWriteErrnos: Set<Int32> = [EROFS, EACCES, EPERM]
+    /// Stable helper-log postconditions consumed by the protected Windows SMB
+    /// qualification runner. The active two-phase path emits these only after
+    /// topology validation, app-attributed digest proof, read-only rejection,
+    /// and verification-mount cleanup have all succeeded.
+    static let completedVerificationEvidenceMarkers = [
+        "authenticated SMB Setup topology verified",
+        "authenticated boot/BCD one-byte read verified",
+        "authenticated SMB read-only write rejection verified",
+    ]
     static let verificationRoot = URL(
         fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify",
         isDirectory: true

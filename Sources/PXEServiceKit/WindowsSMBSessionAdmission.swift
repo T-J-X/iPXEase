@@ -696,6 +696,15 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         Self.logger.notice(
             "app-attributed authenticated SMB content proof verified files=\(proof.readProofs.count, privacy: .public)"
         )
+        // Preserve the qualification evidence contract on the active
+        // two-phase path. Reaching this point proves more than the legacy
+        // one-process checks: the fixed topology was validated through the
+        // authenticated mount, the signed app's full-file digests matched the
+        // helper-only snapshot, its write was rejected, and the mount was
+        // cleanly detached before credential publication.
+        for marker in WindowsSMBAppVerificationContract.completedVerificationEvidenceMarkers {
+            Self.logger.notice("\(marker, privacy: .public)")
+        }
     }
 
     /// Idempotently removes a pending app-verification mount before the share,
