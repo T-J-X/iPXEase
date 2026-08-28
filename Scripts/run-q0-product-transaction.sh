@@ -1257,6 +1257,7 @@ if [[ "$windows_source_mode" == authenticated-smb ]]; then
     'Windows SMB APFS snapshot completed' \
     'smbutil statshares evidence verified' \
     'authenticated SMB Setup topology verified' \
+    'authenticated SMB Setup execute permission verified' \
     'authenticated boot/BCD one-byte read verified' \
     'authenticated SMB read-only write rejection verified'; do
     /usr/bin/grep -Fq "$required_smb_log_marker" "$smb_helper_pre_qemu_log" || \

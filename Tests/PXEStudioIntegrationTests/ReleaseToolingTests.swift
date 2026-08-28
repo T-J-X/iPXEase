@@ -440,6 +440,13 @@ struct ReleaseToolingTests {
         #expect(!source.contains("sleep \"$stabilization_seconds\""))
     }
 
+    @Test("protected SMB transaction requires client-visible Setup execution evidence")
+    func protectedSMBSetupExecutionContract() throws {
+        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+
+        #expect(source.contains("authenticated SMB Setup execute permission verified"))
+    }
+
     @Test("Pass 03 manifest writer cannot force PASS over missing live evidence")
     func q0ManifestWriterIsFailClosed() throws {
         let source = try scriptSource("Scripts/write-q0-evidence-manifest.py")

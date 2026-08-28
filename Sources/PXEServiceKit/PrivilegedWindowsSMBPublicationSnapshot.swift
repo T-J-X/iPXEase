@@ -76,6 +76,7 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
         let device: dev_t
         let inode: ino_t
         let byteCount: Int64
+        let publicationMode: mode_t
     }
 
     private static let logger = Logger(
@@ -308,7 +309,11 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
                 kind: kind,
                 device: metadata.st_dev,
                 inode: metadata.st_ino,
-                byteCount: byteCount
+                byteCount: byteCount,
+                publicationMode: publicationMode(
+                    sourceMode: metadata.st_mode,
+                    kind: kind
+                )
             )
             entries.append(entry)
             if kind == .directory {
@@ -400,7 +405,11 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
               sourceMetadata.st_mode & S_IFMT == S_IFREG,
               sourceMetadata.st_dev == entry.device,
               sourceMetadata.st_ino == entry.inode,
-              sourceMetadata.st_size == entry.byteCount else {
+              sourceMetadata.st_size == entry.byteCount,
+              publicationMode(
+                  sourceMode: sourceMetadata.st_mode,
+                  kind: .regularFile
+              ) == entry.publicationMode else {
             throw PrivilegedWindowsSMBPublicationSnapshotFailure(stage: .sourceChanged)
         }
 
@@ -463,7 +472,7 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
             }
         }
         guard fileByteCount == entry.byteCount,
-              fchmod(destinationDescriptor, mode_t(0o444)) == 0 else {
+              fchmod(destinationDescriptor, entry.publicationMode) == 0 else {
             throw PrivilegedWindowsSMBPublicationSnapshotFailure(
                 stage: .destinationSeal,
                 errnoCode: errno == 0 ? nil : errno
@@ -482,7 +491,7 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
               destinationMetadata.st_uid == geteuid(),
               destinationMetadata.st_nlink == 1,
               destinationMetadata.st_size == entry.byteCount,
-              destinationMetadata.st_mode & mode_t(0o7777) == mode_t(0o444) else {
+              destinationMetadata.st_mode & mode_t(0o7777) == entry.publicationMode else {
             throw PrivilegedWindowsSMBPublicationSnapshotFailure(stage: .destinationSeal)
         }
         let destinationCloseStatus = close(destinationDescriptor)
@@ -509,13 +518,32 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
               finalSourceMetadata.st_dev == entry.device,
               finalSourceMetadata.st_ino == entry.inode,
               finalSourceMetadata.st_size == entry.byteCount,
+              publicationMode(
+                  sourceMode: finalSourceMetadata.st_mode,
+                  kind: .regularFile
+              ) == entry.publicationMode,
               lstat(destination.path, &finalDestinationMetadata) == 0,
               finalDestinationMetadata.st_mode & S_IFMT == S_IFREG,
               finalDestinationMetadata.st_dev == destinationMetadata.st_dev,
               finalDestinationMetadata.st_ino == destinationMetadata.st_ino,
               finalDestinationMetadata.st_size == entry.byteCount,
-              finalDestinationMetadata.st_nlink == 1 else {
+              finalDestinationMetadata.st_nlink == 1,
+              finalDestinationMetadata.st_uid == geteuid(),
+              finalDestinationMetadata.st_mode & mode_t(0o7777) == entry.publicationMode else {
             throw PrivilegedWindowsSMBPublicationSnapshotFailure(stage: .finalValidation)
+        }
+    }
+
+    /// macOS smbd maps POSIX execute permission to Windows FILE_EXECUTE.
+    /// Preserve that one source classification while stripping every write,
+    /// ownership, and special-mode bit from the independent APFS copy.
+    private static func publicationMode(sourceMode: mode_t, kind: EntryKind) -> mode_t {
+        switch kind {
+        case .directory:
+            return mode_t(0o555)
+        case .regularFile:
+            let executeBits = mode_t(S_IXUSR | S_IXGRP | S_IXOTH)
+            return sourceMode & executeBits == 0 ? mode_t(0o444) : mode_t(0o555)
         }
     }
 

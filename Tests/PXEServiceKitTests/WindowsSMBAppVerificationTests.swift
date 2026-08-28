@@ -141,6 +141,7 @@ struct WindowsSMBAppVerificationTests {
         #expect(
             WindowsSMBAppVerificationContract.completedVerificationEvidenceMarkers == [
                 "authenticated SMB Setup topology verified",
+                "authenticated SMB Setup execute permission verified",
                 "authenticated boot/BCD one-byte read verified",
                 "authenticated SMB read-only write rejection verified",
             ]

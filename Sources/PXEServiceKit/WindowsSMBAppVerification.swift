@@ -206,6 +206,7 @@ enum WindowsSMBAppVerificationContract {
     /// and verification-mount cleanup have all succeeded.
     static let completedVerificationEvidenceMarkers = [
         "authenticated SMB Setup topology verified",
+        "authenticated SMB Setup execute permission verified",
         "authenticated boot/BCD one-byte read verified",
         "authenticated SMB read-only write rejection verified",
     ]

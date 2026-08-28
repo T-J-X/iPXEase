@@ -67,14 +67,35 @@ enum WindowsSMBClientVisibleSourceValidation {
     private struct RequiredEntry {
         let relativePath: String
         let expectedType: mode_t
+        let requiresClientExecute: Bool
     }
 
     private static let requiredEntries: [RequiredEntry] = [
-        RequiredEntry(relativePath: "setup.exe", expectedType: S_IFREG),
-        RequiredEntry(relativePath: "boot", expectedType: S_IFDIR),
-        RequiredEntry(relativePath: "boot/bcd", expectedType: S_IFREG),
-        RequiredEntry(relativePath: "sources", expectedType: S_IFDIR),
-        RequiredEntry(relativePath: "sources/install.wim", expectedType: S_IFREG),
+        RequiredEntry(
+            relativePath: "setup.exe",
+            expectedType: S_IFREG,
+            requiresClientExecute: true
+        ),
+        RequiredEntry(
+            relativePath: "boot",
+            expectedType: S_IFDIR,
+            requiresClientExecute: false
+        ),
+        RequiredEntry(
+            relativePath: "boot/bcd",
+            expectedType: S_IFREG,
+            requiresClientExecute: false
+        ),
+        RequiredEntry(
+            relativePath: "sources",
+            expectedType: S_IFDIR,
+            requiresClientExecute: false
+        ),
+        RequiredEntry(
+            relativePath: "sources/install.wim",
+            expectedType: S_IFREG,
+            requiresClientExecute: false
+        ),
     ]
 
     static func validate(at root: URL) throws {
@@ -95,9 +116,11 @@ enum WindowsSMBClientVisibleSourceValidation {
             var metadata = stat()
             guard lstat(candidate.path, &metadata) == 0,
                   metadata.st_mode & S_IFMT == required.expectedType,
-                  required.expectedType != S_IFREG || metadata.st_size > 0 else {
+                  required.expectedType != S_IFREG || metadata.st_size > 0,
+                  !required.requiresClientExecute
+                    || metadata.st_mode & mode_t(S_IXOTH) == mode_t(S_IXOTH) else {
                 throw ServiceError.unsafePath(
-                    "The Windows SMB publication contains a missing, empty, or symbolic Setup path."
+                    "The Windows SMB publication contains a missing, empty, non-executable, or symbolic Setup path."
                 )
             }
         }
