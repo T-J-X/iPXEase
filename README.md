@@ -1,10 +1,40 @@
-# PXEase
+<p align="center">
+  <img src="Resources/Design/PXEaseIconMaster.png" alt="PXEase app icon" width="128">
+</p>
 
-**PXEase is a native macOS PXE deployment studio for booting and provisioning x86 PCs over a wired LAN.**
+<h1 align="center">PXEase</h1>
+
+<p align="center"><strong>A native macOS PXE deployment studio for booting and provisioning x86 PCs over a wired LAN.</strong></p>
+
+<p align="center">
+  <img alt="macOS 26+" src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple">
+  <img alt="Swift 6.4" src="https://img.shields.io/badge/Swift-6.4-F05138?logo=swift&logoColor=white">
+  <img alt="Xcode 27 beta 6" src="https://img.shields.io/badge/Xcode-27_beta_6-147EFB?logo=xcode&logoColor=white">
+  <img alt="Status: R0 qualification" src="https://img.shields.io/badge/status-R0_qualification-E69F00">
+</p>
+
+<p align="center">
+  <a href="#what-pxease-is-for">Overview</a> ·
+  <a href="#how-the-pieces-fit-together">Architecture</a> ·
+  <a href="#current-qualification-status">Qualification</a> ·
+  <a href="#build-and-test">Build</a> ·
+  <a href="#third-party-components-and-licensing">Licensing</a>
+</p>
 
 Instead of replacing your router or asking you to hand-maintain a collection of `dnsmasq`, TFTP, HTTP, iPXE, WinPE, mount and share scripts, PXEase brings those pieces behind a SwiftUI control plane with explicit safety boundaries, a managed image library, boot profiles, client/session visibility, diagnostics, and a privileged helper for the operations that macOS will not allow a sandboxed GUI to perform directly.
 
 > **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Core application, helper, catalog, proxyDHCP/TFTP/HTTP and image-management foundations are implemented. Linux, Windows, Secure Boot, unattended-install, lifecycle and physical-client claims remain gated by retained end-to-end evidence. See [Current qualification status](#current-qualification-status).
+
+## Quick start for contributors
+
+```sh
+git clone https://github.com/T-J-X/PXE.git
+cd PXE
+swift package resolve
+swift test
+```
+
+The product gate is broader than the fast SwiftPM loop. Before treating a change as releasable, run `make check` with the supported Xcode selected and retain any live-network evidence required by the affected qualification gate.
 
 ## What PXEase is for
 
@@ -173,7 +203,8 @@ For the exact current records, see:
 Current project baseline:
 
 - macOS 26 or newer;
-- Xcode 27 beta toolchain used by the active R0 campaign;
+- Xcode 27 beta 6, build `27A5252f`, for the active R0 campaign;
+- Apple Swift 6.4 (`swiftlang-6.4.0.33.1`, `clang-2100.3.33.1`);
 - Swift tools version 6.4 with Swift language mode 6;
 - XcodeGen for the generated application project;
 - wired Ethernet for real PXE qualification.
@@ -236,6 +267,7 @@ Sources/
 Resources/App/ThirdParty/   pinned runtime payload and notices
 Scripts/                    build, packaging, qualification and release tooling
 Tests/                      core, service, app and integration tests
+Tools/WinPEBootstrap/       source for the credential bootstrap helper
 Docs/                       architecture, security, plans and evidence ledgers
 project.yml                 XcodeGen project source of truth
 Package.swift               Swift package graph
@@ -253,11 +285,11 @@ Launching the application does **not** start PXE listeners. The data plane start
 
 ## Third-party components and licensing
 
-PXEase pins boot/runtime component provenance and hashes under `Resources/App/ThirdParty/manifest.json` and retains the corresponding notices/licenses in the repository and application payload.
+PXEase pins boot/runtime component provenance and hashes under `Resources/App/ThirdParty/manifest.json` and retains the corresponding notices/licenses in both the repository and application payload. The exact bundle includes GPL notices/source-offer tooling, Swift package licenses and NOTICE files, a generated inventory for every Rust crate linked into the WinPE helper, and the Gemma agreement, prohibited-use policy, distribution notice and modification disclosure whenever the local classifier is packaged.
 
 Binary distribution of GPL components requires the corresponding source/build materials as well as notices. The repository includes tooling for producing that source offer.
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [Corresponding Source](Docs/CorrespondingSource.md).
+See [Third-party notices](THIRD_PARTY_NOTICES.md), the [runtime license bundle](Resources/App/ThirdParty/licenses), and [Corresponding Source](Docs/CorrespondingSource.md).
 
 ## Documentation
 

@@ -144,8 +144,12 @@ verify_helper_linkage() {
 require_command "$xcodebuild_bin"
 require_command "$lipo_bin"
 require_command "$swift_bin"
+require_command /usr/bin/python3
+require_command cargo
 require_command xcodegen
 require_file "$manifest"
+require_file "$project_root/Scripts/generate-winpe-third-party-notices.py"
+require_file "$project_root/Scripts/verify-third-party-licenses.sh"
 
 echo "Validating property lists and runtime manifest"
 for plist in \
@@ -179,12 +183,8 @@ for artifact in bios uefiSNP uefiFull secureBootShim secureBootSNP secureBootFul
     "$(manifest_value components.ipxe.artifacts.${artifact}.sha256)"
 done
 
-verify_hash "licenses/dnsmasq-COPYING" "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
-verify_hash "licenses/dnsmasq-COPYING-v3" "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
-verify_hash "licenses/ipxe-COPYING.GPLv2" "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
-verify_hash "licenses/wimboot-LICENSE.txt" "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
-verify_hash "licenses/swift-nio-LICENSE.txt" "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
-verify_hash "licenses/sparkle-LICENSE" "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe"
+/usr/bin/python3 "$project_root/Scripts/generate-winpe-third-party-notices.py" --check
+"$project_root/Scripts/verify-third-party-licenses.sh" "$runtime_root"
 verify_architectures "$runtime_root/dnsmasq"
 
 run_swift() {

@@ -3,3 +3,20 @@ Copyright (c) 2026. All rights reserved.
 This repository is currently provided for private development and evaluation.
 Third-party components remain subject to their respective licenses as listed in
 THIRD_PARTY_NOTICES.md.
+
+Additional Gemma condition
+--------------------------
+
+Any PXEase build that contains the Gemma-derived classifier under
+Contents/Resources/ThirdParty/gemma-classifier is distributed subject to the
+Gemma Terms of Use and its incorporated Gemma Prohibited Use Policy. Use or
+redistribution of that classifier is expressly conditioned on compliance with
+the restrictions in Section 3.2 of the Gemma Terms of Use. Recipients may not
+use, or allow others to use, Gemma or the Model Derivative for a prohibited use
+listed in that policy or in violation of applicable law.
+
+The complete agreement, policy, required distribution notice, and PXEase
+modification disclosure accompany the classifier under
+Contents/Resources/ThirdParty. They are also retained in this repository at
+Resources/App/ThirdParty. The classifier is not licensed by the private-project
+statement above.

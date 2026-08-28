@@ -1,6 +1,6 @@
-# PXE Studio third-party notices
+# PXEase third-party notices
 
-PXE Studio uses the following pinned components. Exact license texts are distributed in `ThirdParty/licenses/` inside the application bundle. Source/release URLs and runtime hashes are recorded in `ThirdParty/manifest.json`.
+PXEase uses the following pinned components. Exact license texts are distributed in `ThirdParty/licenses/` inside the application bundle. Source/release URLs and runtime hashes are recorded in `ThirdParty/manifest.json`, `Package.resolved`, and `Tools/WinPEBootstrap/Cargo.lock` as applicable.
 
 ## dnsmasq 2.93
 
@@ -35,22 +35,40 @@ The release archive and boot-critical file hashes are in `manifest.json`. iPXE b
 - Copyright: Google LLC and the Gemma authors
 - License: Gemma Terms of Use (`https://ai.google.dev/gemma/terms`) and the Gemma license terms referenced therein; the coremltools conversion tooling is BSD-3-Clause (Apple Inc. and contributors)
 - Upstream model: `https://huggingface.co/google/gemma-3-270m-it` (exact revision pinned in `Scripts/convert-gemma-classifier.sh`)
-- Included text: the Gemma terms text must accompany the converted payload when it is distributed; the payload's `model-manifest.json` records the pinned revision and input hashes
+- Included texts: `gemma-TERMS-OF-USE.txt`, `gemma-PROHIBITED-USE-POLICY.txt`, and the required `gemma-NOTICE.txt`
 - Local changes: the checkpoint weights are converted to a Core ML `.mlmodelc` at build time by `Scripts/convert-gemma-classifier.sh` (float16 with 4-bit weight palettization, stateful generation contract). The weights are never committed to this repository; the script, its pins, and the emitted hash manifest are the tracked provenance
+
+The required notice also prominently identifies the converted classifier as a modified Model Derivative. The repository license makes compliance with Section 3.2 and the incorporated prohibited-use policy an express condition for any package containing that classifier.
 
 ## SwiftNIO 2.101.3
 
 - Copyright: Apple Inc. and SwiftNIO project authors
 - License: Apache License 2.0
 - Upstream source: `https://github.com/apple/swift-nio/tree/2.101.3`
-- Included text: `swift-nio-LICENSE.txt`
+- Included texts: `swift-nio-LICENSE.txt`, `swift-nio-NOTICE.txt`, and the vendored llhttp text `swift-nio-llhttp-LICENSE`
+
+## SwiftNIO transitive packages
+
+The resolved SwiftNIO graph also includes these Apple packages in the shipped service framework:
+
+- Swift Atomics 1.3.1 — Apache License 2.0 with Runtime Library Exception; `swift-atomics-LICENSE.txt`
+- Swift Collections 1.6.0 — Apache License 2.0 with Runtime Library Exception; `swift-collections-LICENSE.txt`
+- Swift System 1.7.5 — Apache License 2.0 with Runtime Library Exception; `swift-system-LICENSE.txt`
+
+Exact revisions are pinned in `Package.resolved`.
 
 ## Sparkle 2.9.5
 
 - Copyright: Sparkle project contributors
 - License: MIT License
 - Upstream source: `https://github.com/sparkle-project/Sparkle/tree/2.9.5`
-- Included text: `sparkle-LICENSE`
+- Included texts: `sparkle-LICENSE` (including Sparkle's external component notices) and `sparkle-ed25519-ALTERATIONS.txt`
+
+## PXEase WinPE credential bootstrap dependencies
+
+The distributed `pxease-winpe-bootstrap.exe` is built from the Rust package graph locked by `Tools/WinPEBootstrap/Cargo.lock`. Its 38 reachable third-party packages and every exact license text found in their pinned crate sources are retained in `winpe-bootstrap-rust-crates-NOTICES.md`. The deterministic generator resolves only the shipped `x86_64-pc-windows-gnu` graph and fails on a missing license declaration or text.
+
+The helper also contains Rust standard-library code from Rust 1.96.1 and MinGW-w64 runtime code from 14.0.0. Their complete notices are retained as `rust-1.96.1-COPYRIGHT-library.html` and `mingw-w64-14.0.0-COPYING`. The build script pins Rust 1.96.1, GCC 16.2.0, and the Homebrew MinGW-w64 14.0.0_3 formula before rebuilding the binary or these notices.
 
 ## Operating-system media
 

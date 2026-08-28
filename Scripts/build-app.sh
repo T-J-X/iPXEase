@@ -161,6 +161,9 @@ require_file "$project_root/Resources/Helper/PXEStudioDaemon.entitlements"
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
 require_file "$project_root/Resources/App/ThirdParty/manifest.json"
 require_file "$project_root/THIRD_PARTY_NOTICES.md"
+require_file "$project_root/Scripts/verify-third-party-licenses.sh"
+"$project_root/Scripts/verify-third-party-licenses.sh" \
+  "$project_root/Resources/App/ThirdParty"
 
 if [[ ! "$build_number" =~ '^[1-9][0-9]*$' ]]; then
   echo "BUILD_NUMBER must be a positive monotonic integer." >&2
@@ -293,6 +296,8 @@ require_file "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions
 # app signature so the notice is covered by the outer bundle seal.
 /usr/bin/ditto "$project_root/THIRD_PARTY_NOTICES.md" \
   "$archived_app/Contents/Resources/ThirdParty/THIRD_PARTY_NOTICES.md"
+"$project_root/Scripts/verify-third-party-licenses.sh" \
+  "$archived_app/Contents/Resources/ThirdParty"
 
 verify_architectures "$archived_app/Contents/MacOS/PXE Studio"
 verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"

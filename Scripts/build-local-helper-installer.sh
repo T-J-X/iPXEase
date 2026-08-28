@@ -81,8 +81,11 @@ require_file "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitleme
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.local.plist"
 require_file "$project_root/Scripts/verify-production-app-content.sh"
+require_file "$project_root/Scripts/verify-third-party-licenses.sh"
 require_file "$project_root/Scripts/Installer/preinstall"
 require_file "$project_root/Scripts/LocalInstaller/postinstall"
+"$project_root/Scripts/verify-third-party-licenses.sh" \
+  "$project_root/Resources/App/ThirdParty"
 
 for forbidden in SIGN_IDENTITY TEAM_ID INSTALLER_SIGN_IDENTITY; do
   [[ -z "${(P)forbidden:-}" ]] || { echo "$forbidden is not accepted by the local-helper lane." >&2; exit 64; }
@@ -156,6 +159,8 @@ fi
 "$project_root/Scripts/verify-production-app-content.sh" "$archived_app"
 /usr/bin/ditto --noextattr "$project_root/THIRD_PARTY_NOTICES.md" \
   "$archived_app/Contents/Resources/ThirdParty/THIRD_PARTY_NOTICES.md"
+"$project_root/Scripts/verify-third-party-licenses.sh" \
+  "$archived_app/Contents/Resources/ThirdParty"
 
 # This exception is local-only. Fixed rpaths, root ownership, and the exact
 # per-build pair manifest keep the framework graph inside the sealed app;
