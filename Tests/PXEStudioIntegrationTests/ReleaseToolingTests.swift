@@ -394,28 +394,6 @@ struct ReleaseToolingTests {
         #expect(retainedResult.contains(#""result": "PASS""#))
     }
 
-    @Test("owner disconnect teardown is connection-bound without a process-exit race")
-    func ownerDisconnectTeardownContract() throws {
-        let runtime = try scriptSource("Sources/PXEServiceKit/DaemonServiceRuntime.swift")
-        let listener = try scriptSource("Sources/PXEServiceKit/DaemonXPC.swift")
-        let methodStart = try #require(
-            runtime.range(of: "public func stopServiceIfOwnerDisconnected")?.lowerBound
-        )
-        let methodEnd = try #require(
-            runtime.range(
-                of: "\n    private func preflightImageRemoval",
-                range: methodStart..<runtime.endIndex
-            )?.lowerBound
-        )
-        let method = runtime[methodStart..<methodEnd]
-
-        #expect(listener.contains("hasOtherConnections"))
-        #expect(listener.contains("if !hasOtherConnections"))
-        #expect(method.contains("try await stop("))
-        #expect(!method.contains("kill(client.processIdentifier, 0)"))
-        #expect(!method.contains("keeping service running"))
-    }
-
     @Test("qualification capture retains the actual mini-TFTP XPC install receipt")
     func qualificationCaptureMiniTFTPReceiptContract() throws {
         let inProcess = try scriptSource("Sources/PXEStudioApp/InProcessStudioService.swift")

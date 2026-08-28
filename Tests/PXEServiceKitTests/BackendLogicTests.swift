@@ -313,6 +313,35 @@ func xpcShutdownAdmissionLane() throws {
     #expect(controller.snapshot().total == 0)
 }
 
+@Test("last owner connection invalidation stops service even while its process is exiting")
+func ownerDisconnectStopPolicyIsConnectionBound() {
+    let liveOwner = DaemonXPCClientIdentity(
+        processIdentifier: getpid(),
+        effectiveUserIdentifier: geteuid()
+    )
+    let otherProcess = DaemonXPCClientIdentity(
+        processIdentifier: getpid() + 1,
+        effectiveUserIdentifier: geteuid()
+    )
+
+    #expect(kill(getpid(), 0) == 0)
+    #expect(DaemonServiceRuntime.requiresStopAfterLastOwnerConnectionInvalidates(
+        owner: liveOwner,
+        disconnectedClient: liveOwner,
+        serviceIsActive: true
+    ))
+    #expect(!DaemonServiceRuntime.requiresStopAfterLastOwnerConnectionInvalidates(
+        owner: liveOwner,
+        disconnectedClient: otherProcess,
+        serviceIsActive: true
+    ))
+    #expect(!DaemonServiceRuntime.requiresStopAfterLastOwnerConnectionInvalidates(
+        owner: liveOwner,
+        disconnectedClient: liveOwner,
+        serviceIsActive: false
+    ))
+}
+
 @Test("XPC admission isolates noisy connections")
 func xpcWorkAdmissionPerConnection() throws {
     let controller = XPCWorkAdmissionController(limits: XPCWorkLimits(

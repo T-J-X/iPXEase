@@ -1965,8 +1965,11 @@ public actor DaemonServiceRuntime {
     /// last connection because app termination can invalidate XPC just before
     /// the process exits.
     public func stopServiceIfOwnerDisconnected(client: DaemonXPCClientIdentity) async {
-        guard let owner, owner.processIdentifier == client.processIdentifier,
-              coordinator != nil else { return }
+        guard Self.requiresStopAfterLastOwnerConnectionInvalidates(
+            owner: owner,
+            disconnectedClient: client,
+            serviceIsActive: coordinator != nil
+        ) else { return }
         guard mutationPhase == nil else {
             pendingDisconnectedOwnerIdentity = client
             return
@@ -1984,6 +1987,15 @@ public actor DaemonServiceRuntime {
         } catch {
             // The cleanup-retry monitor remains authoritative for partial stops.
         }
+    }
+
+    nonisolated static func requiresStopAfterLastOwnerConnectionInvalidates(
+        owner: DaemonXPCClientIdentity?,
+        disconnectedClient: DaemonXPCClientIdentity,
+        serviceIsActive: Bool
+    ) -> Bool {
+        guard serviceIsActive, let owner else { return false }
+        return owner.processIdentifier == disconnectedClient.processIdentifier
     }
 
     private func preflightImageRemoval(
