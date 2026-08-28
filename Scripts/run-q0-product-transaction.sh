@@ -127,7 +127,11 @@ fail() {
 }
 
 monotonic_now_ns() {
-  /usr/bin/python3 -c 'import time; print(time.monotonic_ns())'
+  # Xcode 27 beta's process-relative time.monotonic_ns() resets for each
+  # /usr/bin/python3 invocation on macOS 27. CLOCK_UPTIME_RAW is Darwin's
+  # process-independent monotonic uptime and matches DispatchTime in the app.
+  /usr/bin/python3 -c \
+    'import time; print(time.clock_gettime_ns(time.CLOCK_UPTIME_RAW))'
 }
 
 validate_token() {
@@ -300,14 +304,28 @@ phase0_gate_file="$phase0_gate_directory/phase0-preflight.ready"
 /bin/mkdir -m 0755 "$phase0_gate_directory"
 [[ ! -e "$phase0_gate_file" && ! -L "$phase0_gate_file" ]] || \
   fail "fresh phase-0 approval marker unexpectedly exists"
-transaction_monotonic_origin_ns="$(monotonic_now_ns)"
-transaction_log_start_utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+monotonic_probe_start_ns="$(monotonic_now_ns)"
+/bin/sleep 0.05
+monotonic_probe_end_ns="$(monotonic_now_ns)"
+(( monotonic_probe_end_ns > monotonic_probe_start_ns )) || \
+  fail "process-independent monotonic qualification clock did not advance"
+transaction_monotonic_origin_ns="$monotonic_probe_end_ns"
+transaction_last_monotonic_ns="$transaction_monotonic_origin_ns"
+# `log show` accepts this exact local-time shape and rejects ISO T/Z input.
+transaction_log_start_local="$(/bin/date '+%Y-%m-%d %H:%M:%S')"
 : > "$transaction_event_log"
 /bin/chmod 0644 "$transaction_event_log"
 
 transaction_event() {
   local event="$*" now_ns offset_ms utc line
   now_ns="$(monotonic_now_ns)"
+  if (( now_ns < transaction_monotonic_origin_ns ||
+        now_ns < transaction_last_monotonic_ns )); then
+    print -u2 -- \
+      "q0-product-transaction: monotonic clock regressed origin=$transaction_monotonic_origin_ns previous=$transaction_last_monotonic_ns observed=$now_ns"
+    return 1
+  fi
+  transaction_last_monotonic_ns="$now_ns"
   offset_ms=$(( (now_ns - transaction_monotonic_origin_ns) / 1000000 ))
   utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
   line="transaction-event: utc=$utc monotonic-ns=$now_ns offset-ms=$offset_ms event=$event"
@@ -316,12 +334,12 @@ transaction_event() {
 }
 
 capture_smb_helper_log() {
-  local destination="$1" end_utc
+  local destination="$1" end_local
   [[ "$windows_source_mode" == authenticated-smb ]] || return 0
-  end_utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
+  end_local="$(/bin/date '+%Y-%m-%d %H:%M:%S')"
   /usr/bin/log show --style compact \
-    --start "$transaction_log_start_utc" \
-    --end "$end_utc" \
+    --start "$transaction_log_start_local" \
+    --end "$end_local" \
     --predicate 'subsystem == "dev.pxestudio.smb"' \
     > "$destination" 2>&1
 }
@@ -1089,6 +1107,7 @@ transaction_event "server-readiness-complete seconds=$attempt"
   "$windows_source_mode" "$capture_startup_stabilization_seconds" <<'PYEOF'
 import json
 import pathlib
+import re
 import sys
 
 log_path = pathlib.Path(sys.argv[1])
@@ -1118,10 +1137,21 @@ for marker in markers:
     matches = [index for index, line in enumerate(lines) if marker in line]
     if len(matches) != 1:
         raise SystemExit("expected exactly one app marker %r, found %d" % (marker, len(matches)))
-    observations.append({"marker": marker, "line": matches[0] + 1})
+    line = lines[matches[0]]
+    uptime_match = re.search(r"(?:^| )uptime-ns=([0-9]+)(?: |$)", line)
+    if not uptime_match:
+        raise SystemExit("app marker has no monotonic uptime: " + marker)
+    observations.append({
+        "marker": marker,
+        "line": matches[0] + 1,
+        "uptime_ns": int(uptime_match.group(1)),
+    })
 indices = [item["line"] for item in observations]
 if indices != sorted(indices) or len(indices) != len(set(indices)):
     raise SystemExit("qualification app markers are out of order")
+uptimes = [item["uptime_ns"] for item in observations]
+if uptimes != sorted(uptimes):
+    raise SystemExit("qualification app monotonic uptimes regressed")
 for forbidden in (
     "qualification-capture: outer-preflight-wait-failed=",
     "qualification-capture: preflight-failed=",
@@ -1205,6 +1235,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 live_path, captured_path, output_path, interface_name, server_address, http_port = sys.argv[1:]
@@ -1927,6 +1958,25 @@ event_path = pathlib.Path(sys.argv[1])
 output_path = pathlib.Path(sys.argv[2])
 restart_helper = sys.argv[3] == "1"
 lines = event_path.read_text(encoding="utf-8", errors="strict").splitlines()
+clock_observations = []
+for line_number, line in enumerate(lines, 1):
+    match = re.search(
+        r"monotonic-ns=([0-9]+) offset-ms=([0-9]+)(?: |$)",
+        line,
+    )
+    if not match:
+        raise SystemExit("runner event has no valid monotonic clock at line %d" % line_number)
+    clock_observations.append({
+        "line": line_number,
+        "monotonic_ns": int(match.group(1)),
+        "offset_ms": int(match.group(2)),
+    })
+monotonic_values = [item["monotonic_ns"] for item in clock_observations]
+offset_values = [item["offset_ms"] for item in clock_observations]
+if monotonic_values != sorted(monotonic_values):
+    raise SystemExit("runner monotonic clock regressed")
+if offset_values != sorted(offset_values):
+    raise SystemExit("runner monotonic offsets regressed")
 markers = ["event=evidence-root-created"]
 if restart_helper:
     markers.extend([
@@ -1967,6 +2017,7 @@ output_path.write_text(json.dumps({
     "schema_version": "1.0",
     "result": "PASS",
     "helper_restart_required": restart_helper,
+    "clock": clock_observations,
     "markers": observations,
 }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PYEOF
