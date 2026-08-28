@@ -255,7 +255,11 @@ struct ServiceIdentityTests {
     }
 }
 
-@Suite("Private bounded service log")
+// These tests launch freshly generated executables. macOS 27 serializes their
+// execution-policy assessment, so concurrent fixtures can remain queued past
+// the supervisor's bounded startup window and do not represent independent
+// process lifecycles.
+@Suite("Private bounded service log", .serialized)
 struct PrivateBoundedLogSinkTests {
     @Test("dnsmasq stream framing prevents identifiers split at every byte boundary")
     func splitIdentifierRedaction() {

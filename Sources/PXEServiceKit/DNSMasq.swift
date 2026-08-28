@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Foundation
 import PXECore
 
@@ -213,6 +214,49 @@ struct DNSMasqOutputFramer: Sendable {
     }
 }
 
+private final class DNSMasqProcessTerminationLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didTerminate = false
+    private var waiter: CheckedContinuation<Bool, Never>?
+
+    func signal() {
+        resolve(terminated: true)
+    }
+
+    func wait(for timeout: DispatchTimeInterval) async -> Bool {
+        return await withCheckedContinuation { continuation in
+            lock.lock()
+            if didTerminate {
+                lock.unlock()
+                continuation.resume(returning: true)
+                return
+            }
+            precondition(waiter == nil)
+            waiter = continuation
+            lock.unlock()
+
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                self.resolve(terminated: false)
+            }
+        }
+    }
+
+    var hasTerminated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return didTerminate
+    }
+
+    private func resolve(terminated: Bool) {
+        lock.lock()
+        if terminated { didTerminate = true }
+        let continuation = waiter
+        waiter = nil
+        lock.unlock()
+        continuation?.resume(returning: terminated)
+    }
+}
+
 public actor DNSMasqSupervisor {
     public let executableURL: URL
     public let configurationURL: URL
@@ -344,6 +388,7 @@ public actor DNSMasqSupervisor {
 
         let pipe = Pipe()
         let newProcess = Process()
+        let termination = DNSMasqProcessTerminationLatch()
         newProcess.executableURL = executableURL
         var arguments = ["--keep-in-foreground", "--conf-file=\(configurationURL.path)", "--pid-file="]
         if let leaseFileURL {
@@ -359,6 +404,9 @@ public actor DNSMasqSupervisor {
         newProcess.arguments = arguments
         newProcess.standardOutput = pipe
         newProcess.standardError = pipe
+        newProcess.terminationHandler = { _ in
+            termination.signal()
+        }
         recentOutput = ""
         droppedOutputChunkCount = 0
         logSinkFailureCount = 0
@@ -398,16 +446,16 @@ public actor DNSMasqSupervisor {
                     at: ownershipLedgerURL
                 )
             }
-            // A process being alive immediately after `run()` is not evidence that
-            // dnsmasq survived startup.  Give foreground startup enough time to
-            // surface delayed bind/configuration failures before advertising the
-            // service as running.
-            // Distinguish an immediate foreground startup failure from a child
-            // that becomes unhealthy later. Keep this comfortably beyond the
-            // validation fixture's early-exit window without racing the normal
-            // runtime crash/restart path at the half-second boundary.
-            try await Task.sleep(for: .milliseconds(350))
-            guard newProcess.isRunning else {
+            // Foundation's `isRunning` observation can lag child termination
+            // under the Xcode 27 app-host runner. Observe the termination event
+            // directly and retain a five-second startup-stability window so
+            // an exec-policy-delayed child cannot be advertised before it has
+            // run and survived foreground initialization.
+            let terminatedDuringStartup = await termination.wait(for: .seconds(5))
+            try Task.checkCancellation()
+            guard !terminatedDuringStartup,
+                  !termination.hasTerminated,
+                  newProcess.isRunning else {
                 await finishOutputCapture()
                 if let ownershipLedgerURL { try? OwnedProcessLedger.remove(at: ownershipLedgerURL) }
                 process = nil
