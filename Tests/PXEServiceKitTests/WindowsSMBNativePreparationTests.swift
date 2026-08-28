@@ -260,6 +260,13 @@ struct WindowsSMBNativePreparationTests {
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
             "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
+        #expect(invocations.first?.timeout == .seconds(90))
+    }
+
+    @Test("SMB verification command budgets outlive the macOS cold NetAuth session")
+    func verificationCommandBudgetsCoverColdNetAuthSession() {
+        #expect(MacOSSMBVerificationCommandBudget.negotiatedSecurity == .seconds(90))
+        #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(90))
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")
@@ -399,6 +406,7 @@ struct WindowsSMBNativePreparationTests {
 private struct SMBVerificationCommandInvocation: Equatable, Sendable {
     let executablePath: String
     let arguments: [String]
+    let timeout: Duration
 }
 
 private actor SMBVerificationCommandRunner: CommandRunning {
@@ -407,11 +415,12 @@ private actor SMBVerificationCommandRunner: CommandRunning {
     func run(
         executable: URL,
         arguments: [String],
-        timeout _: Duration
+        timeout: Duration
     ) async throws -> CommandResult {
         invocations.append(SMBVerificationCommandInvocation(
             executablePath: executable.path,
-            arguments: arguments
+            arguments: arguments,
+            timeout: timeout
         ))
         return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
     }

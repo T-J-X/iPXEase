@@ -913,7 +913,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             result = try await runner.run(
                 executable: command.executable,
                 arguments: command.arguments,
-                timeout: .seconds(10)
+                timeout: MacOSSMBVerificationCommandBudget.negotiatedSecurity
             )
         } catch {
             Self.logger.error("smbutil negotiated-security query could not execute")

@@ -2,6 +2,16 @@ import Darwin
 import Foundation
 import OSLog
 
+/// macOS 27 can keep a freshly mounted SMB volume in its per-user NetAuth
+/// session for roughly one minute while `smbutil` and Disk Arbitration wait
+/// for that session to settle. Keep both commands bounded, but above that
+/// observed cold-path boundary and below the product transaction's 360-second
+/// service-readiness deadline.
+enum MacOSSMBVerificationCommandBudget {
+    static let negotiatedSecurity: Duration = .seconds(90)
+    static let detach: Duration = .seconds(90)
+}
+
 /// Runs a fixed tool either directly or in the login/audit session that owns
 /// a user-mounted network volume. A root helper has a different audit session
 /// from the GUI user; macOS 27 can otherwise stall both `smbutil` inspection
@@ -106,7 +116,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             let result = try await runner.run(
                 executable: command.executable,
                 arguments: command.arguments,
-                timeout: .seconds(30)
+                timeout: MacOSSMBVerificationCommandBudget.detach
             )
             commandStatus = result.status
         } catch {
