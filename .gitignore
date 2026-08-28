@@ -4,6 +4,7 @@
 DerivedData/
 build/
 dist/
+/Tools/WinPEBootstrap/target/
 *.xcuserstate
 xcuserdata/
 *.ipa

@@ -534,9 +534,10 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
         }
     }
 
-    /// macOS smbd maps POSIX execute permission to Windows FILE_EXECUTE.
-    /// Preserve that one source classification while stripping every write,
-    /// ownership, and special-mode bit from the independent APFS copy.
+    /// Preserve the source execute classification while stripping every write
+    /// and special-mode bit from the independent APFS copy. The session ACL
+    /// later turns this immutable classification into a direct file-scoped
+    /// read/execute ACE for the exact SMB role identity.
     private static func publicationMode(sourceMode: mode_t, kind: EntryKind) -> mode_t {
         switch kind {
         case .directory:

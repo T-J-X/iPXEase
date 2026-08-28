@@ -5,6 +5,7 @@ project_root="${0:A:h:h}"
 crate_root="$project_root/Tools/WinPEBootstrap"
 destination="$project_root/Resources/App/ThirdParty/winpe/pxease-winpe-bootstrap.exe"
 target="x86_64-pc-windows-gnu"
+target_root="$project_root/build/WinPEBootstrap"
 
 command -v cargo >/dev/null
 command -v brew >/dev/null
@@ -27,12 +28,13 @@ expected_mingw='mingw-w64 14.0.0_3'
   exit 69
 }
 
-env CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+env CARGO_TARGET_DIR="$target_root" \
+  CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
   cargo build --manifest-path "$crate_root/Cargo.toml" --locked --release --target "$target"
 
 /bin/mkdir -p "${destination:h}"
 /usr/bin/ditto --noextattr \
-  "$crate_root/target/$target/release/pxease-winpe-bootstrap.exe" \
+  "$target_root/$target/release/pxease-winpe-bootstrap.exe" \
   "$destination"
 /bin/chmod 0444 "$destination"
 

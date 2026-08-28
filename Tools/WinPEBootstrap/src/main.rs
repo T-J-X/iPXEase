@@ -71,6 +71,11 @@ fn run() -> Result<(), String> {
         "PXEase authenticated SMB source mapped to {}",
         arguments.drive
     );
+    verify_setup_execute_access(&arguments)?;
+    println!(
+        "PXEase authenticated SMB Setup execute access verified on {}",
+        arguments.drive
+    );
     Ok(())
 }
 
@@ -343,6 +348,40 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
+const GENERIC_READ: u32 = 0x80000000;
+#[cfg(windows)]
+const GENERIC_EXECUTE: u32 = 0x20000000;
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x00000001;
+#[cfg(windows)]
+const FILE_SHARE_WRITE: u32 = 0x00000002;
+#[cfg(windows)]
+const FILE_SHARE_DELETE: u32 = 0x00000004;
+#[cfg(windows)]
+const OPEN_EXISTING: u32 = 3;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_NORMAL: u32 = 0x00000080;
+#[cfg(windows)]
+const INVALID_HANDLE_VALUE: *mut std::ffi::c_void = -1isize as *mut std::ffi::c_void;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateFileW(
+        file_name: *const u16,
+        desired_access: u32,
+        share_mode: u32,
+        security_attributes: *const std::ffi::c_void,
+        creation_disposition: u32,
+        flags_and_attributes: u32,
+        template_file: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+
+    fn CloseHandle(object: *mut std::ffi::c_void) -> i32;
+    fn GetLastError() -> u32;
+}
+
+#[cfg(windows)]
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -387,7 +426,45 @@ fn cancel_share_windows(drive: &str) {
     local_name.fill(0);
 }
 
+#[cfg(windows)]
+fn verify_setup_execute_access(arguments: &Arguments) -> Result<(), String> {
+    let mut setup_path = wide(&format!("{}\\setup.exe", arguments.drive));
+    let handle = unsafe {
+        CreateFileW(
+            setup_path.as_ptr(),
+            GENERIC_READ | GENERIC_EXECUTE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let status = unsafe { GetLastError() };
+        setup_path.fill(0);
+        return Err(format!(
+            "Windows denied generic read/execute access to the authenticated Setup source (status={status})"
+        ));
+    }
+    setup_path.fill(0);
+    if unsafe { CloseHandle(handle) } == 0 {
+        let status = unsafe { GetLastError() };
+        return Err(format!(
+            "Windows could not close the authenticated Setup execute probe (status={status})"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn verify_setup_execute_access(_arguments: &Arguments) -> Result<(), String> {
+    Err("Windows Setup execute access is only available in the WinPE target".into())
+}
+
+#[cfg(windows)]
 const SMB_MAP_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(windows)]
 const SMB_MAP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 #[cfg(windows)]

@@ -44,11 +44,33 @@ struct WindowsSMBAppVerificationTests {
                     sha256: String(repeating: "a", count: 64)
                 )
             },
+            setupExecuteAccessErrno: 0,
             writeProbeErrno: EROFS
         )
 
         #expect(throws: ServiceError.self) {
             try proof.validate(for: challenge)
+        }
+    }
+
+    @Test("proof rejects a mounted client without Setup execute access")
+    func proofRejectsSetupExecuteDenial() throws {
+        let challenge = try makeChallenge()
+        #expect(throws: ServiceError.self) {
+            _ = try DaemonWindowsSMBVerificationProof(
+                challengeID: challenge.challengeID,
+                sessionID: challenge.admission.sessionID,
+                readProofs: challenge.readProbes.map {
+                    try DaemonWindowsSMBReadProbeProof(
+                        probeID: $0.probeID,
+                        relativePath: $0.relativePath,
+                        byteCount: $0.byteCount,
+                        sha256: String(repeating: "a", count: 64)
+                    )
+                },
+                setupExecuteAccessErrno: EACCES,
+                writeProbeErrno: EROFS
+            )
         }
     }
 
@@ -206,6 +228,7 @@ struct WindowsSMBAppVerificationTests {
                     sha256: String(repeating: "a", count: 64)
                 )
             },
+            setupExecuteAccessErrno: 0,
             writeProbeErrno: EROFS
         )
     }

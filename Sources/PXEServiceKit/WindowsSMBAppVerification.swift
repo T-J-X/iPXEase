@@ -120,17 +120,20 @@ public struct DaemonWindowsSMBVerificationProof: Codable, Sendable, Equatable {
     public let challengeID: UUID
     public let sessionID: UUID
     public let readProofs: [DaemonWindowsSMBReadProbeProof]
+    public let setupExecuteAccessErrno: Int32
     public let writeProbeErrno: Int32
 
     public init(
         challengeID: UUID,
         sessionID: UUID,
         readProofs: [DaemonWindowsSMBReadProbeProof],
+        setupExecuteAccessErrno: Int32,
         writeProbeErrno: Int32
     ) throws {
         self.challengeID = challengeID
         self.sessionID = sessionID
         self.readProofs = readProofs
+        self.setupExecuteAccessErrno = setupExecuteAccessErrno
         self.writeProbeErrno = writeProbeErrno
         try validate()
     }
@@ -142,6 +145,7 @@ public struct DaemonWindowsSMBVerificationProof: Codable, Sendable, Equatable {
               readProofs.map(\.relativePath)
                 == WindowsSMBAppVerificationContract.requiredRelativePaths,
               Set(readProofs.map(\.probeID)).count == readProofs.count,
+              setupExecuteAccessErrno == 0,
               WindowsSMBAppVerificationContract.acceptedWriteErrnos.contains(writeProbeErrno) else {
             throw ServiceError.invalidConfiguration(
                 "The Windows SMB app-attributed verification proof is invalid."
@@ -196,7 +200,8 @@ public struct DaemonWindowsSMBSessionCompletePayload: Codable, Sendable, Equatab
 
 enum WindowsSMBAppVerificationContract {
     static let zeroUUID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
-    static let requiredRelativePaths = ["boot/bcd", "setup.exe"]
+    static let setupExecutableRelativePath = "setup.exe"
+    static let requiredRelativePaths = ["boot/bcd", setupExecutableRelativePath]
     static let maximumProbeBytes: Int64 = 64 * 1_024 * 1_024
     static let challengeLifetime: TimeInterval = 300
     static let acceptedWriteErrnos: Set<Int32> = [EROFS, EACCES, EPERM]
@@ -240,6 +245,19 @@ public enum WindowsSMBAppAttributedVerification {
     ) throws -> DaemonWindowsSMBVerificationProof {
         try challenge.validate()
         try validateExactMountedNamespace(challenge.mountPoint)
+
+        let setupExecutable = challenge.mountPoint.appendingPathComponent(
+            WindowsSMBAppVerificationContract.setupExecutableRelativePath
+        )
+        let setupExecuteStatus = Darwin.access(setupExecutable.path, X_OK)
+        let setupExecuteErrno = setupExecuteStatus == 0 ? 0 : errno
+        guard setupExecuteStatus == 0 else {
+            logger.error(
+                "app-attributed authenticated SMB Setup execute access denied errno=\(setupExecuteErrno, privacy: .public)"
+            )
+            throw WindowsSMBPreparationFailure(stage: .setupExecuteAccess)
+        }
+        logger.notice("app-attributed authenticated SMB Setup execute access verified")
 
         let proofs = try challenge.readProbes.map { probe in
             let file = challenge.mountPoint.appendingPathComponent(probe.relativePath)
@@ -298,6 +316,7 @@ public enum WindowsSMBAppAttributedVerification {
             challengeID: challenge.challengeID,
             sessionID: challenge.admission.sessionID,
             readProofs: proofs,
+            setupExecuteAccessErrno: setupExecuteErrno,
             writeProbeErrno: writeErrno
         )
     }

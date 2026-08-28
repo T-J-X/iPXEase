@@ -5,9 +5,11 @@ struct MacOSWindowsSMBACLGrant: Equatable, Sendable {
     enum Access: Equatable, Sendable {
         case traverse
         case readDirectory
+        case readFile
+        case readExecutableFile
     }
 
-    let directory: URL
+    let item: URL
     let access: Access
 }
 
@@ -15,6 +17,105 @@ struct MacOSWindowsSMBACLGrant: Equatable, Sendable {
 /// user-name lookup. UUID qualifiers avoid Open Directory's negative-cache
 /// window immediately after a transient account is created.
 struct MacOSWindowsSMBSessionACL: Sendable {
+    private static let maximumPublicationEntryCount = 65_536
+    private static let maximumPublicationDirectoryDepth = 64
+
+    /// Expands the immutable publication tree into direct, UUID-qualified
+    /// grants. Setting an inheritable ACE after descendants already exist does
+    /// not retrofit those descendants on APFS, so every object is deliberately
+    /// covered before `smbd` publishes the share.
+    static func publicationGrants(at root: URL) throws -> [MacOSWindowsSMBACLGrant] {
+        let standardizedRoot = root.standardizedFileURL
+        let canonicalRoot = standardizedRoot.resolvingSymlinksInPath()
+        var rootMetadata = stat()
+        guard root.isFileURL,
+              standardizedRoot.path == canonicalRoot.path,
+              lstat(canonicalRoot.path, &rootMetadata) == 0,
+              rootMetadata.st_mode & S_IFMT == S_IFDIR else {
+            throw ServiceError.unsafePath(
+                "The Windows SMB ACL publication root is not an exact directory."
+            )
+        }
+
+        var grants: [MacOSWindowsSMBACLGrant] = []
+        try collectPublicationGrants(
+            beneath: canonicalRoot,
+            depth: 0,
+            isRoot: true,
+            grants: &grants
+        )
+        return grants
+    }
+
+    private static func collectPublicationGrants(
+        beneath item: URL,
+        depth: Int,
+        isRoot: Bool,
+        grants: inout [MacOSWindowsSMBACLGrant]
+    ) throws {
+        guard depth <= maximumPublicationDirectoryDepth,
+              grants.count <= maximumPublicationEntryCount else {
+            throw ServiceError.unsafePath("The Windows SMB ACL publication tree exceeds its bound.")
+        }
+        var metadata = stat()
+        let standardized = item.standardizedFileURL
+        let canonical = standardized.resolvingSymlinksInPath()
+        guard standardized.path == canonical.path,
+              lstat(canonical.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              isRoot || metadata.st_mode & mode_t(0o222) == 0 else {
+            throw ServiceError.unsafePath(
+                "The Windows SMB ACL publication tree contains an unsafe directory."
+            )
+        }
+        grants.append(MacOSWindowsSMBACLGrant(item: canonical, access: .readDirectory))
+
+        let children = try FileManager.default.contentsOfDirectory(
+            at: canonical,
+            includingPropertiesForKeys: nil,
+            options: []
+        ).sorted {
+            $0.lastPathComponent.utf8.lexicographicallyPrecedes($1.lastPathComponent.utf8)
+        }
+        for child in children {
+            guard grants.count <= maximumPublicationEntryCount else {
+                throw ServiceError.unsafePath(
+                    "The Windows SMB ACL publication tree exceeds its entry bound."
+                )
+            }
+            let standardizedChild = child.standardizedFileURL
+            let canonicalChild = standardizedChild.resolvingSymlinksInPath()
+            var childMetadata = stat()
+            guard standardizedChild.path == canonicalChild.path,
+                  lstat(canonicalChild.path, &childMetadata) == 0,
+                  childMetadata.st_mode & mode_t(0o222) == 0 else {
+                throw ServiceError.unsafePath(
+                    "The Windows SMB ACL publication tree contains an unsafe item."
+                )
+            }
+            switch childMetadata.st_mode & S_IFMT {
+            case S_IFDIR:
+                try collectPublicationGrants(
+                    beneath: canonicalChild,
+                    depth: depth + 1,
+                    isRoot: false,
+                    grants: &grants
+                )
+            case S_IFREG:
+                let executeBits = mode_t(S_IXUSR | S_IXGRP | S_IXOTH)
+                let access: MacOSWindowsSMBACLGrant.Access =
+                    childMetadata.st_mode & executeBits == 0
+                        ? .readFile
+                        : .readExecutableFile
+                grants.append(MacOSWindowsSMBACLGrant(item: canonicalChild, access: access))
+            default:
+                throw ServiceError.unsafePath(
+                    "The Windows SMB ACL publication tree contains an unsupported item."
+                )
+            }
+        }
+    }
+
     func install(
         identity: MacOSWindowsSMBRoleAccountIdentity,
         grants: [MacOSWindowsSMBACLGrant]
@@ -27,7 +128,7 @@ struct MacOSWindowsSMBSessionACL: Sendable {
             }
         } catch {
             for grant in installed.reversed() {
-                try? remove(identity: identity, from: grant.directory)
+                try? remove(identity: identity, from: grant.item)
             }
             throw WindowsSMBPreparationFailure(stage: .sessionACLInstall)
         }
@@ -39,7 +140,7 @@ struct MacOSWindowsSMBSessionACL: Sendable {
     ) throws {
         var failed = false
         for grant in grants.reversed() {
-            do { try remove(identity: identity, from: grant.directory) }
+            do { try remove(identity: identity, from: grant.item) }
             catch { failed = true }
         }
         guard !failed else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
@@ -49,8 +150,8 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         identity: MacOSWindowsSMBRoleAccountIdentity,
         grant: MacOSWindowsSMBACLGrant
     ) throws {
-        let directory = try validatedDirectory(grant.directory)
-        var acl = acl_get_file(directory.path, ACL_TYPE_EXTENDED) ?? acl_init(1)
+        let item = try validatedItem(grant.item, access: grant.access)
+        var acl = acl_get_file(item.path, ACL_TYPE_EXTENDED) ?? acl_init(1)
         guard acl != nil else { throw posixFailure() }
         defer {
             if let acl { _ = acl_free(UnsafeMutableRawPointer(acl)) }
@@ -78,9 +179,9 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         guard acl_set_permset(entry, permissions) == 0,
               let acl,
               acl_valid(acl) == 0,
-              acl_set_file(directory.path, ACL_TYPE_EXTENDED, acl) == 0,
+              acl_set_file(item.path, ACL_TYPE_EXTENDED, acl) == 0,
               try containsExactGrant(
-                  at: directory,
+                  at: item,
                   generatedUUID: identity.generatedUUID,
                   access: grant.access
               ) else {
@@ -90,10 +191,10 @@ struct MacOSWindowsSMBSessionACL: Sendable {
 
     private func remove(
         identity: MacOSWindowsSMBRoleAccountIdentity,
-        from directory: URL
+        from item: URL
     ) throws {
-        let directory = try validatedDirectory(directory)
-        guard let loadedACL = acl_get_file(directory.path, ACL_TYPE_EXTENDED) else { return }
+        let item = try validatedItem(item)
+        guard let loadedACL = acl_get_file(item.path, ACL_TYPE_EXTENDED) else { return }
         var acl: acl_t? = loadedACL
         defer {
             if let acl { _ = acl_free(UnsafeMutableRawPointer(acl)) }
@@ -101,8 +202,8 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         try removeMatchingEntries(from: &acl, generatedUUID: identity.generatedUUID)
         guard let acl,
               acl_valid(acl) == 0,
-              acl_set_file(directory.path, ACL_TYPE_EXTENDED, acl) == 0,
-              try !containsIdentity(at: directory, generatedUUID: identity.generatedUUID) else {
+              acl_set_file(item.path, ACL_TYPE_EXTENDED, acl) == 0,
+              try !containsIdentity(at: item, generatedUUID: identity.generatedUUID) else {
             throw posixFailure()
         }
     }
@@ -133,11 +234,11 @@ struct MacOSWindowsSMBSessionACL: Sendable {
     }
 
     private func containsExactGrant(
-        at directory: URL,
+        at item: URL,
         generatedUUID: UUID,
         access: MacOSWindowsSMBACLGrant.Access
     ) throws -> Bool {
-        guard let acl = acl_get_file(directory.path, ACL_TYPE_EXTENDED) else { return false }
+        guard let acl = acl_get_file(item.path, ACL_TYPE_EXTENDED) else { return false }
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
         var entry: acl_entry_t?
         var status = acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry)
@@ -152,8 +253,8 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         return false
     }
 
-    private func containsIdentity(at directory: URL, generatedUUID: UUID) throws -> Bool {
-        guard let acl = acl_get_file(directory.path, ACL_TYPE_EXTENDED) else { return false }
+    private func containsIdentity(at item: URL, generatedUUID: UUID) throws -> Bool {
+        guard let acl = acl_get_file(item.path, ACL_TYPE_EXTENDED) else { return false }
         defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
         var entry: acl_entry_t?
         var status = acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry)
@@ -192,7 +293,7 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         guard acl_get_permset(entry, &permissions) == 0, let permissions else { return false }
         let required = Set(requiredPermissions(for: access).map(\.rawValue))
         let known: [acl_perm_t] = [
-            ACL_LIST_DIRECTORY, ACL_SEARCH, ACL_DELETE, ACL_ADD_FILE,
+            ACL_READ_DATA, ACL_EXECUTE, ACL_DELETE, ACL_ADD_FILE,
             ACL_ADD_SUBDIRECTORY, ACL_DELETE_CHILD, ACL_READ_ATTRIBUTES,
             ACL_WRITE_ATTRIBUTES, ACL_READ_EXTATTRIBUTES,
             ACL_WRITE_EXTATTRIBUTES, ACL_READ_SECURITY,
@@ -213,20 +314,46 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         case .readDirectory:
             [
                 ACL_LIST_DIRECTORY, ACL_SEARCH, ACL_READ_ATTRIBUTES,
-                ACL_READ_EXTATTRIBUTES, ACL_READ_SECURITY,
+                ACL_READ_EXTATTRIBUTES, ACL_READ_SECURITY, ACL_SYNCHRONIZE,
+            ]
+        case .readFile:
+            [
+                ACL_READ_DATA, ACL_READ_ATTRIBUTES, ACL_READ_EXTATTRIBUTES,
+                ACL_READ_SECURITY, ACL_SYNCHRONIZE,
+            ]
+        case .readExecutableFile:
+            [
+                ACL_READ_DATA, ACL_EXECUTE, ACL_READ_ATTRIBUTES,
+                ACL_READ_EXTATTRIBUTES, ACL_READ_SECURITY, ACL_SYNCHRONIZE,
             ]
         }
     }
 
-    private func validatedDirectory(_ directory: URL) throws -> URL {
-        let standardized = directory.standardizedFileURL
+    private func validatedItem(
+        _ item: URL,
+        access: MacOSWindowsSMBACLGrant.Access? = nil
+    ) throws -> URL {
+        let standardized = item.standardizedFileURL
         let canonical = standardized.resolvingSymlinksInPath()
         var metadata = stat()
-        guard directory.isFileURL,
+        guard item.isFileURL,
               standardized.path == canonical.path,
               lstat(canonical.path, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFDIR else {
-            throw ServiceError.unsafePath("The Windows SMB ACL target is not an exact local directory.")
+              [S_IFDIR, S_IFREG].contains(metadata.st_mode & S_IFMT) else {
+            throw ServiceError.unsafePath("The Windows SMB ACL target is not an exact local item.")
+        }
+        if let access {
+            let expectedType: mode_t = switch access {
+            case .traverse, .readDirectory: S_IFDIR
+            case .readFile, .readExecutableFile: S_IFREG
+            }
+            guard metadata.st_mode & S_IFMT == expectedType,
+                  access != .readExecutableFile
+                    || metadata.st_mode & mode_t(S_IXUSR | S_IXGRP | S_IXOTH) != 0 else {
+                throw ServiceError.unsafePath(
+                    "The Windows SMB ACL target does not match its qualified access class."
+                )
+            }
         }
         return canonical
     }

@@ -456,9 +456,20 @@ struct ReleaseToolingTests {
 
     @Test("protected SMB transaction requires client-visible Setup execution evidence")
     func protectedSMBSetupExecutionContract() throws {
-        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+        let runner = try scriptSource("Scripts/run-q0-product-transaction.sh")
+        let acl = try scriptSource("Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift")
+        let appProof = try scriptSource("Sources/PXEServiceKit/WindowsSMBAppVerification.swift")
+        let bootstrap = try scriptSource("Tools/WinPEBootstrap/src/main.rs")
+        let session = try scriptSource("Sources/PXEServiceKit/WindowsInstallSessionManager.swift")
 
-        #expect(source.contains("authenticated SMB Setup execute permission verified"))
+        #expect(runner.contains("authenticated SMB Setup execute permission verified"))
+        #expect(acl.contains("case readExecutableFile"))
+        #expect(acl.contains("ACL_READ_DATA, ACL_EXECUTE"))
+        #expect(acl.contains("ACL_READ_SECURITY, ACL_SYNCHRONIZE"))
+        #expect(appProof.contains("Darwin.access(setupExecutable.path, X_OK)"))
+        #expect(bootstrap.contains("GENERIC_READ | GENERIC_EXECUTE"))
+        #expect(bootstrap.contains("CreateFileW("))
+        #expect(session.components(separatedBy: " --host ").count == 2)
     }
 
     @Test("Pass 03 manifest writer cannot force PASS over missing live evidence")

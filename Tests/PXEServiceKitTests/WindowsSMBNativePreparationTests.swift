@@ -363,12 +363,35 @@ struct WindowsSMBNativePreparationTests {
             userID: getuid(),
             generatedUUID: UUID(uuid: rawUUID)
         )
-        let grants = [MacOSWindowsSMBACLGrant(directory: root, access: .readDirectory)]
+        let dataFile = root.appendingPathComponent("install.wim")
+        let executableFile = root.appendingPathComponent("setup.exe")
+        try Data("data".utf8).write(to: dataFile)
+        try Data("executable".utf8).write(to: executableFile)
+        // The owner class has no read/execute bits. This makes the direct UUID
+        // ACE, rather than the test process's POSIX owner mode, authoritative.
+        #expect(chmod(dataFile.path, mode_t(0o004)) == 0)
+        #expect(chmod(executableFile.path, mode_t(0o005)) == 0)
+        #expect(access(dataFile.path, R_OK) == -1)
+        #expect(access(executableFile.path, R_OK | X_OK) == -1)
+        let grants = try MacOSWindowsSMBSessionACL.publicationGrants(at: root)
+        #expect(grants.count == 3)
+        #expect(grants.first?.item.path == root.path)
+        #expect(grants.first?.access == .readDirectory)
+        #expect(grants.contains { $0.item.path == dataFile.path && $0.access == .readFile })
+        #expect(grants.contains {
+            $0.item.path == executableFile.path && $0.access == .readExecutableFile
+        })
         let manager = MacOSWindowsSMBSessionACL()
 
         try manager.install(identity: identity, grants: grants)
+        #expect(access(dataFile.path, R_OK) == 0)
+        #expect(access(executableFile.path, R_OK | X_OK) == 0)
+        #expect(access(dataFile.path, W_OK) == -1)
+        #expect(access(executableFile.path, W_OK) == -1)
         try manager.install(identity: identity, grants: grants)
         try manager.remove(identity: identity, grants: grants)
+        #expect(access(dataFile.path, R_OK) == -1)
+        #expect(access(executableFile.path, R_OK | X_OK) == -1)
         try manager.remove(identity: identity, grants: grants)
     }
 }

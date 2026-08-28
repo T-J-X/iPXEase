@@ -375,6 +375,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     }
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
+    private var roleAccountGrants: [UUID: [MacOSWindowsSMBACLGrant]] = [:]
     private var pendingAppVerifications: [UUID: PendingAppVerification] = [:]
 
     public init(runner: any CommandRunning = FoundationCommandRunner()) {
@@ -419,12 +420,21 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             claimedClientPublicKey: nil
         )
 
-        let grants = Self.aclGrants(for: brokerConfiguration)
+        var grants: [MacOSWindowsSMBACLGrant] = []
         var identity: MacOSWindowsSMBRoleAccountIdentity?
         do {
             let created = try await roleAccounts.activate(principal: principal, password: password)
             identity = created
+            grants = try Self.aclGrants(for: brokerConfiguration)
             try sessionACL.install(identity: created, grants: grants)
+            let directoryCount = grants.count {
+                $0.access == .traverse || $0.access == .readDirectory
+            }
+            let executableFileCount = grants.count { $0.access == .readExecutableFile }
+            let readFileCount = grants.count { $0.access == .readFile }
+            Self.logger.notice(
+                "session-scoped SMB ACL verified directories=\(directoryCount, privacy: .public) readFiles=\(readFileCount, privacy: .public) executableFiles=\(executableFileCount, privacy: .public) rights=read-execute-no-write"
+            )
             await credentials.insert(record, for: request.sessionID)
             let admission = try WindowsSMBSessionAdmission(
                 sessionID: request.sessionID,
@@ -436,6 +446,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 requirements: request.requirements
             )
             roleAccountIdentities[request.sessionID] = created
+            roleAccountGrants[request.sessionID] = grants
             return admission
         } catch {
             if let identity { try? sessionACL.remove(identity: identity, grants: grants) }
@@ -474,11 +485,18 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 identity = try roleAccounts.identity(for: admission.principal)
             }
         }
+        let retainedGrants = roleAccountGrants.removeValue(forKey: admission.sessionID)
         if let brokerConfiguration, let identity {
             outcome.attempt {
+                let grants: [MacOSWindowsSMBACLGrant]
+                if let retainedGrants {
+                    grants = retainedGrants
+                } else {
+                    grants = try Self.aclGrants(for: brokerConfiguration)
+                }
                 try sessionACL.remove(
                     identity: identity,
-                    grants: Self.aclGrants(for: brokerConfiguration)
+                    grants: grants
                 )
             }
         }
@@ -1188,10 +1206,10 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
 
     private static func aclGrants(
         for configuration: WindowsSMBCredentialBrokerConfiguration
-    ) -> [MacOSWindowsSMBACLGrant] {
+    ) throws -> [MacOSWindowsSMBACLGrant] {
         configuration.sourceTraversalRoots.map {
-            MacOSWindowsSMBACLGrant(directory: $0, access: .traverse)
-        } + [MacOSWindowsSMBACLGrant(directory: configuration.aclRoot, access: .readDirectory)]
+            MacOSWindowsSMBACLGrant(item: $0, access: .traverse)
+        } + (try MacOSWindowsSMBSessionACL.publicationGrants(at: configuration.aclRoot))
     }
 
     private static func isProviderPrincipal(_ principal: String) -> Bool {
