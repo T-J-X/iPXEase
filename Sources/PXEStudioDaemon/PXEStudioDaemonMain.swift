@@ -264,7 +264,20 @@ struct PXEStudioDaemonMain {
             WindowsSMBVerificationMountRequest.self,
             from: requestData
         )
-        var passwordData = try FileHandle.standardInput.read(upToCount: 257) ?? Data()
+        var passwordData = Data()
+        defer {
+            if !passwordData.isEmpty {
+                passwordData.resetBytes(in: passwordData.startIndex..<passwordData.endIndex)
+            }
+        }
+        while passwordData.count < 257 {
+            var chunk = try FileHandle.standardInput.read(
+                upToCount: 257 - passwordData.count
+            ) ?? Data()
+            guard !chunk.isEmpty else { break }
+            passwordData.append(chunk)
+            chunk.resetBytes(in: chunk.startIndex..<chunk.endIndex)
+        }
         let result = try WindowsSMBVerificationMountProcess.mount(
             request: request,
             passwordData: &passwordData
