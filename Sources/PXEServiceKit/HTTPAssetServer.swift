@@ -737,53 +737,86 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         telemetryToken: HTTPTransferTelemetryToken?,
         context: ChannelHandlerContext
     ) {
-        let allocator = context.channel.allocator
-        func next(offset: Int64) {
-            let remaining = end - offset
-            guard remaining > 0 else {
-                finish(
-                    keepAlive: keepAlive,
-                    fileHandle: fileHandle,
-                    telemetryToken: telemetryToken,
-                    bytesTransferred: end - start,
-                    context: context
-                )
-                return
-            }
-            let byteCount = Int(min(Int64(Self.streamingChunkBytes), remaining))
-            Self.streamingIO.read(
+        let boundContext = NIOLoopBound(context, eventLoop: context.eventLoop)
+        streamFileChunk(
+            fileHandle: fileHandle,
+            start: start,
+            end: end,
+            offset: start,
+            keepAlive: keepAlive,
+            telemetryToken: telemetryToken,
+            context: boundContext
+        )
+    }
+
+    /// `NonBlockingFileIO` completion closures are `@Sendable` in the current
+    /// NIO surface. Preserve the handler's event-loop confinement explicitly
+    /// instead of capturing a non-Sendable `ChannelHandlerContext` or a local
+    /// recursive function across those closures.
+    private func streamFileChunk(
+        fileHandle: NIOFileHandle,
+        start: Int64,
+        end: Int64,
+        offset: Int64,
+        keepAlive: Bool,
+        telemetryToken: HTTPTransferTelemetryToken?,
+        context: NIOLoopBound<ChannelHandlerContext>
+    ) {
+        let channelContext = context.value
+        let remaining = end - offset
+        guard remaining > 0 else {
+            finish(
+                keepAlive: keepAlive,
                 fileHandle: fileHandle,
-                fromOffset: offset,
-                byteCount: byteCount,
-                allocator: allocator,
-                eventLoop: context.eventLoop
-            ).whenComplete { result in
-                switch result {
-                case .success(var buffer):
-                    guard buffer.readableBytes > 0 else {
-                        // A short read at EOF ends the stream with what was
-                        // actually transferred.
-                        self.finish(
-                            keepAlive: keepAlive,
-                            fileHandle: fileHandle,
-                            telemetryToken: telemetryToken,
-                            bytesTransferred: offset - start,
-                            context: context
-                        )
-                        return
-                    }
-                    let advanced = Int64(buffer.readableBytes)
-                    context.writeAndFlush(self.wrapOutboundOut(.body(.byteBuffer(buffer)))).whenComplete { _ in
-                        next(offset: offset + advanced)
-                    }
-                case .failure:
-                    try? fileHandle.close()
-                    telemetryToken?.finish(succeeded: false, bytesTransferred: 0)
-                    context.close(promise: nil)
+                telemetryToken: telemetryToken,
+                bytesTransferred: end - start,
+                context: channelContext
+            )
+            return
+        }
+        let byteCount = Int(min(Int64(Self.streamingChunkBytes), remaining))
+        Self.streamingIO.read(
+            fileHandle: fileHandle,
+            fromOffset: offset,
+            byteCount: byteCount,
+            allocator: channelContext.channel.allocator,
+            eventLoop: channelContext.eventLoop
+        ).whenComplete { [self] result in
+            let channelContext = context.value
+            switch result {
+            case .success(let buffer):
+                guard buffer.readableBytes > 0 else {
+                    // A short read at EOF ends the stream with what was
+                    // actually transferred.
+                    finish(
+                        keepAlive: keepAlive,
+                        fileHandle: fileHandle,
+                        telemetryToken: telemetryToken,
+                        bytesTransferred: offset - start,
+                        context: channelContext
+                    )
+                    return
                 }
+                let advanced = Int64(buffer.readableBytes)
+                channelContext.writeAndFlush(
+                    wrapOutboundOut(.body(.byteBuffer(buffer)))
+                ).whenComplete { [self] _ in
+                    streamFileChunk(
+                        fileHandle: fileHandle,
+                        start: start,
+                        end: end,
+                        offset: offset + advanced,
+                        keepAlive: keepAlive,
+                        telemetryToken: telemetryToken,
+                        context: context
+                    )
+                }
+            case .failure:
+                try? fileHandle.close()
+                telemetryToken?.finish(succeeded: false, bytesTransferred: 0)
+                channelContext.close(promise: nil)
             }
         }
-        next(offset: start)
     }
 
     private func finish(

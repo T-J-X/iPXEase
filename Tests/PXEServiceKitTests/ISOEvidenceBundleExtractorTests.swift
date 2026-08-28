@@ -191,7 +191,7 @@ struct ISOEvidenceBundleExtractorTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        await #expect(throws: ISOEvidenceBundleExtractor.ExtractionError.notISO9660) {
+        #expect(throws: ISOEvidenceBundleExtractor.ExtractionError.notISO9660) {
             _ = try ISOEvidenceBundleExtractor.extract(
                 from: handle,
                 filename: "not-an-iso.bin",

@@ -325,7 +325,7 @@ struct SourceObservationMountedClassificationTests {
         // the second layer behind it).
         let replacement = fixture.parentRoot.appendingPathComponent("replacement.iso")
         try Data(contentsOf: fixture.observedISO).write(to: replacement)
-        try FileManager.default.replaceItemAt(
+        _ = try FileManager.default.replaceItemAt(
             fixture.observedISO,
             withItemAt: replacement
         )

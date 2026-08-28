@@ -85,6 +85,16 @@ public struct DaemonWindowsSMBSessionPreparation: Codable, Sendable, Equatable {
             throw ServiceError.invalidConfiguration("The privileged Windows SMB preparation identities differ.")
         }
     }
+
+    public func validate() throws {
+        try admission.validate()
+        try credentialHandoff.validate()
+        guard admission.sessionID == credentialHandoff.sessionID else {
+            throw ServiceError.invalidConfiguration(
+                "The privileged Windows SMB preparation identities differ."
+            )
+        }
+    }
 }
 
 public struct DaemonWindowsSMBSessionRevokePayload: Codable, Sendable, Equatable {
@@ -107,7 +117,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         category: "privileged-session"
     )
 
-    private struct ActiveSession: Sendable {
+    private struct OwnedSession: Sendable {
         let ownerUserID: UInt32
         let provider: MacOSLocalWindowsSMBSessionAdmissionProvider
         let shareManager: TemporarySMBShareManager
@@ -117,36 +127,45 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     }
 
     private let thirdPartyRoot: URL
+    private let verificationMounterExecutable: URL
     private let smbServiceController: any WindowsSMBServiceControlling
     private let runtimeRoot = URL(
         fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB",
         isDirectory: true
     )
-    private var sessions: [UUID: ActiveSession] = [:]
+    private var pendingSessions: [UUID: OwnedSession] = [:]
+    private var sessions: [UUID: OwnedSession] = [:]
     private var expiryTasks: [UUID: Task<Void, Never>] = [:]
     private var preparationInFlight = false
 
-    public init(thirdPartyRoot: URL) {
+    public init(
+        thirdPartyRoot: URL,
+        verificationMounterExecutable: URL
+    ) {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
+        self.verificationMounterExecutable = verificationMounterExecutable.standardizedFileURL
         self.smbServiceController = MacOSSMBServiceController()
     }
 
     init(
         thirdPartyRoot: URL,
+        verificationMounterExecutable: URL,
         smbServiceController: any WindowsSMBServiceControlling
     ) {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
+        self.verificationMounterExecutable = verificationMounterExecutable.standardizedFileURL
         self.smbServiceController = smbServiceController
     }
 
-    public func prepare(
+    public func beginPreparation(
         _ payload: DaemonWindowsSMBSessionPreparePayload,
         ownerUserID: UInt32,
         ownerDataRoot: URL
-    ) async throws -> DaemonWindowsSMBSessionPreparation {
+    ) async throws -> DaemonWindowsSMBVerificationChallenge {
         guard geteuid() == 0,
               ownerUserID > 0,
               sessions.isEmpty,
+              pendingSessions.isEmpty,
               !preparationInFlight else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
@@ -236,13 +255,12 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 for: .seconds(PrivilegedWindowsSMBTiming.shareActivationStabilizationSeconds)
             )
             Self.logger.notice("APFS snapshot SMB share stabilization completed")
-            try await localProvider.verifyActiveShare(admitted)
-            let handoff = try await localProvider.createCredentialHandoff(for: admitted)
-            let result = try DaemonWindowsSMBSessionPreparation(
-                admission: admitted,
-                credentialHandoff: handoff
+            let challenge = try await localProvider.beginAppAttributedVerification(
+                admitted,
+                ownerUserID: ownerUserID,
+                mounterExecutable: verificationMounterExecutable
             )
-            sessions[payload.sessionID] = ActiveSession(
+            pendingSessions[payload.sessionID] = OwnedSession(
                 ownerUserID: ownerUserID,
                 provider: localProvider,
                 shareManager: localShareManager,
@@ -250,9 +268,12 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 runtimeRoot: paths.sessionRoot,
                 ledgerURL: paths.ledgerURL
             )
-            scheduleExpiry(sessionID: payload.sessionID, expiresAt: payload.expiresAt)
-            return result
+            scheduleExpiry(sessionID: payload.sessionID, expiresAt: challenge.expiresAt)
+            return challenge
         } catch {
+            if let admission, let provider {
+                try? await provider.cancelAppAttributedVerification(for: admission)
+            }
             if let shareManager { try? await shareManager.removeShare(named: payload.shareName) }
             // `release` is intentionally unconditional. If acquisition failed
             // while restoring launchd state, this idempotent retry completes
@@ -267,12 +288,53 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         }
     }
 
+    public func completePreparation(
+        _ payload: DaemonWindowsSMBSessionCompletePayload,
+        ownerUserID: UInt32
+    ) async throws -> DaemonWindowsSMBSessionPreparation {
+        try payload.validate()
+        guard let session = pendingSessions[payload.admission.sessionID],
+              session.ownerUserID == ownerUserID,
+              session.admission == payload.admission else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+
+        do {
+            try await session.provider.completeAppAttributedVerification(
+                payload.admission,
+                proof: payload.proof
+            )
+            let handoff = try await session.provider.createCredentialHandoff(
+                for: payload.admission
+            )
+            let result = try DaemonWindowsSMBSessionPreparation(
+                admission: payload.admission,
+                credentialHandoff: handoff
+            )
+            pendingSessions.removeValue(forKey: payload.admission.sessionID)
+            sessions[payload.admission.sessionID] = session
+            scheduleExpiry(
+                sessionID: payload.admission.sessionID,
+                expiresAt: payload.admission.expiresAt
+            )
+            return result
+        } catch {
+            do {
+                try await clean(sessionID: payload.admission.sessionID, session: session)
+            } catch {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            throw error
+        }
+    }
+
     public func revoke(
         _ payload: DaemonWindowsSMBSessionRevokePayload,
         ownerUserID: UInt32
     ) async throws {
         try payload.validate()
-        guard let session = sessions[payload.admission.sessionID],
+        guard let session = sessions[payload.admission.sessionID]
+                ?? pendingSessions[payload.admission.sessionID],
               session.ownerUserID == ownerUserID,
               session.admission == payload.admission else {
             // An absent exact session is idempotently clean. Never adopt or
@@ -283,7 +345,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     }
 
     public func stopAll(ownerUserID: UInt32? = nil) async {
-        let targets = sessions
+        let allSessions = pendingSessions.merging(sessions) { pending, _ in pending }
+        let targets = allSessions
             .filter { ownerUserID == nil || $0.value.ownerUserID == ownerUserID }
             .sorted { $0.key.uuidString < $1.key.uuidString }
         for (sessionID, session) in targets {
@@ -291,9 +354,11 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         }
     }
 
-    private func clean(sessionID: UUID, session: ActiveSession) async throws {
+    private func clean(sessionID: UUID, session: OwnedSession) async throws {
         expiryTasks.removeValue(forKey: sessionID)?.cancel()
         var failed = false
+        do { try await session.provider.cancelAppAttributedVerification(for: session.admission) }
+        catch { failed = true }
         do { try await session.shareManager.removeShare(named: session.admission.shareName) }
         catch { failed = true }
         do { try await smbServiceController.release(sessionID: sessionID) }
@@ -308,18 +373,26 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 try FileManager.default.removeItem(at: session.ledgerURL)
             }
         } catch { failed = true }
-        if !failed { sessions.removeValue(forKey: sessionID) }
+        if !failed {
+            pendingSessions.removeValue(forKey: sessionID)
+            sessions.removeValue(forKey: sessionID)
+        }
         guard !failed else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
     }
 
     private func scheduleExpiry(sessionID: UUID, expiresAt: Date) {
+        expiryTasks.removeValue(forKey: sessionID)?.cancel()
         let delay = max(0, expiresAt.timeIntervalSinceNow)
         expiryTasks[sessionID] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self,
-                  let session = await self.sessions[sessionID] else { return }
-            try? await self.clean(sessionID: sessionID, session: session)
+            guard !Task.isCancelled, let self else { return }
+            await self.expire(sessionID: sessionID)
         }
+    }
+
+    private func expire(sessionID: UUID) async {
+        guard let session = pendingSessions[sessionID] ?? sessions[sessionID] else { return }
+        try? await clean(sessionID: sessionID, session: session)
     }
 
     private func validateSource(

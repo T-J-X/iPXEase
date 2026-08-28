@@ -1,12 +1,13 @@
 import Foundation
 
 public struct BackendCapabilities: Codable, Sendable, Equatable {
-    /// v20 makes the descriptor mutation/publication capability explicit:
+    /// v21 adds the app-attributed protected Windows SMB verification phase.
+    /// v20 made the descriptor mutation/publication capability explicit:
     /// current source reconciliation and referenced preparation require a
     /// validated LibrarySourceLease. v19 remains a historical wire value in
     /// persisted envelopes, but is not accepted by the current helper.
-    public static let protocolVersion = 20
-    public static let previousProtocolVersion = 19
+    public static let protocolVersion = 21
+    public static let previousProtocolVersion = 20
     public var negotiatedVersion: Int
     public var supportsProxyDHCP: Bool
     public var supportsWindowsSMB: Bool

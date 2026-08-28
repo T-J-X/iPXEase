@@ -1773,7 +1773,7 @@ struct DaemonXPCV2Tests {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let payload = DaemonXPCRequestPayload.snapshot(.init())
 
-        #expect(BackendCapabilities.protocolVersion == 20)
+        #expect(BackendCapabilities.protocolVersion == 21)
 
         let priorVersion = DaemonXPCRequest(
             protocolVersion: 18,

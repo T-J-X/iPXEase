@@ -788,7 +788,7 @@ func catalogSchemaTwentySessionInsightMigrationRollbackAndRecovery() async throw
         probableCause: "The client never requested a boot script.",
         confidence: 0.4
     )
-    var session = ClientSession(
+    let session = ClientSession(
         client: ClientIdentity(macAddress: try MACAddress("02:00:00:00:00:20")),
         startedAt: Date(timeIntervalSince1970: 1_900_000_001),
         stage: .failed,

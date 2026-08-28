@@ -41,6 +41,11 @@ struct PXEStudioDaemonMain {
     static func main() async {
         do {
             let arguments = Array(CommandLine.arguments.dropFirst())
+            if arguments.count == 2,
+               arguments[0] == "--windows-smb-verification-mount" {
+                try runWindowsSMBVerificationMount(encodedRequest: arguments[1])
+                return
+            }
             // Phase A step 3: the privileged daemon becomes a data-plane
             // runner. Activation is gated on the --runner-only launch argument
             // so the default XPC lane keeps the full control plane until the
@@ -56,7 +61,12 @@ struct PXEStudioDaemonMain {
                     )
                 )
                 let windowsSMBCoordinator = thirdPartyRoot.map {
-                    PrivilegedWindowsSMBSessionCoordinator(thirdPartyRoot: $0)
+                    PrivilegedWindowsSMBSessionCoordinator(
+                        thirdPartyRoot: $0,
+                        verificationMounterExecutable: URL(
+                            fileURLWithPath: CommandLine.arguments[0]
+                        )
+                    )
                 }
                 try await runtime.cleanUpOrphanedShares()
                 let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
@@ -92,10 +102,31 @@ struct PXEStudioDaemonMain {
                                 )
                             }
                             do {
-                                let result = try await windowsSMBCoordinator.prepare(
+                                let result = try await windowsSMBCoordinator.beginPreparation(
                                     payload,
                                     ownerUserID: client.effectiveUserIdentifier,
                                     ownerDataRoot: ownerRoot
+                                )
+                                return .success(
+                                    for: request,
+                                    payload: .windowsSMBSessionVerificationRequired(result)
+                                )
+                            } catch {
+                                return .failure(for: request, error: windowsSMBError(error))
+                            }
+                        case .completeWindowsSMBSession(let payload):
+                            guard let windowsSMBCoordinator else {
+                                return .failure(
+                                    for: request,
+                                    error: windowsSMBError(
+                                        WindowsSMBSessionAdmissionFailure.providerUnavailable
+                                    )
+                                )
+                            }
+                            do {
+                                let result = try await windowsSMBCoordinator.completePreparation(
+                                    payload,
+                                    ownerUserID: client.effectiveUserIdentifier
                                 )
                                 return .success(
                                     for: request,
@@ -173,6 +204,7 @@ struct PXEStudioDaemonMain {
                              .stopTestClient, .testClientStatus, .listServiceEvents,
                              .migrateDataRoot, .installMiniTFTPPayload,
                              .clearMiniTFTPPayload, .prepareWindowsSMBSession,
+                             .completeWindowsSMBSession,
                              .revokeWindowsSMBSession:
                             .failure(
                                 for: request,
@@ -217,6 +249,27 @@ struct PXEStudioDaemonMain {
 
         With no explicit mode the helper hosts its authenticated XPC control service but starts no network listeners.
         """
+    }
+
+    private static func runWindowsSMBVerificationMount(
+        encodedRequest: String
+    ) throws {
+        guard let requestData = Data(base64Encoded: encodedRequest),
+              requestData.count <= 16 * 1_024 else {
+            throw ServiceError.invalidConfiguration(
+                "The Windows SMB verification mount request encoding is invalid."
+            )
+        }
+        let request = try JSONDecoder().decode(
+            WindowsSMBVerificationMountRequest.self,
+            from: requestData
+        )
+        var passwordData = try FileHandle.standardInput.read(upToCount: 257) ?? Data()
+        let result = try WindowsSMBVerificationMountProcess.mount(
+            request: request,
+            passwordData: &passwordData
+        )
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result))
     }
 
     private static func operatorDataRoot(userIdentifier: UInt32) -> URL? {

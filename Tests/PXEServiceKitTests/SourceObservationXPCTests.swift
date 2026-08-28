@@ -65,13 +65,13 @@ struct SourceObservationXPCTests {
         }
     }
 
-    @Test("reconciliation uses the long descriptor lane and protocol v20")
+    @Test("reconciliation uses the long descriptor lane and current protocol")
     func timeoutAdmissionAndVersion() throws {
         let request = DaemonXPCRequest(
             issuedAt: timestamp,
             payload: .reconcileLibrarySourceObservation(reconciliationRequest())
         )
-        #expect(BackendCapabilities.protocolVersion == 20)
+        #expect(BackendCapabilities.protocolVersion == 21)
         #expect(request.kind.workClass == .importDescriptor)
         #expect(request.deadline.timeIntervalSince(request.issuedAt) == 7_200)
         try request.validate(at: timestamp)

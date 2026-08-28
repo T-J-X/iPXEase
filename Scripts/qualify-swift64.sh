@@ -91,16 +91,16 @@ capture() {
 xcode_version_output="$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version 2>&1)" || fail "Unable to query Xcode version"
 print -r -- "$xcode_version_output" > "$evidence_dir/xcode-version.txt"
 if ! print -r -- "$xcode_version_output" | /usr/bin/grep -Fqx "Xcode 27.0" ||
-   ! print -r -- "$xcode_version_output" | /usr/bin/grep -Fqx "Build version 27A5237l"; then
-  print -u2 -- "Expected Xcode beta 5 build 27A5237l. Received:"
+   ! print -r -- "$xcode_version_output" | /usr/bin/grep -Fqx "Build version 27A5252f"; then
+  print -u2 -- "Expected Xcode beta 6 build 27A5252f. Received:"
   print -u2 -- "$xcode_version_output"
   exit 69
 fi
 
 swift_version_output="$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcrun swift --version 2>&1)" || fail "Unable to query Swift compiler identity"
 print -r -- "$swift_version_output" > "$evidence_dir/swift-version.txt"
-if ! print -r -- "$swift_version_output" | /usr/bin/grep -Fq "Apple Swift version 6.4 (swiftlang-6.4.0.30.4"; then
-  print -u2 -- "Expected Apple Swift 6.4 swiftlang-6.4.0.30.4. Received:"
+if ! print -r -- "$swift_version_output" | /usr/bin/grep -Fq "Apple Swift version 6.4 (swiftlang-6.4.0.33.1 clang-2100.3.33.1)"; then
+  print -u2 -- "Expected Apple Swift 6.4 swiftlang-6.4.0.33.1 / clang-2100.3.33.1. Received:"
   print -u2 -- "$swift_version_output"
   exit 69
 fi

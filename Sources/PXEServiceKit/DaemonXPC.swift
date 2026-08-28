@@ -47,6 +47,7 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case installMiniTFTPPayload
     case clearMiniTFTPPayload
     case prepareWindowsSMBSession
+    case completeWindowsSMBSession
     case revokeWindowsSMBSession
 }
 
@@ -270,6 +271,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case installMiniTFTPPayload(DaemonMiniTFTPPayloadInstall)
     case clearMiniTFTPPayload
     case prepareWindowsSMBSession(DaemonWindowsSMBSessionPreparePayload)
+    case completeWindowsSMBSession(DaemonWindowsSMBSessionCompletePayload)
     case revokeWindowsSMBSession(DaemonWindowsSMBSessionRevokePayload)
 
     public var kind: DaemonXPCRequestKind {
@@ -317,6 +319,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .installMiniTFTPPayload: .installMiniTFTPPayload
         case .clearMiniTFTPPayload: .clearMiniTFTPPayload
         case .prepareWindowsSMBSession: .prepareWindowsSMBSession
+        case .completeWindowsSMBSession: .completeWindowsSMBSession
         case .revokeWindowsSMBSession: .revokeWindowsSMBSession
         }
     }
@@ -330,6 +333,7 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .installRecipePack: 120
         case .installMiniTFTPPayload: 120
         case .prepareWindowsSMBSession: 600
+        case .completeWindowsSMBSession: 120
         case .diagnostics: 120
         default: 30
         }
@@ -379,6 +383,7 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case dataRootMigrated(PXECore.DataRootMigrationResult)
     case miniTFTPPayloadInstalled(PXECore.MiniTFTPPayloadInstallResult)
     case miniTFTPPayloadCleared
+    case windowsSMBSessionVerificationRequired(DaemonWindowsSMBVerificationChallenge)
     case windowsSMBSessionPrepared(DaemonWindowsSMBSessionPreparation)
     case windowsSMBSessionRevoked
 
@@ -426,7 +431,8 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .dataRootMigrated: .migrateDataRoot
         case .miniTFTPPayloadInstalled: .installMiniTFTPPayload
         case .miniTFTPPayloadCleared: .clearMiniTFTPPayload
-        case .windowsSMBSessionPrepared: .prepareWindowsSMBSession
+        case .windowsSMBSessionVerificationRequired: .prepareWindowsSMBSession
+        case .windowsSMBSessionPrepared: .completeWindowsSMBSession
         case .windowsSMBSessionRevoked: .revokeWindowsSMBSession
         }
     }
@@ -544,12 +550,13 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .clearMiniTFTPPayload:
             break
         case .prepareWindowsSMBSession(let payload): try payload.validate()
+        case .completeWindowsSMBSession(let payload): try payload.validate()
         case .revokeWindowsSMBSession(let payload): try payload.validate()
         default: break
         }
     }
 
-    /// Applies the current v20 capability gate after ordinary envelope and
+    /// Applies the current v21 capability gate after ordinary envelope and
     /// payload decoding. Historical records may decode an absent lease, but a
     /// live descriptor mutation must not execute without one.
     public func validateCurrentSourceLeaseMutation(at now: Date = Date()) throws {
@@ -944,6 +951,24 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try result.validate(commandID: request.commandID, imageID: mutationRequest.imageID)
                 try validateImageLocationMutationResult {
                     try result.validate(commandID: request.commandID, for: mutationRequest)
+                }
+            case (
+                .prepareWindowsSMBSession(let preparationRequest),
+                .windowsSMBSessionVerificationRequired(let challenge)
+            ):
+                try challenge.validate()
+                guard challenge.admission.sessionID == preparationRequest.sessionID,
+                      challenge.admission.shareName == preparationRequest.shareName,
+                      challenge.admission.clientBinding == preparationRequest.clientBinding else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+            case (
+                .completeWindowsSMBSession(let completionRequest),
+                .windowsSMBSessionPrepared(let preparation)
+            ):
+                try preparation.validate()
+                guard preparation.admission == completionRequest.admission else {
+                    throw DaemonXPCContractError.kindMismatch
                 }
             default:
                 break
@@ -1527,7 +1552,8 @@ extension DaemonXPCRequestKind {
              .acceptQualificationEvidence, .revokeQualificationEvidence,
              .launchTestClient, .stopTestClient, .migrateDataRoot,
              .installMiniTFTPPayload, .clearMiniTFTPPayload,
-             .prepareWindowsSMBSession, .revokeWindowsSMBSession: .mutation
+             .prepareWindowsSMBSession, .completeWindowsSMBSession,
+             .revokeWindowsSMBSession: .mutation
         case .testClientStatus: .control
         }
     }

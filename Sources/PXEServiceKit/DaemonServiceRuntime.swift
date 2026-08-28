@@ -727,7 +727,8 @@ public actor DaemonServiceRuntime {
                 throw ServiceError.invalidConfiguration(
                     "Source-observation reconciliation requires the dedicated read-only file-handle XPC method."
                 )
-            case .prepareWindowsSMBSession, .revokeWindowsSMBSession:
+            case .prepareWindowsSMBSession, .completeWindowsSMBSession,
+                 .revokeWindowsSMBSession:
                 throw ServiceError.invalidConfiguration(
                     "Authenticated Windows SMB sessions must be prepared by the privileged helper."
                 )

@@ -368,8 +368,13 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         subsystem: "dev.pxestudio.smb",
         category: "session-admission"
     )
+    private struct PendingAppVerification: Sendable {
+        let challenge: DaemonWindowsSMBVerificationChallenge
+        let expectedDigests: [UUID: Data]
+    }
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
+    private var pendingAppVerifications: [UUID: PendingAppVerification] = [:]
 
     public init(runner: any CommandRunning = FoundationCommandRunner()) {
         self.runner = runner
@@ -456,8 +461,10 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         guard Self.isProviderPrincipal(admission.principal) else {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
-        _ = await credentials.remove(for: admission.sessionID)
         var outcome = WindowsSMBCleanupOutcome()
+        do { try await cancelAppAttributedVerification(for: admission) }
+        catch { outcome.recordFailure() }
+        _ = await credentials.remove(for: admission.sessionID)
         var identity: MacOSWindowsSMBRoleAccountIdentity?
         if let retained = roleAccountIdentities.removeValue(forKey: admission.sessionID) {
             identity = retained
@@ -491,6 +498,217 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             self.broker = nil
         }
         try outcome.requireComplete()
+    }
+
+    /// Begins the macOS 27 verification split. The privileged helper retains
+    /// the one-time password, launches only its own signed executable in the
+    /// caller's audit session to mount SMB, verifies negotiated security and
+    /// topology, then returns a non-secret content challenge for the GUI app.
+    public func beginAppAttributedVerification(
+        _ admission: WindowsSMBSessionAdmission,
+        ownerUserID: UInt32,
+        mounterExecutable: URL
+    ) async throws -> DaemonWindowsSMBVerificationChallenge {
+        guard geteuid() == 0,
+              ownerUserID > 0,
+              pendingAppVerifications[admission.sessionID] == nil,
+              let record = await credentials.record(for: admission.sessionID),
+              let brokerConfiguration,
+              record.principal == admission.principal,
+              record.shareName == admission.shareName,
+              record.serverAddress == brokerConfiguration.address.rawValue else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+
+        let challengeID = UUID()
+        let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(admission.sessionID.uuidString, isDirectory: true)
+        let challenge: DaemonWindowsSMBVerificationChallenge
+        let expectedDigests: [UUID: Data]
+        do {
+            let expected = try WindowsSMBAppVerificationContract.requiredRelativePaths.map {
+                relativePath -> (DaemonWindowsSMBReadProbeChallenge, Data) in
+                let sourceFile = brokerConfiguration.aclRoot
+                    .appendingPathComponent(relativePath)
+                var metadata = stat()
+                guard lstat(sourceFile.path, &metadata) == 0,
+                      metadata.st_mode & S_IFMT == S_IFREG,
+                      (1...WindowsSMBAppVerificationContract.maximumProbeBytes)
+                        .contains(metadata.st_size) else {
+                    throw WindowsSMBPreparationFailure(stage: .bcdRead)
+                }
+                let digest = try WindowsSMBVerificationFileDigester.digest(
+                    at: sourceFile,
+                    expectedByteCount: metadata.st_size,
+                    noFollow: true
+                )
+                let probe = try DaemonWindowsSMBReadProbeChallenge(
+                    probeID: UUID(),
+                    relativePath: relativePath,
+                    byteCount: metadata.st_size
+                )
+                return (probe, digest)
+            }
+            let expiration = min(
+                admission.expiresAt,
+                Date().addingTimeInterval(WindowsSMBAppVerificationContract.challengeLifetime)
+            )
+            challenge = try DaemonWindowsSMBVerificationChallenge(
+                challengeID: challengeID,
+                admission: admission,
+                mountPoint: mountPoint,
+                readProbes: expected.map { $0.0 },
+                writeProbeRelativePath: WindowsSMBAppVerificationContract.writeProbePath(
+                    challengeID: challengeID
+                ),
+                expiresAt: expiration
+            )
+            expectedDigests = Dictionary(
+                uniqueKeysWithValues: expected.map { ($0.0.probeID, $0.1) }
+            )
+        } catch let failure as WindowsSMBPreparationFailure {
+            throw failure
+        } catch {
+            throw WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+
+        var mounted = false
+        do {
+            try Self.prepareVerificationRoot(WindowsSMBAppVerificationContract.verificationRoot)
+            try Self.prepareUserVerificationMountPoint(
+                mountPoint,
+                ownerUserID: ownerUserID
+            )
+            try Self.validateMounterExecutable(mounterExecutable)
+            guard let inputRunner = runner as? any CommandRunningWithStandardInput else {
+                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+            }
+            let mountRequest = try WindowsSMBVerificationMountRequest(
+                admission: admission,
+                serverAddress: brokerConfiguration.address,
+                mountPoint: mountPoint,
+                ownerUserID: ownerUserID
+            )
+            let encodedRequest = try JSONEncoder().encode(mountRequest).base64EncodedString()
+            var passwordInput = Data(record.password.utf8)
+            defer {
+                passwordInput.resetBytes(in: passwordInput.startIndex..<passwordInput.endIndex)
+            }
+            let result = try await inputRunner.run(
+                executable: URL(fileURLWithPath: "/bin/launchctl"),
+                arguments: [
+                    "asuser", String(ownerUserID),
+                    "/usr/bin/sudo", "-n", "-H", "-u", "#\(ownerUserID)", "--",
+                    mounterExecutable.path,
+                    "--windows-smb-verification-mount", encodedRequest,
+                ],
+                standardInput: passwordInput,
+                timeout: .seconds(45)
+            )
+            guard result.status == 0,
+                  let mountResult = try? JSONDecoder().decode(
+                      WindowsSMBVerificationMountResult.self,
+                      from: result.standardOutput
+                  ) else {
+                Self.logger.error(
+                    "user-session SMB verification mount subprocess failed status=\(result.status, privacy: .public)"
+                )
+                throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
+            }
+            try mountResult.validate(for: mountRequest)
+            mounted = true
+
+            do { try await verifyNegotiatedSessionSecurity(at: mountPoint) }
+            catch { throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity) }
+            do {
+                try WindowsSMBClientVisibleSourceValidation.validate(at: mountPoint)
+            } catch {
+                throw WindowsSMBPreparationFailure(stage: .bcdRead)
+            }
+
+            pendingAppVerifications[admission.sessionID] = PendingAppVerification(
+                challenge: challenge,
+                expectedDigests: expectedDigests
+            )
+            Self.logger.notice(
+                "authenticated SMB app verification challenge issued probes=\(challenge.readProbes.count, privacy: .public)"
+            )
+            return challenge
+        } catch {
+            var cleanupComplete = true
+            if mounted || FileManager.default.fileExists(atPath: mountPoint.path) {
+                do { try await detachVerificationMount(at: mountPoint) }
+                catch { cleanupComplete = false }
+            }
+            if cleanupComplete,
+               FileManager.default.fileExists(atPath: mountPoint.path) {
+                do { try FileManager.default.removeItem(at: mountPoint) }
+                catch { cleanupComplete = false }
+            }
+            guard cleanupComplete else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            if let preparation = error as? WindowsSMBPreparationFailure { throw preparation }
+            if let admissionFailure = error as? WindowsSMBSessionAdmissionFailure {
+                throw admissionFailure
+            }
+            throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
+        }
+    }
+
+    /// Completes the exact challenge, compares app-observed SMB bytes against
+    /// helper-only APFS snapshot digests in constant time, and always detaches
+    /// the verification mount before credential publication can continue.
+    public func completeAppAttributedVerification(
+        _ admission: WindowsSMBSessionAdmission,
+        proof: DaemonWindowsSMBVerificationProof
+    ) async throws {
+        guard let pending = pendingAppVerifications[admission.sessionID],
+              pending.challenge.admission == admission else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+
+        var verificationFailure: Error?
+        do {
+            try proof.validate(for: pending.challenge)
+            for readProof in proof.readProofs {
+                guard let expected = pending.expectedDigests[readProof.probeID],
+                      let observed = Self.decodeLowercaseSHA256(readProof.sha256),
+                      WindowsSMBWireContract.constantTimeEqual(expected, observed) else {
+                    throw WindowsSMBPreparationFailure(stage: .bcdRead)
+                }
+            }
+        } catch let failure as WindowsSMBPreparationFailure {
+            verificationFailure = failure
+        } catch {
+            verificationFailure = WindowsSMBPreparationFailure(stage: .bcdRead)
+        }
+
+        do {
+            try await detachVerificationMount(at: pending.challenge.mountPoint)
+            try FileManager.default.removeItem(at: pending.challenge.mountPoint)
+            pendingAppVerifications.removeValue(forKey: admission.sessionID)
+        } catch {
+            Self.logger.error("app-attributed SMB verification mount cleanup failed")
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        if let verificationFailure { throw verificationFailure }
+        Self.logger.notice(
+            "app-attributed authenticated SMB content proof verified files=\(proof.readProofs.count, privacy: .public)"
+        )
+    }
+
+    /// Idempotently removes a pending app-verification mount before the share,
+    /// native SMB lease, credential, or ACL is revoked.
+    public func cancelAppAttributedVerification(
+        for admission: WindowsSMBSessionAdmission
+    ) async throws {
+        guard let pending = pendingAppVerifications[admission.sessionID] else { return }
+        try await detachVerificationMount(at: pending.challenge.mountPoint)
+        if FileManager.default.fileExists(atPath: pending.challenge.mountPoint.path) {
+            try FileManager.default.removeItem(at: pending.challenge.mountPoint)
+        }
+        pendingAppVerifications.removeValue(forKey: admission.sessionID)
     }
 
     public func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {
@@ -567,9 +785,11 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             failure = error
         }
 
+        var detached = !mounted
         if mounted {
             do {
                 try await detachVerificationMount(at: mountPoint)
+                detached = true
             } catch where failure == nil {
                 failure = error
             } catch {
@@ -578,7 +798,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 )
             }
         }
-        try? FileManager.default.removeItem(at: mountPoint)
+        if detached { try? FileManager.default.removeItem(at: mountPoint) }
         if let failure {
             if let preparation = failure as? WindowsSMBPreparationFailure { throw preparation }
             Self.logger.error("authenticated SMB verification failed with an unmapped error")
@@ -853,10 +1073,76 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             try FileManager.default.createDirectory(
                 at: root,
                 withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
+                attributes: [.posixPermissions: 0o711]
             )
         }
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o711], ofItemAtPath: root.path)
+    }
+
+    private static func prepareUserVerificationMountPoint(
+        _ mountPoint: URL,
+        ownerUserID: UInt32
+    ) throws {
+        guard !FileManager.default.fileExists(atPath: mountPoint.path),
+              let account = getpwuid(uid_t(ownerUserID)) else {
+            throw WindowsSMBSessionAdmissionFailure.clientConflict
+        }
+        let ownerGroupID = account.pointee.pw_gid
+        try FileManager.default.createDirectory(
+            at: mountPoint,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        guard chown(mountPoint.path, uid_t(ownerUserID), ownerGroupID) == 0,
+              chmod(mountPoint.path, mode_t(0o700)) == 0 else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        var metadata = stat()
+        guard lstat(mountPoint.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == uid_t(ownerUserID),
+              metadata.st_gid == ownerGroupID,
+              metadata.st_mode & (S_IRWXG | S_IRWXO) == 0 else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+
+    private static func validateMounterExecutable(_ executable: URL) throws {
+        let standardized = executable.standardizedFileURL
+        let canonical = standardized.resolvingSymlinksInPath()
+        let launchServices = standardized.deletingLastPathComponent()
+        var metadata = stat()
+        guard executable.isFileURL,
+              standardized.path == canonical.path,
+              standardized.lastPathComponent == "PXEStudioDaemon",
+              launchServices.lastPathComponent == "LaunchServices",
+              launchServices.deletingLastPathComponent().lastPathComponent == "Library",
+              lstat(standardized.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == 0,
+              metadata.st_mode & (S_IWGRP | S_IWOTH) == 0,
+              access(standardized.path, X_OK) == 0 else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+
+    private static func decodeLowercaseSHA256(_ value: String) -> Data? {
+        guard WindowsSMBAppVerificationContract.isLowercaseSHA256(value) else { return nil }
+        let characters = Array(value.utf8)
+        var result = Data(capacity: 32)
+        for index in stride(from: 0, to: characters.count, by: 2) {
+            func nibble(_ byte: UInt8) -> UInt8? {
+                switch byte {
+                case 48...57: byte - 48
+                case 97...102: byte - 87
+                default: nil
+                }
+            }
+            guard let high = nibble(characters[index]),
+                  let low = nibble(characters[index + 1]) else { return nil }
+            result.append((high << 4) | low)
+        }
+        return result
     }
 
     private static func aclGrants(

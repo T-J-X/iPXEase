@@ -20,6 +20,7 @@ public enum RunnerSurface {
         .installMiniTFTPPayload,
         .clearMiniTFTPPayload,
         .prepareWindowsSMBSession,
+        .completeWindowsSMBSession,
         .revokeWindowsSMBSession,
     ]
 
