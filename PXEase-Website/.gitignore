@@ -11,6 +11,7 @@ out/
 
 # Test, analysis, and generated evidence
 .artifacts/
+.lighthouseci/
 coverage/
 playwright-report/
 test-results/

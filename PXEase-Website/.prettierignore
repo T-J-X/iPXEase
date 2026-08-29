@@ -1,4 +1,5 @@
 .artifacts
+.lighthouseci
 .next
 coverage
 node_modules
