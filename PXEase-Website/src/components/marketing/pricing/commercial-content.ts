@@ -137,53 +137,6 @@ function sourceComparisonRows(): readonly ComparisonRow[] {
   }));
 }
 
-function rightValue(
-  plan: SourcePlan,
-  key: string,
-  unavailable = "Not included",
-): string {
-  const right = plan.rights.find((candidate) => candidate.key === key);
-
-  return right ? publishableRightValue(right) : unavailable;
-}
-
-const operationalComparisonRows: readonly ComparisonRow[] = [
-  {
-    id: "activation-transfers",
-    label: "Managed activation transfers",
-    values: {
-      trial: { value: "Not included" },
-      personal: { value: "Not included" },
-      pro: { value: "Not included" },
-      business: { value: rightValue(pricingPlans.business, "transfers") },
-    },
-  },
-  {
-    id: "support",
-    label: "Support",
-    values: {
-      trial: {
-        value: rightValue(pricingPlans.trial, "support", "Not specified"),
-      },
-      personal: {
-        value: rightValue(pricingPlans.personal, "support", "Not specified"),
-      },
-      pro: { value: rightValue(pricingPlans.pro, "support") },
-      business: { value: rightValue(pricingPlans.business, "support") },
-    },
-  },
-  {
-    id: "procurement",
-    label: "Invoice and purchase-order path",
-    values: {
-      trial: { value: "Not included" },
-      personal: { value: "Not included" },
-      pro: { value: "Not included" },
-      business: { value: rightValue(pricingPlans.business, "procurement") },
-    },
-  },
-];
-
 const fallbackPriceSources: Readonly<Record<PriceKey, SourceFallbackPrice>> = {
   trial: requireFallbackPrice(pricingPlans.trial, "trial"),
   personal: requireFallbackPrice(pricingPlans.personal, "personal-one-time"),
@@ -278,7 +231,7 @@ export const pricingPageContent: PricingPageContent = {
     introduction:
       "Compare ownership, active Macs, commercial rights, updates, organisation controls, offline use, support, and procurement.",
     caption: "Trial, Personal Perpetual, Pro, and planned Business rights.",
-    rows: [...sourceComparisonRows(), ...operationalComparisonRows],
+    rows: sourceComparisonRows(),
   },
   terms: {
     title: pricingPageCopy.termsHeading,

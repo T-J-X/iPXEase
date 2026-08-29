@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { pricingComparisonRows } from "@/content/pricing";
+
 import { businessPageContent, pricingPageContent } from "../commercial-content";
 
 describe("W03 commercial-content contract", () => {
@@ -52,6 +54,21 @@ describe("W03 commercial-content contract", () => {
         .filter((plan) => plan.id === "personal" || plan.id === "pro")
         .every((plan) => plan.action.kind === "checkout"),
     ).toBe(true);
+  });
+
+  it("projects only W03's canonical comparison rows", () => {
+    const canonicalRows = pricingComparisonRows.map((row) => ({
+      id: row.key,
+      label: row.label,
+      values: {
+        business: { value: row.values.business },
+        personal: { value: row.values.personal },
+        pro: { value: row.values.pro },
+        trial: { value: row.values.trial },
+      },
+    }));
+
+    expect(pricingPageContent.comparison.rows).toEqual(canonicalRows);
   });
 
   it("publishes visible pricing and Business FAQs with canonical metadata", () => {

@@ -185,7 +185,7 @@ describe("buildPricingPageViewModel", () => {
         "commercial",
         "updates",
         "organisation",
-        "transfers",
+        "activation-transfers",
         "offline",
         "support",
         "procurement",

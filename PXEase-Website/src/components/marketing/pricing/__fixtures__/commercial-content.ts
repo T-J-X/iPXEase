@@ -270,13 +270,13 @@ export const pricingContentFixture = {
         },
       },
       {
-        id: "transfers",
-        label: "Managed transfers",
+        id: "activation-transfers",
+        label: "Activation transfers",
         values: {
-          trial: { value: "Not included" },
-          personal: { value: "Not included" },
-          pro: { value: "Not included" },
-          business: { value: "Planned", detail: "Audited and rate limited" },
+          trial: { value: "Not specified" },
+          personal: { value: "Not specified" },
+          pro: { value: "Not specified" },
+          business: { value: "Audited and rate-limited (planned)" },
         },
       },
       {
@@ -293,20 +293,22 @@ export const pricingContentFixture = {
         id: "support",
         label: "Support",
         values: {
-          trial: { value: "Community / email triage" },
-          personal: { value: "Terms pending review" },
-          pro: { value: "Standard email" },
-          business: { value: "Priority handling", detail: "No SLA promised" },
+          trial: { value: "Not specified" },
+          personal: { value: "Not specified" },
+          pro: { value: "Standard email; no promised response time" },
+          business: {
+            value: "Priority handling planned; no promised response time",
+          },
         },
       },
       {
         id: "procurement",
-        label: "Invoice / purchase order path",
+        label: "Procurement",
         values: {
           trial: { value: "Not included" },
           personal: { value: "Not included" },
           pro: { value: "Not included" },
-          business: { value: "Planned", detail: "Terms require review" },
+          business: { value: "Invoice and purchase-order path (planned)" },
         },
       },
     ],
