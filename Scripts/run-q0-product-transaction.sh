@@ -297,6 +297,7 @@ capture_app_log="$evidence_root/capture-app.log"
 launcher_stderr="$evidence_root/launcher.stderr.log"
 runtime_health_log="$evidence_root/runtime-health.log"
 transaction_event_log="$evidence_root/transaction-events.log"
+helper_restart_log="$evidence_root/helper-restart.log"
 smb_helper_pre_qemu_log="$evidence_root/smb-helper-pre-qemu.log"
 smb_helper_complete_log="$evidence_root/smb-helper-complete.log"
 phase0_gate_directory="$evidence_root/phase0-gate"
@@ -498,6 +499,103 @@ terminate_owned_process_pid() {
   fi
 }
 
+# launchd removes a booted-out system service asynchronously. A bootstrap
+# issued during that removal window fails with "Operation already in
+# progress" even after `launchctl print` has stopped exposing the old job.
+# Keep this final prerequisite bounded, retry bootstrap until launchd settles,
+# and do not release the app launch until the exact root helper is running.
+restart_installed_helper() {
+  local context="${1:-transaction}"
+  local helper_label="dev.pxestudio.daemon"
+  local helper_domain="system/$helper_label"
+  local helper_plist="/Library/LaunchDaemons/$helper_label.plist"
+  local helper_executable="/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon"
+  local helper_expected_identity="0|0|$helper_executable --runner-only"
+  local helper_restart_deadline=$(( SECONDS + 45 ))
+  local helper_bootstrap_output=""
+  local helper_kickstart_output=""
+  local helper_snapshot=""
+  local helper_pid=""
+  local helper_identity=""
+  local helper_bootstrapped=0
+  local helper_ready=0
+
+  [[ -f "$helper_plist" && ! -L "$helper_plist" ]] || {
+    print -u2 -- "q0-product-transaction: helper restart refused missing or symbolic plist: $helper_plist"
+    return 1
+  }
+  {
+    print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=begin label=$helper_label"
+  } >> "$helper_restart_log"
+
+  /bin/launchctl bootout "$helper_domain" >/dev/null 2>&1 || true
+  while /bin/launchctl print "$helper_domain" >/dev/null 2>&1; do
+    if (( SECONDS >= helper_restart_deadline )); then
+      print -u2 -- "q0-product-transaction: helper removal did not settle within 45 seconds: $helper_domain"
+      return 1
+    fi
+    /bin/sleep 0.25
+  done
+  print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=old-job-absent" >> "$helper_restart_log"
+
+  /bin/launchctl enable "$helper_domain" || {
+    print -u2 -- "q0-product-transaction: could not enable helper before bootstrap: $helper_domain"
+    return 1
+  }
+  while (( SECONDS < helper_restart_deadline )); do
+    if helper_bootstrap_output="$(/bin/launchctl bootstrap system "$helper_plist" 2>&1)"; then
+      helper_bootstrapped=1
+      break
+    fi
+    /bin/sleep 0.25
+  done
+  if (( ! helper_bootstrapped )); then
+    print -u2 -- "q0-product-transaction: helper bootstrap did not settle within 45 seconds: ${helper_bootstrap_output:-no diagnostic}"
+    return 1
+  fi
+  print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=bootstrapped" >> "$helper_restart_log"
+
+  # RunAtLoad normally starts the freshly bootstrapped job. A non-destructive
+  # kickstart covers a launchd job that is loaded but still waiting; never use
+  # -k here because that would introduce a second asynchronous teardown.
+  helper_kickstart_output="$(/bin/launchctl kickstart "$helper_domain" 2>&1)" || true
+  while (( SECONDS < helper_restart_deadline )); do
+    helper_snapshot="$(/bin/launchctl print "$helper_domain" 2>/dev/null || true)"
+    if print -r -- "$helper_snapshot" | /usr/bin/grep -q '^[[:space:]]*state = running$'; then
+      helper_pid="$(
+        print -r -- "$helper_snapshot" | \
+          /usr/bin/awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+      )"
+      if [[ "$helper_pid" =~ '^[0-9]+$' ]]; then
+        helper_identity="$(
+          /bin/ps -ww -p "$helper_pid" -o ruid= -o uid= -o command= 2>/dev/null | \
+            /usr/bin/awk 'NF >= 3 {
+              ruid = $1
+              uid = $2
+              $1 = ""
+              $2 = ""
+              sub(/^[[:space:]]+/, "")
+              print ruid "|" uid "|" $0
+              exit
+            }'
+        )"
+        if [[ "$helper_identity" == "$helper_expected_identity" ]]; then
+          helper_ready=1
+          helper_restart_pid="$helper_pid"
+          break
+        fi
+      fi
+    fi
+    /bin/sleep 0.25
+  done
+  if (( ! helper_ready )); then
+    print -u2 -- \
+      "q0-product-transaction: helper was not running with exact root identity within 45 seconds; pid=${helper_pid:-none} identity=${helper_identity:-none} kickstart=${helper_kickstart_output:-none}"
+    return 1
+  fi
+  print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=ready pid=$helper_restart_pid identity=$helper_expected_identity" >> "$helper_restart_log"
+}
+
 cleanup() {
   (( cleanup_done )) && return
   cleanup_done=1
@@ -619,10 +717,7 @@ cleanup() {
       local cleanup_daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
       transaction_event "cleanup-helper-recovery-begin label=dev.pxestudio.daemon" || true
       if [[ -f "$cleanup_daemon_plist" && ! -L "$cleanup_daemon_plist" ]]; then
-        /bin/launchctl bootout system/dev.pxestudio.daemon 2>/dev/null || true
-        if /bin/launchctl bootstrap system "$cleanup_daemon_plist" && \
-           /bin/launchctl enable system/dev.pxestudio.daemon && \
-           /bin/launchctl kickstart -k system/dev.pxestudio.daemon; then
+        if restart_installed_helper cleanup; then
           helper_cleanup_recovery="completed"
         fi
       fi
@@ -930,11 +1025,9 @@ if [[ -n "$capture_image_id" ]]; then
     [[ -f "$daemon_plist" && ! -L "$daemon_plist" ]] || \
       fail "privileged helper launch daemon plist is missing or symbolic"
     transaction_event "helper-restart-begin label=dev.pxestudio.daemon"
-    /bin/launchctl bootout system/dev.pxestudio.daemon 2>/dev/null || true
-    /bin/launchctl bootstrap system "$daemon_plist"
-    /bin/launchctl enable system/dev.pxestudio.daemon
-    /bin/launchctl kickstart -k system/dev.pxestudio.daemon
-    transaction_event "helper-restart-complete label=dev.pxestudio.daemon"
+    restart_installed_helper launch || \
+      fail "privileged helper restart did not reach exact running identity"
+    transaction_event "helper-restart-complete label=dev.pxestudio.daemon pid=$helper_restart_pid"
   fi
   transaction_event "launch-request exactly-one-app-required"
   launchctl asuser "$capture_console_uid" /usr/bin/sudo -n -u "$capture_console_user" -H -- \
@@ -1981,6 +2074,7 @@ PYEOF
   print "capture-app-log: ${capture_app_log:-none}"
   print "launcher-stderr: ${launcher_stderr:-none}"
   print "transaction-events: $transaction_event_log"
+  print "helper-restart-log: $helper_restart_log"
   print "app-order-pre-qemu: $evidence_root/app-order-pre-qemu.json"
   print "smb-helper-pre-qemu: $smb_helper_pre_qemu_log"
   print "server-online-stabilization-start-monotonic-ns: $stabilization_start_ns"
