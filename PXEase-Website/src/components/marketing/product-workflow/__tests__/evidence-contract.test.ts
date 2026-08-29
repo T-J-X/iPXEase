@@ -1,7 +1,57 @@
 import { describe, expect, it } from "vitest";
 
+import type { ProductMedia } from "../content-seams";
 import { productRouteDocument, workflowRouteDocument } from "../content-seams";
 import { inspectProductEvidence, inspectWorkflowEvidence } from "./evidence-contract";
+
+type ApprovedProductMedia = Extract<ProductMedia, { status: "approved" }>;
+type UnavailableProductMedia = Extract<ProductMedia, { status: "unavailable" }>;
+
+function approvedProductMedia(): ApprovedProductMedia {
+  const media = productRouteDocument.content.hero.media;
+  if (media.status !== "approved") {
+    throw new Error("The real W03 product preview must remain approved presentation media");
+  }
+  return media;
+}
+
+function approvedMediaWith(overrides: Partial<ApprovedProductMedia>): ApprovedProductMedia {
+  return { ...approvedProductMedia(), ...overrides };
+}
+
+function unavailableMediaWith(
+  overrides: Partial<UnavailableProductMedia> = {},
+): UnavailableProductMedia {
+  const source = approvedProductMedia();
+  return {
+    status: "unavailable",
+    id: source.id,
+    kind: "unavailable",
+    approval: "unavailable",
+    title: source.title,
+    alt: source.alt,
+    caption: source.caption,
+    uiGeneration: null,
+    sourcePath: null,
+    nativeVersion: null,
+    reviewedAt: null,
+    expiresAt: null,
+    chapterId: null,
+    evidence: source.evidence,
+    ...overrides,
+  };
+}
+
+function inspectHeroMedia(media: ProductMedia) {
+  return inspectProductEvidence({
+    ...productRouteDocument.content,
+    hero: { ...productRouteDocument.content.hero, media },
+  });
+}
+
+function inspectHeroMediaOnly(media: ProductMedia) {
+  return inspectHeroMedia(media).filter((issue) => issue.path === "hero.media");
+}
 
 describe("W09 evidence contracts", () => {
   it("accepts the assembled W03 product and workflow documents", () => {
@@ -63,6 +113,74 @@ describe("W09 evidence contracts", () => {
     expect(inspectWorkflowEvidence(content)).toContainEqual({
       path: "ledger.stages",
       message: "operational stages do not preserve the canonical sequence",
+    });
+  });
+
+  it("reports every empty field in a real evidence record", () => {
+    const reference = productRouteDocument.content.hero.evidence[0]!;
+    const content = {
+      ...productRouteDocument.content,
+      hero: {
+        ...productRouteDocument.content.hero,
+        evidence: [
+          {
+            ...reference,
+            claimId: " ",
+            evidenceId: " ",
+            label: " ",
+            source: " ",
+          },
+        ],
+      },
+    };
+
+    expect(inspectProductEvidence(content)).toEqual(
+      expect.arrayContaining([
+        { path: "hero.evidence[0]", message: "claim ID is empty" },
+        { path: "hero.evidence[0]", message: "evidence ID is empty" },
+        { path: "hero.evidence[0]", message: "evidence label is empty" },
+        { path: "hero.evidence[0]", message: "evidence source is empty" },
+      ]),
+    );
+  });
+
+  it("rejects misleading preview and screenshot media states", () => {
+    const unlabelledPreview = approvedMediaWith({
+      approval: "screenshot-and-caption",
+    });
+    const incompleteScreenshot = approvedMediaWith({
+      kind: "verified-screenshot",
+      sourcePath: null,
+      nativeVersion: null,
+    });
+
+    expect(inspectHeroMedia(unlabelledPreview)).toContainEqual({
+      path: "hero.media",
+      message: "product preview is not labelled as a concept",
+    });
+    expect(inspectHeroMedia(incompleteScreenshot)).toContainEqual({
+      path: "hero.media",
+      message: "verified screenshot lacks source or native version",
+    });
+  });
+
+  it("accepts complete screenshots and rejects empty unavailable fallback copy", () => {
+    const completeScreenshot = approvedMediaWith({
+      kind: "verified-screenshot",
+      sourcePath: "/media/verified.png",
+      nativeVersion: "IPXEase native 1.0",
+    });
+    const validUnavailable = unavailableMediaWith();
+    const emptyUnavailable = unavailableMediaWith({
+      title: " ",
+      caption: " ",
+    });
+
+    expect(inspectHeroMediaOnly(completeScreenshot)).toEqual([]);
+    expect(inspectHeroMediaOnly(validUnavailable)).toEqual([]);
+    expect(inspectHeroMediaOnly(emptyUnavailable)).toContainEqual({
+      path: "hero.media",
+      message: "media fallback copy is empty",
     });
   });
 });
