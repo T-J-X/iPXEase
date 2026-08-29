@@ -77,7 +77,7 @@ fn run() -> Result<(), String> {
         arguments.drive
     );
     verify_local_setup_execute_access()?;
-    println!("PXEase local Windows Setup engine execute access verified at X:\\sources\\setup.exe");
+    println!("PXEase local Windows Setup entry point execute access verified at X:\\setup.exe");
     Ok(())
 }
 
@@ -495,7 +495,7 @@ fn verify_smb_install_image_read_access(_arguments: &Arguments) -> Result<(), St
 
 #[cfg(windows)]
 fn verify_local_setup_execute_access() -> Result<(), String> {
-    let mut setup_path = wide("X:\\sources\\setup.exe");
+    let mut setup_path = wide("X:\\setup.exe");
     let handle = unsafe {
         CreateFileW(
             setup_path.as_ptr(),
