@@ -401,6 +401,21 @@ describe("real account route views", () => {
     expect(markup(await AccountOverviewPage())).toContain("Your secure session ended");
   });
 
+  it("collapses unavailable billing and licensing composition into reviewed degraded states", async () => {
+    mocks.getAccountEntitlementOverview.mockRejectedValueOnce(new Error("private billing setup"));
+    mocks.getMaskedLicenceSummary.mockRejectedValueOnce(new Error("private licensing setup"));
+    expect(markup(await AccountOverviewPage())).toContain("Entitlement is temporarily unavailable");
+
+    mocks.getMaskedLicenceSummary.mockRejectedValueOnce(new Error("private licensing setup"));
+    expect(markup(await AccountLicencePage())).toContain("Temporarily unavailable");
+
+    mocks.getBillingSummary.mockRejectedValueOnce(new Error("private billing setup"));
+    mocks.getBillingHistory.mockRejectedValueOnce(new Error("private billing setup"));
+    mocks.getAccountEntitlementOverview.mockRejectedValueOnce(new Error("private billing setup"));
+    mocks.getPublicPricing.mockRejectedValueOnce(new Error("private pricing setup"));
+    expect(markup(await AccountBillingPage())).toContain("Billing is temporarily unavailable");
+  });
+
   it("renders ready and expired profile routes with the actual profile view", async () => {
     expect(markup(await AccountProfilePage())).toContain("Save profile");
     mocks.readProfile.mockResolvedValueOnce(profileExpired);

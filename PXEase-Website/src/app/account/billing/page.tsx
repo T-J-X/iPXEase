@@ -13,13 +13,14 @@ import {
   toBillingInterruptionAccess,
   toBillingViewModel,
 } from "@/components/account/server/billing-presentation";
+import {
+  readAccountEntitlementOverview,
+  readBillingHistory,
+  readBillingSummary,
+  readPublicPricing,
+} from "@/components/account/server/dependency-reads";
 import { toProfilePageModel } from "@/components/account/server/auth-results";
 import { readProfile } from "@/features/auth/public/profile";
-import { captureBillingInterruption } from "@/features/billing/public/billing-interruption";
-import { getAccountEntitlementOverview } from "@/features/billing/public/get-account-entitlement-overview";
-import { getBillingHistory } from "@/features/billing/public/get-billing-history";
-import { getBillingSummary } from "@/features/billing/public/get-billing-summary";
-import { getPublicPricing } from "@/features/billing/public/get-public-pricing";
 
 export const metadata: Metadata = {
   title: "Billing · Account",
@@ -35,10 +36,10 @@ export default async function AccountBillingPage() {
 
   const locale = profile.state === "success" ? profile.data.locale : "en-GB";
   const [summary, history, entitlement, pricing] = await Promise.all([
-    captureBillingInterruption(() => getBillingSummary()),
-    captureBillingInterruption(() => getBillingHistory()),
-    captureBillingInterruption(() => getAccountEntitlementOverview()),
-    getPublicPricing({ locale }),
+    readBillingSummary(),
+    readBillingHistory(),
+    readAccountEntitlementOverview(),
+    readPublicPricing(locale),
   ]);
 
   if (summary.state === "interrupted") {

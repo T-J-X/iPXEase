@@ -4,11 +4,12 @@ import { AccountAccessStateView } from "@/components/account/access-state";
 import { AccountOverview } from "@/components/account/overview-view";
 import { toProfilePageModel } from "@/components/account/server/auth-results";
 import { toBillingInterruptionAccess } from "@/components/account/server/billing-presentation";
+import {
+  readAccountEntitlementOverview,
+  readMaskedLicenceSummary,
+} from "@/components/account/server/dependency-reads";
 import { toOverviewPageModel } from "@/components/account/server/overview-presentation";
 import { readProfile } from "@/features/auth/public/profile";
-import { captureBillingInterruption } from "@/features/billing/public/billing-interruption";
-import { getAccountEntitlementOverview } from "@/features/billing/public/get-account-entitlement-overview";
-import { getMaskedLicenceSummary } from "@/features/licensing/public/get-masked-licence-summary";
 import { getCurrentAccountDownload } from "@/features/releases/public/account-download-actions";
 
 export const metadata: Metadata = {
@@ -23,8 +24,8 @@ export default async function AccountOverviewPage() {
   }
 
   const [entitlement, licence, download] = await Promise.all([
-    captureBillingInterruption(() => getAccountEntitlementOverview()),
-    getMaskedLicenceSummary(),
+    readAccountEntitlementOverview(),
+    readMaskedLicenceSummary(),
     getCurrentAccountDownload(),
   ]);
 
