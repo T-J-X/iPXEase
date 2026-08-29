@@ -6,10 +6,10 @@
 **Current evidence date root:** `/Users/terry/Documents/PXE-Evidence/2026-08-29/`
 
 The v1-v4 records and dated handovers remain immutable history. They are no
-longer the entry point for active work. This v5 record exists because Q1 has
-closed, Pass 07/Q2 has produced its first complete attended protected-SMB install, the
-unattended lane is live, and the dependency route must now point to Pass 08
-onward instead of old Stage 4/Pass 06 preparation.
+longer the entry point for active work. This v5 record exists because Q1 and
+Pass 07/Q2 have closed with complete attended and unattended protected-SMB
+installs, and the dependency route must now point to Pass 08 onward instead of
+old Stage 4/Pass 06 preparation.
 
 ## Current gate state
 
@@ -19,7 +19,7 @@ onward instead of old Stage 4/Pass 06 preparation.
 | Q1 Linux attended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-22/pass04-s21-s22-attended-uefi-cocoa-httpfix-5c5084e-20260822T214326Z/` |
 | Q1 Linux unattended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-23/pass05-linux-ubuntu-zero-touch-20260823T041741Z/` plus repair root |
 | Q2 Windows protected SMB attended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-controlled-diagnostic-smb-build95-20260829T091817Z/` |
-| Q2 Windows protected SMB unattended | `RUNNING — NOT YET ADJUDICATED` | `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-unattended-smb-build95-20260829T110140Z/` |
+| Q2 Windows protected SMB unattended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-unattended-smb-build95-20260829T110140Z/` |
 | R0 release | `OPEN` | Passes 08-16 and Section 19.1 remain independent |
 
 The exact result and root-cause record is
@@ -47,16 +47,16 @@ ISO supplies Windows Setup's media layout through read-only VirtDisk APIs.
 
 ## Dependency order from this record
 
-1. Finish the currently running Build 95 unattended transaction and adjudicate
-   guest installation, local-disk boot, answer-file completion, shutdown, and
-   cleanup. No manual VM input is allowed.
-2. Finish the focused Swift/Xcode/Rust cleanup candidate, run the complete
+1. Retain Build 95's closed Q1/Q2 authority and all historical failed evidence;
+   do not rerun either Build 95 lane merely to recreate the same proof.
+2. Finish the focused post-pass Swift/Xcode/Rust cleanup candidate, run the complete
    applicable regression gate, build one immutable whole package, and repeat
    attended before unattended. Source cleanliness does not replace live proof.
 3. Update the current runbook, image matrix, limitations, ledger, gate audit,
    and next-pass handover with immutable hashes and roots.
-4. Pass 08 — recipe-pack, Secure Boot, and Gemma trust boundary. There is no
-   additional pass between the current Pass 07/Q2 closeout and Pass 08.
+4. Pass 08 — exact qualification-campaign/publication admission, recipe-pack,
+   Secure Boot, and Gemma trust boundary. There is no additional pass between
+   the current Pass 07/Q2 closeout and Pass 08.
 5. Pass 09 — representative physical wired-IPv4 client.
 6. Pass 10 — helper/app lifecycle and S35.
 7. Pass 11 — installed UI, Image Library, and accessibility.
@@ -85,6 +85,8 @@ or confidence as its own proof.
   credential. Fingerprints and lifecycle state are sufficient evidence.
 - Compilation, static review, a unit test, a validator, or a screenshot alone
   does not close a live product gate.
+- A QEMU runtime-bound timeout can prove cleanup but not terminal guest success;
+  an install qualification requires observed guest/QEMU exit before its bound.
 - QEMU evidence does not imply physical-client or Secure Boot compatibility.
 - Historical failures remain retained and classified. They are not deleted or
   relabeled when a later candidate succeeds.

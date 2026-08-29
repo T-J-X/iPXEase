@@ -4,10 +4,9 @@ This is the current limitations record. It supersedes the live-status text in
 `KNOWN_LIMITATIONS_2026-08-09.md`; the older file remains historical evidence
 of what was open before Q1 and Q2 execution.
 
-PXEase now has retained end-to-end Q1 Linux evidence and a complete attended Q2
-Windows protected-SMB result. The unattended Q2 lane is running and remains
-unadjudicated until its terminal guest and cleanup evidence exists. R0 is still
-open for the independent work below.
+PXEase now has retained end-to-end attended and unattended evidence for Q1
+Linux and Q2 Windows protected SMB. Both gates are closed. R0 is still open for
+the independent work below.
 
 ## Compatibility boundaries
 
@@ -80,7 +79,8 @@ open for the independent work below.
 
 ## Final R0 work
 
-- Pass 08: recipe/Secure Boot/Gemma trust.
+- Pass 08: exact qualification-campaign/publication admission, recipe packs,
+  Secure Boot, and Gemma trust.
 - Pass 09: representative physical wired-IPv4 client.
 - Pass 10: helper/app lifecycle and S35.
 - Pass 11: UI/Image Library/accessibility.
@@ -94,3 +94,8 @@ open for the independent work below.
 Historical Build 90/91 failures, Build 95 package/evidence, and all retained
 roots remain protected until the final audit authorizes exact recoverable
 cleanup. Broad deletion by glob is never part of a qualification closeout.
+
+An install transaction that reaches its declared QEMU runtime bound may still
+prove exact host cleanup, but it does not prove a terminal guest result. Current
+install qualification runners opt into an explicit pre-bound guest/QEMU exit
+contract and fail after cleanup when that exit is absent.

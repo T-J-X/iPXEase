@@ -23,7 +23,7 @@
 
 Instead of replacing your router or asking you to hand-maintain a collection of `dnsmasq`, TFTP, HTTP, iPXE, WinPE, mount and share scripts, PXEase brings those pieces behind a SwiftUI control plane with explicit safety boundaries, a managed image library, boot profiles, client/session visibility, diagnostics, and a privileged helper for the operations that macOS will not allow a sandboxed GUI to perform directly.
 
-> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux attended and unattended routes have retained end-to-end PASS evidence. Q2 Windows protected SMB has a complete attended PASS and its unattended lane is currently running; Secure Boot, physical-client, lifecycle, UI/accessibility, performance, soak and final-release claims remain independent. See [Current qualification status](#current-qualification-status).
+> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux and Q2 Windows protected-SMB attended and unattended routes have retained end-to-end PASS evidence. Secure Boot, physical-client, lifecycle, UI/accessibility, performance, soak and final-release claims remain independent. See [Current qualification status](#current-qualification-status).
 
 ## Quick start for contributors
 
@@ -180,12 +180,12 @@ PXEase intentionally distinguishes **implemented**, **locally validated** and **
 | Managed image catalog, safe-path handling and source observation | Implemented |
 | proxyDHCP / TFTP / HTTP serving foundation | Implemented |
 | Ubuntu 24.04.4 Desktop amd64 | Q1 attended and unattended QEMU UEFI routes qualified for the exact retained image/profile identities |
-| Windows 11 IoT Enterprise LTSC 2024 x64 | Q2 protected-SMB attended route qualified; exact unattended lane running and not yet terminally adjudicated |
+| Windows 11 IoT Enterprise LTSC 2024 x64 | Q2 protected-SMB attended and unattended QEMU UEFI routes qualified for the exact retained image/profile identities |
 | Debian / Fedora / Arch and selected derivatives | Detection/recipe foundation; not release-qualified |
 | Legacy BIOS iPXE | Staged; full retained PXEase client sequence remains an R0 gate |
 | x86-64 UEFI iPXE | Qualified as part of the exact retained Q1/Q2 routes; broader firmware and physical-client claims remain gated |
 | Secure Boot | Staged but disabled / Action Required pending complete-chain qualification |
-| Automated Linux / Windows profiles | Exact Ubuntu profile qualified; exact Windows protected-SMB profile running; no blanket profile/media claim |
+| Automated Linux / Windows profiles | Exact Ubuntu and Windows protected-SMB profiles qualified; no blanket profile/media claim |
 | 24-hour soak, physical-client matrix and final release audit | Open R0 work |
 | Developer ID / notarized public distribution | Optional later lane; not required for the personal R0 target |
 

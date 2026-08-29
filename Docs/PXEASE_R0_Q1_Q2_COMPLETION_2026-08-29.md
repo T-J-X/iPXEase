@@ -13,12 +13,12 @@ historical records and must not be rewritten or deleted.
 | Q1 Linux attended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-22/pass04-s21-s22-attended-uefi-cocoa-httpfix-5c5084e-20260822T214326Z/` |
 | Q1 Linux unattended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-23/pass05-linux-ubuntu-zero-touch-20260823T041741Z/` plus `/Users/terry/Documents/PXE-Evidence/2026-08-23/pass05-postvalidation-repair-20260823T065100Z/` |
 | Q2 Windows protected SMB attended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-controlled-diagnostic-smb-build95-20260829T091817Z/` |
-| Q2 Windows protected SMB unattended | `RUNNING — NOT YET ADJUDICATED` | `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-unattended-smb-build95-20260829T110140Z/` |
+| Q2 Windows protected SMB unattended | `PASS` | `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-unattended-smb-build95-20260829T110140Z/` |
 
-Q1 is closed. Pass 07/Q2 is not closed by the attended result alone: the unattended
-transaction must install, reboot from the local disk without a second PXE boot,
-complete its answer-file route, stop naturally, and retain complete cleanup
-proof before the final Q2 disposition changes to `PASS`.
+Q1 and Pass 07/Q2 are closed. The Windows unattended transaction installed,
+rebooted from the local disk without a second PXE boot, completed its answer-file
+route to the Administrator desktop, exited QEMU with status 0, and retained
+complete cleanup proof.
 
 ## Q1 accepted result
 
@@ -39,6 +39,7 @@ repair root. It does not erase the product route and it is not silently omitted.
 | Dimension | Bound value |
 | --- | --- |
 | Source at attended launch | `57d969548ab197d6358d68eccc9aeed044a2e27b` |
+| Source at unattended launch | `0a9a12653d922cb8e6ecc69069de3619a3e698b1` |
 | Package | `/Users/terry/Documents/PXE/dist/pass07-smb-ntlm-fix/PXEStudio-local-helper-0.1.0-95-20260829T090203Z.pkg` |
 | Package SHA-256 | `48e33a588797dcd2b7e4dfabc9d52e08570139695f516e5ad919c3bba19b8899` |
 | App executable SHA-256 | `5aab1eaa077d5a6d81795b25d440ebb520bc40a4118abcafa14a44310595a0a8` |
@@ -117,11 +118,37 @@ The evidence directory name retains `controlled-diagnostic` because it was
 allocated before the run became the first complete attended pass. The directory
 must not be renamed; its contents and transaction identity are authoritative.
 
-## Pass 07 closeout rule
+## Unattended Build 95 result
+
+The unattended profile completed Windows Setup and its answer-file path without
+guest input, rebooted from the 100 GiB local NVMe disk, and reached the usable
+Administrator desktop. Retained serial evidence records exactly one iPXE start
+and two Windows Boot Manager starts. The clean desktop frame at
+`screenshots/qemu-20260829T125424Z.png` is SHA-256
+`488990534513054b3790bd12d86521b190ab9e4a77eef551ef83f0c8220e48b8`.
+
+Build 95 did not include a post-proof guest shutdown command, so the completed
+desktop remained running after its display entered normal idle power-off. The
+operator later selected Windows shutdown after observing the completed desktop;
+this was after unattended installation and first-logon completion. QEMU exited
+normally with status `0`. Runtime protected-SMB health remained `PASS` from the
+first observation through `2026-08-29T14:13:46Z`.
+
+`cleanup.txt` records `transaction-cleanup-result: PASS`, no remaining owned
+processes, listeners, or SMB verification mounts, TPM cleanup `PASS`, native
+SMB state restoration `PASS`, and no newly retained role accounts.
+`post-stop-topology.txt` records `result: PASS`. The transaction completed at
+`2026-08-29T14:14:04Z`.
+
+Current qualification tooling adds a capture-only delayed Windows shutdown and
+an opt-in, fail-closed pre-bound QEMU-exit requirement so future unattended
+install evidence closes without this final post-success operator action.
+
+## Pass 07 closeout result
 
 The week-long Build 52-95 protected-SMB investigation is Pass 07 itself. It is
-not a new side campaign and does not create an extra pass number. When the
-unattended lane and exact cleanup pass, the route advances directly to Pass 08.
+not a new side campaign and does not create an extra pass number. Both lanes and
+their exact cleanup have passed, so the route advances directly to Pass 08.
 Build 52-94 failures stay retained as forensic history and are not carried as
 the active operator workflow.
 
@@ -129,7 +156,8 @@ the active operator workflow.
 
 Closing Q1/Q2 does not close R0. The remaining dependency-ordered work is:
 
-1. Pass 08: recipe-pack, Secure Boot, and Gemma trust-boundary qualification.
+1. Pass 08: exact qualification-campaign/publication admission, recipe-pack,
+   Secure Boot, and Gemma trust-boundary qualification.
 2. Pass 09: representative physical x86_64 wired-IPv4 client qualification.
 3. Pass 10: privileged helper/app lifecycle and S35.
 4. Pass 11: complete installed UI, accessibility, and Image Library matrix.

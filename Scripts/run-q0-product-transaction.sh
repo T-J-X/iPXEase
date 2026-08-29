@@ -23,6 +23,7 @@ guest_cpu_model="qemu64"
 install_disk_controller="virtio"
 windows_qemu_lane=0
 boot_transient="${PXE_Q0_PRODUCT_BOOT_TRANSIENT:-0}"
+require_guest_exit="${PXE_Q0_PRODUCT_REQUIRE_GUEST_EXIT:-0}"
 capture_image_id="${PXE_Q0_PRODUCT_CAPTURE_IMAGE:-}"
 capture_duration_seconds="${PXE_Q0_PRODUCT_CAPTURE_DURATION:-14400}"
 capture_app="${PXE_Q0_PRODUCT_CAPTURE_APP:-/Applications/PXE Studio.app}"
@@ -90,6 +91,8 @@ Options:
   --disk-file <path>       Reuse an existing install disk instead of creating
                           one (resume an interrupted attended install)
   --boot-transient         Boot PXE once, then prefer the local install disk
+  --require-guest-exit     Fail an install qualification after cleanup unless
+                           QEMU exits before the declared runtime bound
   --capture-image <uuid>   Start an owner-authorized bounded capture in the paired PXEase app
   --capture-duration <s>   Capture lifetime (5..14400 seconds; default: 14400)
   --capture-app <path>     Paired PXEase app to launch for capture mode
@@ -172,6 +175,7 @@ while (($#)); do
     --disk) guest_disk_mb="${2:?missing guest disk size}"; shift 2 ;;
     --disk-file) guest_disk_file="${2:?missing guest disk file}"; shift 2 ;;
     --boot-transient|--transient-boot) boot_transient=1; shift ;;
+    --require-guest-exit) require_guest_exit=1; shift ;;
     --capture-image) capture_image_id="${2:?missing capture image UUID}"; shift 2 ;;
     --profile) capture_profile_id="${2:?missing profile UUID}"; shift 2 ;;
     --capture-duration) capture_duration_seconds="${2:?missing capture duration}"; shift 2 ;;
@@ -208,6 +212,7 @@ validate_mac "$client_mac"
 [[ "$capture_startup_stabilization_seconds" =~ '^[0-9]+$' ]] && (( capture_startup_stabilization_seconds >= 10 && capture_startup_stabilization_seconds <= 300 )) || fail "capture startup stabilization must be 10..300 seconds"
 [[ "$server_online_stabilization_seconds" =~ '^[0-9]+$' ]] && (( server_online_stabilization_seconds >= 10 && server_online_stabilization_seconds <= 300 )) || fail "server stabilization must be 10..300 seconds"
 [[ "$restart_helper_before_launch" == 0 || "$restart_helper_before_launch" == 1 ]] || fail "helper restart flag must be 0 or 1"
+[[ "$require_guest_exit" == 0 || "$require_guest_exit" == 1 ]] || fail "require guest exit flag must be 0 or 1"
 [[ "$guest_memory_mb" =~ '^[0-9]+$' ]] && (( guest_memory_mb >= 512 && guest_memory_mb <= 20480 )) || fail "memory must be 512..20480 MB"
 [[ "$guest_smp_count" =~ '^[0-9]+$' ]] && (( guest_smp_count >= 1 && guest_smp_count <= 8 )) || fail "smp must be 1..8"
 [[ "$guest_disk_mb" =~ '^[0-9]+$' ]] && (( guest_disk_mb >= 0 && guest_disk_mb <= 262144 )) || fail "disk must be 0..262144 MB"
@@ -2608,10 +2613,20 @@ qmp_pid=$!
 
 qemu_wait_elapsed=0
 runtime_health_failed=0
+qemu_exited_before_timeout=0
+qemu_runtime_bound_reached=0
 : > "$runtime_health_log"
-while (( qemu_wait_elapsed < timeout_seconds )) && kill -0 "$qemu_pid" >/dev/null 2>&1; do
+while (( qemu_wait_elapsed < timeout_seconds )); do
+  if ! kill -0 "$qemu_pid" >/dev/null 2>&1; then
+    qemu_exited_before_timeout=1
+    break
+  fi
   sleep 1
   (( qemu_wait_elapsed += 1 ))
+  if ! kill -0 "$qemu_pid" >/dev/null 2>&1; then
+    qemu_exited_before_timeout=1
+    break
+  fi
   if [[ "$windows_source_mode" == authenticated-smb ]] && (( qemu_wait_elapsed % 10 == 0 )); then
     runtime_health_state="PASS"
     runtime_health_reason="all-transaction-services-ready"
@@ -2648,11 +2663,21 @@ while (( qemu_wait_elapsed < timeout_seconds )) && kill -0 "$qemu_pid" >/dev/nul
 done
 if (( runtime_health_failed )); then
   print "runtime-health-failed: stopping owned QEMU client"
-elif kill -0 "$qemu_pid" >/dev/null 2>&1; then
-  print "timeout-reached: stopping owned QEMU client"
-else
+elif (( qemu_exited_before_timeout )); then
   print "qemu-exited-before-timeout"
+else
+  qemu_runtime_bound_reached=1
+  print "timeout-reached: stopping owned QEMU client"
 fi
+guest_exit_contract_result="NOT_REQUIRED"
+if (( require_guest_exit )); then
+  if (( qemu_exited_before_timeout )); then
+    guest_exit_contract_result="PASS"
+  else
+    guest_exit_contract_result="FAIL"
+  fi
+fi
+transaction_event "qemu-terminal-boundary exited-before-timeout=$qemu_exited_before_timeout runtime-bound-reached=$qemu_runtime_bound_reached required=$require_guest_exit"
 # Seal transaction-only cleanup before post-run validation in both cases. A
 # guest shutdown or closed Cocoa window must not leave PXE listeners exposed
 # until the original declared transaction deadline.
@@ -3048,6 +3073,10 @@ if ! /usr/bin/grep -q '^transaction-cleanup-result: PASS$' "$cleanup_log"; then
   exit 65
 fi
 print "qemu-exit-status: $qemu_status" >> "$manifest"
+print "guest-exit-required: $require_guest_exit" >> "$manifest"
+print "qemu-exited-before-timeout: $qemu_exited_before_timeout" >> "$manifest"
+print "qemu-runtime-bound-reached: $qemu_runtime_bound_reached" >> "$manifest"
+print "guest-exit-contract-result: $guest_exit_contract_result" >> "$manifest"
 print "qmp-validation: $evidence_root/qmp-validation.json" >> "$manifest"
 print "qmp-validation-sha256: $(shasum -a 256 "$evidence_root/qmp-validation.json" | awk '{print $1}')" >> "$manifest"
 transaction_completed_utc="$(date -u)"
@@ -3055,4 +3084,10 @@ print "transaction-completed-utc: $transaction_completed_utc" >> "$manifest"
 print "evidence-owner-handoff: uid=$capture_console_uid gid=$capture_console_gid root=$evidence_root" >> "$cleanup_log"
 /usr/sbin/chown -R "$capture_console_uid:$capture_console_gid" "$evidence_root" || \
   fail "could not hand the exact evidence root back to the console user"
+if (( require_guest_exit && ! qemu_exited_before_timeout )); then
+  transaction_event "guest-exit-contract-result state=FAIL cleanup=complete"
+  print -u2 -- "q0-product-transaction: the required guest/QEMU exit was not observed before the declared runtime bound; cleanup completed and the lane is not a PASS"
+  exit 65
+fi
+transaction_event "guest-exit-contract-result state=$guest_exit_contract_result cleanup=complete"
 print "transaction-finished: $transaction_completed_utc"

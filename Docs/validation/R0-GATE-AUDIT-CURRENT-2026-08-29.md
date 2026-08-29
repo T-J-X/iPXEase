@@ -2,7 +2,7 @@
 
 **Current scope authority:** `R0_EXECUTION_SCOPE_2026-08-29-v5.md`
 **Detailed Q1/Q2 record:** `../PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md`
-**Status:** Q1 `PASS`; Q2 attended `PASS`; Q2 unattended `RUNNING`; R0 `OPEN`
+**Status:** Q1 `PASS`; Q2 attended `PASS`; Q2 unattended `PASS`; R0 `OPEN`
 
 This current audit replaces the August 12/13 document as the active status
 entry point. The earlier 1,000-plus-line audit remains historical evidence; its
@@ -18,7 +18,7 @@ old Stage 4/Pass 06 routing must not drive new work.
 - The retained post-run Python/QMP harness error is separately classified and
   read-only repaired. It is not hidden and does not relabel the guest result.
 
-### Pass 07 / Q2 Windows protected SMB — attended
+### Pass 07 / Q2 Windows protected SMB
 
 - Immutable Build 95 package SHA-256:
   `48e33a588797dcd2b7e4dfabc9d52e08570139695f516e5ad919c3bba19b8899`.
@@ -38,23 +38,24 @@ old Stage 4/Pass 06 routing must not drive new work.
 Authoritative root:
 `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-controlled-diagnostic-smb-build95-20260829T091817Z/`.
 
-## Currently running
+The unattended profile then completed its answer-file installation and first
+logon without guest input, reached the usable Administrator desktop, and
+recorded one iPXE start followed by two local Windows Boot Manager starts. Its
+retained clean desktop screenshot is hash-bound in the detailed completion
+record. Runtime protected-SMB health stayed `PASS` through the final observation.
 
-The exact Build 95 unattended protected-SMB profile
-`C3C96D96-E455-43FD-B45C-B6351AD553FD` is running hands-off with 20,480 MiB
-RAM, 4 vCPUs, a 100 GiB NVMe disk, UEFI/TPM2, and one-shot network boot.
+Build 95 had no post-proof shutdown command. After the unattended route had
+finished and the desktop had been observed, the operator selected Windows
+shutdown. QEMU exited with status `0`; `cleanup.txt` records transaction,
+TPM, SMB-state restoration, process/listener, and verification-mount cleanup
+`PASS`; `post-stop-topology.txt` records `result: PASS`.
 
-Root:
+Unattended authoritative root:
 `/Users/terry/Documents/PXE-Evidence/2026-08-29/pass07-windows-unattended-smb-build95-20260829T110140Z/`.
 
-The lane remains unadjudicated until it produces all of the following:
-
-- install completion without attended input;
-- local Windows Boot Manager reboot and no second PXE boot;
-- answer-file/OOBE completion and terminal guest state;
-- natural transaction end;
-- QEMU/TPM/service teardown;
-- `cleanup.txt` and post-stop topology PASS with no owned leaks.
+Pass 07/Q2 is closed. Current tooling adds a capture-only delayed shutdown and
+fail-closed guest-exit contract so later unattended lanes close without the
+post-success operator shutdown.
 
 ## Source cleanup candidate
 
@@ -69,6 +70,8 @@ altering the installed Build 95 transaction. Its focused work includes:
 - removal of no-op/dead presentation code and obsolete diagnostic wording;
 - expanded range/chunk/HEAD, health-negative, and runner-binding regression
   coverage;
+- an opt-in install-lane guest/QEMU exit contract that cleans up first and then
+  fails a runtime-bound timeout instead of allowing it to resemble success;
 - Rust formatting, clippy, and tests.
 
 This candidate is not release-qualified until full regression, immutable package
@@ -80,8 +83,7 @@ break source compatibility; unused production call sites are removed.
 
 | Route | State | Required next evidence |
 | --- | --- | --- |
-| Q2 unattended terminal adjudication | Running | Guest completion, local reboot, shutdown, cleanup |
-| Pass 08 recipe/Secure Boot/Gemma | Open | Exact signed trust chain and advisory-vs-authority proof |
+| Pass 08 admission/recipe/Secure Boot/Gemma | Open | Exact multi-family/profile qualification authority, signed trust chain, and advisory-vs-authority proof |
 | Pass 09 physical IPv4 | Open | Representative real-PC network boot/install outcome |
 | Pass 10 lifecycle/S35 | Open | Final installed candidate helper/app lifecycle matrix |
 | Pass 11 UI/accessibility | Open | Complete installed visual, keyboard, VoiceOver, motion and frame matrix |
