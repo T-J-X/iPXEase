@@ -70,8 +70,7 @@ export const ALERT_DEFINITIONS = [
     id: "csp-violation-anomaly",
     title: "Actionable CSP violations increased",
     severity: "medium",
-    signal:
-      "count(csp_violation) grouped by directive and first-party source class",
+    signal: "count(csp_violation) grouped by directive and first-party source class",
     threshold: "> 25 matching violations in 10 minutes after noise filtering",
     labels: ["environment", "directive", "source_class"],
     runbook: "csp.md",

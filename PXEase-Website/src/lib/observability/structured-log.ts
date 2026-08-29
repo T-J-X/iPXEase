@@ -1,10 +1,5 @@
 import { isRequestId, type RequestId } from "./request-id";
-import type {
-  ObservabilityComponent,
-  SafeErrorCode,
-  SafeOutcome,
-  StructuredEvent,
-} from "./types";
+import type { ObservabilityComponent, SafeErrorCode, SafeOutcome, StructuredEvent } from "./types";
 
 export interface StructuredLogInput {
   readonly component: ObservabilityComponent;
@@ -69,7 +64,10 @@ export function createStructuredLog(
 
 export function emitStructuredLog(
   input: StructuredLogInput,
-  writer: StructuredLogWriter = (line) => console.log(line),
+  writer: StructuredLogWriter = (line) => {
+    // oxlint-disable-next-line no-console -- The default server transport is one JSON line on stdout.
+    console.log(line);
+  },
 ): StructuredLogRecord {
   const record = createStructuredLog(input);
   try {

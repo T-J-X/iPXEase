@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -25,11 +26,11 @@ describe("alert and runbook catalogue", () => {
 
   it("links every proposed alert to an owned runbook", () => {
     for (const definition of ALERT_DEFINITIONS) {
-      const runbook = new URL(
-        `../runbooks/${definition.runbook}`,
-        import.meta.url,
-      );
-      expect(existsSync(runbook)).toBe(true);
+      const runbook = resolve(process.cwd(), "src/lib/observability/runbooks", definition.runbook);
+      expect({ exists: existsSync(runbook), runbook }).toEqual({
+        exists: true,
+        runbook,
+      });
       const content = readFileSync(runbook, "utf8");
       expect(content).toContain("## Signal");
       expect(content).toContain("## First safe actions");

@@ -1,7 +1,6 @@
 import type { RequestId as ContractRequestId } from "@/contracts/shared";
 
-const UUID_REQUEST_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PUBLIC_ERROR_REFERENCE = /^[A-Za-z0-9_-]{6,64}$/;
 
 /** W05 owns the canonical cross-workstream request ID brand. */
@@ -22,30 +21,29 @@ export interface ResolveRequestIdInput {
 
 /** The sole checked adapter from untrusted text into W05's branded type. */
 export function parseRequestId(value: unknown): RequestId | undefined {
-  return typeof value === "string" && UUID_REQUEST_ID.test(value)
-    ? (value as RequestId)
-    : undefined;
+  if (typeof value !== "string" || !UUID_REQUEST_ID.test(value)) {
+    return undefined;
+  }
+
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The UUID boundary check constructs W05's opaque brand.
+  return value as RequestId;
 }
 
 export function isRequestId(value: unknown): value is RequestId {
   return parseRequestId(value) !== undefined;
 }
 
-export function createRequestId(
-  randomUUID: () => string = () => crypto.randomUUID(),
-): RequestId {
+export function createRequestId(randomUUID: () => string = () => crypto.randomUUID()): RequestId {
   const candidate = randomUUID();
 
   if (!isRequestId(candidate)) {
     throw new Error("The request ID generator returned an invalid UUID");
   }
 
-  return candidate as RequestId;
+  return candidate;
 }
 
-export function resolveRequestId(
-  input: ResolveRequestIdInput = {},
-): RequestIdentity {
+export function resolveRequestId(input: ResolveRequestIdInput = {}): RequestIdentity {
   if (isRequestId(input.trustedUpstreamValue)) {
     return {
       requestId: input.trustedUpstreamValue,
@@ -64,7 +62,5 @@ export function requestIdResponseHeaders(requestId: RequestId): Headers {
 }
 
 export function toPublicErrorReference(value: unknown): string | undefined {
-  return typeof value === "string" && PUBLIC_ERROR_REFERENCE.test(value)
-    ? value
-    : undefined;
+  return typeof value === "string" && PUBLIC_ERROR_REFERENCE.test(value) ? value : undefined;
 }

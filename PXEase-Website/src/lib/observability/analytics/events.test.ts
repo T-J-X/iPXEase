@@ -2,7 +2,9 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ track: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  track: vi.fn<(name: string, properties?: Record<string, unknown>) => void>(),
+}));
 
 vi.mock("@vercel/analytics", () => ({ track: mocks.track }));
 

@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createSafeSentryBuildOptions } from "./build-options";
-import {
-  createBrowserSentryOptions,
-  createServerSentryOptions,
-} from "./options";
+import { createBrowserSentryOptions, createServerSentryOptions } from "./options";
 
 describe("Sentry privacy options", () => {
   it("stays disabled without explicit approval", () => {
@@ -28,9 +25,7 @@ describe("Sentry privacy options", () => {
   });
 
   it("disables Node local-variable capture", () => {
-    expect(
-      createServerSentryOptions({ approved: false }).includeLocalVariables,
-    ).toBe(false);
+    expect(createServerSentryOptions({ approved: false }).includeLocalVariables).toBe(false);
   });
 
   it("deletes uploaded source maps and disables automatic monitors", () => {

@@ -1,9 +1,6 @@
 import { runReadinessChecks } from "@/lib/observability/health";
 import { getReadinessProbes } from "@/lib/observability/readiness-checks.server";
-import {
-  createRequestId,
-  requestIdResponseHeaders,
-} from "@/lib/observability/request-id";
+import { createRequestId, requestIdResponseHeaders } from "@/lib/observability/request-id";
 import { emitStructuredLog } from "@/lib/observability/structured-log";
 
 export const dynamic = "force-dynamic";

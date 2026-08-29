@@ -1,7 +1,4 @@
-import {
-  createRequestId,
-  requestIdResponseHeaders,
-} from "@/lib/observability/request-id";
+import { createRequestId, requestIdResponseHeaders } from "@/lib/observability/request-id";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

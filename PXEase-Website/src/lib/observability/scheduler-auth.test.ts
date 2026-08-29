@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  createSchedulerSignature,
-  verifySchedulerRequest,
-} from "./scheduler-auth";
+import { createSchedulerSignature, verifySchedulerRequest } from "./scheduler-auth";
 
 const SECRET = "0123456789abcdef0123456789abcdef";
 const NONCE = "scheduler_nonce_1234567890";

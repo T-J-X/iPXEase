@@ -27,9 +27,7 @@ function validDsn(value: string | undefined): string | undefined {
 
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && url.username.length > 0
-      ? value
-      : undefined;
+    return url.protocol === "https:" && url.username.length > 0 ? value : undefined;
   } catch {
     return undefined;
   }
@@ -54,30 +52,23 @@ function commonOptions(activation: SentryActivation) {
     normalizeMaxBreadth: 20,
     dataCollection: DATA_COLLECTION_OFF,
     beforeBreadcrumb: () => null,
-    beforeSend: (
-      event: Parameters<NonNullable<BrowserOptions["beforeSend"]>>[0],
-    ) => scrubSentryEvent(event),
+    beforeSend: (event: Parameters<NonNullable<BrowserOptions["beforeSend"]>>[0]) =>
+      scrubSentryEvent(event),
     beforeSendTransaction: () => null,
   };
 }
 
-export function createBrowserSentryOptions(
-  activation: SentryActivation,
-): BrowserOptions {
+export function createBrowserSentryOptions(activation: SentryActivation): BrowserOptions {
   return commonOptions(activation) satisfies BrowserOptions;
 }
 
-export function createServerSentryOptions(
-  activation: SentryActivation,
-): NodeOptions {
+export function createServerSentryOptions(activation: SentryActivation): NodeOptions {
   return {
     ...commonOptions(activation),
     includeLocalVariables: false,
   } satisfies NodeOptions;
 }
 
-export function createEdgeSentryOptions(
-  activation: SentryActivation,
-): EdgeOptions {
+export function createEdgeSentryOptions(activation: SentryActivation): EdgeOptions {
   return commonOptions(activation) satisfies EdgeOptions;
 }

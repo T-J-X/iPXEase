@@ -1,8 +1,4 @@
-import {
-  createRequestId,
-  requestIdResponseHeaders,
-  type RequestId,
-} from "./request-id";
+import { createRequestId, requestIdResponseHeaders, type RequestId } from "./request-id";
 import { verifySchedulerRequest } from "./scheduler-auth";
 import { emitStructuredLog, type StructuredLogWriter } from "./structured-log";
 
@@ -26,10 +22,7 @@ export interface SchedulerLeaseStore {
 
 export interface DurableJobDrainer {
   /** W05 owns the durable claim/SKIP LOCKED and reconciliation implementation. */
-  readonly drain: (input: {
-    readonly maxJobs: number;
-    readonly signal: AbortSignal;
-  }) => Promise<{
+  readonly drain: (input: { readonly maxJobs: number; readonly signal: AbortSignal }) => Promise<{
     readonly failed: number;
     readonly processed: number;
     readonly remaining: number;
@@ -45,11 +38,7 @@ export interface SchedulerDependencies {
   readonly now?: () => Date;
 }
 
-function response(
-  status: number,
-  requestId: RequestId,
-  state: string,
-): Response {
+function response(status: number, requestId: RequestId, state: string): Response {
   const headers = requestIdResponseHeaders(requestId);
   headers.set("cache-control", "no-store, max-age=0");
   return Response.json({ status: state, requestId }, { status, headers });
@@ -61,7 +50,7 @@ async function readEmptyBody(request: Request): Promise<boolean> {
   const reader = request.body.getReader();
   try {
     const first = await reader.read();
-    return first.done === true;
+    return first.done;
   } catch {
     return false;
   } finally {
@@ -75,8 +64,7 @@ export async function handleScheduledDrain(
 ): Promise<Response> {
   const requestId = createRequestId();
   const contentLengthHeader = request.headers.get("content-length");
-  const contentLength =
-    contentLengthHeader === null ? 0 : Number(contentLengthHeader);
+  const contentLength = contentLengthHeader === null ? 0 : Number(contentLengthHeader);
   if (
     !Number.isSafeInteger(contentLength) ||
     contentLength !== 0 ||
@@ -108,11 +96,7 @@ export async function handleScheduledDrain(
       },
       dependencies.logWriter,
     );
-    return response(
-      auth.reason === "misconfigured" ? 503 : 401,
-      requestId,
-      "rejected",
-    );
+    return response(auth.reason === "misconfigured" ? 503 : 401, requestId, "rejected");
   }
 
   let lease: Awaited<ReturnType<SchedulerLeaseStore["tryAcquire"]>>;
@@ -127,15 +111,11 @@ export async function handleScheduledDrain(
   }
 
   if (lease.status === "replay") return response(409, requestId, "rejected");
-  if (lease.status === "busy")
-    return response(202, requestId, "already_running");
+  if (lease.status === "busy") return response(202, requestId, "already_running");
 
   const work = async () => {
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort("scheduler-deadline"),
-      50_000,
-    );
+    const timer = setTimeout(() => controller.abort("scheduler-deadline"), 50_000);
     let outcome: "failed" | "succeeded" = "failed";
 
     try {
@@ -160,9 +140,7 @@ export async function handleScheduledDrain(
           outcome,
           requestId,
           count: result.processed,
-          ...(outcome === "failed"
-            ? { errorCode: "dependency_unavailable" }
-            : {}),
+          ...(outcome === "failed" ? { errorCode: "dependency_unavailable" } : {}),
         },
         dependencies.logWriter,
       );

@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  REDACTION_MARKER,
-  redactText,
-  scrubUnknown,
-  stripUrlDetails,
-} from "./redaction";
+import { REDACTION_MARKER, redactText, scrubUnknown, stripUrlDetails } from "./redaction";
 
 const jwtShapedSample = [
   "eyJhbGciOiJIUzI1NiJ9",
@@ -20,6 +15,7 @@ describe("telemetry redaction", () => {
     jwtShapedSample,
     "4111 1111 1111 1111",
     "operator@example.com",
+    "203.0.113.42",
   ])("removes a sensitive string corpus", (sample) => {
     const output = redactText(`failure ${sample}`);
     expect(output).toContain(REDACTION_MARKER);
@@ -49,8 +45,6 @@ describe("telemetry redaction", () => {
   });
 
   it("removes query strings and fragments from URLs", () => {
-    expect(
-      stripUrlDetails("https://example.test/account?token=secret#section"),
-    ).toBe("/account");
+    expect(stripUrlDetails("https://example.test/account?token=secret#section")).toBe("/account");
   });
 });

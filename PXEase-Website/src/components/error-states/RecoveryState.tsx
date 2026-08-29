@@ -26,14 +26,10 @@ export interface RecoveryStateProps {
   readonly secondaryAction?: RecoveryAction;
 }
 
-const COPY: Record<
-  RecoveryStateKind,
-  { readonly description: string; readonly title: string }
-> = {
+const COPY: Record<RecoveryStateKind, { readonly description: string; readonly title: string }> = {
   "action-required": {
     title: "Action required",
-    description:
-      "A safe next step is waiting for you. Review the details before continuing.",
+    description: "A safe next step is waiting for you. Review the details before continuing.",
   },
   degraded: {
     title: "Live account data is temporarily unavailable",
@@ -57,8 +53,7 @@ const COPY: Record<
   },
   offline: {
     title: "You appear to be offline",
-    description:
-      "Reconnect to refresh live account, licensing, and download state.",
+    description: "Reconnect to refresh live account, licensing, and download state.",
   },
   paused: {
     title: "This operation is paused",
@@ -99,18 +94,12 @@ export function RecoveryState({
         primaryAction || secondaryAction ? (
           <>
             {primaryAction ? (
-              <a
-                className={styles.primaryAction}
-                href={toSafeRecoveryHref(primaryAction.href)}
-              >
+              <a className={styles.primaryAction} href={toSafeRecoveryHref(primaryAction.href)}>
                 {primaryAction.label}
               </a>
             ) : null}
             {secondaryAction ? (
-              <a
-                className={styles.secondaryAction}
-                href={toSafeRecoveryHref(secondaryAction.href)}
-              >
+              <a className={styles.secondaryAction} href={toSafeRecoveryHref(secondaryAction.href)}>
                 {secondaryAction.label}
               </a>
             ) : null}

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+// cspell:words vars
+
 import { scrubSentryEvent } from "./scrub-event";
 
 describe("Sentry event scrubbing", () => {
   it("reconstructs events from an allowlist", () => {
     const scrubbed = scrubSentryEvent({
+      type: undefined,
       event_id: "a".repeat(32),
       level: "error",
       message: "licence key SECRET-LICENCE-KEY",
@@ -32,8 +35,7 @@ describe("Sentry event scrubbing", () => {
         images: [
           {
             type: "sourcemap",
-            code_file:
-              "https://ipxease.test/_next/static/chunks/app.js?token=secret",
+            code_file: "https://ipxease.test/_next/static/chunks/app.js?token=secret",
             debug_id: "12345678-1234-4123-8123-123456789abc",
           },
           {
@@ -69,9 +71,7 @@ describe("Sentry event scrubbing", () => {
     expect(scrubbed).toMatchObject({
       event_id: "a".repeat(32),
       exception: {
-        values: [
-          { type: "IPXEaseSafeError", value: "The control path failed safely" },
-        ],
+        values: [{ type: "IPXEaseSafeError", value: "The control path failed safely" }],
       },
       tags: {
         "ipxease.component": "licensing",

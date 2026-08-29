@@ -3,7 +3,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ captureException: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  captureException: vi.fn<(error: unknown, context?: unknown) => string>(),
+}));
 
 vi.mock("@sentry/nextjs", () => ({ captureException: mocks.captureException }));
 
@@ -15,7 +17,7 @@ describe("route recovery components", () => {
   beforeEach(() => mocks.captureException.mockReset());
 
   it("focuses the safe heading, reports once, and invokes retry", async () => {
-    const retry = vi.fn();
+    const retry = vi.fn<() => void>();
     const firstError = new Error("Bearer secret customer@example.com");
     const view = render(
       <RouteErrorState
@@ -29,9 +31,7 @@ describe("route recovery components", () => {
 
     const heading = screen.getByRole("heading", { level: 1 });
     await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(
-      screen.queryByText(/Bearer secret|customer@example\.com/),
-    ).toBeNull();
+    expect(screen.queryByText(/Bearer secret|customer@example\.com/)).toBeNull();
     expect(mocks.captureException).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -49,9 +49,7 @@ describe("route recovery components", () => {
         routeClass="support-sensitive"
       />,
     );
-    await waitFor(() =>
-      expect(mocks.captureException).toHaveBeenCalledTimes(2),
-    );
+    await waitFor(() => expect(mocks.captureException).toHaveBeenCalledTimes(2));
     expect(screen.getByText("Reference: digest_02")).not.toBeNull();
   });
 
@@ -64,9 +62,7 @@ describe("route recovery components", () => {
     ).not.toBeNull();
 
     rerender(<RecoveryState kind="recalled" />);
-    expect(
-      screen.getByRole("heading", { name: "This release is not available" }),
-    ).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "This release is not available" })).not.toBeNull();
   });
 
   it("never renders an unsafe recovery URL", () => {
@@ -76,9 +72,7 @@ describe("route recovery components", () => {
         primaryAction={{ label: "Continue", href: "javascript:alert(1)" }}
       />,
     );
-    expect(
-      screen.getByRole("link", { name: "Continue" }).getAttribute("href"),
-    ).toBe("/support");
+    expect(screen.getByRole("link", { name: "Continue" }).getAttribute("href")).toBe("/support");
   });
 
   it("announces loading while reserving a stable region", () => {

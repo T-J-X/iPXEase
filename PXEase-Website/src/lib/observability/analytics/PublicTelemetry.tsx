@@ -4,10 +4,7 @@ import { Analytics, type BeforeSendEvent } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { usePathname } from "next/navigation";
 
-import {
-  classifyPublicTelemetryPath,
-  filterPublicTelemetryEvent,
-} from "./route-policy";
+import { classifyPublicTelemetryPath, filterPublicTelemetryEvent } from "./route-policy";
 
 export interface PublicTelemetryProps {
   /** Defaults closed until the owner accepts the vendor privacy and residency terms. */
@@ -15,9 +12,7 @@ export interface PublicTelemetryProps {
 }
 
 function currentOrigin(): string {
-  return typeof window === "undefined"
-    ? "https://invalid.local"
-    : window.location.origin;
+  return typeof window === "undefined" ? "https://invalid.local" : window.location.origin;
 }
 
 export function PublicTelemetry({ enabled = false }: PublicTelemetryProps) {
@@ -30,19 +25,12 @@ export function PublicTelemetry({ enabled = false }: PublicTelemetryProps) {
     <>
       <Analytics
         debug={false}
-        beforeSend={(event: BeforeSendEvent) =>
-          filterPublicTelemetryEvent(
-            event,
-            currentOrigin(),
-          ) as BeforeSendEvent | null
-        }
+        beforeSend={(event: BeforeSendEvent) => filterPublicTelemetryEvent(event, currentOrigin())}
       />
       <SpeedInsights
         debug={false}
         sampleRate={0.1}
-        beforeSend={(event) =>
-          filterPublicTelemetryEvent(event, currentOrigin())
-        }
+        beforeSend={(event) => filterPublicTelemetryEvent(event, currentOrigin())}
       />
     </>
   );

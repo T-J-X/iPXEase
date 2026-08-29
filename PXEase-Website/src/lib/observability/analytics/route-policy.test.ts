@@ -1,20 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  classifyPublicTelemetryPath,
-  filterPublicTelemetryEvent,
-} from "./route-policy";
+import { classifyPublicTelemetryPath, filterPublicTelemetryEvent } from "./route-policy";
 
 describe("public telemetry route policy", () => {
-  it.each([
-    "/account",
-    "/login",
-    "/api/health/live",
-    "/support/contact",
-    "/unknown-personal-path",
-  ])("excludes sensitive and unknown route %s", (pathname) => {
-    expect(classifyPublicTelemetryPath(pathname).allowed).toBe(false);
-  });
+  it.each(["/account", "/login", "/api/health/live", "/support/contact", "/unknown-personal-path"])(
+    "excludes sensitive and unknown route %s",
+    (pathname) => {
+      expect(classifyPublicTelemetryPath(pathname).allowed).toBe(false);
+    },
+  );
 
   it("maps release notes to a low-cardinality template", () => {
     expect(classifyPublicTelemetryPath("/release-notes/2.4.1")).toEqual({

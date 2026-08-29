@@ -57,8 +57,7 @@ export type SafeRouteClass = (typeof SAFE_ROUTE_CLASSES)[number];
 
 export type SafeSeverity = "error" | "fatal" | "warning";
 
-export type SafeOutcome =
-  "accepted" | "degraded" | "failed" | "rejected" | "succeeded";
+export type SafeOutcome = "accepted" | "degraded" | "failed" | "rejected" | "succeeded";
 
 export const STRUCTURED_EVENTS = [
   "circuit_state_changed",

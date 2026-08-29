@@ -37,14 +37,13 @@ function normalizePathname(value: string): string | undefined {
   return value.endsWith("/") ? value.slice(0, -1) : value;
 }
 
-export function classifyPublicTelemetryPath(
-  pathname: string,
-): PublicTelemetryRouteDecision {
+export function classifyPublicTelemetryPath(pathname: string): PublicTelemetryRouteDecision {
   const normalized = normalizePathname(pathname);
   if (!normalized) return { allowed: false };
 
-  if ((PUBLIC_TELEMETRY_ROUTES as readonly string[]).includes(normalized)) {
-    return { allowed: true, route: normalized as PublicTelemetryRoute };
+  const publicRoute = PUBLIC_TELEMETRY_ROUTES.find((candidate) => candidate === normalized);
+  if (publicRoute) {
+    return { allowed: true, route: publicRoute };
   }
 
   if (/^\/release-notes\/[a-z0-9][a-z0-9.-]{0,63}$/i.test(normalized)) {

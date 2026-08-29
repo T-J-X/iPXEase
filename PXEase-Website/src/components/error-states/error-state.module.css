@@ -1,3 +1,5 @@
+/* cspell:ignore colors */
+
 .page {
   box-sizing: border-box;
   display: grid;
@@ -5,18 +7,18 @@
   min-block-size: 100svh;
   place-items: center;
   padding: clamp(1rem, 3vw, 2.5rem);
-  color: var(--color-text, CanvasText);
-  background: var(--color-page, Canvas);
-  font-family: var(--font-body, system-ui, sans-serif);
+  color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-page, Canvas);
+  font-family: var(--ipx-font-sans, system-ui, sans-serif);
 }
 
 .shell {
   box-sizing: border-box;
   inline-size: min(100%, 44rem);
   padding: clamp(1.5rem, 5vw, 3.5rem);
-  border: 1px solid var(--color-border, GrayText);
-  border-radius: var(--radius-major, 1rem);
-  background: var(--color-surface, Canvas);
+  border: 1px solid var(--ipx-color-border, GrayText);
+  border-radius: var(--ipx-radius-panel, 1rem);
+  background: var(--ipx-color-surface, Canvas);
 }
 
 .trace {
@@ -24,8 +26,8 @@
   align-items: center;
   gap: 0.75rem;
   margin-block-end: 2rem;
-  color: var(--color-signal, LinkText);
-  font-family: var(--font-data, ui-monospace, monospace);
+  color: var(--ipx-color-signal, LinkText);
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
   font-size: 0.75rem;
   font-weight: 650;
   letter-spacing: 0.12em;
@@ -52,15 +54,15 @@
 .description {
   max-inline-size: 62ch;
   margin-block: 1.5rem 0;
-  color: var(--color-text-muted, CanvasText);
+  color: var(--ipx-color-text-muted, CanvasText);
   font-size: clamp(1rem, 2vw, 1.125rem);
   line-height: 1.6;
 }
 
 .reference {
   margin-block: 1.25rem 0;
-  color: var(--color-text-muted, CanvasText);
-  font-family: var(--font-data, ui-monospace, monospace);
+  color: var(--ipx-color-text-muted, CanvasText);
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
@@ -80,8 +82,8 @@
   align-items: center;
   justify-content: center;
   padding: 0.65rem 1rem;
-  border: 1px solid var(--color-border, ButtonBorder);
-  border-radius: var(--radius-control, 0.5rem);
+  border: 1px solid var(--ipx-color-border, ButtonBorder);
+  border-radius: var(--ipx-radius-control, 0.5rem);
   font: inherit;
   font-weight: 650;
   text-decoration: none;
@@ -89,13 +91,13 @@
 }
 
 .primaryAction {
-  color: var(--color-page, Canvas);
-  border-color: var(--color-text, CanvasText);
-  background: var(--color-text, CanvasText);
+  color: var(--ipx-color-page, Canvas);
+  border-color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-text, CanvasText);
 }
 
 .secondaryAction {
-  color: var(--color-text, CanvasText);
+  color: var(--ipx-color-text, CanvasText);
   background: transparent;
 }
 
@@ -108,7 +110,7 @@
 .primaryAction:focus-visible,
 .secondaryAction:focus-visible,
 .title:focus-visible {
-  outline: 3px solid var(--color-focus, Highlight);
+  outline: 3px solid var(--ipx-color-focus, Highlight);
   outline-offset: 3px;
 }
 
@@ -118,7 +120,7 @@
   min-block-size: var(--loading-min-height, 12rem);
   place-items: center;
   padding: 2rem;
-  color: var(--color-text, CanvasText);
+  color: var(--ipx-color-text, CanvasText);
 }
 
 .loadingInner {
@@ -131,8 +133,8 @@
 .indicator {
   inline-size: 1.75rem;
   block-size: 1.75rem;
-  border: 2px solid var(--color-border, GrayText);
-  border-block-start-color: var(--color-signal, LinkText);
+  border: 2px solid var(--ipx-color-border, GrayText);
+  border-block-start-color: var(--ipx-color-signal, LinkText);
   border-radius: 50%;
   animation: error-state-spin 0.8s linear infinite;
 }
@@ -146,8 +148,8 @@
 @media (prefers-reduced-motion: reduce) {
   .indicator {
     animation: none;
-    border-block-start-color: var(--color-border, GrayText);
-    background: var(--color-signal, LinkText);
+    border-block-start-color: var(--ipx-color-border, GrayText);
+    background: var(--ipx-color-signal, LinkText);
   }
 }
 
@@ -155,5 +157,14 @@
   .primaryAction,
   .secondaryAction {
     border-width: 2px;
+    color: ButtonText;
+    border-color: ButtonText;
+    background: ButtonFace;
+  }
+
+  .primaryAction:focus-visible,
+  .secondaryAction:focus-visible,
+  .title:focus-visible {
+    outline-color: Highlight;
   }
 }

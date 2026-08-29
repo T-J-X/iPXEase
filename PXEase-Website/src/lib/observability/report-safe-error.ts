@@ -1,17 +1,7 @@
 import { captureException } from "@sentry/nextjs";
 
-import {
-  createRequestId,
-  isRequestId,
-  toPublicErrorReference,
-  type RequestId,
-} from "./request-id";
-import type {
-  ObservabilityComponent,
-  SafeErrorCode,
-  SafeRouteClass,
-  SafeSeverity,
-} from "./types";
+import { createRequestId, isRequestId, toPublicErrorReference, type RequestId } from "./request-id";
+import type { ObservabilityComponent, SafeErrorCode, SafeRouteClass, SafeSeverity } from "./types";
 
 export interface SafeErrorReportInput {
   readonly code: SafeErrorCode;
@@ -48,10 +38,7 @@ function createReportReference(requestId: RequestId | undefined): string {
  * Reports only caller-selected classifications. The raw error is deliberately
  * never forwarded to logs, Sentry contexts, or tags.
  */
-export function reportSafeError(
-  error: unknown,
-  input: SafeErrorReportInput,
-): SafeErrorReport {
+export function reportSafeError(error: unknown, input: SafeErrorReportInput): SafeErrorReport {
   void error;
 
   const requestId = isRequestId(input.requestId) ? input.requestId : undefined;

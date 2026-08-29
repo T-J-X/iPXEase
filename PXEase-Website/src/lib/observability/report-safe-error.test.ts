@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ captureException: vi.fn() }));
+// cspell:words unstub
+
+const mocks = vi.hoisted(() => ({
+  captureException: vi.fn<(error: unknown, context?: unknown) => string>(),
+}));
 
 vi.mock("@sentry/nextjs", () => ({ captureException: mocks.captureException }));
 

@@ -37,9 +37,7 @@ export function RouteErrorState({
 }: RouteErrorStateProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const reportedError = useRef<Error | null>(null);
-  const [reference, setReference] = useState(() =>
-    toPublicErrorReference(error.digest),
-  );
+  const [reference, setReference] = useState(() => toPublicErrorReference(error.digest));
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -63,17 +61,10 @@ export function RouteErrorState({
       {...(reference ? { reference } : {})}
       actions={
         <>
-          <button
-            className={styles.primaryAction}
-            type="button"
-            onClick={retry}
-          >
+          <button className={styles.primaryAction} type="button" onClick={retry}>
             Try again
           </button>
-          <a
-            className={styles.secondaryAction}
-            href={toSafeRecoveryHref(supportHref)}
-          >
+          <a className={styles.secondaryAction} href={toSafeRecoveryHref(supportHref)}>
             Go to support
           </a>
         </>

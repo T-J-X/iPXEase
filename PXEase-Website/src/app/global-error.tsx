@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 import { ErrorStateShell } from "@/components/error-states/ErrorStateShell";
 import styles from "@/components/error-states/error-state.module.css";
@@ -16,9 +17,7 @@ export default function GlobalError({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const reportedError = useRef<Error | null>(null);
-  const [reference, setReference] = useState(() =>
-    toPublicErrorReference(error.digest),
-  );
+  const [reference, setReference] = useState(() => toPublicErrorReference(error.digest));
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -47,16 +46,12 @@ export default function GlobalError({
             {...(reference ? { reference } : {})}
             actions={
               <>
-                <button
-                  className={styles.primaryAction}
-                  type="button"
-                  onClick={reset}
-                >
+                <button className={styles.primaryAction} type="button" onClick={reset}>
                   Try again
                 </button>
-                <a className={styles.secondaryAction} href="/support">
+                <Link className={styles.secondaryAction} href="/support" prefetch={false}>
                   Go to support
-                </a>
+                </Link>
               </>
             }
           />

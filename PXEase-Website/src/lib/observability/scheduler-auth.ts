@@ -28,25 +28,17 @@ export type SchedulerAuthResult =
     }
   | {
       readonly authorized: false;
-      readonly reason:
-        "clock-skew" | "invalid-input" | "invalid-signature" | "misconfigured";
+      readonly reason: "clock-skew" | "invalid-input" | "invalid-signature" | "misconfigured";
     };
 
 function bodyHash(body: string): string {
   return createHash("sha256").update(body, "utf8").digest("hex");
 }
 
-function canonicalPayload(
-  input: Omit<SchedulerSignatureInput, "secret">,
-): string {
-  return [
-    "v1",
-    input.timestamp,
-    input.nonce,
-    input.method,
-    input.path,
-    bodyHash(input.body),
-  ].join("\n");
+function canonicalPayload(input: Omit<SchedulerSignatureInput, "secret">): string {
+  return ["v1", input.timestamp, input.nonce, input.method, input.path, bodyHash(input.body)].join(
+    "\n",
+  );
 }
 
 function validSecret(secret: string): boolean {
@@ -54,9 +46,7 @@ function validSecret(secret: string): boolean {
   return bytes >= MIN_SECRET_BYTES && bytes <= 256;
 }
 
-export function createSchedulerSignature(
-  input: SchedulerSignatureInput,
-): string {
+export function createSchedulerSignature(input: SchedulerSignatureInput): string {
   if (
     !validSecret(input.secret) ||
     !NONCE.test(input.nonce) ||
@@ -82,28 +72,16 @@ export function verifySchedulerRequest(input: {
   const { nonce, signature, timestamp: timestampText } = input.headers;
   if (!input.secret || !validSecret(input.secret))
     return { authorized: false, reason: "misconfigured" };
-  if (
-    input.method !== "POST" ||
-    input.path !== "/api/internal/jobs/drain" ||
-    input.body !== ""
-  ) {
+  if (input.method !== "POST" || input.path !== "/api/internal/jobs/drain" || input.body !== "") {
     return { authorized: false, reason: "invalid-input" };
   }
-  if (
-    !nonce ||
-    !NONCE.test(nonce) ||
-    !timestampText ||
-    !/^\d{10}$/.test(timestampText)
-  ) {
+  if (!nonce || !NONCE.test(nonce) || !timestampText || !/^\d{10}$/.test(timestampText)) {
     return { authorized: false, reason: "invalid-input" };
   }
 
   const timestamp = Number(timestampText);
   const now = input.now ?? Math.floor(Date.now() / 1_000);
-  if (
-    !Number.isSafeInteger(timestamp) ||
-    Math.abs(now - timestamp) > MAX_CLOCK_SKEW_SECONDS
-  ) {
+  if (!Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > MAX_CLOCK_SKEW_SECONDS) {
     return { authorized: false, reason: "clock-skew" };
   }
 

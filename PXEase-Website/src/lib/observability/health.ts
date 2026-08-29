@@ -29,10 +29,7 @@ function normalizedTimeout(value: number): number {
   return Math.min(10_000, Math.max(1, Math.floor(value)));
 }
 
-async function runProbe(
-  probe: ReadinessProbe,
-  now: () => number,
-): Promise<ReadinessCheckResult> {
+async function runProbe(probe: ReadinessProbe, now: () => number): Promise<ReadinessCheckResult> {
   const startedAt = now();
   const controller = new AbortController();
   const timeoutMs = normalizedTimeout(probe.timeoutMs);
@@ -60,12 +57,7 @@ async function runProbe(
       name: probe.name,
       importance: probe.importance,
       outcome: result === "healthy" ? "healthy" : "unhealthy",
-      reason:
-        result === "timed-out"
-          ? "timed-out"
-          : result === "failed"
-            ? "failed"
-            : "completed",
+      reason: result === "timed-out" ? "timed-out" : result === "failed" ? "failed" : "completed",
       durationMs: Math.max(0, Math.round(now() - startedAt)),
     };
   } finally {

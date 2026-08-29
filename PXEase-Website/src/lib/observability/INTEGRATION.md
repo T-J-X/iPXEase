@@ -1,6 +1,14 @@
-# W20 Phase A integration requests
+<!-- cspell:words HMAC -->
+
+# W20 integration requests and C1 disposition
 
 These requests preserve producer ownership. Phase A intentionally imports documented producer paths and does not add package, root-configuration, database, contract, or route-owner substitutes.
+
+## C1 validation disposition
+
+- W20 text scrubbing now consumes W07's canonical `@/lib/security/redact` implementation before applying its narrower telemetry allowlist and payment-data protections.
+- Exact C1 provides W05's outbox contracts and database schema, but no `OutboxRepository` implementation, job dispatcher, or atomic scheduler nonce/lease store. The drain route therefore remains fail-closed with a generic `503` until those producers are composed on an integration baseline.
+- Exact C1 provides W07's `SecurityAuditSink` contract and W05's audit schema, but no protected append-only sink implementation or composition seam. Production audit persistence and its outage policy remain a pre-launch integration gate; W20 does not substitute a process-local or log-only sink.
 
 ## W01: dependency and root configuration
 
@@ -24,7 +32,7 @@ These requests preserve producer ownership. Phase A intentionally imports docume
 - W13 authentication: call `reportSafeError` with `component: "auth"` and generic reason codes; never pass credentials, session data, email, or callback query values. Use `RouteErrorState` in route-local boundaries.
 - W14 account: use `RecoveryState` for degraded, session-expired, entitlement-expired, and action-required states. Cached/grace state must remain explicitly bounded.
 - W15 organisations: classify authorization failures without organisation/member names or IDs in telemetry labels; new elevation fails closed.
-- W16 commerce: guard new checkout with `readCapabilitySwitch("checkout", env)` and expose provisioning reconciliation state without claiming scheduler completion.
+- W16 commerce: guard new checkout with `readCapabilitySwitch("checkout", env)` and expose provisioning reconciliation state without claiming scheduler completion. Once W16 and runtime `BillingDependencies` are integrated, the durable dispatcher calls `processPaddleEvents` from `@/features/billing/jobs/process-paddle-events` and `reconcilePaddle` from `@/features/billing/jobs/reconcile-paddle`; W20 supplies the protected invocation identity and outer schedule, never an in-memory claim substitute. `validatePaddleCatalogue` from `@/features/billing/jobs/validate-paddle-catalogue` is read-only advisory evidence, not readiness proof for mutation paths.
 - W17 licensing: independently guard new licence elevation with the licensing switch. Do not use the process-local circuit breaker as entitlement authority.
 - W18 releases/downloads: guard new signed download issuance with the downloads switch and use the recalled state for blocked artifacts.
 - W19 email: report only template family and safe outcome enums. Never pass rendered bodies, addresses, links, or provider payloads.

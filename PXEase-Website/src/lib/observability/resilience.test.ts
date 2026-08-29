@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  CircuitBreaker,
-  CircuitOpenError,
-  executeWithRetry,
-} from "./resilience";
+import { CircuitBreaker, CircuitOpenError, executeWithRetry } from "./resilience";
+
+async function failDependency(): Promise<never> {
+  throw new Error("vendor down");
+}
 
 describe("retry policy", () => {
   it("retries a classified read with bounded full jitter", async () => {
@@ -36,7 +36,7 @@ describe("retry policy", () => {
   });
 
   it("never retries an idempotent write without an opaque key", async () => {
-    const operation = vi.fn(async () => "unexpected");
+    const operation = vi.fn<() => Promise<string>>(async () => "unexpected");
     await expect(
       executeWithRetry(operation, {
         kind: "idempotent-write",
@@ -53,7 +53,7 @@ describe("retry policy", () => {
   });
 
   it("stops when a failure is not retryable", async () => {
-    const operation = vi.fn(async () => {
+    const operation = vi.fn<() => Promise<never>>(async () => {
       throw new Error("permanent");
     });
     await expect(
@@ -82,21 +82,13 @@ describe("circuit breaker", () => {
       now: () => now,
       onStateChange: (state) => states.push(state),
     });
-    const fail = async () => {
-      throw new Error("vendor down");
-    };
-
-    await expect(breaker.execute(fail)).rejects.toThrow("vendor down");
-    await expect(breaker.execute(fail)).rejects.toThrow("vendor down");
+    await expect(breaker.execute(failDependency)).rejects.toThrow("vendor down");
+    await expect(breaker.execute(failDependency)).rejects.toThrow("vendor down");
     expect(breaker.state).toBe("open");
-    await expect(breaker.execute(async () => "no")).rejects.toBeInstanceOf(
-      CircuitOpenError,
-    );
+    await expect(breaker.execute(async () => "no")).rejects.toBeInstanceOf(CircuitOpenError);
 
     now += 501;
-    await expect(breaker.execute(async () => "recovered")).resolves.toBe(
-      "recovered",
-    );
+    await expect(breaker.execute(async () => "recovered")).resolves.toBe("recovered");
     expect(breaker.state).toBe("closed");
     expect(states).toEqual(["open", "half-open", "closed"]);
   });

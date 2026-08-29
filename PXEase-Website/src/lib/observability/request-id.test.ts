@@ -23,9 +23,7 @@ describe("request IDs", () => {
   });
 
   it("accepts only an explicitly trusted valid upstream value", () => {
-    expect(resolveRequestId({ trustedUpstreamValue: UUID }).source).toBe(
-      "trusted-upstream",
-    );
+    expect(resolveRequestId({ trustedUpstreamValue: UUID }).source).toBe("trusted-upstream");
     expect(
       resolveRequestId({
         trustedUpstreamValue: "attacker-selected-value",

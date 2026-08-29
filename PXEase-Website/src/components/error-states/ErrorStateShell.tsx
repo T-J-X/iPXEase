@@ -37,9 +37,7 @@ export function ErrorStateShell({
         {title}
       </h1>
       <p className={styles.description}>{description}</p>
-      {safeReference ? (
-        <p className={styles.reference}>Reference: {safeReference}</p>
-      ) : null}
+      {safeReference ? <p className={styles.reference}>Reference: {safeReference}</p> : null}
       {actions ? <div className={styles.actions}>{actions}</div> : null}
     </section>
   );

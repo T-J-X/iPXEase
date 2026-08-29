@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { ErrorStateShell } from "@/components/error-states/ErrorStateShell";
 import styles from "@/components/error-states/error-state.module.css";
@@ -10,25 +11,25 @@ export const metadata: Metadata = {
 
 export default function NotFound() {
   return (
-    <main className={styles.page}>
+    <main className={styles.page} id="main-content">
       <ErrorStateShell
         label="IPXEase / 404"
         title="No boot route for this address"
         description="The address does not match a published IPXEase route. Choose a known path to continue."
         actions={
           <>
-            <a className={styles.primaryAction} href="/">
+            <Link className={styles.primaryAction} href="/" prefetch={false}>
               Home
-            </a>
-            <a className={styles.secondaryAction} href="/product">
+            </Link>
+            <Link className={styles.secondaryAction} href="/product" prefetch={false}>
               Product
-            </a>
-            <a className={styles.secondaryAction} href="/support">
+            </Link>
+            <Link className={styles.secondaryAction} href="/support" prefetch={false}>
               Support
-            </a>
-            <a className={styles.secondaryAction} href="/account">
+            </Link>
+            <Link className={styles.secondaryAction} href="/account" prefetch={false}>
               Account
-            </a>
+            </Link>
           </>
         }
       />

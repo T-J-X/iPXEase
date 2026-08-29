@@ -69,20 +69,15 @@ async function runWithTimeout<T>(
   const abort = () => controller.abort(outerSignal?.reason);
   outerSignal?.addEventListener("abort", abort, { once: true });
   if (outerSignal?.aborted) abort();
-  const timer = setTimeout(
-    () => controller.abort("operation-timeout"),
-    timeoutMs,
-  );
+  const timer = setTimeout(() => controller.abort("operation-timeout"), timeoutMs);
 
   try {
     return await Promise.race([
       operation(controller.signal),
       new Promise<never>((_, reject) => {
-        controller.signal.addEventListener(
-          "abort",
-          () => reject(new Error("Operation aborted")),
-          { once: true },
-        );
+        controller.signal.addEventListener("abort", () => reject(new Error("Operation aborted")), {
+          once: true,
+        });
       }),
     ]);
   } finally {
@@ -92,17 +87,11 @@ async function runWithTimeout<T>(
 }
 
 export async function executeWithRetry<T>(
-  operation: (input: {
-    readonly attempt: number;
-    readonly signal: AbortSignal;
-  }) => Promise<T>,
+  operation: (input: { readonly attempt: number; readonly signal: AbortSignal }) => Promise<T>,
   options: RetryOptions,
 ): Promise<T> {
   validatePolicy(options.policy);
-  if (
-    options.kind === "idempotent-write" &&
-    !IDEMPOTENCY_KEY.test(options.idempotencyKey ?? "")
-  ) {
+  if (options.kind === "idempotent-write" && !IDEMPOTENCY_KEY.test(options.idempotencyKey ?? "")) {
     throw new Error("Idempotent writes require an opaque idempotency key");
   }
 
@@ -114,6 +103,7 @@ export async function executeWithRetry<T>(
     if (options.signal?.aborted) throw new Error("Operation aborted");
 
     try {
+      // oxlint-disable-next-line no-await-in-loop -- Retry attempts must run sequentially.
       return await runWithTimeout(
         (signal) => operation({ attempt, signal }),
         options.policy.timeoutMs,
@@ -121,17 +111,15 @@ export async function executeWithRetry<T>(
       );
     } catch (error) {
       lastError = error;
-      if (attempt === options.policy.maxAttempts || !options.shouldRetry(error))
-        throw error;
+      if (attempt === options.policy.maxAttempts || !options.shouldRetry(error)) throw error;
 
       const ceiling = Math.min(
         options.policy.maxDelayMs,
         options.policy.baseDelayMs * 2 ** (attempt - 1),
       );
       const sample = random();
-      const boundedSample = Number.isFinite(sample)
-        ? Math.max(0, Math.min(1, sample))
-        : 0;
+      const boundedSample = Number.isFinite(sample) ? Math.max(0, Math.min(1, sample)) : 0;
+      // oxlint-disable-next-line no-await-in-loop -- Backoff must complete before the next attempt.
       await sleep(Math.floor(boundedSample * ceiling), options.signal);
     }
   }
@@ -197,10 +185,7 @@ export class CircuitBreaker {
   async execute<T>(operation: () => Promise<T>): Promise<T> {
     const now = (this.#options.now ?? Date.now)();
     if (this.#state === "open") {
-      if (
-        now - this.#openedAt < this.#options.openForMs ||
-        this.#halfOpenInFlight
-      ) {
+      if (now - this.#openedAt < this.#options.openForMs || this.#halfOpenInFlight) {
         throw new CircuitOpenError();
       }
       this.#halfOpenInFlight = true;
@@ -218,10 +203,7 @@ export class CircuitBreaker {
     } catch (error) {
       this.#halfOpenInFlight = false;
       this.#failures += 1;
-      if (
-        this.#state === "half-open" ||
-        this.#failures >= this.#options.failureThreshold
-      ) {
+      if (this.#state === "half-open" || this.#failures >= this.#options.failureThreshold) {
         this.#openedAt = (this.#options.now ?? Date.now)();
         this.#transition("open");
       }

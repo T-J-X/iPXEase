@@ -4,20 +4,13 @@ export interface LoadingStateProps {
   readonly label?: string;
 }
 
-export function LoadingState({
-  label = "Loading the latest state…",
-}: LoadingStateProps) {
+export function LoadingState({ label = "Loading the latest state…" }: LoadingStateProps) {
   return (
-    <section
-      className={styles.loading}
-      aria-busy="true"
-      aria-live="polite"
-      role="status"
-    >
+    <output className={styles.loading} aria-busy="true" aria-live="polite">
       <div className={styles.loadingInner}>
         <span className={styles.indicator} aria-hidden="true" />
         <span>{label}</span>
       </div>
-    </section>
+    </output>
   );
 }
