@@ -4,7 +4,7 @@ import type { ActionResult } from "../problem";
 import type {
   OrganisationMemberLicensingConsequenceReceiptV1,
   OrganisationMemberLicensingImpact,
-} from "@/features/licensing/public/organisation-licensing-consequences";
+} from "../licensing";
 import type {
   AcceptOrganisationInvitationCommand,
   AcceptOrganisationInvitationResult,

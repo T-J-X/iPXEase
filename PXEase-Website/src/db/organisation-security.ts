@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, createHmac } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import type { OrganisationActorContext } from "@/features/auth/public/models";
+import type { OrganisationRateLimitActorContext } from "../contracts/organisations";
 import type { SecurityAuditContext, SecurityAuditSink } from "@/lib/security/audit";
 import {
   asOpaqueRateLimitSubject,
@@ -224,18 +224,18 @@ export type OrganisationInvitationRecipientReference =
 export type OrganisationRateLimitSubjectRequest =
   | Readonly<{
       operation: "organisation.create";
-      actor: OrganisationActorContext;
+      actor: OrganisationRateLimitActorContext;
       networkAddress: string;
     }>
   | Readonly<{
       operation: "organisation.invitation.manage";
-      actor: OrganisationActorContext;
+      actor: OrganisationRateLimitActorContext;
       organisationId: string;
       recipient: OrganisationInvitationRecipientReference;
     }>
   | Readonly<{
       operation: "organisation.invitation.accept";
-      actor: OrganisationActorContext;
+      actor: OrganisationRateLimitActorContext;
       networkAddress: string;
       invitationId: string;
     }>;

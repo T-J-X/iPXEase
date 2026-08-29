@@ -378,6 +378,7 @@ export const entitlements = pgTable(
     catalogueVersion: bigint("catalogue_version", { mode: "bigint" }).notNull(),
     billingTerm: text("billing_term"),
     offlineEntitlement: text("offline_entitlement").default("not_allowed").notNull(),
+    currentMajorVersion: integer("current_major_version"),
     validFrom: dateTime("valid_from").notNull(),
     validUntil: dateTime("valid_until"),
     activationLimit: integer("activation_limit").notNull(),
@@ -422,6 +423,10 @@ export const entitlements = pgTable(
     check(
       "entitlements_offline_check",
       sql`${table.offlineEntitlement} in ('allowed','not_allowed')`,
+    ),
+    check(
+      "entitlements_current_major_check",
+      sql`${table.currentMajorVersion} is null or ${table.currentMajorVersion} > 0`,
     ),
     check(
       "entitlements_source_check",

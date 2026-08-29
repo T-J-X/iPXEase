@@ -10,7 +10,6 @@ import type {
   LicensingGateway,
   OneTimeLicenceSecret,
   ProvisionLicenceResult,
-  RotateLicenceResult,
 } from "../licensing";
 
 export class FakeOneTimeLicenceSecret implements OneTimeLicenceSecret {
@@ -111,19 +110,6 @@ export class FakeLicensingGateway implements LicensingGateway {
     const deactivated = { ...machine, status: "deactivated" as const };
     this.machines.set(machineId, deactivated);
     return deactivated;
-  }
-
-  public async rotateLicence(
-    environment: DeploymentEnvironment,
-    licenceId: KeygenLicenceId,
-    _requestId: RequestId,
-  ): Promise<RotateLicenceResult> {
-    this.calls.push("rotateLicence");
-    const licence = await this.getLicence(environment, licenceId);
-    if (!licence || this.disclosure.outcome !== "available") {
-      throw new Error("fake_licence_secret_unavailable");
-    }
-    return { licence, secret: this.disclosure.secret };
   }
 
   public async revokeLicence(

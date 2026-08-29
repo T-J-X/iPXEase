@@ -19,6 +19,15 @@ export interface BillingProjectionCursor {
   readonly sourceEventId: string;
 }
 
+export interface BillingCurrentEntitlementProjection {
+  readonly entitlementId: EntitlementId;
+  readonly state: EntitlementState;
+  readonly projectionVersion: bigint;
+  readonly validFrom: IsoDateTime;
+  readonly currentMajorVersion: number | null;
+  readonly cursor: BillingProjectionCursor;
+}
+
 export interface BillingCheckoutReservation {
   readonly correlationId: string;
   readonly owner: OwnerRef;
@@ -37,6 +46,7 @@ export type BillingEventOwnerResolution =
       owner: OwnerRef;
       offer: BillingOfferSelection | null;
       evidence: "checkout_correlation" | "customer" | "subscription" | "transaction";
+      currentProjection: BillingCurrentEntitlementProjection | null;
     }>
   | Readonly<{
       disposition: "not_found" | "conflict";
@@ -46,7 +56,9 @@ export type BillingEventOwnerResolution =
 export interface BillingEntitlementPolicyProjection {
   readonly plan: BillingOfferKey | null;
   readonly billingTerm: BillingTerm | null;
+  readonly validFrom: IsoDateTime;
   readonly accessExpiresAt?: IsoDateTime;
+  readonly currentMajorVersion: number | null;
   readonly offlineEntitlement: "allowed" | "not_allowed";
   readonly maxDevices: number;
 }
@@ -85,19 +97,33 @@ export type ApplyBillingProjectionResult =
 export interface BillingReconciliationCandidate {
   readonly owner: OwnerRef;
   readonly entitlementId?: EntitlementId;
-  readonly providerCustomerId: string;
+  readonly providerCustomerId?: string;
   readonly providerSubscriptionId?: string;
   readonly providerTransactionId?: string;
   readonly checkoutCorrelationId?: string;
-  readonly currentCursor?: BillingProjectionCursor;
+  readonly currentProjection: BillingCurrentEntitlementProjection | null;
   readonly reason:
     "scheduled" | "ambiguous_operation" | "webhook_gap" | "provider_drift" | "manual";
 }
 
+/** Provider-read evidence for reconciliation; it is not represented as a webhook. */
+export interface BillingReconciliationEvidence {
+  readonly provider: "paddle";
+  readonly environment: "sandbox" | "live";
+  readonly reconciliationRunId: string;
+  readonly sourceId: string;
+  readonly observedAt: IsoDateTime;
+  readonly resourceType: "transaction" | "subscription" | "adjustment";
+  readonly resourceId: string;
+  readonly resourceUpdatedAt?: IsoDateTime;
+  readonly snapshotDigest: Sha256Digest;
+}
+
 export interface ApplyBillingReconciliationCommand extends Omit<
   ApplyBillingProjectionCommand,
-  "webhookEventId"
+  "webhookEventId" | "source"
 > {
+  readonly source: BillingReconciliationEvidence;
   readonly reconciliationCheckedAt: IsoDateTime;
 }
 

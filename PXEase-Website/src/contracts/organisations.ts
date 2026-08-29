@@ -4,6 +4,13 @@ import type { ActionResult } from "./problem";
 
 export const ORGANISATION_ROLES = ["owner", "admin", "billing", "member"] as const;
 export type OrganisationRole = (typeof ORGANISATION_ROLES)[number];
+
+/** Minimal structural actor shape required by W05 rate-limit subject derivation. */
+export interface OrganisationRateLimitActorContext {
+  readonly userId: string;
+  readonly email: string;
+  readonly activeOrganisationId: string | null;
+}
 export type OrganisationAggregateVersion = string & {
   readonly __organisationAggregateVersion: true;
 };

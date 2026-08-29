@@ -28,6 +28,9 @@ compatibility.
   and release histories append-only, enforces monotonic catalogue revisions,
   and rejects publication without complete artifact evidence and two distinct
   manifest-digest-bound approvals.
+- `0002_contract_reliability_hardening.sql` binds activation idempotency keys to
+  secret-free durable payloads, adds Keygen retry-token uniqueness, operation-
+  keyed email intents, and the entitlement current-major projection.
 
 The publication transaction must insert its audit event, transition, catalogue
 revision, and current-head compare-and-set in one transaction. Use `SERIALIZABLE`
@@ -47,6 +50,10 @@ rows, catalogue revisions, release transitions, or audit events.
 - After traffic, repair with a reviewed forward migration. Prefer `NOT VALID`
   plus `VALIDATE CONSTRAINT` for large new constraints and concurrent indexes
   where transaction boundaries permit.
+- `0002` deliberately stops if any pre-contract licensing operation receipt or
+  duplicate Keygen idempotency digest exists. Quarantine those rows, reconcile
+  against Keygen using redacted identifiers, and approve a one-off repair
+  migration; never invent the missing activation payload or discard a conflict.
 - A bad release is recalled and the current pointer advances to the validated
   predecessor in the same audited transaction. Immutable object versions and
   their evidence remain retained.

@@ -241,3 +241,37 @@ export type ProvisionLicenceCommand =
         owner: Extract<OwnerRef, { kind: "organization" }>;
         policy: Extract<LicencePolicySemantics, { plan: "business" }>;
       }>);
+
+/** Browser-safe preview of consequences computed from the locked local projection. */
+export interface OrganisationMemberLicensingImpact {
+  readonly revision: string;
+  readonly assignedLicences: number;
+  readonly assignedDevices: number;
+  readonly consequence: "release_assignments_and_queue_device_deactivations";
+}
+
+export const ORGANISATION_MEMBER_LICENSING_CONSEQUENCE_CONTRACT =
+  "ipxease.organisation-member-licensing-consequence.v1" as const;
+
+export interface OrganisationMemberLicensingConsequenceReceiptV1 {
+  readonly contract: typeof ORGANISATION_MEMBER_LICENSING_CONSEQUENCE_CONTRACT;
+  readonly previousRevision: string;
+  readonly resultingRevision: string;
+  readonly releasedAssignmentCount: number;
+  readonly queuedDeviceDeactivationCount: number;
+}
+
+export const ORGANISATION_MEMBER_DEVICE_DEACTIVATION_JOB_CONTRACT =
+  "ipxease.organisation-member-device-deactivation.v1" as const;
+
+/** Local-reference-only W05 to W17 outbox payload; provider IDs are resolved after claim. */
+export interface OrganisationMemberDeviceDeactivationJobV1 {
+  readonly contract: typeof ORGANISATION_MEMBER_DEVICE_DEACTIVATION_JOB_CONTRACT;
+  readonly kind: "deactivate_device";
+  readonly licenceId: string;
+  readonly activationId: string;
+  readonly membershipId: string;
+  readonly consequenceRevision: string;
+  readonly idempotencyKey: string;
+  readonly requestedAt: string;
+}

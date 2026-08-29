@@ -15,6 +15,13 @@
       "when": 1787997242099,
       "tag": "0001_runtime_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787999178416,
+      "tag": "0002_contract_reliability_hardening",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@ import {
   ORGANISATION_MEMBER_DEVICE_DEACTIVATION_JOB_CONTRACT,
   ORGANISATION_MEMBER_LICENSING_CONSEQUENCE_CONTRACT,
   type OrganisationMemberDeviceDeactivationJobV1,
-} from "@/features/licensing/public/organisation-licensing-consequences";
+} from "../contracts/licensing";
 import type { AuditEvent } from "../contracts/audit";
 import type { EmailIntentKind, EmailPresentationByKind } from "../contracts/email";
 import type {

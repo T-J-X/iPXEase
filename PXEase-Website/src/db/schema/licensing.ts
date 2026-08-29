@@ -1,4 +1,4 @@
-// cspell:words nonnulls uidx uuidv
+// cspell:words licen nonnulls uidx uuidv
 
 import { sql } from "drizzle-orm";
 import {
@@ -291,6 +291,10 @@ export const licensingOperationReceipts = pgTable(
     id: appId().primaryKey(),
     kind: text("kind").notNull(),
     requestKeyDigest: varchar("request_key_digest", { length: 64 }).notNull(),
+    requestPayloadDigest: varchar("request_payload_digest", {
+      length: 64,
+    }).notNull(),
+    requestPayload: jsonb("request_payload").notNull(),
     status: text("status").default("processing").notNull(),
     outcome: text("outcome"),
     licenseId: uuid("license_id").references(() => licenses.id, {
@@ -326,7 +330,7 @@ export const licensingOperationReceipts = pgTable(
     ),
     check(
       "licensing_operation_receipts_digest_check",
-      sql`${table.requestKeyDigest} ~ '^[0-9a-f]{64}$' and (${table.bindingPseudonymDigest} is null or ${table.bindingPseudonymDigest} ~ '^[0-9a-f]{64}$')`,
+      sql`${table.requestKeyDigest} ~ '^[0-9a-f]{64}$' and ${table.requestPayloadDigest} ~ '^[0-9a-f]{64}$' and (${table.bindingPseudonymDigest} is null or ${table.bindingPseudonymDigest} ~ '^[0-9a-f]{64}$')`,
     ),
     check(
       "licensing_operation_receipts_lease_check",
@@ -341,8 +345,12 @@ export const licensingOperationReceipts = pgTable(
       sql`${table.kind} <> 'activate_device' or (${table.status} = 'processing' and ${table.outcome} is null) or (${table.status} = 'queued' and ${table.outcome} in ('vendor_unavailable','ambiguous_activation')) or (${table.status} = 'succeeded' and ${table.outcome} = 'activated' and ${table.activationId} is not null) or (${table.status} = 'denied' and ${table.outcome} in ('limit_reached','fingerprint_conflict')) or (${table.status} = 'manual_review' and ${table.outcome} = 'ambiguous_machines')`,
     ),
     check(
+      "licensing_operation_receipts_activation_claim_check",
+      sql`${table.kind} <> 'activate_device' or (${table.licenseId} is not null and ${table.bindingPseudonymDigest} is not null and ${table.requestPayload}->>'canonicalization' = 'ipxease.activation-claim.v1+ordered-json' and ${table.requestPayload}->>'action' = 'activate_device' and ${table.requestPayload}#>>'{resource,localLicenceId}' = ${table.licenseId}::text and ${table.requestPayload}#>>'{device,deviceBindingPseudonym}' ~ '^[A-Za-z0-9_-]{43}$' and not (${table.requestPayload}::text ~* '"(raw_?)?(fingerprint|licen[cs]e_?key)"[[:space:]]*:'))`,
+    ),
+    check(
       "licensing_operation_receipts_version_check",
-      sql`${table.version} >= 0 and jsonb_typeof(${table.providerProjection}) = 'object'`,
+      sql`${table.version} >= 0 and jsonb_typeof(${table.requestPayload}) = 'object' and jsonb_typeof(${table.providerProjection}) = 'object'`,
     ),
   ],
 );

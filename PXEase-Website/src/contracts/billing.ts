@@ -89,6 +89,7 @@ export interface EntitlementSummaryDto extends VersionedProjection {
   readonly memberLimit: number;
   readonly billingTerm?: BillingTerm;
   readonly offlineEntitlement: "allowed" | "not_allowed";
+  readonly currentMajorVersion?: number;
   readonly catalogueVersion: bigint;
 }
 
@@ -133,6 +134,8 @@ export type StartCheckoutCommand = BillingOfferSelection &
   Readonly<{
     readonly principal: AuthenticatedPrincipal;
     readonly requestId: RequestId;
+    /** Trusted server-derived digest; requestId is correlation only. */
+    readonly idempotencyKeyDigest: Sha256Digest;
   }>;
 
 export interface CheckoutStartedDto {
@@ -233,7 +236,9 @@ export interface BillingEntitlementEventV1 {
     status: EntitlementState;
     plan: BillingOfferKey | null;
     billingTerm: BillingTerm | null;
+    validFrom: string;
     accessExpiresAt: string | null;
+    currentMajorVersion: number | null;
     offlineEntitlement: "allowed" | "not_allowed";
     maxDevices: number;
   }>;

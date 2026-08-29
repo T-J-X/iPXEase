@@ -68,6 +68,9 @@ export const webhookEvents = pgTable(
       table.environment,
       table.providerEventId,
     ),
+    uniqueIndex("webhook_events_keygen_idempotency_uidx")
+      .on(table.provider, table.environment, table.idempotencyKeyDigest)
+      .where(sql`${table.provider} = 'keygen' and ${table.idempotencyKeyDigest} is not null`),
     index("webhook_events_status_next_attempt_idx").on(table.status, table.nextAttemptAt),
     index("webhook_events_resource_order_idx").on(
       table.provider,
@@ -255,6 +258,9 @@ export const emailIntents = pgTable(
   "email_intents",
   {
     id: appId().primaryKey(),
+    sourceOperationId: uuid("source_operation_id").references(() => outboxJobs.id, {
+      onDelete: "restrict",
+    }),
     kind: text("kind").notNull(),
     recipientAddress: text("recipient_address").notNull(),
     recipientDisplayName: text("recipient_display_name"),
@@ -283,6 +289,9 @@ export const emailIntents = pgTable(
   },
   (table) => [
     uniqueIndex("email_intents_kind_dedupe_uidx").on(table.kind, table.dedupeKeyDigest),
+    uniqueIndex("email_intents_source_operation_uidx")
+      .on(table.sourceOperationId)
+      .where(sql`${table.sourceOperationId} is not null`),
     uniqueIndex("email_intents_provider_message_uidx")
       .on(table.providerMessageId)
       .where(sql`${table.providerMessageId} is not null`),

@@ -66,11 +66,20 @@ export interface PersistWebhookEventCommand {
   readonly receivedAt: IsoDateTime;
 }
 
-export interface PersistWebhookEventResult {
-  /** Conflict means the same provider identity was reused with another digest. */
-  readonly disposition: "inserted" | "duplicate" | "conflict";
-  readonly eventId: WebhookEventId;
-}
+export type PersistWebhookEventResult =
+  | Readonly<{ disposition: "inserted"; eventId: WebhookEventId }>
+  | Readonly<{
+      disposition: "duplicate";
+      eventId: WebhookEventId;
+      /** Keygen retry identity may match even when its delivery event ID changes. */
+      matchedIdentity: "provider_event_id" | "idempotency_key";
+    }>
+  | Readonly<{
+      disposition: "conflict";
+      eventId: WebhookEventId;
+      /** Keygen retry identity may match even when its delivery event ID changes. */
+      matchedIdentity: "provider_event_id" | "idempotency_key";
+    }>;
 
 export interface WebhookEventRecord extends PersistWebhookEventCommand {
   readonly id: WebhookEventId;

@@ -63,11 +63,6 @@ export interface ProvisionLicenceResult {
   readonly licence: KeygenLicenceSnapshot;
 }
 
-export interface RotateLicenceResult {
-  readonly licence: KeygenLicenceSnapshot;
-  readonly secret: OneTimeLicenceSecret;
-}
-
 /**
  * In-memory, single-consumption secret handle. Implementations must zero/drop
  * their reference after `consume` and must never log, serialize, or persist it.
@@ -83,7 +78,12 @@ export type LicenceSecretLookupResult =
       reason: "not_found" | "provider_denied" | "temporarily_unavailable";
     }>;
 
-/** Server-only Keygen boundary. Every ordinary response is key-redacted. */
+/**
+ * Server-only Keygen primitive boundary. Successor rotation is composed by
+ * W17 from deterministic provision/recover/get/revoke operations and the W05
+ * LicensingOperationRepository; this gateway deliberately has no direct
+ * rotate/regenerate shortcut. Every ordinary response is key-redacted.
+ */
 export interface LicensingGateway {
   provision(request: KeygenProvisionLicenceRequest): Promise<ProvisionLicenceResult>;
   findByProvisioningKey(
@@ -104,11 +104,6 @@ export interface LicensingGateway {
     machineId: KeygenMachineId,
     requestId: RequestId,
   ): Promise<KeygenMachineSnapshot>;
-  rotateLicence(
-    environment: DeploymentEnvironment,
-    licenceId: KeygenLicenceId,
-    requestId: RequestId,
-  ): Promise<RotateLicenceResult>;
   revokeLicence(
     environment: DeploymentEnvironment,
     licenceId: KeygenLicenceId,

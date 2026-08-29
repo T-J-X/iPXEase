@@ -1,11 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   BILLING_ENTITLEMENT_CHANGED_V1,
   BILLING_OFFER_KEYS,
   BILLING_TERMS,
   ENTITLEMENT_STATES,
   PADDLE_BILLING_EVENT_TYPES,
+  type BillingEntitlementEventV1,
+  type StartCheckoutCommand,
 } from "../billing";
+import type {
+  ApplyBillingReconciliationCommand,
+  BillingEventOwnerResolution,
+  BillingReconciliationCandidate,
+} from "../gateways/billing-repository";
+import type { Sha256Digest } from "../shared";
 import { SYNTHETIC_PADDLE_EVENTS } from "../../db/fixtures/events";
 
 describe("billing contract", () => {
@@ -37,5 +45,20 @@ describe("billing contract", () => {
     for (const event of SYNTHETIC_PADDLE_EVENTS) {
       expect(event).not.toHaveProperty("owner");
     }
+  });
+
+  it("carries licensing rights and distinct reconciliation evidence", () => {
+    expectTypeOf<BillingEntitlementEventV1["entitlement"]>().toHaveProperty("validFrom");
+    expectTypeOf<BillingEntitlementEventV1["entitlement"]>().toHaveProperty("currentMajorVersion");
+    expectTypeOf<ApplyBillingReconciliationCommand["source"]["reconciliationRunId"]>().toBeString();
+    expectTypeOf<StartCheckoutCommand["idempotencyKeyDigest"]>().toEqualTypeOf<Sha256Digest>();
+    expectTypeOf<BillingReconciliationCandidate["providerCustomerId"]>().toEqualTypeOf<
+      string | undefined
+    >();
+    expectTypeOf<Extract<BillingEventOwnerResolution, { disposition: "resolved" }>>()
+      .toHaveProperty("currentProjection")
+      .toEqualTypeOf<
+        Extract<BillingEventOwnerResolution, { disposition: "resolved" }>["currentProjection"]
+      >();
   });
 });

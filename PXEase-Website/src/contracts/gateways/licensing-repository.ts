@@ -1,4 +1,5 @@
-import type { AuditEvent } from "../audit";
+import type { AuditActor, AuditEvent } from "../audit";
+import type { EmailIntentBase, EmailIntentKind } from "../email";
 import type {
   ActivationId,
   LicenceId,
@@ -7,7 +8,14 @@ import type {
   ProvisionLicenceCommand,
 } from "../licensing";
 import type { ClaimJobsCommand, LeasedJob, RetryJobCommand } from "../jobs";
-import type { IsoDateTime, JobId, OwnerRef, RequestId } from "../shared";
+import type {
+  DeploymentEnvironment,
+  IsoDateTime,
+  JobId,
+  OwnerRef,
+  RequestId,
+  Sha256Digest,
+} from "../shared";
 import type {
   KeygenLicenceId,
   KeygenLicenceSnapshot,
@@ -40,27 +48,71 @@ export interface ActivationReplayMachine {
 
 export type ActivationTerminalDenial = "limit_reached" | "fingerprint_conflict";
 
+export const ACTIVATION_CLAIM_CANONICALIZATION =
+  "ipxease.activation-claim.v1+ordered-json" as const;
+
+export type ActivationClaimActor = Extract<AuditActor, { kind: "user" | "system" }>;
+
+/**
+ * Secret-free durable input. The pseudonym is an HMAC output produced by W17;
+ * a raw hardware fingerprint is never accepted by this persistence boundary.
+ */
+export interface ActivationClaimPayloadV1 {
+  readonly schemaVersion: 1;
+  readonly canonicalization: typeof ACTIVATION_CLAIM_CANONICALIZATION;
+  readonly actor: ActivationClaimActor;
+  readonly action: "activate_device";
+  readonly resource: Readonly<{
+    localLicenceId: LicenceId;
+    externalLicenceId: KeygenLicenceId;
+  }>;
+  readonly environment: DeploymentEnvironment;
+  readonly device: Readonly<{
+    deviceBindingPseudonym: string;
+    label: string;
+    platform: "macos";
+    architecture: string | null;
+  }>;
+}
+
+export interface ActivationClaimInput {
+  readonly requestKey: string;
+  readonly payload: ActivationClaimPayloadV1;
+}
+
+export interface DurableActivationClaim {
+  readonly operationId: string;
+  readonly payloadDigest: Sha256Digest;
+  readonly payload: ActivationClaimPayloadV1;
+  readonly state: "processing" | "queued" | "succeeded" | "denied" | "manual_review";
+}
+
 export type ActivationClaim =
-  | Readonly<{ status: "acquired"; operationId: string }>
+  | Readonly<{
+      status: "acquired";
+      operationId: string;
+      payloadDigest: Sha256Digest;
+    }>
   | Readonly<{
       status: "duplicate";
       outcome:
         | Readonly<{ status: "activated"; machine: ActivationReplayMachine }>
         | Readonly<{ status: ActivationTerminalDenial }>;
     }>
-  | Readonly<{ status: "busy" }>;
+  | Readonly<{ status: "busy" }>
+  | Readonly<{ status: "payload_mismatch" }>;
 
 /**
  * Durable activation idempotency contract. Successful and denied terminal
  * outcomes are replayable; no raw device fingerprint crosses this boundary.
  */
 export interface ActivationStore {
-  claim(requestKey: string): Promise<ActivationClaim>;
+  claim(input: ActivationClaimInput): Promise<ActivationClaim>;
+  getDurableClaim(operationId: string): Promise<DurableActivationClaim | undefined>;
   complete(
     input: Readonly<{
       operationId: string;
       machine: ActivationReplayMachine;
-      fingerprintPseudonym: string;
     }>,
   ): Promise<void>;
   completeDenied(
@@ -81,6 +133,12 @@ export interface ActivationStore {
       externalMachineIds: readonly string[];
     }>,
   ): Promise<void>;
+}
+
+export interface LicensingOperationNotification<Kind extends EmailIntentKind> {
+  /** Must equal the enclosing completion command's jobId. */
+  readonly sourceOperationId: JobId;
+  readonly intent: EmailIntentBase<Kind>;
 }
 
 export interface LicenceVendorTarget {
@@ -144,18 +202,23 @@ export interface CompleteProvisioningOperationCommand extends CompleteLicensingO
   readonly licenceId: LicenceId;
   readonly provisioning: ProvisionLicenceCommand;
   readonly provider: KeygenLicenceSnapshot;
+  readonly notification: LicensingOperationNotification<"provisioning_completed">;
 }
 
 export interface CompleteRotationOperationCommand extends CompleteLicensingOperationBase {
   readonly kind: "rotate_licence";
-  readonly licenceId: LicenceId;
-  readonly provider: KeygenLicenceSnapshot;
+  readonly predecessorLicenceId: LicenceId;
+  readonly successorLicenceId: LicenceId;
+  readonly predecessor: KeygenLicenceSnapshot;
+  readonly successor: KeygenLicenceSnapshot;
+  readonly notification: LicensingOperationNotification<"licence_rotated">;
 }
 
 export interface CompleteRevocationOperationCommand extends CompleteLicensingOperationBase {
   readonly kind: "revoke_licence";
   readonly licenceId: LicenceId;
   readonly provider: KeygenLicenceSnapshot;
+  readonly notification: LicensingOperationNotification<"licence_revoked">;
 }
 
 export interface CompleteActivationOperationCommand extends CompleteLicensingOperationBase {
@@ -163,6 +226,7 @@ export interface CompleteActivationOperationCommand extends CompleteLicensingOpe
   readonly licenceId: LicenceId;
   readonly activationId: ActivationId;
   readonly provider: KeygenMachineSnapshot;
+  readonly notification: LicensingOperationNotification<"device_activated">;
 }
 
 export interface CompleteDeactivationOperationCommand extends CompleteLicensingOperationBase {
@@ -170,6 +234,7 @@ export interface CompleteDeactivationOperationCommand extends CompleteLicensingO
   readonly licenceId: LicenceId;
   readonly activationId: ActivationId;
   readonly provider: KeygenMachineSnapshot;
+  readonly notification: LicensingOperationNotification<"device_deactivated">;
 }
 
 export interface CompleteReconciliationOperationCommand extends CompleteLicensingOperationBase {
@@ -209,7 +274,11 @@ export interface FailLicensingOperationCommand {
   readonly auditEvent: AuditEvent;
 }
 
-/** Projection, audit, and job state are committed atomically by every method. */
+/**
+ * Projection, success audit, operation-keyed notification intent, and job state
+ * are committed atomically. Notifications are inserted with
+ * email_intents.source_operation_id = command.jobId.
+ */
 export interface LicensingOperationRepository {
   claim(command: ClaimLicensingOperationsCommand): Promise<readonly LicensingOperationClaim[]>;
   complete(command: CompleteLicensingOperationCommand): Promise<CompleteLicensingOperationResult>;

@@ -12,10 +12,15 @@ const hardening = readFileSync(
   new URL("../../../drizzle/0001_runtime_hardening.sql", import.meta.url),
   "utf8",
 );
+const reliabilityHardening = readFileSync(
+  new URL("../../../drizzle/0002_contract_reliability_hardening.sql", import.meta.url),
+  "utf8",
+);
 
 describe("database migration invariants", () => {
   it("freezes provider idempotency and exact ownership constraints", () => {
     expect(baseline).toContain("webhook_events_provider_event_uidx");
+    expect(reliabilityHardening).toContain("webhook_events_keygen_idempotency_uidx");
     expect(baseline).toContain("licenses_exactly_one_owner_check");
     expect(baseline).toContain("entitlements_exactly_one_owner_check");
     expect(hardening).toContain("organization_exactly_one_owner");
@@ -24,6 +29,10 @@ describe("database migration invariants", () => {
 
   it("persists replayable activation denial outcomes without fingerprints", () => {
     expect(baseline).toContain("licensing_operation_receipts_request_uidx");
+    expect(reliabilityHardening).toContain('"request_payload_digest" varchar(64) NOT NULL');
+    expect(reliabilityHardening).toContain("ipxease.activation-claim.v1+ordered-json");
+    expect(reliabilityHardening).toContain("email_intents_source_operation_uidx");
+    expect(reliabilityHardening).toContain("existing licensing operation receipts predate");
     expect(baseline).toContain("'limit_reached','fingerprint_conflict'");
     expect(baseline).not.toMatch(
       /"(?:raw_)?(?:license|licence)_key"|"card_number"|"payment_instrument"|"device_fingerprint"/iu,
