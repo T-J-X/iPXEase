@@ -663,7 +663,7 @@ export const claimRecords = z.array(productClaimSchema).parse([
     evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
-    allowedRoutes: ["product", "download", "release-notes", "support"],
+    allowedRoutes: ["product", "download", "release-notes", "release-note", "support"],
   },
 ]);
 

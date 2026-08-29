@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+// cspell:ignore diskimage
+
 import {
   assertClaimReferencesExist,
   assertClaimsAllowedForRoute,
@@ -12,6 +14,8 @@ import {
   claimIdSchema,
   evidenceIdSchema,
   isoDateSchema,
+  isoDateTimeSchema,
+  isExpired,
   nonEmptyStringSchema,
   repositoryPathSchema,
 } from "./schema";
@@ -46,6 +50,13 @@ export const releaseCtaSchema = z
   .strict();
 
 export type ReleaseCta = z.infer<typeof releaseCtaSchema>;
+
+export const releaseLimitationIdSchema = z.enum([
+  "release-public-artifact-unapproved",
+  "release-macos-support-range-unapproved",
+  "release-client-paths-evidence-bounded",
+]);
+export type ReleaseLimitationId = z.infer<typeof releaseLimitationIdSchema>;
 
 export const releaseCtas = z.record(releaseStateSchema, releaseCtaSchema).parse({
   prelaunch: {
@@ -82,7 +93,7 @@ export const releaseCtas = z.record(releaseStateSchema, releaseCtaSchema).parse(
     label: "Download IPXEase",
     description: "Review the approved release evidence, then request an account-aware download.",
     action: "download",
-    routeId: "download",
+    routeId: "account-downloads",
     requiresAccount: true,
     requiresApprovedRelease: true,
   },
@@ -118,21 +129,68 @@ const releaseGateSchema = z
   })
   .strict();
 
+export const approvedReleaseArtifactContentTypeSchema = z.enum([
+  "application/zip",
+  "application/x-apple-diskimage",
+  "application/vnd.apple.installer+xml",
+]);
+
+const bundleBuildVersionSchema = z
+  .string()
+  .regex(/^[0-9]+(?:\.[0-9]+){0,3}$/, "Expected a machine-readable bundle version");
+const threePartMacosVersionSchema = z
+  .string()
+  .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, "Expected a three-part macOS version");
+
+function compareThreePartVersions(left: string, right: string): number {
+  const leftParts = left.split(".").map(Number);
+  const rightParts = right.split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+export const approvedReleaseCompatibilitySchema = z
+  .object({
+    macOS: z
+      .object({
+        minimum: threePartMacosVersionSchema,
+        maximum: threePartMacosVersionSchema.optional(),
+      })
+      .strict()
+      .superRefine((compatibility, context) => {
+        if (
+          compatibility.maximum !== undefined &&
+          compareThreePartVersions(compatibility.minimum, compatibility.maximum) > 0
+        ) {
+          context.addIssue({
+            code: "custom",
+            message: "Maximum macOS version cannot be lower than minimum",
+            path: ["maximum"],
+          });
+        }
+      }),
+  })
+  .strict();
+
 export const approvedReleaseManifestSchema = z
   .object({
     version: nonEmptyStringSchema,
-    build: z.number().int().positive(),
+    buildVersion: bundleBuildVersionSchema,
     state: z.enum(["available", "paused", "recalled"]),
     publishedAt: isoDateSchema,
-    supportedMacos: nonEmptyStringSchema,
+    compatibility: approvedReleaseCompatibilitySchema,
     architectures: z.array(z.enum(["arm64", "x86_64"])).min(1),
     artifactObjectVersionId: nonEmptyStringSchema,
     artifactSizeBytes: z.number().int().positive(),
     artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    artifactContentType: z.literal("application/octet-stream"),
+    artifactContentType: approvedReleaseArtifactContentTypeSchema,
     appleTeamIdentity: nonEmptyStringSchema,
     notarisationEvidence: nonEmptyStringSchema,
-    releaseNoteSlug: nonEmptyStringSchema,
+    releaseNotesSlug: nonEmptyStringSchema,
+    knownLimitationIds: z.array(releaseLimitationIdSchema).min(1),
     minimumEntitlement: nonEmptyStringSchema,
     approvedBy: nonEmptyStringSchema,
     approvalDate: isoDateSchema,
@@ -206,6 +264,65 @@ export const releaseDownloadCopy = z
 
 export const releaseNoteStatusSchema = z.enum(["draft", "approved", "withdrawn"]);
 
+export const reviewedReleaseLimitationSchema = z
+  .object({
+    id: releaseLimitationIdSchema,
+    copy: nonEmptyStringSchema,
+    claimId: claimIdSchema,
+    evidenceIds: z.array(evidenceIdSchema).min(1),
+    reviewStatus: z.literal("reviewed"),
+    reviewedAt: isoDateTimeSchema,
+    expiresAt: isoDateTimeSchema,
+  })
+  .strict();
+
+export type ReviewedReleaseLimitation = z.infer<typeof reviewedReleaseLimitationSchema>;
+
+export const reviewedReleaseLimitations = z.array(reviewedReleaseLimitationSchema).parse([
+  {
+    id: "release-public-artifact-unapproved",
+    copy: "No signed, notarised public artifact is approved.",
+    claimId: "claim-signed-notarised-public-release",
+    evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
+    reviewStatus: "reviewed",
+    reviewedAt: "2026-08-29T09:00:00+01:00",
+    expiresAt: "2026-09-29T23:59:59+01:00",
+  },
+  {
+    id: "release-macos-support-range-unapproved",
+    copy: "No exact macOS support range is approved.",
+    claimId: "claim-exact-macos-release-support",
+    evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
+    reviewStatus: "reviewed",
+    reviewedAt: "2026-08-29T09:00:00+01:00",
+    expiresAt: "2026-09-29T23:59:59+01:00",
+  },
+  {
+    id: "release-client-paths-evidence-bounded",
+    copy: "Client, firmware and automated-install paths remain evidence-bounded.",
+    claimId: "claim-broad-client-compatibility",
+    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
+    reviewStatus: "reviewed",
+    reviewedAt: "2026-08-29T09:00:00+01:00",
+    expiresAt: "2026-09-29T23:59:59+01:00",
+  },
+]);
+
+const reviewedReleaseLimitationById = new Map(
+  reviewedReleaseLimitations.map((limitation) => [limitation.id, limitation]),
+);
+
+export function getReviewedReleaseLimitation(
+  limitationId: string,
+  at: Date = new Date(),
+): ReviewedReleaseLimitation | null {
+  const parsedId = releaseLimitationIdSchema.safeParse(limitationId);
+  if (!parsedId.success) return null;
+  const limitation = reviewedReleaseLimitationById.get(parsedId.data);
+  if (!limitation || isExpired(limitation.expiresAt, at)) return null;
+  return limitation;
+}
+
 export const releaseNoteEntrySchema = z
   .object({
     slug: z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/),
@@ -217,6 +334,7 @@ export const releaseNoteEntrySchema = z
     sourcePath: repositoryPathSchema,
     claimIds: z.array(claimIdSchema).min(1),
     evidenceIds: z.array(evidenceIdSchema).min(1),
+    knownLimitationIds: z.array(releaseLimitationIdSchema).min(1),
     knownLimitations: z.array(nonEmptyStringSchema).min(1),
     seo: z
       .object({
@@ -241,6 +359,30 @@ export const releaseNoteEntrySchema = z
         path: ["seo", "index"],
       });
     }
+    if (new Set(entry.knownLimitationIds).size !== entry.knownLimitationIds.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Release-note limitation IDs must be unique",
+        path: ["knownLimitationIds"],
+      });
+    }
+    if (entry.knownLimitationIds.length !== entry.knownLimitations.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Release-note limitation IDs and copy must have matching lengths",
+        path: ["knownLimitations"],
+      });
+    }
+    entry.knownLimitationIds.forEach((limitationId, index) => {
+      const limitation = reviewedReleaseLimitationById.get(limitationId);
+      if (limitation && entry.knownLimitations[index] !== limitation.copy) {
+        context.addIssue({
+          code: "custom",
+          message: `Release-note limitation ${limitationId} must use reviewed copy`,
+          path: ["knownLimitations", index],
+        });
+      }
+    });
   });
 
 export type ReleaseNoteEntry = z.infer<typeof releaseNoteEntrySchema>;
@@ -269,6 +411,11 @@ export const releaseNoteEntries = z.array(releaseNoteEntrySchema).parse([
       "evidence-native-consolidated-status",
       "evidence-native-release-checkpoint",
       "evidence-native-known-limitations",
+    ],
+    knownLimitationIds: [
+      "release-public-artifact-unapproved",
+      "release-macos-support-range-unapproved",
+      "release-client-paths-evidence-bounded",
     ],
     knownLimitations: [
       "No signed, notarised public artifact is approved.",
@@ -385,6 +532,144 @@ export function getReleaseNoteByVersion(
   );
 }
 
+export const releasePublicationContentReferenceSchema = z
+  .object({
+    releaseNotesSlug: nonEmptyStringSchema,
+    knownLimitationIds: z.array(nonEmptyStringSchema).min(1),
+  })
+  .strict()
+  .superRefine((reference, context) => {
+    if (new Set(reference.knownLimitationIds).size !== reference.knownLimitationIds.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Manifest known-limitation IDs must be unique",
+        path: ["knownLimitationIds"],
+      });
+    }
+  });
+
+export type ReleasePublicationContentReference = Readonly<{
+  releaseNotesSlug: string;
+  knownLimitationIds: readonly string[];
+}>;
+
+export type ReleasePublicationContentLedger = {
+  releaseNotes: readonly ReleaseNoteEntry[];
+  limitations: readonly ReviewedReleaseLimitation[];
+};
+
+export type VerifiedReleasePublicationContent = {
+  releaseNote: ReleaseNoteEntry;
+  knownLimitations: ReviewedReleaseLimitation[];
+};
+
+export type ReleaseContentPublicationErrorCode =
+  | "invalid-reference"
+  | "release-note-not-found"
+  | "release-note-not-approved"
+  | "limitation-not-found"
+  | "limitation-not-reviewed"
+  | "limitation-review-expired"
+  | "limitation-not-in-release-note";
+
+export class ReleaseContentPublicationError extends Error {
+  readonly code: ReleaseContentPublicationErrorCode;
+  readonly referenceId: string;
+
+  constructor(code: ReleaseContentPublicationErrorCode, referenceId: string, message: string) {
+    super(message);
+    this.name = "ReleaseContentPublicationError";
+    this.code = code;
+    this.referenceId = referenceId;
+  }
+}
+
+export function verifyReleasePublicationContentAgainstLedger(
+  ledger: ReleasePublicationContentLedger,
+  reference: ReleasePublicationContentReference,
+  at: Date = new Date(),
+): VerifiedReleasePublicationContent {
+  const parsedReference = releasePublicationContentReferenceSchema.safeParse({
+    releaseNotesSlug: reference.releaseNotesSlug,
+    knownLimitationIds: reference.knownLimitationIds,
+  });
+  if (!parsedReference.success) {
+    throw new ReleaseContentPublicationError(
+      "invalid-reference",
+      reference.releaseNotesSlug,
+      "Release publication content reference is invalid",
+    );
+  }
+
+  const releaseNote = ledger.releaseNotes.find(
+    (entry) => entry.slug === parsedReference.data.releaseNotesSlug,
+  );
+  if (!releaseNote) {
+    throw new ReleaseContentPublicationError(
+      "release-note-not-found",
+      parsedReference.data.releaseNotesSlug,
+      `Release note ${parsedReference.data.releaseNotesSlug} was not found`,
+    );
+  }
+  if (releaseNote.status !== "approved") {
+    throw new ReleaseContentPublicationError(
+      "release-note-not-approved",
+      releaseNote.slug,
+      `Release note ${releaseNote.slug} is not approved`,
+    );
+  }
+
+  const limitationById = new Map(
+    ledger.limitations.map((limitation) => [limitation.id, limitation]),
+  );
+  const knownLimitations = parsedReference.data.knownLimitationIds.map((limitationId) => {
+    const parsedId = releaseLimitationIdSchema.safeParse(limitationId);
+    const limitation = parsedId.success ? limitationById.get(parsedId.data) : undefined;
+    if (!limitation) {
+      throw new ReleaseContentPublicationError(
+        "limitation-not-found",
+        limitationId,
+        `Release limitation ${limitationId} was not found`,
+      );
+    }
+    if (limitation.reviewStatus !== "reviewed") {
+      throw new ReleaseContentPublicationError(
+        "limitation-not-reviewed",
+        limitation.id,
+        `Release limitation ${limitation.id} is not reviewed`,
+      );
+    }
+    if (isExpired(limitation.expiresAt, at)) {
+      throw new ReleaseContentPublicationError(
+        "limitation-review-expired",
+        limitation.id,
+        `Release limitation ${limitation.id} review expired at ${limitation.expiresAt}`,
+      );
+    }
+    if (!releaseNote.knownLimitationIds.includes(limitation.id)) {
+      throw new ReleaseContentPublicationError(
+        "limitation-not-in-release-note",
+        limitation.id,
+        `Release note ${releaseNote.slug} does not declare limitation ${limitation.id}`,
+      );
+    }
+    return limitation;
+  });
+
+  return { releaseNote, knownLimitations };
+}
+
+export function verifyReleasePublicationContent(
+  reference: ReleasePublicationContentReference,
+  at: Date = new Date(),
+): VerifiedReleasePublicationContent {
+  return verifyReleasePublicationContentAgainstLedger(
+    { releaseNotes: releaseNoteEntries, limitations: reviewedReleaseLimitations },
+    reference,
+    at,
+  );
+}
+
 export type CurrentReleasePresentation = {
   state: "prelaunch";
   statusLabel: string;
@@ -446,6 +731,10 @@ for (const entry of releaseNoteEntries) {
   assertClaimReferencesExist(entry.claimIds);
   assertClaimsAllowedForRoute(entry.claimIds, "release-note");
 }
+for (const limitation of reviewedReleaseLimitations) {
+  assertClaimReferencesExist([limitation.claimId]);
+  assertClaimsAllowedForRoute([limitation.claimId], "release-note");
+}
 
 const knownEvidenceIds = new Set(evidenceRecords.map((record) => record.id));
 for (const label of releaseEvidenceLabels) {
@@ -457,6 +746,15 @@ for (const entry of releaseNoteEntries) {
   for (const evidenceId of entry.evidenceIds) {
     if (!knownEvidenceIds.has(evidenceId)) {
       throw new Error(`Release note ${entry.slug} references unknown evidence ${evidenceId}`);
+    }
+  }
+}
+for (const limitation of reviewedReleaseLimitations) {
+  for (const evidenceId of limitation.evidenceIds) {
+    if (!knownEvidenceIds.has(evidenceId)) {
+      throw new Error(
+        `Release limitation ${limitation.id} references unknown evidence ${evidenceId}`,
+      );
     }
   }
 }

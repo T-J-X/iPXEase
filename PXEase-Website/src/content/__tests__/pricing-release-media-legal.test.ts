@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+// cspell:ignore diskimage
+
 import { getApprovedLegalDocument, legalDocumentSchema, legalDocuments } from "../legal";
 import {
   getApprovedMediaForRoute,
@@ -14,11 +16,19 @@ import {
   proAnnualComparison,
 } from "../pricing";
 import {
+  approvedReleaseManifestSchema,
   currentApprovedRelease,
   currentReleaseState,
   getCurrentReleasePresentation,
+  getReviewedReleaseLimitation,
   listReleaseNotes,
+  releaseCtas,
+  releaseNoteEntries,
+  releaseNoteEntrySchema,
+  reviewedReleaseLimitations,
   resolveReleaseCta,
+  verifyReleasePublicationContent,
+  verifyReleasePublicationContentAgainstLedger,
 } from "../releases";
 
 const FREEZE_TIME = new Date("2026-08-29T12:00:00+01:00");
@@ -107,9 +117,137 @@ describe("release and media fail-closed state", () => {
     );
   });
 
+  it("freezes the W18-compatible release approval identity shape", () => {
+    const approval = {
+      version: "1.0.0",
+      buildVersion: "100.2",
+      state: "available",
+      publishedAt: "2026-08-29",
+      compatibility: { macOS: { minimum: "15.0.0", maximum: "27.0.0" } },
+      architectures: ["arm64"],
+      artifactObjectVersionId: "synthetic-object-version",
+      artifactSizeBytes: 1,
+      artifactSha256: "a".repeat(64),
+      artifactContentType: "application/x-apple-diskimage",
+      appleTeamIdentity: "synthetic-team",
+      notarisationEvidence: "synthetic-notarisation-evidence",
+      releaseNotesSlug: "synthetic-approved-note",
+      knownLimitationIds: ["release-public-artifact-unapproved"],
+      minimumEntitlement: "synthetic-entitlement",
+      approvedBy: "synthetic-reviewer",
+      approvalDate: "2026-08-29",
+      rollbackPredecessor: null,
+      gates: {
+        hash: "passed",
+        signing: "passed",
+        notarisation: "passed",
+        malwareScan: "passed",
+        cleanInstallAndLaunch: "passed",
+      },
+    };
+
+    expect(approvedReleaseManifestSchema.parse(approval)).toMatchObject(approval);
+    expect(() =>
+      approvedReleaseManifestSchema.parse({
+        ...approval,
+        artifactContentType: "application/octet-stream",
+      }),
+    ).toThrow(/Invalid option/);
+    expect(() => approvedReleaseManifestSchema.parse({ ...approval, buildVersion: 100 })).toThrow(
+      /expected string/i,
+    );
+    expect(() =>
+      approvedReleaseManifestSchema.parse({
+        ...approval,
+        compatibility: { macOS: { minimum: "27.0.0", maximum: "15.0.0" } },
+      }),
+    ).toThrow(/Maximum macOS version cannot be lower/);
+  });
+
   it("hides draft release notes from public listing", () => {
     expect(listReleaseNotes()).toEqual([]);
     expect(listReleaseNotes({ includeDrafts: true })).toHaveLength(1);
+  });
+
+  it("routes an available release into the authenticated account download flow", () => {
+    expect(releaseCtas.available).toMatchObject({
+      routeId: "account-downloads",
+      requiresAccount: true,
+      requiresApprovedRelease: true,
+    });
+  });
+
+  it("binds stable release-note limitation IDs to reviewed current copy", () => {
+    const draft = releaseNoteEntries.at(0);
+    if (!draft) throw new Error("Missing release-note fixture");
+
+    expect(draft.knownLimitations).toEqual(
+      draft.knownLimitationIds.map(
+        (limitationId) => getReviewedReleaseLimitation(limitationId, FREEZE_TIME)?.copy,
+      ),
+    );
+    expect(
+      getReviewedReleaseLimitation(
+        "release-public-artifact-unapproved",
+        new Date("2026-10-01T00:00:00+01:00"),
+      ),
+    ).toBeNull();
+  });
+
+  it("fails closed while the canonical release note remains a draft", () => {
+    const draft = releaseNoteEntries.at(0);
+    if (!draft) throw new Error("Missing release-note fixture");
+
+    expect(() =>
+      verifyReleasePublicationContent(
+        {
+          releaseNotesSlug: draft.slug,
+          knownLimitationIds: draft.knownLimitationIds,
+        },
+        FREEZE_TIME,
+      ),
+    ).toThrow(`Release note ${draft.slug} is not approved`);
+  });
+
+  it("verifies approved test-only release content without publishing a note", () => {
+    const draft = releaseNoteEntries.at(0);
+    if (!draft) throw new Error("Missing release-note fixture");
+    const approvedFixture = releaseNoteEntrySchema.parse({
+      ...draft,
+      status: "approved",
+      releaseDate: "2026-08-29",
+      seo: { ...draft.seo, index: true },
+    });
+    const publicationReference = {
+      releaseId: "synthetic-release",
+      releaseNotesSlug: approvedFixture.slug,
+      knownLimitationIds: approvedFixture.knownLimitationIds as readonly string[],
+    } as const;
+
+    const verified = verifyReleasePublicationContentAgainstLedger(
+      { releaseNotes: [approvedFixture], limitations: reviewedReleaseLimitations },
+      publicationReference,
+      FREEZE_TIME,
+    );
+
+    expect(verified.releaseNote.status).toBe("approved");
+    expect(verified.knownLimitations.map((limitation) => limitation.id)).toEqual(
+      approvedFixture.knownLimitationIds,
+    );
+    expect(() =>
+      verifyReleasePublicationContentAgainstLedger(
+        { releaseNotes: [approvedFixture], limitations: reviewedReleaseLimitations },
+        { ...publicationReference, knownLimitationIds: ["release-unknown-limitation"] },
+        FREEZE_TIME,
+      ),
+    ).toThrow("Release limitation release-unknown-limitation was not found");
+    expect(() =>
+      verifyReleasePublicationContentAgainstLedger(
+        { releaseNotes: [approvedFixture], limitations: reviewedReleaseLimitations },
+        publicationReference,
+        new Date("2026-09-30T00:00:00+01:00"),
+      ),
+    ).toThrow(/review expired/);
   });
 
   it("returns the reviewed conceptual Home preview and labels its scope", () => {
