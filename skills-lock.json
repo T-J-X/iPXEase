@@ -73,6 +73,12 @@
       "skillPath": "skills/gsap-scrolltrigger/SKILL.md",
       "computedHash": "1cdc5647693783cb7a662d84a5de434c88a051ed56b4d33597c9b5782b5973e6"
     },
+    "migrate-oxlint": {
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/migrate-oxlint/SKILL.md",
+      "computedHash": "3d2d8a2e3b57118819270689fdd32dfcd8f86edc68f2044f7f84f61282960536"
+    },
     "neon": {
       "source": "neondatabase/agent-skills",
       "sourceType": "github",

@@ -1,5 +1,7 @@
 # PXEase website programme status
 
+<!-- cspell:words tsgolint -->
+
 ## Snapshot authority
 
 - Snapshot date: 29 August 2026, Europe/London.
@@ -26,12 +28,12 @@ No later baseline is implied by a worker-local pass. The exact integrated commit
 
 ## Live task registry
 
-`Last credible checks` records evidence observed by W00, not unverified worker prose. At this snapshot every worker is still in its reading/skill preflight, so no packet implementation check has yet been accepted.
+`Last credible checks` records evidence independently observed by W00, not unverified worker prose. Phase A implementation packets remain in progress; the audit/remediation packets listed as awaiting `I1` have only completed candidate-gated methodology or ledger work and do not constitute `A1`.
 
 | Packet | Existing task ID | Worktree | Branch / base | Parallel status | Packet commit | Last credible checks | Blocker |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| W00 | `01a04c96-bd33-7b72-8f8f-ae0b3935150e` | `/Users/terry/.codex/worktrees/f85f/PXE/PXEase-Website` | `codex/website-w00-programme-coordinator` / P0 | `phase_a_in_progress` | pending | P0/clean check; mandated architecture/native/ownership reading complete; registry established | none |
-| W01 | `01a04c97-37ef-70b3-bf43-569f7989ef3e` | `/Users/terry/.codex/worktrees/db15/PXE/PXEase-Website` | detached at P0; create `codex/website-w01-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active skill/dependency preflight only | none |
+| W00 | `01a04c96-bd33-7b72-8f8f-ae0b3935150e` | `/Users/terry/.codex/worktrees/f85f/PXE/PXEase-Website` | `codex/website-w00-programme-coordinator` / P0 | `phase_a_in_progress` | `1b5b43226686ac7f95821a9244bb741e4b3a5483` | P0/clean check; mandated architecture/native/ownership reading complete; registry established | none |
+| W01 | `01a04c97-37ef-70b3-bf43-569f7989ef3e` | `/Users/terry/.codex/worktrees/db15/PXE/PXEase-Website` | `codex/website-w01-foundation` / P0 | `phase_a_in_progress` | pending | exact Node 26.8.1/npm 12.0.2 disposable proof: TypeScript 7.0.2 + Oxlint 1.80.0 + oxlint-tsgolint 7.0.2001 install and `npm ls --all` green; type-aware, React, JSX-a11y, import, and Next violation probes green | none |
 | W02 | `01a04c97-3792-7d20-84a9-8f29fc7d471f` | `/Users/terry/.codex/worktrees/408e/PXE/PXEase-Website` | detached at P0; create `codex/website-w02-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active asset/skill preflight only | none |
 | W03 | `01a04c97-35b8-7b10-aadc-f03d23f153f8` | `/Users/terry/.codex/worktrees/2bf6/PXE/PXEase-Website` | detached at P0; create `codex/website-w03-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active native-evidence reading only | none |
 | W04 | `01a04c97-35b8-7b10-aadc-f0567945fbaa` | `/Users/terry/.codex/worktrees/8e8e/PXE/PXEase-Website` | detached at P0; create `codex/website-w04-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active locked-skill resolution only | none |
@@ -52,13 +54,13 @@ No later baseline is implied by a worker-local pass. The exact integrated commit
 | W19 | `01a04c97-af03-7a72-8e3c-45780e79cfba` | `/Users/terry/.codex/worktrees/62f0/PXE/PXEase-Website` | detached at P0; create `codex/website-w19-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active email/security skill preflight only | none |
 | W20 | `01a04c97-b0a3-7553-a722-25938df2f561` | `/Users/terry/.codex/worktrees/e718/PXE/PXEase-Website` | detached at P0; create `codex/website-w20-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active observability/security skill preflight only | none |
 | W21 | `01a04c97-b0d3-7563-8404-81236aea3ebe` | `/Users/terry/.codex/worktrees/65d6/PXE/PXEase-Website` | detached at P0; create `codex/website-w21-*` before commit | `phase_a_in_progress` | pending | P0/clean check; active native/skill reading only | none |
-| W22 | `01a04c97-b29a-7353-89d9-0be443dcf1e7` | `/Users/terry/.codex/worktrees/9112/PXE/PXEase-Website` | detached at P0; create `codex/website-w22-*` before commit | `phase_a_in_progress` | pending | P0/clean check; audit-method skill preflight only; no candidate findings | none |
+| W22 | `01a04c97-b29a-7353-89d9-0be443dcf1e7` | `/Users/terry/.codex/worktrees/9112/PXE/PXEase-Website` | `codex/website-w22-responsive-visual` / P0 | `phase_a_complete_awaiting_baseline` | `505b1b173e3253010ea7919d2707827fb1188dd2` through `8075033297f1b0a41765325e154fd1572c188dbc` | full report and follow-up scope reviewed; exact P0 ancestry; sole owned path; final diff-check, markdownlint, cspell, and clean-tree checks reproduced; final Oxlint lock recorded | exact `I1` and environment not established |
 | W23 | `01a04c97-b3dc-75f0-b0fe-6644b5ee8e74` | `/Users/terry/.codex/worktrees/90fa/PXE/PXEase-Website` | detached at P0; create `codex/website-w23-*` before commit | `phase_a_in_progress` | pending | P0/clean check; accessibility-method preflight only; no candidate findings | none |
-| W24 | `01a04c97-b3dd-7a30-b5d9-bb561b1fc931` | `/Users/terry/.codex/worktrees/8308/PXE/PXEase-Website` | detached at P0; create `codex/website-w24-*` before commit | `phase_a_in_progress` | pending | P0/clean check; security-method preflight only; no candidate findings | none |
-| W25 | `01a04c97-e9a9-7633-994b-cd9b17722a66` | `/Users/terry/.codex/worktrees/41bd/PXE/PXEase-Website` | detached at P0; create `codex/website-w25-*` before commit | `phase_a_in_progress` | pending | P0/clean check; performance-method preflight only; no candidate findings | none |
-| W26 | `01a04c97-eac3-7d22-aecf-634244c2dbe0` | `/Users/terry/.codex/worktrees/1557/PXE/PXEase-Website` | detached at P0; create `codex/website-w26-*` before commit | `phase_a_in_progress` | pending | P0/clean check; content-method preflight only; no candidate findings | none |
+| W24 | `01a04c97-b3dd-7a30-b5d9-bb561b1fc931` | `/Users/terry/.codex/worktrees/8308/PXE/PXEase-Website` | `codex/website-w24-security-privacy-audit` / P0 | `phase_a_complete_awaiting_baseline` | `b103b73fbb530ff5bcecb0db25661dff9884e538` through `e7b7ba5038b06dfca571aa03235446fbd8264cdf` | full report and follow-up scope reviewed; exact P0 ancestry; sole owned path and initial SHA-256 verified; final diff-check, markdownlint, cspell, and clean-tree checks reproduced; final Oxlint lock recorded | exact `I1` and environment not established |
+| W25 | `01a04c97-e9a9-7633-994b-cd9b17722a66` | `/Users/terry/.codex/worktrees/41bd/PXE/PXEase-Website` | `codex/website-w25-performance-reliability` / P0 | `phase_a_complete_awaiting_baseline` | `5efff07b90e62975d7c1f4a1daec879a10b6735c` through `2fc7ca4d4169a700fd80dfb56cb1e35dbeec660b` | full report and follow-up scope reviewed; exact P0 ancestry; sole owned path; final diff-check, markdownlint, cspell, and clean-tree checks reproduced; final Oxlint lock recorded | exact `I1` and environment not established |
+| W26 | `01a04c97-eac3-7d22-aecf-634244c2dbe0` | `/Users/terry/.codex/worktrees/1557/PXE/PXEase-Website` | `codex/website-w26-content-seo-audit` / P0 | `phase_a_complete_awaiting_baseline` | `4d0bb41613ffdf59f3bd3efaa1d8a3923a49142c` through `56aeea30bc8d5b935c346f1cd9a4f37100cfddd4` | full report and follow-up scope reviewed; exact P0 ancestry; sole owned path; final diff-check, markdownlint, cspell, and clean-tree checks reproduced; final Oxlint lock and skill provenance recorded | exact `I1` and environment not established |
 | W27 | `01a04c97-eb4b-7b31-bfec-690c75df3552` | `/Users/terry/.codex/worktrees/7828/PXE/PXEase-Website` | detached at P0; create `codex/website-w27-*` before commit | `phase_a_in_progress` | pending | P0/clean check; contract-method preflight only; no candidate findings | none |
-| W28 | `01a04c97-e8db-7e31-9aaa-c30300b4b423` | `/Users/terry/.codex/worktrees/10b5/PXE/PXEase-Website` | detached at P0; create `codex/website-w28-*` before commit | `phase_a_in_progress` | pending | P0/clean check; remediation-ledger preflight only; no implementation edits allowed | none |
+| W28 | `01a04c97-e8db-7e31-9aaa-c30300b4b423` | `/Users/terry/.codex/worktrees/10b5/PXE/PXEase-Website` | `codex/website-w28-remediation-release-candidate` / P0 | `phase_a_complete_awaiting_baseline` | `94ed8f883bbd81a95a15e9610681a01c2e3809df` through `9c17d0d0103ea1e3c9b7bcaacd2b1df1a11fd9cd` | full ledger and follow-up scope reviewed; exact P0 ancestry; sole owned path; final diff-check, markdownlint, cspell, and clean-tree checks reproduced; final Oxlint gate recorded | exact `I1`, complete common-candidate W22-W27 reports, and `A1` not established |
 
 ## Ownership, seam, and convergence registry
 
@@ -107,11 +109,19 @@ No later baseline is implied by a worker-local pass. The exact integrated commit
 
 `P0 -> W01/F1 -> W02-W07/C1 -> W13/W15/W16/W17/W18/W19 risk cluster -> remaining W08-W21/I1 -> W22-W27/A1 -> W28/RC1`
 
-- Merge-ready packets: none yet.
+- Merge-ready Phase A methodology/ledger packets, held for their convergence baseline and not counted as `A1`: W22, W24, W25, W26, and W28.
 - Current blockers requiring owner authority: none.
 - Current ownership conflicts: none observed.
 - Current production/vendor actions: none authorised or attempted.
-- Current uncertain evidence: all packet implementation tests and commits are pending; worker commentary is preflight status, not acceptance evidence.
+- Current uncertain evidence: no W08-W21 implementation candidate has been integrated or tested; W22/W24/W25/W26/W28 contain pending methodology only; W23 and W27 final Phase A packets are not yet accepted; no audit result exists against `I1`.
+
+## Tool, skill, and MCP coordination
+
+- Final owner lint override: TypeScript 7.0.2 uses exact `oxlint` 1.80.0 plus `oxlint-tsgolint` 7.0.2001. The graph omits `eslint`, `eslint-config-next`, `typescript-eslint`, and direct `@typescript-eslint/*` parser/plugin packages. Every other owner-mandated stack version is unchanged.
+- W01 independently proved clean resolution and native/type-aware React, accessibility, import, and Next rule execution on exact Node 26.8.1/npm 12.0.2. `tsc --noEmit` and the Next production build remain explicit resolver/type gates because Oxlint does not implement `import/no-unresolved`.
+- The 42 previously locked web skills cover the planned design, React, motion, quality, auth, data, commerce, security, and review domains. No duplicate skill pack was installed.
+- Added the official MIT-licensed `migrate-oxlint` skill at user scope for all relevant projects: `oxc-project/oxc` commit `784e9faad2a5e65e063f3e1f2f448203675909ec`, one instruction-only file, SHA-256 `3d2d8a2e3b57118819270689fdd32dfcd8f86edc68f2044f7f84f61282960536`; the same identity is recorded in `skills-lock.json`.
+- No MCP is needed for the lint migration. Package metadata, official Oxc sources, the locked skill, and local exact-runtime proof provide the required evidence without adding credentials or a new remote trust boundary.
 
 ## Native/product truth gates
 
@@ -127,3 +137,6 @@ No later baseline is implied by a worker-local pass. The exact integrated commit
 - 29 August 2026: confirmed all W01-W28 tasks are active on host `local`; no replacement tasks created.
 - 29 August 2026: completed W00's mandated architecture, native handoff/design, workstream ownership, and selected-skill reading.
 - 29 August 2026: created `codex/website-w00-programme-coordinator` and established this registry. No F1/C1/I1/A1/RC1 claim has been made.
+- 29 August 2026: independently accepted the W22, W24, W25, W26, and W28 Phase A methodology/ledger packets as narrow and merge-ready for their later convergence gates after validating their complete correction chains.
+- 29 August 2026: reproduced the TypeScript 7.0.2 + typescript-eslint 8.68.0 conflict, then implemented the owner's lint override decision: exact Oxlint 1.80.0 plus oxlint-tsgolint 7.0.2001 replaces the ESLint family. W01's exact-runtime proof is green and foundation work resumed; F1 is not yet established.
+- 29 August 2026: audited the existing skill surface and relevant PXEase session evidence. Installed only the official `migrate-oxlint` skill at user scope, locked its source/hash, and sent the final lint/skill contract to every existing W02-W28 task. No MCP was added.
