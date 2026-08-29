@@ -34,7 +34,7 @@ function canonicalIntent<Kind extends AuthSecurityEmailKind>(
   } as EmailIntent;
 }
 
-function harness(input: Readonly<{ failEnqueue?: boolean }> = {}) {
+function harness(input: Readonly<{ failEnqueue?: boolean; omitDisplayName?: boolean }> = {}) {
   const events: string[] = [];
   const grants: Array<Readonly<{ purpose: string; secret: string }>> = [];
   const outbox = createFakeEmailOutbox();
@@ -93,7 +93,7 @@ function harness(input: Readonly<{ failEnqueue?: boolean }> = {}) {
       async resolve() {
         return {
           address: "person@example.com",
-          displayName: "Person",
+          ...(input.omitDisplayName ? {} : { displayName: "Person" }),
           locale: "en-GB",
         };
       },
@@ -163,5 +163,28 @@ describe("transaction-bound authentication email intents", () => {
       expiresAt: EXPIRES_AT,
     });
     assert.deepEqual(state.events, ["organisation-delegated"]);
+  });
+
+  test("enqueues completion and email-change intents without provider details", async () => {
+    const completedState = harness({ omitDisplayName: true });
+    const changeState = harness({ omitDisplayName: true });
+    const user = { id: "user_1", email: "person@example.com", name: "Person" };
+    await completedState.bridge.passwordResetCompleted({ user });
+    await changeState.bridge.emailChangeRequested({
+      user,
+      newEmail: "new@example.com",
+      token: "raw-email-change-token",
+      expiresAt: EXPIRES_AT,
+    });
+
+    const [completed] = completedState.outbox.intents();
+    const [change] = changeState.outbox.intents();
+    assert.equal(completed?.kind, "password_reset_completed");
+    assert.equal(completed?.recipient.displayName, undefined);
+    assert.equal(change?.kind, "email_change_requested");
+    assert.deepEqual(change?.presentation, {
+      maskedNewEmail: "n••@example.com",
+    });
+    assert.equal(JSON.stringify(change).includes("raw-email-change-token"), false);
   });
 });

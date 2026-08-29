@@ -7,7 +7,10 @@ import { readAuthActionReference } from "@/features/auth/server/action-link-resp
 import { GET as authGet, POST as authPost } from "@/app/api/auth/[...all]/route";
 import { GET as resetActionGet } from "@/app/api/auth/action/reset-password/route";
 import { GET as verifyActionGet } from "@/app/api/auth/action/verify-email/route";
-import { GET as recoveryGet } from "@/app/api/auth/recovery-codes/reveal/route";
+import {
+  GET as recoveryGet,
+  POST as recoveryPost,
+} from "@/app/api/auth/recovery-codes/reveal/route";
 
 vi.mock("server-only", () => ({}));
 
@@ -29,6 +32,8 @@ describe("authentication route cache and exposure boundary", () => {
     assert.equal(readAuthActionReference(new Request(`${base}?token=a&token=b`)), null);
     assert.equal(readAuthActionReference(new Request(`${base}?token=a&next=/account`)), null);
     assert.equal(readAuthActionReference(new Request(base)), null);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- malformed URL evidence cannot be represented by the Request constructor
+    assert.equal(readAuthActionReference({ url: "not a URL" } as Request), null);
   });
 
   test("denies raw identity and organisation endpoints with a closed no-store response", async () => {
@@ -92,5 +97,32 @@ describe("authentication route cache and exposure boundary", () => {
     assert.equal(reset.status, 303);
     assert.equal(reset.headers.get("location"), "/reset-password");
     assertPrivateNoStore(reset);
+  });
+
+  test("uses configured fail-closed handlers for valid action and recovery requests", async () => {
+    const reference = "a".repeat(24);
+    const [verification, reset, recovery] = await Promise.all([
+      verifyActionGet(
+        new Request(`https://auth.test.invalid/api/auth/action/verify-email?token=${reference}`),
+      ),
+      resetActionGet(
+        new Request(`https://auth.test.invalid/api/auth/action/reset-password?token=${reference}`),
+      ),
+      recoveryPost(
+        new Request("https://auth.test.invalid/api/auth/recovery-codes/reveal", {
+          method: "POST",
+          headers: { "x-ipxease-recovery-purpose": "rotation" },
+        }),
+      ),
+    ]);
+
+    assert.equal(verification.status, 303);
+    assert.equal(verification.headers.get("location"), "/verify-email");
+    assertPrivateNoStore(verification);
+    assert.equal(reset.status, 303);
+    assert.equal(reset.headers.get("location"), "/reset-password");
+    assertPrivateNoStore(reset);
+    assert.equal(recovery.status, 503);
+    assertPrivateNoStore(recovery);
   });
 });

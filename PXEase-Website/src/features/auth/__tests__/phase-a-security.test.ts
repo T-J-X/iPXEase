@@ -21,7 +21,7 @@ import {
   AUTH_CSRF_HEADER_NAME,
   createSignedDoubleSubmitCsrfManager,
 } from "../server/csrf";
-import { reviewAuthSetCookie } from "../server/cookie-policy";
+import { readReviewedAuthCookieValue, reviewAuthSetCookie } from "../server/cookie-policy";
 import { createBetterAuthOptions } from "../server/better-auth-runtime";
 import { createAuthEnumerationTimingPolicy } from "../server/enumeration-timing";
 import { authorizeBetterAuthHttpRequest, isOrganisationHttpPath } from "../server/route-policy";
@@ -96,6 +96,48 @@ describe("authentication environment and cookie boundary", () => {
     );
   });
 
+  test("rejects malformed environment components independently and supports reviewed defaults", () => {
+    const baseline = {
+      IPXEASE_DEPLOYMENT_ENVIRONMENT: "test",
+      BETTER_AUTH_URL: "https://auth.test.invalid",
+      BETTER_AUTH_SECRET: "s".repeat(64),
+    } as const;
+    const accepted = readAuthEnvironment(baseline);
+    assert.equal(accepted.rpID, "auth.test.invalid");
+    assert.deepEqual(accepted.trustedOrigins, ["https://auth.test.invalid"]);
+
+    const invalidSources = [
+      { ...baseline, BETTER_AUTH_URL: undefined },
+      { ...baseline, BETTER_AUTH_URL: " https://auth.test.invalid" },
+      { ...baseline, IPXEASE_DEPLOYMENT_ENVIRONMENT: "preview" },
+      { ...baseline, BETTER_AUTH_URL: "not a URL" },
+      { ...baseline, BETTER_AUTH_URL: "https://user@auth.test.invalid" },
+      { ...baseline, BETTER_AUTH_URL: "https://auth.test.invalid/path" },
+      { ...baseline, BETTER_AUTH_URL: "https://auth.test.invalid?query=1" },
+      { ...baseline, BETTER_AUTH_URL: "https://auth.test.invalid#fragment" },
+      { ...baseline, BETTER_AUTH_RP_ID: "invalid host!" },
+      { ...baseline, BETTER_AUTH_RP_ID: "other.test.invalid" },
+      {
+        ...baseline,
+        IPXEASE_DEPLOYMENT_ENVIRONMENT: "production",
+        BETTER_AUTH_URL: "https://pxease.com",
+        BETTER_AUTH_RP_ID: "other.example",
+      },
+      { ...baseline, BETTER_AUTH_SECRET: "s".repeat(31) },
+      {
+        ...baseline,
+        BETTER_AUTH_TRUSTED_ORIGINS: "https://auth.test.invalid,",
+      },
+      { ...baseline, BETTER_AUTH_TRUSTED_ORIGINS: "not a URL" },
+      { ...baseline, BETTER_AUTH_TRUSTED_ORIGINS: "http://auth.test.invalid" },
+      {
+        ...baseline,
+        BETTER_AUTH_TRUSTED_ORIGINS: "https://auth.test.invalid,https://auth.test.invalid",
+      },
+    ];
+    for (const source of invalidSources) assert.throws(() => readAuthEnvironment(source));
+  });
+
   test("freezes the reviewed host-only cookie and fresh-session policy", () => {
     assert.equal(AUTH_COOKIE_PREFIX, "__Host-ipxease");
     assert.equal(HOST_ONLY_COOKIE_OPTIONS.useSecureCookies, false);
@@ -160,6 +202,38 @@ describe("authentication environment and cookie boundary", () => {
         `${AUTH_COOKIE_PREFIX}.x=value\r\nSet-Cookie: injected=value; Path=/; Secure; HttpOnly; SameSite=Lax`,
       ),
     );
+  });
+
+  test("accepts only bounded optional attributes and one exact ceremony cookie", () => {
+    const name = `${AUTH_COOKIE_PREFIX}.ceremony`;
+    const valid = `${name}=opaque; Path=/; Max-Age=0; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Priority=High; Secure; HttpOnly; SameSite=Strict`;
+    assert.equal(reviewAuthSetCookie(valid).name, name);
+    assert.equal(readReviewedAuthCookieValue([valid], name), "opaque");
+    assert.equal(readReviewedAuthCookieValue([], name), null);
+    assert.equal(readReviewedAuthCookieValue([valid, valid], name), null);
+    assert.equal(
+      readReviewedAuthCookieValue([`${name}=; Path=/; Secure; HttpOnly; SameSite=Lax`], name),
+      null,
+    );
+    assert.equal(
+      readReviewedAuthCookieValue(
+        [`${name}=${"x".repeat(4_097)}; Path=/; Secure; HttpOnly; SameSite=Lax`],
+        name,
+      ),
+      null,
+    );
+
+    for (const serialized of [
+      `${AUTH_COOKIE_PREFIX}.missing-separator`,
+      `${AUTH_COOKIE_PREFIX}.bad name=value; Path=/; Secure; HttpOnly; SameSite=Lax`,
+      `${name}=value; Path=/; Max-Age=01; Secure; HttpOnly; SameSite=Lax`,
+      `${name}=value; Path=/; Expires=; Secure; HttpOnly; SameSite=Lax`,
+      `${name}=value; Path=/; Expires=${"x".repeat(65)}; Secure; HttpOnly; SameSite=Lax`,
+      `${name}=value; Path=/; Priority=Low; Priority=High; Secure; HttpOnly; SameSite=Lax`,
+      "x".repeat(8_193),
+    ]) {
+      assert.throws(() => reviewAuthSetCookie(serialized));
+    }
   });
 });
 

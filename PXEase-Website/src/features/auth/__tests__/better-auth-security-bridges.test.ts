@@ -38,6 +38,23 @@ function passkeyRequest(): Request {
   });
 }
 
+function authenticatedPrincipal(sessionId = "session_existing") {
+  return {
+    userId: "user_1",
+    sessionId,
+    email: "person@example.com",
+    emailVerified: true,
+    displayName: "Person",
+    activeOrganisationId: null,
+    role: null,
+    assurance: {
+      primaryAuthenticatedAt: NOW.getTime(),
+      mfaEnrolled: false,
+      risk: "normal" as const,
+    },
+  };
+}
+
 function dependencies(existingSessionId = "session_existing") {
   const events: string[] = [];
   let consumeCalls = 0;
@@ -75,20 +92,7 @@ function dependencies(existingSessionId = "session_existing") {
       async resolve() {
         return {
           state: "authenticated" as const,
-          principal: {
-            userId: "user_1",
-            sessionId: existingSessionId,
-            email: "person@example.com",
-            emailVerified: true,
-            displayName: "Person",
-            activeOrganisationId: null,
-            role: null,
-            assurance: {
-              primaryAuthenticatedAt: NOW.getTime(),
-              mfaEnrolled: false,
-              risk: "normal" as const,
-            },
-          },
+          principal: authenticatedPrincipal(existingSessionId),
         };
       },
     },
@@ -120,6 +124,7 @@ function dependencies(existingSessionId = "session_existing") {
   } as unknown as AuthRuntimeDependencies;
   return {
     value,
+    transaction,
     events,
     getConsumeCalls: () => consumeCalls,
     wasCeremonyCleared: () => ceremonyCleared,
@@ -169,6 +174,190 @@ describe("Better Auth passkey security bridges", () => {
     assert.equal(state.getConsumeCalls(), 0);
   });
 
+  test("accepts an unnamed credential and closes each principal or grant denial", async () => {
+    const allowed = dependencies();
+    const allowedBridge = createBetterAuthPasskeySecurityBridge({
+      dependencies: allowed.value,
+      environment: ENVIRONMENT,
+    });
+    assert.deepEqual(
+      await allowedBridge.authorizeRegistration({
+        userId: "user_1",
+        name: null,
+        userVerified: true,
+        request: passkeyRequest(),
+      }),
+      { allowed: true },
+    );
+
+    const principalVariants = [
+      { state: "anonymous" as const },
+      {
+        state: "authenticated" as const,
+        principal: {
+          ...authenticatedPrincipal(),
+          emailVerified: false,
+        },
+      },
+      {
+        state: "authenticated" as const,
+        principal: {
+          ...authenticatedPrincipal(),
+          userId: "user_other",
+        },
+      },
+      {
+        state: "authenticated" as const,
+        principal: {
+          ...authenticatedPrincipal(),
+          activeOrganisationId: "organisation_1",
+          role: null,
+        },
+      },
+      {
+        state: "authenticated" as const,
+        principal: {
+          ...authenticatedPrincipal(),
+          assurance: {
+            primaryAuthenticatedAt: NOW.getTime() - 60 * 60 * 1_000,
+            mfaEnrolled: false,
+            risk: "normal" as const,
+          },
+        },
+      },
+    ];
+    const principalOutcomes = await Promise.all(
+      principalVariants.map(async (resolution) => {
+        const state = dependencies();
+        Object.assign(state.value.principals, {
+          async resolve() {
+            return resolution;
+          },
+        });
+        const bridge = createBetterAuthPasskeySecurityBridge({
+          dependencies: state.value,
+          environment: ENVIRONMENT,
+        });
+        return bridge.authorizeRegistration({
+          userId: "user_1",
+          name: null,
+          userVerified: true,
+          request: passkeyRequest(),
+        });
+      }),
+    );
+    assert.equal(
+      principalOutcomes.every((outcome) => !outcome.allowed),
+      true,
+    );
+
+    const missingGrant = dependencies();
+    Object.assign(missingGrant.value.cookies, {
+      async readOpaqueCeremonyCookie() {
+        return null;
+      },
+    });
+    const unconsumedGrant = dependencies();
+    Object.assign(unconsumedGrant.transaction.passkeyGrants, {
+      async consume() {
+        return false;
+      },
+    });
+    const throwing = dependencies();
+    Object.assign(throwing.value.principals, {
+      async resolve() {
+        throw new Error("identity unavailable");
+      },
+    });
+    const grantOutcomes = await Promise.all(
+      [missingGrant, unconsumedGrant, throwing].map(async (state) => {
+        const bridge = createBetterAuthPasskeySecurityBridge({
+          dependencies: state.value,
+          environment: ENVIRONMENT,
+        });
+        return bridge.authorizeRegistration({
+          userId: "user_1",
+          name: null,
+          userVerified: true,
+          request: passkeyRequest(),
+        });
+      }),
+    );
+    assert.equal(
+      grantOutcomes.every((outcome) => !outcome.allowed),
+      true,
+    );
+  });
+
+  test("authenticates only UV-verified bounded credentials over verified POST transport", async () => {
+    const state = dependencies();
+    const bridge = createBetterAuthPasskeySecurityBridge({
+      dependencies: state.value,
+      environment: ENVIRONMENT,
+    });
+    assert.equal(
+      await bridge.authorizeAuthentication({
+        credentialId: "credential_123456789",
+        userVerified: true,
+        request: passkeyRequest(),
+      }),
+      true,
+    );
+    assert.equal(
+      await bridge.authorizeAuthentication({
+        credentialId: "credential_123456789",
+        userVerified: false,
+        request: passkeyRequest(),
+      }),
+      false,
+    );
+    assert.equal(
+      await bridge.authorizeAuthentication({
+        credentialId: "short",
+        userVerified: true,
+        request: passkeyRequest(),
+      }),
+      false,
+    );
+    assert.equal(
+      await bridge.authorizeAuthentication({
+        credentialId: "credential_123456789",
+        userVerified: true,
+      }),
+      false,
+    );
+    assert.equal(
+      await bridge.authorizeAuthentication({
+        credentialId: "credential_123456789",
+        userVerified: true,
+        request: new Request("https://auth.test.invalid", { method: "GET" }),
+      }),
+      false,
+    );
+    assert.deepEqual(
+      await bridge.authorizeRegistration({
+        userId: "user_1",
+        name: null,
+        userVerified: true,
+      }),
+      { allowed: false },
+    );
+
+    Object.assign(state.value.transport, {
+      async read() {
+        throw new Error("transport unavailable");
+      },
+    });
+    assert.equal(
+      await bridge.authorizeAuthentication({
+        credentialId: "credential_123456789",
+        userVerified: true,
+        request: passkeyRequest(),
+      }),
+      false,
+    );
+  });
+
   test("records passkey assurance and audit for a newly rotated session", async () => {
     const state = dependencies("session_previous");
     const bridge = createBetterAuthSessionSecurityBridge({
@@ -201,5 +390,28 @@ describe("Better Auth passkey security bridges", () => {
       }),
     );
     assert.deepEqual(state.events, []);
+  });
+
+  test("ignores unrelated sessions and rejects missing passkey request evidence", async () => {
+    const state = dependencies("session_previous");
+    const bridge = createBetterAuthSessionSecurityBridge({
+      dependencies: state.value,
+      environment: ENVIRONMENT,
+    });
+    await bridge.sessionCreated({
+      sessionId: "session_new",
+      userId: "user_1",
+      createdAt: NOW,
+      authPath: "/sign-in/email",
+    });
+    assert.deepEqual(state.events, []);
+    await assert.rejects(() =>
+      bridge.sessionCreated({
+        sessionId: "session_new",
+        userId: "user_1",
+        createdAt: NOW,
+        authPath: "/passkey/verify-authentication",
+      }),
+    );
   });
 });
