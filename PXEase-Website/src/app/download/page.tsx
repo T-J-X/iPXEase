@@ -8,14 +8,20 @@ import {
   verifyReleaseStateNotice,
 } from "@/content/releases";
 import { resolveRoutePath } from "@/content/routes";
+import { canonicalOrigin } from "@/content/seo";
 import { DownloadExperience } from "@/features/releases/components/release-pages";
 import type { PublicReleaseDTO } from "@/features/releases/public/current-release";
 import { getCurrentRelease } from "@/features/releases/public/get-current-release";
 
+const DOWNLOAD_CANONICAL = new URL(
+  releaseSeoMetadata.download.canonicalPath,
+  canonicalOrigin,
+).toString();
+
 const BASE_METADATA: Metadata = {
   title: releaseSeoMetadata.download.title,
   description: releaseSeoMetadata.download.description,
-  alternates: { canonical: releaseSeoMetadata.download.canonicalPath },
+  alternates: { canonical: DOWNLOAD_CANONICAL },
 };
 
 interface ReviewedNoticePresentation {
@@ -36,7 +42,7 @@ export async function generateMetadata(): Promise<Metadata> {
       return {
         title: reviewed.seo.title,
         description: reviewed.seo.description,
-        alternates: { canonical: releaseSeoMetadata.download.canonicalPath },
+        alternates: { canonical: DOWNLOAD_CANONICAL },
         robots: { index: false, follow: false },
       };
     } catch {

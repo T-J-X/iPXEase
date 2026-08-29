@@ -7,6 +7,7 @@ import {
   releaseEvidenceLabels,
 } from "@/content/releases";
 import { resolveRoutePath } from "@/content/routes";
+import { canonicalOrigin } from "@/content/seo";
 import { ReleaseNoteDetail } from "@/features/releases/components/release-pages";
 
 interface ReleaseNotePageProps {
@@ -27,7 +28,10 @@ export async function generateMetadata(props: ReleaseNotePageProps): Promise<Met
     title: entry.seo.title,
     description: entry.seo.description,
     alternates: {
-      canonical: resolveRoutePath("release-note", { version: entry.slug }),
+      canonical: new URL(
+        resolveRoutePath("release-note", { version: entry.slug }),
+        canonicalOrigin,
+      ).toString(),
     },
     robots: { index: entry.seo.index, follow: entry.seo.index },
   };
