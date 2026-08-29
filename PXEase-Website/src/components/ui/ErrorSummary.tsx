@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef } from "react";
 
-import clsx from "clsx";
+import { clsx } from "clsx";
 
 import styles from "./forms.module.css";
 

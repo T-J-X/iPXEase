@@ -1,6 +1,6 @@
 import { cloneElement, type ComponentPropsWithRef, type ReactElement, type ReactNode } from "react";
 
-import clsx from "clsx";
+import { clsx } from "clsx";
 
 import styles from "./forms.module.css";
 

@@ -2,7 +2,7 @@
 
 import { useState, type ComponentPropsWithRef, type ReactNode } from "react";
 
-import clsx from "clsx";
+import { clsx } from "clsx";
 
 import { Field } from "./Field";
 import styles from "./forms.module.css";

@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 const catalogueUrl = process.env.IPXEASE_COMPONENT_CATALOGUE_URL;

@@ -70,7 +70,7 @@ export function CopyButton({
       <QuietButton
         {...props}
         isPending={state === "copying"}
-        onClick={copyValue}
+        onClick={() => void copyValue()}
         pendingLabel="Copying…"
       >
         {state === "copied" ? copiedLabel : label}

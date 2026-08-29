@@ -5,7 +5,7 @@ import {
   type ReactNode,
 } from "react";
 
-import clsx from "clsx";
+import { clsx } from "clsx";
 
 import styles from "./tooltip.module.css";
 

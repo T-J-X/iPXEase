@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
 
-import clsx from "clsx";
+import { clsx } from "clsx";
 
 import styles from "./feedback.module.css";
 

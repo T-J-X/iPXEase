@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef, Key, ReactNode } from "react";
 
-import clsx from "clsx";
+import { clsx } from "clsx";
 
 import { StatusLabel, type StatusState } from "./StatusLabel";
 import styles from "./data.module.css";

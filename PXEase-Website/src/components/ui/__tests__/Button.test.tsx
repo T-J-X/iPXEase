@@ -19,7 +19,7 @@ describe("control states", () => {
 
     const button = screen.getByRole("button", { name: "Verifying…" });
 
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.hasAttribute("disabled")).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
     expect(screen.getByRole("status").textContent).toContain("Verifying…");
   });

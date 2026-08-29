@@ -23,11 +23,11 @@ describe("MaskedSecret", () => {
     expect(container.textContent).toContain("•••• •••• 88BZ");
     expect(container.textContent?.includes("ipxease_test_7X4M-19AQ-2KPL-88BZ")).toBe(false);
     expect(
-      (
-        screen.getByRole("button", {
+      screen
+        .getByRole("button", {
           name: "Reveal secret",
-        }) as HTMLButtonElement
-      ).disabled,
+        })
+        .hasAttribute("disabled"),
     ).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Reveal secret" }));
@@ -46,9 +46,7 @@ describe("MaskedSecret", () => {
     );
 
     expect(screen.getByText("ipxease_test_7X4M-19AQ-2KPL-88BZ")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Copy" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(screen.getByRole("button", { name: "Copy" }).hasAttribute("disabled")).toBe(false);
   });
 });
 
