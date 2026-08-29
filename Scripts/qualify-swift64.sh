@@ -9,6 +9,19 @@ set -uo pipefail
 project_root="${0:A:h:h}"
 developer_dir="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p 2>/dev/null || true)}"
 evidence_dir=""
+qualification_stage_root=""
+qualification_project_root=""
+
+cleanup_qualification_stage() {
+  if [[ -n "$qualification_stage_root" &&
+        "$qualification_stage_root" == /private/tmp/pxe-swift64-qualification.* &&
+        -d "$qualification_stage_root" &&
+        ! -L "$qualification_stage_root" ]]; then
+    /bin/rm -rf -- "$qualification_stage_root"
+  fi
+}
+
+trap cleanup_qualification_stage EXIT
 
 usage() {
   cat <<'EOF'
@@ -88,6 +101,65 @@ capture() {
   fi
 }
 
+retain_result_bundle_if_present() {
+  local staged_result="$1"
+  local retained_result="$2"
+  if [[ ! -e "$staged_result" && ! -L "$staged_result" ]]; then
+    return 0
+  fi
+  if [[ -e "$retained_result" || -L "$retained_result" ]]; then
+    fail "Refusing to overwrite retained result bundle: $retained_result"
+  fi
+  /bin/mv "$staged_result" "$retained_result" || fail "Unable to retain result bundle: $retained_result"
+}
+
+require_retained_result_bundle() {
+  local retained_result="$1"
+  if [[ ! -d "$retained_result" || ! -f "$retained_result/Info.plist" ]]; then
+    fail "Result bundle is missing or incomplete: $retained_result"
+  fi
+}
+
+developer_security_output="$(/usr/sbin/DevToolsSecurity -status 2>&1)" || fail "Unable to query Developer Tools security policy"
+print -r -- "$developer_security_output" > "$evidence_dir/developer-tools-security.txt"
+if ! print -r -- "$developer_security_output" | /usr/bin/grep -Fqx "Developer mode is currently enabled."; then
+  print -u2 -- "Developer mode must be enabled before Xcode can launch the ad-hoc test host. Received:"
+  print -u2 -- "$developer_security_output"
+  exit 69
+fi
+
+source_head="$(/usr/bin/git -C "$project_root" rev-parse --verify HEAD 2>/dev/null)" || fail "Unable to resolve source HEAD"
+source_status="$(/usr/bin/git -C "$project_root" status --porcelain=v1 --untracked-files=normal)" || fail "Unable to inspect source worktree"
+if [[ -n "$source_status" ]]; then
+  print -r -- "$source_status" > "$evidence_dir/source-worktree-status.txt"
+  fail "Swift 6.4 qualification requires a clean committed worktree"
+fi
+print -- "clean" > "$evidence_dir/source-worktree-status.txt"
+
+qualification_stage_root="$(/usr/bin/mktemp -d /private/tmp/pxe-swift64-qualification.XXXXXX)" || fail "Unable to create isolated qualification root"
+qualification_project_root="$qualification_stage_root/repository"
+/usr/bin/git clone --no-hardlinks --quiet "$project_root" "$qualification_project_root" || fail "Unable to clone qualification source"
+/usr/bin/git -C "$qualification_project_root" checkout --detach --quiet "$source_head" || fail "Unable to check out qualification source HEAD"
+staged_head="$(/usr/bin/git -C "$qualification_project_root" rev-parse --verify HEAD 2>/dev/null)" || fail "Unable to resolve staged source HEAD"
+if [[ "$staged_head" != "$source_head" ]]; then
+  fail "Staged source HEAD does not match the captured source HEAD"
+fi
+staged_status="$(/usr/bin/git -C "$qualification_project_root" status --porcelain=v1 --untracked-files=normal)" || fail "Unable to inspect staged worktree"
+if [[ -n "$staged_status" ]]; then
+  fail "Isolated qualification source is not clean"
+fi
+
+{
+  print -- "source-head=$source_head"
+  print -- "source-worktree=clean"
+  print -- "staged-head=$staged_head"
+  print -- "staged-worktree=clean"
+  print -- "source-policy=detached no-hardlinks clone"
+  print -- "stage-root-policy=/private/tmp/pxe-swift64-qualification.XXXXXX"
+  print -- "derived-data-policy=inside isolated stage root"
+  print -- "result-bundle-policy=created outside protected folders then retained in evidence"
+} > "$evidence_dir/source-isolation.txt"
+
 xcode_version_output="$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version 2>&1)" || fail "Unable to query Xcode version"
 print -r -- "$xcode_version_output" > "$evidence_dir/xcode-version.txt"
 if ! print -r -- "$xcode_version_output" | /usr/bin/grep -Fqx "Xcode 27.0" ||
@@ -108,16 +180,16 @@ fi
 capture "$evidence_dir/sdk-version.txt" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcrun --show-sdk-version --sdk macosx || exit $?
 capture "$evidence_dir/sdk-path.txt" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcrun --show-sdk-path --sdk macosx || exit $?
 
-if ! /usr/bin/grep -Fqx '// swift-tools-version: 6.4' "$project_root/Package.swift"; then
+if ! /usr/bin/grep -Fqx '// swift-tools-version: 6.4' "$qualification_project_root/Package.swift"; then
   fail "Package.swift must use swift-tools-version 6.4"
 fi
-if ! /usr/bin/grep -Fq 'swiftLanguageModes: [.v6]' "$project_root/Package.swift"; then
+if ! /usr/bin/grep -Fq 'swiftLanguageModes: [.v6]' "$qualification_project_root/Package.swift"; then
   fail "Package.swift must declare swiftLanguageModes: [.v6]"
 fi
-if ! /usr/bin/grep -Fq 'SWIFT_VERSION: "6.0"' "$project_root/project.yml"; then
+if ! /usr/bin/grep -Fq 'SWIFT_VERSION: "6.0"' "$qualification_project_root/project.yml"; then
   fail "project.yml must retain SWIFT_VERSION 6.0 (Swift language mode 6)"
 fi
-if ! /usr/bin/grep -Fq 'SWIFT_STRICT_CONCURRENCY: complete' "$project_root/project.yml"; then
+if ! /usr/bin/grep -Fq 'SWIFT_STRICT_CONCURRENCY: complete' "$qualification_project_root/project.yml"; then
   fail "project.yml must retain complete strict concurrency"
 fi
 
@@ -132,14 +204,15 @@ fi
   print -- "Xcode language mode: SWIFT_VERSION: 6.0"
   print -- "Strict concurrency: SWIFT_STRICT_CONCURRENCY: complete"
   print -- "Captured at: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-  print -- "Source HEAD at capture: $(git -C "$project_root" rev-parse HEAD)"
-  print -- "Worktree status at capture:"
-  git -C "$project_root" status --short
+  print -- "Source HEAD at capture: $source_head"
+  print -- "Staged source HEAD: $staged_head"
+  print -- "Worktree status at capture: clean"
+  print -- "Qualification source isolation: detached no-hardlinks clone under /private/tmp"
 } > "$evidence_dir/qualification-record.txt"
 
-capture "$evidence_dir/package-manifest.txt" sed -n '1,260p' "$project_root/Package.swift" || exit $?
-capture "$evidence_dir/project-swift-settings.txt" rg -n 'SWIFT_VERSION|SWIFT_STRICT_CONCURRENCY|swiftLanguageModes' "$project_root/project.yml" "$project_root/Package.swift" || exit $?
-capture "$evidence_dir/xcode-target-list.txt" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -project "$project_root/PXEStudio.xcodeproj" -list || exit $?
+capture "$evidence_dir/package-manifest.txt" sed -n '1,260p' "$qualification_project_root/Package.swift" || exit $?
+capture "$evidence_dir/project-swift-settings.txt" rg -n 'SWIFT_VERSION|SWIFT_STRICT_CONCURRENCY|swiftLanguageModes' "$qualification_project_root/project.yml" "$qualification_project_root/Package.swift" || exit $?
+capture "$evidence_dir/xcode-target-list.txt" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -project "$qualification_project_root/PXEStudio.xcodeproj" -list || exit $?
 
 targets=(
   PXECore
@@ -155,7 +228,7 @@ targets=(
 )
 for target in $targets; do
   capture "$evidence_dir/build-settings-$target.txt" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild \
-    -project "$project_root/PXEStudio.xcodeproj" \
+    -project "$qualification_project_root/PXEStudio.xcodeproj" \
     -target "$target" \
     -configuration Debug \
     -showBuildSettings || exit $?
@@ -163,6 +236,7 @@ done
 
 capture "$evidence_dir/declaration-inventory.txt" /bin/zsh -c '
   set -u
+  cd "$1" || exit 74
   count_dir() { rg -n "^[[:space:]]*@Test\\b" "$1" --glob "*.swift" 2>/dev/null | wc -l | tr -d " "; }
   printf "integration=%s\\n" "$(count_dir Tests/PXEStudioIntegrationTests)"
   printf "app=%s\\n" "$(count_dir Tests/PXEStudioAppTests)"
@@ -170,11 +244,13 @@ capture "$evidence_dir/declaration-inventory.txt" /bin/zsh -c '
   printf "core=%s\\n" "$(count_dir Tests/PXECoreTests)"
   printf "ui=%s\\n" "$(rg -n "^[[:space:]]*func test[A-Z]" Tests/PXEStudioUITests/ProductionLaunchUITests.swift | wc -l | tr -d " ")"
   printf "release_tooling=%s\\n" "$(rg -n "^[[:space:]]*@Test\\b" Tests/PXEStudioIntegrationTests/ReleaseToolingTests.swift | wc -l | tr -d " ")"
-' || exit $?
+' _ "$qualification_project_root" || exit $?
 
-derived_data="$evidence_dir/DerivedData"
+derived_data="$qualification_stage_root/DerivedData"
 build_result="$evidence_dir/build-for-testing.xcresult"
 test_result="$evidence_dir/nonui.xcresult"
+build_result_staged="$qualification_stage_root/build-for-testing.xcresult"
+test_result_staged="$qualification_stage_root/nonui.xcresult"
 targets_to_test=(
   -only-testing:PXEStudioIntegrationTests
   -only-testing:PXEStudioAppTests
@@ -183,25 +259,37 @@ targets_to_test=(
 )
 
 capture "$evidence_dir/build-for-testing.log" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild \
-  -project "$project_root/PXEStudio.xcodeproj" \
+  -project "$qualification_project_root/PXEStudio.xcodeproj" \
   -scheme "PXE Studio" \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$derived_data" \
-  -resultBundlePath "$build_result" \
+  -resultBundlePath "$build_result_staged" \
   -parallel-testing-enabled NO \
   "${targets_to_test[@]}" \
-  build-for-testing || exit $?
+  build-for-testing
+build_exit=$?
+retain_result_bundle_if_present "$build_result_staged" "$build_result"
+if [[ $build_exit -ne 0 ]]; then
+  exit "$build_exit"
+fi
+require_retained_result_bundle "$build_result"
 
 capture "$evidence_dir/test-without-building.log" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild \
-  -project "$project_root/PXEStudio.xcodeproj" \
+  -project "$qualification_project_root/PXEStudio.xcodeproj" \
   -scheme "PXE Studio" \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$derived_data" \
-  -resultBundlePath "$test_result" \
+  -resultBundlePath "$test_result_staged" \
   -collect-test-diagnostics never \
   -parallel-testing-enabled NO \
   "${targets_to_test[@]}" \
-  test-without-building || exit $?
+  test-without-building
+test_exit=$?
+retain_result_bundle_if_present "$test_result_staged" "$test_result"
+if [[ $test_exit -ne 0 ]]; then
+  exit "$test_exit"
+fi
+require_retained_result_bundle "$test_result"
 
 capture "$evidence_dir/public-summary.json" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcrun xcresulttool get test-results summary --path "$test_result" --format json || exit $?
 if ! /usr/bin/grep -Fq '"result" : "Passed"' "$evidence_dir/public-summary.json" &&
@@ -210,6 +298,12 @@ if ! /usr/bin/grep -Fq '"result" : "Passed"' "$evidence_dir/public-summary.json"
 fi
 if ! /usr/bin/grep -Eq '"totalTestCount"[[:space:]]*:[[:space:]]*[1-9][0-9]*' "$evidence_dir/public-summary.json"; then
   fail "Public XCResult summary does not prove a non-zero test count"
+fi
+
+final_source_head="$(/usr/bin/git -C "$project_root" rev-parse --verify HEAD 2>/dev/null)" || fail "Unable to recheck source HEAD"
+final_source_status="$(/usr/bin/git -C "$project_root" status --porcelain=v1 --untracked-files=normal)" || fail "Unable to recheck source worktree"
+if [[ "$final_source_head" != "$source_head" || -n "$final_source_status" ]]; then
+  fail "Source worktree changed during Swift 6.4 qualification"
 fi
 
 capture "$evidence_dir/file-sha256.txt" /usr/bin/shasum -a 256 \

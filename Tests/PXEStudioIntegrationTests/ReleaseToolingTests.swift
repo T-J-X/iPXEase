@@ -80,19 +80,27 @@ struct ReleaseToolingTests {
         #expect(result.status == 0, Comment(rawValue: result.output))
     }
 
-    @Test("Swift 6.4 qualification bounds Xcode beta 6 diagnostics")
+    @Test("Swift 6.4 qualification isolates Xcode beta 6 test hosts")
     func swift64QualificationDiagnosticsContract() throws {
         let source = try scriptSource("Scripts/qualify-swift64.sh")
         let testInvocationStart = try #require(
             source.range(of: #"capture "$evidence_dir/test-without-building.log""#)?.lowerBound
         )
         let testInvocationEnd = try #require(
-            source.range(of: "test-without-building || exit $?", range: testInvocationStart ..< source.endIndex)?.upperBound
+            source.range(of: "test_exit=$?", range: testInvocationStart ..< source.endIndex)?.upperBound
         )
         let testInvocation = source[testInvocationStart ..< testInvocationEnd]
 
+        #expect(source.contains("/usr/sbin/DevToolsSecurity -status"))
+        #expect(source.contains("status --porcelain=v1 --untracked-files=normal"))
+        #expect(source.contains("/private/tmp/pxe-swift64-qualification.XXXXXX"))
+        #expect(source.contains("git clone --no-hardlinks --quiet"))
+        #expect(source.contains(#"derived_data="$qualification_stage_root/DerivedData""#))
+        #expect(source.contains(#"retain_result_bundle_if_present "$test_result_staged" "$test_result""#))
+        #expect(!source.contains(#"derived_data="$evidence_dir/DerivedData""#))
+        #expect(testInvocation.contains("-project \"$qualification_project_root/PXEStudio.xcodeproj\""))
         #expect(testInvocation.contains("-collect-test-diagnostics never"))
-        #expect(testInvocation.contains("-resultBundlePath \"$test_result\""))
+        #expect(testInvocation.contains("-resultBundlePath \"$test_result_staged\""))
         #expect(testInvocation.contains("-parallel-testing-enabled NO"))
     }
 
