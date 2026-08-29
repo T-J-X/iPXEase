@@ -1,6 +1,6 @@
-import { productPage, workflowPage } from "@/content/routes";
+import { productPage, workflowPage } from "@/content/pages";
 
-// W03 integration seam: @/content/routes is the sole production source for
+// W03 integration seam: @/content/pages is the sole production source for
 // reviewed route copy. Its records must already be resolved through the current
 // claim, media, and release selectors before they reach W09 presentation code.
 export const productRouteDocument = productPage;
