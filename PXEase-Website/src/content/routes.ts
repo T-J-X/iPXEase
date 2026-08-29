@@ -26,16 +26,8 @@ export const routeAuthenticationSchema = z.enum([
   "auth-flow",
   "required",
 ]);
-export const routeIndexPolicySchema = z.enum([
-  "index",
-  "noindex",
-  "approved-content-only",
-]);
-export const sitemapPolicySchema = z.enum([
-  "static",
-  "approved-records",
-  "excluded",
-]);
+export const routeIndexPolicySchema = z.enum(["index", "noindex", "approved-content-only"]);
+export const sitemapPolicySchema = z.enum(["static", "approved-records", "excluded"]);
 
 export const routeRecordSchema = z
   .object({
@@ -485,9 +477,7 @@ export const routeRecords = z.array(routeRecordSchema).parse([
   },
 ]);
 
-const routeById = new Map<RouteId, RouteRecord>(
-  routeRecords.map((route) => [route.id, route]),
-);
+const routeById = new Map<RouteId, RouteRecord>(routeRecords.map((route) => [route.id, route]));
 
 function routePattern(path: string): RegExp {
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

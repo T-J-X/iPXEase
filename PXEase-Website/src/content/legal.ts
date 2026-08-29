@@ -1,11 +1,7 @@
 import { z } from "zod";
 
 import { routeIdSchema } from "./route-ids";
-import {
-  isoDateSchema,
-  nonEmptyStringSchema,
-  repositoryPathSchema,
-} from "./schema";
+import { isoDateSchema, nonEmptyStringSchema, repositoryPathSchema } from "./schema";
 
 export const legalDocumentSlugSchema = z.enum(["privacy", "terms", "eula", "refunds"]);
 export type LegalDocumentSlug = z.infer<typeof legalDocumentSlugSchema>;
@@ -149,9 +145,7 @@ export function getApprovedLegalDocument(
 }
 
 export function listApprovedLegalDocuments(at: Date = new Date()): LegalDocument[] {
-  return legalDocuments.filter(
-    (document) => getApprovedLegalDocument(document.slug, at) !== null,
-  );
+  return legalDocuments.filter((document) => getApprovedLegalDocument(document.slug, at) !== null);
 }
 
 if (new Set(legalDocuments.map((document) => document.slug)).size !== legalDocuments.length) {

@@ -29,11 +29,10 @@ describe("owner-approved pricing", () => {
     expect(pricingPlans.trial.fallbackPrices[0]?.amountMinor).toBe(0);
     expect(pricingPlans.personal.fallbackPrices[0]?.amountMinor).toBe(9_900);
     expect(pricingPlans.pro.fallbackPrices.map((price) => price.amountMinor)).toEqual([
-      1_500,
-      15_000,
+      1_500, 15_000,
     ]);
     expect(pricingPlans.business.fallbackPrices[0]?.amountMinor).toBe(74_900);
-    expect(Object.values(pricingPlans).every((plan) => plan.checkoutEnabled === false)).toBe(true);
+    expect(Object.values(pricingPlans).every((plan) => !plan.checkoutEnabled)).toBe(true);
   });
 
   it("keeps the Pro annual comparison exact and source-authored", () => {
@@ -58,9 +57,7 @@ describe("owner-approved pricing", () => {
   });
 
   it("does not expose planned Business rights as included", () => {
-    expect(pricingPlans.business.rights.every((right) => right.delivery === "planned")).toBe(
-      true,
-    );
+    expect(pricingPlans.business.rights.every((right) => right.delivery === "planned")).toBe(true);
   });
 
   it("owns the full transfer, support and procurement comparison", () => {
@@ -90,7 +87,7 @@ describe("owner-approved pricing", () => {
     const offers = getPricingOffers("home-summary");
     expect(offers).toHaveLength(4);
     expect(offers.every((offer) => offer.claimIds.length === 1)).toBe(true);
-    expect(offers.every((offer) => offer.checkoutEnabled === false)).toBe(true);
+    expect(offers.every((offer) => !offer.checkoutEnabled)).toBe(true);
   });
 });
 
@@ -128,11 +125,7 @@ describe("release and media fail-closed state", () => {
 
   it("returns source-owned unavailable content after media approval expires", () => {
     expect(
-      getMediaPresentationForRoute(
-        "/",
-        "home-primary",
-        new Date("2026-10-01T00:00:00+01:00"),
-      ),
+      getMediaPresentationForRoute("/", "home-primary", new Date("2026-10-01T00:00:00+01:00")),
     ).toMatchObject({ status: "unavailable", media: null });
   });
 });
@@ -152,6 +145,6 @@ describe("legal publication gate", () => {
         ...draft,
         status: "approved",
       }),
-    ).toThrow();
+    ).toThrow(/Approved legal documents require/);
   });
 });

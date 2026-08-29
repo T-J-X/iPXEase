@@ -2,11 +2,7 @@ import { z } from "zod";
 
 import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claims";
 import { routeIdSchema } from "./route-ids";
-import {
-  claimIdSchema,
-  faqIdSchema,
-  nonEmptyStringSchema,
-} from "./schema";
+import { claimIdSchema, faqIdSchema, nonEmptyStringSchema } from "./schema";
 
 export const planIdSchema = z.enum(["trial", "personal", "pro", "business"]);
 export type PlanId = z.infer<typeof planIdSchema>;
@@ -106,7 +102,8 @@ export const pricingPlans = z
         {
           key: "expiry",
           label: "After expiry",
-          detail: "IPXEase stops licensed operations without deleting user-owned media or application data.",
+          detail:
+            "IPXEase stops licensed operations without deleting user-owned media or application data.",
           delivery: "included",
         },
       ],
@@ -593,14 +590,7 @@ export const pricingTermsCopy = z
   .array(
     z
       .object({
-        key: z.enum([
-          "trial",
-          "perpetual",
-          "tax",
-          "cancellation",
-          "refunds",
-          "upgrades",
-        ]),
+        key: z.enum(["trial", "perpetual", "tax", "cancellation", "refunds", "upgrades"]),
         heading: nonEmptyStringSchema,
         body: nonEmptyStringSchema,
         status: z.enum(["owner-approved", "pending-qualified-review"]),
@@ -797,11 +787,7 @@ export function getPublishablePlanRights(planId: PlanId): PricingPlanRight[] {
   return pricingPlans[planId].rights.filter((right) => right.delivery === "included");
 }
 
-export const pricingOfferViewSchema = z.enum([
-  "home-summary",
-  "pricing-full",
-  "business-summary",
-]);
+export const pricingOfferViewSchema = z.enum(["home-summary", "pricing-full", "business-summary"]);
 export type PricingOfferView = z.infer<typeof pricingOfferViewSchema>;
 
 export const pricingOfferSummarySchema = z
@@ -854,7 +840,8 @@ export const homePricingOffers = z.array(pricingOfferSummarySchema).parse([
     id: "business",
     name: "Business",
     bestFor: "A team evaluating the planned five-member, ten-Mac base.",
-    summary: "The owner-approved Business launch direction starts with five members and ten active Macs.",
+    summary:
+      "The owner-approved Business launch direction starts with five members and ten active Macs.",
     displayPrice: "from £749",
     cadenceLabel: "per year",
     checkoutEnabled: false,

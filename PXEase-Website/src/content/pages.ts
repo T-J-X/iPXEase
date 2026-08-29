@@ -19,16 +19,8 @@ import {
 } from "./product";
 import { getCurrentReleasePresentation } from "./releases";
 import { getRoute, type RouteRecord } from "./routes";
-import {
-  getRouteMetadata,
-  structuredDataPolicy,
-  type RouteMetadataSource,
-} from "./seo";
-import {
-  workflowClaimReferences,
-  workflowIntroduction,
-  workflowLedger,
-} from "./workflow";
+import { getRouteMetadata, structuredDataPolicy, type RouteMetadataSource } from "./seo";
+import { workflowClaimReferences, workflowIntroduction, workflowLedger } from "./workflow";
 
 export type PageStructuredDataSource = {
   enabled: false;

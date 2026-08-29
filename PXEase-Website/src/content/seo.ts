@@ -2,17 +2,9 @@ import { z } from "zod";
 
 import { listApprovedLegalDocuments } from "./legal";
 import { listReleaseNotes, type ReleaseNoteEntry } from "./releases";
-import {
-  DOCUMENTED_PUBLIC_ROUTE_IDS,
-  routeIdSchema,
-  type RouteId,
-} from "./route-ids";
+import { DOCUMENTED_PUBLIC_ROUTE_IDS, routeIdSchema, type RouteId } from "./route-ids";
 import { getRouteByPath, routeRecords } from "./routes";
-import {
-  httpsUrlSchema,
-  nonEmptyStringSchema,
-  publicPathSchema,
-} from "./schema";
+import { httpsUrlSchema, nonEmptyStringSchema, publicPathSchema } from "./schema";
 
 export const canonicalOrigin = "https://pxease.com" as const;
 
@@ -108,6 +100,8 @@ const publicMetadataSources = z
     },
   });
 
+const publicMetadataByRouteId = new Map(Object.entries(publicMetadataSources));
+
 export const routeMetadataSchema = z
   .object({
     routeId: routeIdSchema,
@@ -142,9 +136,7 @@ function publicCanonical(routeId: RouteId, path: string): string | null {
 export const routeMetadataSources = z.array(routeMetadataSchema).parse(
   routeRecords.map((route) => {
     const publicSource =
-      route.family === "public"
-        ? publicMetadataSources[route.id as keyof typeof publicMetadataSources]
-        : null;
+      route.family === "public" ? (publicMetadataByRouteId.get(route.id) ?? null) : null;
     const title = publicSource
       ? publicSource.title
       : route.family === "account"

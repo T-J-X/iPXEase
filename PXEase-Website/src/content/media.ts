@@ -3,12 +3,7 @@ import { z } from "zod";
 import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claims";
 import { routeIdSchema } from "./route-ids";
 import { getRouteByPath } from "./routes";
-import {
-  claimIdSchema,
-  mediaIdSchema,
-  nonEmptyStringSchema,
-  repositoryPathSchema,
-} from "./schema";
+import { claimIdSchema, mediaIdSchema, nonEmptyStringSchema, repositoryPathSchema } from "./schema";
 
 export const mediaKindSchema = z.enum(["product-preview", "verified-screenshot"]);
 export const mediaReviewStatusSchema = z.enum(["placeholder", "reviewed", "expired"]);

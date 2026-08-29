@@ -4,11 +4,7 @@ import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claim
 import { businessFaq } from "./pricing";
 import { productFaq } from "./product";
 import { routeIdSchema, type RouteId } from "./route-ids";
-import {
-  claimIdSchema,
-  faqIdSchema,
-  nonEmptyStringSchema,
-} from "./schema";
+import { claimIdSchema, faqIdSchema, nonEmptyStringSchema } from "./schema";
 import { supportFaq } from "./support";
 
 export const faqRecordSchema = z
@@ -70,8 +66,7 @@ const additionalFaqRecords = [
     id: "faq-release-current",
     category: "release",
     question: "Is IPXEase available now?",
-    answer:
-      "No. IPXEase is in prelaunch, with no approved signed and notarised public artifact.",
+    answer: "No. IPXEase is in prelaunch, with no approved signed and notarised public artifact.",
     claimIds: [
       "claim-release-prelaunch",
       "claim-public-download-available",

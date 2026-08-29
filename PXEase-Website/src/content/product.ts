@@ -105,7 +105,8 @@ export const productSituations = z
     {
       id: "situation-review-source-media",
       title: "You need to understand what was found",
-      situation: "A folder contains possible source media, but observation alone cannot make it bootable.",
+      situation:
+        "A folder contains possible source media, but observation alone cannot make it bootable.",
       productResponse:
         "IPXEase records discovery separately from verification, admission and preparation.",
       claimIds: ["claim-discovery-is-not-admission", "claim-state-separation"],
@@ -121,7 +122,8 @@ export const productSituations = z
     {
       id: "situation-publish-bounded-choice",
       title: "You need to know what clients can actually see",
-      situation: "Desired profiles have changed while network services may still expose an earlier menu.",
+      situation:
+        "Desired profiles have changed while network services may still expose an earlier menu.",
       productResponse:
         "IPXEase keeps desired configuration and the immutable active menu generation distinct.",
       claimIds: ["claim-immutable-active-menu", "claim-state-separation"],
@@ -218,9 +220,7 @@ export const productCapabilityIndex = z
   ]);
 
 export function selectProductCapabilities(at: Date = new Date()): PublicProductClaim[] {
-  return productCapabilityIndex.map((item) =>
-    selectVerifiedClaim(item.claimId, item.routeId, at),
-  );
+  return productCapabilityIndex.map((item) => selectVerifiedClaim(item.claimId, item.routeId, at));
 }
 
 export const productRequirements = z
@@ -298,7 +298,8 @@ export const productLimitationsAndRecovery = z
     {
       id: "limitation-safe-recovery",
       title: "Blocked does not mean destructive",
-      limitation: "Unqualified paths stay blocked and trial expiry does not delete user-owned media.",
+      limitation:
+        "Unqualified paths stay blocked and trial expiry does not delete user-owned media.",
       nextAction: "Review the evidence, correct the bounded input, and prepare again.",
       nextRouteId: "workflow",
       claimIds: ["claim-unqualified-paths-fail-closed", "claim-user-media-preserved"],
@@ -344,7 +345,8 @@ export const productFaq = z
     {
       id: "faq-product-media-safety",
       question: "Will discovery or trial expiry delete my media?",
-      answer: "No. Discovery, reconciliation and trial expiry preserve user-owned media and application data.",
+      answer:
+        "No. Discovery, reconciliation and trial expiry preserve user-owned media and application data.",
       claimIds: ["claim-user-media-preserved"],
       nextRouteId: "support",
     },
@@ -380,9 +382,7 @@ export const productClaimReferences = [
   ...productShortAnswer.copy.flatMap((item) => item.claimIds),
   ...productEvidenceRibbon.flatMap((item) => item.claimIds),
   ...productSituations.flatMap((item) => item.claimIds),
-  ...productControlBoundaries.flatMap((group) =>
-    group.facts.flatMap((item) => item.claimIds),
-  ),
+  ...productControlBoundaries.flatMap((group) => group.facts.flatMap((item) => item.claimIds)),
   ...productCapabilityIndex.map((item) => item.claimId),
   ...productRequirements.facts.flatMap((item) => item.claimIds),
   ...productLimitationsAndRecovery.flatMap((item) => item.claimIds),

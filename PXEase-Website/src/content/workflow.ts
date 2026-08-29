@@ -2,10 +2,7 @@ import { z } from "zod";
 
 import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claims";
 import { getProductMediaByChapter } from "./media";
-import {
-  claimIdSchema,
-  nonEmptyStringSchema,
-} from "./schema";
+import { claimIdSchema, nonEmptyStringSchema } from "./schema";
 
 export const workflowStageIdSchema = z.enum([
   "discover",
@@ -50,7 +47,8 @@ export const workflowIntroduction = z
     headline: "Discover, prepare, publish, observe, then diagnose",
     summary:
       "IPXEase does not collapse configured intent, prepared media, active publication and a client outcome into one success state.",
-    stateRule: "Each stage names its input, authority, evidence, blocked state and next safe action.",
+    stateRule:
+      "Each stage names its input, authority, evidence, blocked state and next safe action.",
     claimIds: ["claim-state-separation", "claim-current-evidence-only"],
   });
 
@@ -82,7 +80,8 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     input: "An exact admitted source-media selection.",
     authority: "Revalidation and managed preparation establish the bounded prepared state.",
     action: "Revalidate the selected media and prepare a separate managed representation.",
-    evidence: "Prepared-state identity and current validation evidence remain separate from discovery.",
+    evidence:
+      "Prepared-state identity and current validation evidence remain separate from discovery.",
     blockedState: "A source that fails revalidation cannot become prepared authority.",
     degradedState: "A partial or stale preparation cannot appear current or publishable.",
     nextAction: "Correct the source or proceed with a current prepared record.",
@@ -120,7 +119,8 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     title: "Observe",
     purpose: "Show current network evidence without claiming a client outcome that was not proven.",
     input: "An explicit running state, active generation and observed client traffic.",
-    authority: "Timestamped observations describe the network path; the router still owns DHCP leases.",
+    authority:
+      "Timestamped observations describe the network path; the router still owns DHCP leases.",
     action: "Record current discovery and transfer evidence against the active generation.",
     evidence: "Observed requests, bounded protocol state and evidence age.",
     blockedState: "No current observation means no healthy client-evidence claim.",
@@ -138,9 +138,12 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     order: 5,
     title: "Diagnose and recover",
     purpose: "Keep an unqualified path blocked and name the next bounded recovery action.",
-    input: "The active generation, current observations and an explicit blocked, degraded or failed state.",
-    authority: "Retained current evidence determines the last proven boundary; unsupported assumptions do not.",
-    action: "Trace the first missing or failed boundary and preserve source media while correcting it.",
+    input:
+      "The active generation, current observations and an explicit blocked, degraded or failed state.",
+    authority:
+      "Retained current evidence determines the last proven boundary; unsupported assumptions do not.",
+    action:
+      "Trace the first missing or failed boundary and preserve source media while correcting it.",
     evidence: "The path records what was desired, prepared, published, observed and proven.",
     blockedState: "Unqualified image, automation, script or Secure Boot paths stay blocked.",
     degradedState: "A previously healthy path does not stay green after its evidence expires.",

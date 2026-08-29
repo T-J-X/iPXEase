@@ -4,12 +4,7 @@ import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claim
 import { productMediaManifest } from "./media";
 import { releaseCtas } from "./releases";
 import { routeIdSchema } from "./route-ids";
-import {
-  claimBoundCopySchema,
-  claimIdSchema,
-  mediaIdSchema,
-  nonEmptyStringSchema,
-} from "./schema";
+import { claimBoundCopySchema, claimIdSchema, mediaIdSchema, nonEmptyStringSchema } from "./schema";
 
 export const homePageCopy = z
   .object({

@@ -61,8 +61,7 @@ export const releaseCtas = z.record(releaseStateSchema, releaseCtaSchema).parse(
   private_beta: {
     state: "private_beta",
     label: "Request access",
-    description:
-      "Private beta access is eligibility-based and does not imply a public download.",
+    description: "Private beta access is eligibility-based and does not imply a public download.",
     action: "request-access",
     routeId: "register",
     requiresAccount: true,
@@ -185,7 +184,8 @@ export const releaseDownloadCopy = z
     summary:
       "The current native evidence is a development checkpoint, not a signed, notarised public release. Download remains blocked until an immutable manifest passes every release gate.",
     statusLabel: "Prelaunch",
-    requirementLabel: "A future release must bind the IPXEase name to its artifact identity and publish its supported macOS range, architectures, hash, signing and notarisation evidence.",
+    requirementLabel:
+      "A future release must bind the IPXEase name to its artifact identity and publish its supported macOS range, architectures, hash, signing and notarisation evidence.",
     limitationHeading: "What is still open",
     limitationBody:
       "Broad client compatibility, Secure Boot, automated installation and the latest Windows path are not qualified for release claims.",
@@ -418,9 +418,7 @@ export function getCurrentReleasePresentation(): CurrentReleasePresentation {
 }
 
 export function selectReleaseApprovedClaims(at: Date = new Date()): PublicProductClaim[] {
-  return ["claim-release-prelaunch"].map((claimId) =>
-    selectVerifiedClaim(claimId, "download", at),
-  );
+  return ["claim-release-prelaunch"].map((claimId) => selectVerifiedClaim(claimId, "download", at));
 }
 
 export function resolveReleaseCta(

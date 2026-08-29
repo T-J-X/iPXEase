@@ -1,10 +1,6 @@
 import { z } from "zod";
 
-import {
-  claimIdSchema,
-  evidenceIdSchema,
-  nonEmptyStringSchema,
-} from "./schema";
+import { claimIdSchema, evidenceIdSchema, nonEmptyStringSchema } from "./schema";
 
 export const releaseNoteFrontmatterSchema = z
   .object({
@@ -25,6 +21,7 @@ export const releaseNoteMdxComponentAllowlist = [
 ] as const;
 
 export type ReleaseNoteMdxComponent = (typeof releaseNoteMdxComponentAllowlist)[number];
+const releaseNoteMdxComponentSchema = z.enum(releaseNoteMdxComponentAllowlist);
 
 const FORBIDDEN_MDX_PATTERNS = [
   { label: "ES module import", pattern: /^\s*import\s/m },
@@ -38,8 +35,7 @@ const FORBIDDEN_MDX_PATTERNS = [
 ] as const;
 
 export type MdxValidationResult =
-  | { valid: true; components: ReleaseNoteMdxComponent[] }
-  | { valid: false; errors: string[] };
+  { valid: true; components: ReleaseNoteMdxComponent[] } | { valid: false; errors: string[] };
 
 export function validateReleaseNoteMdx(source: string): MdxValidationResult {
   const errors = FORBIDDEN_MDX_PATTERNS.filter(({ pattern }) => pattern.test(source)).map(
@@ -49,14 +45,18 @@ export function validateReleaseNoteMdx(source: string): MdxValidationResult {
     .map((match) => match[1])
     .filter((component): component is string => component !== undefined);
   const uniqueComponents = [...new Set(componentNames)];
+  const components: ReleaseNoteMdxComponent[] = [];
   for (const component of uniqueComponents) {
-    if (!releaseNoteMdxComponentAllowlist.includes(component as ReleaseNoteMdxComponent)) {
+    const parsedComponent = releaseNoteMdxComponentSchema.safeParse(component);
+    if (!parsedComponent.success) {
       errors.push(`MDX component ${component} is not on the release-note allowlist`);
+    } else {
+      components.push(parsedComponent.data);
     }
   }
   if (errors.length > 0) return { valid: false, errors };
   return {
     valid: true,
-    components: uniqueComponents as ReleaseNoteMdxComponent[],
+    components,
   };
 }

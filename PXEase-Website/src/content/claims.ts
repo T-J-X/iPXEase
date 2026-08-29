@@ -128,7 +128,8 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     observedAt: "2026-08-29T09:00:00+01:00",
     reviewedAt: CONTENT_REVIEW.reviewedAt,
     expiresAt: CONTENT_REVIEW.expiresAt,
-    summary: "Settles product naming, native scope, authority, state, safety, and release-state rules.",
+    summary:
+      "Settles product naming, native scope, authority, state, safety, and release-state rules.",
   },
   {
     id: "evidence-website-routes-pricing-claims",
@@ -142,7 +143,8 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     observedAt: "2026-08-29T09:00:00+01:00",
     reviewedAt: CONTENT_REVIEW.reviewedAt,
     expiresAt: CONTENT_REVIEW.expiresAt,
-    summary: "Records route coverage, launch prices, exact proposed rights, and claim publication rules.",
+    summary:
+      "Records route coverage, launch prices, exact proposed rights, and claim publication rules.",
   },
   {
     id: "evidence-website-commerce-contract",
@@ -164,6 +166,7 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     authority: "native-evidence",
     location: {
       kind: "repository",
+      // cspell:disable-next-line
       path: "Docs/PXEASE_COMPLETE_PROJECT_STATUS_AND_NEXT_CHAT_HANDOFF_2026-08-11.md",
     },
     sourceRevision: "abe3c5a0acf78c8d70aa65245ca3f268ee0a8e03",
@@ -184,7 +187,8 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     observedAt: "2026-08-29T09:00:00+01:00",
     reviewedAt: CONTENT_REVIEW.reviewedAt,
     expiresAt: CONTENT_REVIEW.expiresAt,
-    summary: "Defines ProxyDHCP, explicit listener start, preparation, immutable publication, and fail-closed qualification.",
+    summary:
+      "Defines ProxyDHCP, explicit listener start, preparation, immutable publication, and fail-closed qualification.",
   },
   {
     id: "evidence-native-known-limitations",
@@ -198,7 +202,8 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     observedAt: "2026-08-10T23:59:59+01:00",
     reviewedAt: CONTENT_REVIEW.reviewedAt,
     expiresAt: CONTENT_REVIEW.expiresAt,
-    summary: "Records unqualified client families, Secure Boot, distribution, automation, and release boundaries.",
+    summary:
+      "Records unqualified client families, Secure Boot, distribution, automation, and release boundaries.",
   },
   {
     id: "evidence-native-release-checkpoint",
@@ -226,7 +231,8 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     observedAt: "2026-08-29T06:38:58+01:00",
     reviewedAt: CONTENT_REVIEW.reviewedAt,
     expiresAt: CONTENT_REVIEW.expiresAt,
-    summary: "Records a real attended Windows Setup path that still failed at the media-layout boundary; Q2 remains open.",
+    summary:
+      "Records a real attended Windows Setup path that still failed at the media-layout boundary; Q2 remains open.",
   },
 ]);
 
@@ -244,19 +250,13 @@ export const claimRecords = z.array(productClaimSchema).parse([
     ],
     nativeVersion: null,
     ...CONTENT_REVIEW,
-    allowedRoutes: [
-      "home",
-      "product",
-      "workflow",
-      "release-notes",
-      "release-note",
-      "security",
-    ],
+    allowedRoutes: ["home", "product", "workflow", "release-notes", "release-note", "security"],
   },
   {
     id: "claim-proxydhcp-router-authority",
     short: "Your router keeps DHCP authority",
-    detail: "IPXEase uses ProxyDHCP for boot discovery while your router remains responsible for address leases.",
+    detail:
+      "IPXEase uses ProxyDHCP for boot discovery while your router remains responsible for address leases.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: ["evidence-website-product-contract", "evidence-native-architecture"],
@@ -275,7 +275,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-explicit-service-control",
     short: "Start and Stop are explicit",
-    detail: "Opening IPXEase does not start network listeners. You start and stop services through explicit actions.",
+    detail:
+      "Opening IPXEase does not start network listeners. You start and stop services through explicit actions.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: ["evidence-website-product-contract", "evidence-native-architecture"],
@@ -294,7 +295,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-state-separation",
     short: "Readiness is not one state",
-    detail: "IPXEase keeps desired, prepared, published, observed, and proven client outcomes separate.",
+    detail:
+      "IPXEase keeps desired, prepared, published, observed, and proven client outcomes separate.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: ["evidence-website-product-contract", "evidence-native-consolidated-status"],
@@ -305,7 +307,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-discovery-is-not-admission",
     short: "Discovery does not publish media",
-    detail: "Folder discovery records observations. Exact media still needs verification, admission, preparation, and qualification.",
+    detail:
+      "Folder discovery records observations. Exact media still needs verification, admission, preparation, and qualification.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: ["evidence-native-architecture", "evidence-native-consolidated-status"],
@@ -316,7 +319,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-managed-preparation",
     short: "Preparation creates separate authority",
-    detail: "IPXEase revalidates selected media and creates managed prepared state before any eligible publication path.",
+    detail:
+      "IPXEase revalidates selected media and creates managed prepared state before any eligible publication path.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: ["evidence-native-architecture", "evidence-native-consolidated-status"],
@@ -327,7 +331,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-immutable-active-menu",
     short: "Active and desired menus stay separate",
-    detail: "The active client menu is an immutable generation and is not reconstructed from mutable desired profiles.",
+    detail:
+      "The active client menu is an immutable generation and is not reconstructed from mutable desired profiles.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: ["evidence-native-architecture", "evidence-native-known-limitations"],
@@ -349,7 +354,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-user-media-preserved",
     short: "Discovery never deletes your media",
-    detail: "Discovery, reconciliation, and trial expiry do not delete user-owned media or application data.",
+    detail:
+      "Discovery, reconciliation, and trial expiry do not delete user-owned media or application data.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: [
@@ -372,7 +378,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-unqualified-paths-fail-closed",
     short: "Unqualified paths fail closed",
-    detail: "Unqualified image families, automation, custom scripts, and unsupported Secure Boot paths stay blocked.",
+    detail:
+      "Unqualified image families, automation, custom scripts, and unsupported Secure Boot paths stay blocked.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: [
@@ -387,7 +394,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-release-prelaunch",
     short: "IPXEase is in prelaunch",
-    detail: "The website remains in prelaunch until a verified release manifest unlocks a later state.",
+    detail:
+      "The website remains in prelaunch until a verified release manifest unlocks a later state.",
     status: "verified",
     disclosure: "commercial-decision",
     evidenceIds: [
@@ -413,13 +421,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-trial-launch-terms",
     short: "14-day no-card launch trial",
-    detail: "The owner-approved launch plan is a free 14-day trial with no payment card, starting at first successful activation.",
+    detail:
+      "The owner-approved launch plan is a free 14-day trial with no payment card, starting at first successful activation.",
     status: "verified",
     disclosure: "commercial-decision",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["home", "pricing", "business", "support-licensing"],
@@ -427,13 +433,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-personal-launch-terms",
     short: "£99 Personal launch plan",
-    detail: "The owner-approved Personal launch plan is £99 once, for one person and two active Macs, with current-major rights and 12 months of updates.",
+    detail:
+      "The owner-approved Personal launch plan is £99 once, for one person and two active Macs, with current-major rights and 12 months of updates.",
     status: "verified",
     disclosure: "commercial-decision",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["home", "pricing", "support-licensing"],
@@ -441,13 +445,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-pro-launch-terms",
     short: "£15 monthly or £150 annual Pro launch plan",
-    detail: "The owner-approved Pro launch plan is £15 monthly or £150 annually for one commercial operator and five active Macs.",
+    detail:
+      "The owner-approved Pro launch plan is £15 monthly or £150 annually for one commercial operator and five active Macs.",
     status: "verified",
     disclosure: "commercial-decision",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["home", "pricing", "business", "support-licensing"],
@@ -455,13 +457,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-business-launch-terms",
     short: "Business launch plan from £749 annually",
-    detail: "The owner-approved Business launch plan starts at £749 annually for five members and ten active Macs.",
+    detail:
+      "The owner-approved Business launch plan starts at £749 annually for five members and ten active Macs.",
     status: "verified",
     disclosure: "commercial-decision",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["home", "pricing", "business"],
@@ -469,7 +469,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-release-brand-identity",
     short: "No public artifact is approved under the IPXEase identity",
-    detail: "The owner has renamed the product and app IPXEase, but no signed public release manifest yet binds that name to an artifact identity.",
+    detail:
+      "The owner has renamed the product and app IPXEase, but no signed public release manifest yet binds that name to an artifact identity.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: [
@@ -493,7 +494,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-public-download-available",
     short: "No public download is available",
-    detail: "No public artifact has passed the release-manifest gates required for download availability.",
+    detail:
+      "No public artifact has passed the release-manifest gates required for download availability.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: [
@@ -517,7 +519,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-signed-notarised-public-release",
     short: "No signed and notarised public release is approved",
-    detail: "Local ad-hoc app and package evidence does not prove a signed, notarised, Gatekeeper-ready public release.",
+    detail:
+      "Local ad-hoc app and package evidence does not prove a signed, notarised, Gatekeeper-ready public release.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: ["evidence-native-known-limitations", "evidence-native-release-checkpoint"],
@@ -537,7 +540,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-broad-client-compatibility",
     short: "Broad client compatibility is not qualified",
-    detail: "Local media and workflow tests do not qualify every operating system, firmware, or client path.",
+    detail:
+      "Local media and workflow tests do not qualify every operating system, firmware, or client path.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
@@ -556,7 +560,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-windows-q2-qualified",
     short: "Windows Q2 remains open",
-    detail: "Build 91 reached Windows Setup through protected SMB but failed at the media-layout boundary. Attended and unattended Q2 are not qualified.",
+    detail:
+      "Build 91 reached Windows Setup through protected SMB but failed at the media-layout boundary. Attended and unattended Q2 are not qualified.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: ["evidence-native-windows-q2-build91"],
@@ -567,7 +572,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-secure-boot-qualified",
     short: "Secure Boot is not qualified",
-    detail: "No accepted Secure Boot first-stage and client outcome exists for a public compatibility claim.",
+    detail:
+      "No accepted Secure Boot first-stage and client outcome exists for a public compatibility claim.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
@@ -578,7 +584,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-automated-install-qualified",
     short: "Automated installation is not qualified",
-    detail: "Automated profiles remain blocked until secure delivery and retained client outcomes pass their gates.",
+    detail:
+      "Automated profiles remain blocked until secure delivery and retained client outcomes pass their gates.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: ["evidence-native-known-limitations", "evidence-native-consolidated-status"],
@@ -589,7 +596,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-source-in-place-publication",
     short: "Source-in-place publication is planned",
-    detail: "Referenced media can avoid the initial copy, but the trusted publication path still requires managed preparation.",
+    detail:
+      "Referenced media can avoid the initial copy, but the trusted publication path still requires managed preparation.",
     status: "planned",
     disclosure: "roadmap",
     evidenceIds: ["evidence-native-consolidated-status", "evidence-native-architecture"],
@@ -600,13 +608,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-live-checkout-available",
     short: "Live checkout is not enabled",
-    detail: "Checkout remains blocked until catalogue, tax, legal, licensing, and end-to-end sandbox gates pass.",
+    detail:
+      "Checkout remains blocked until catalogue, tax, legal, licensing, and end-to-end sandbox gates pass.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: [
-      "evidence-website-product-contract",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-product-contract", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["pricing", "business", "support"],
@@ -614,13 +620,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-business-organisation-controls",
     short: "Business organisation controls are planned",
-    detail: "Organisation ownership, transferable activations, and procurement workflows remain planned until the account and commerce gates pass.",
+    detail:
+      "Organisation ownership, transferable activations, and procurement workflows remain planned until the account and commerce gates pass.",
     status: "planned",
     disclosure: "roadmap",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["pricing", "business", "support-licensing"],
@@ -628,13 +632,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-business-offline-licence",
     short: "Business offline licensing is planned",
-    detail: "The offline licence-file option remains a launch-plan right pending policy, implementation, security, and legal approval.",
+    detail:
+      "The offline licence-file option remains a launch-plan right pending policy, implementation, security, and legal approval.",
     status: "planned",
     disclosure: "roadmap",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["pricing", "business", "support-licensing"],
@@ -642,13 +644,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-support-service-level",
     short: "No support response time is approved",
-    detail: "Support channels are part of the launch recommendation, but no response-time service level is approved.",
+    detail:
+      "Support channels are part of the launch recommendation, but no response-time service level is approved.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: [
-      "evidence-website-routes-pricing-claims",
-      "evidence-website-commerce-contract",
-    ],
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
     nativeVersion: null,
     ...CONTENT_REVIEW,
     allowedRoutes: ["pricing", "business", "security", "support", "support-contact"],
@@ -656,7 +656,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-exact-macos-release-support",
     short: "Exact macOS release support is not published",
-    detail: "The first public release manifest must name and prove its supported macOS range and architectures.",
+    detail:
+      "The first public release manifest must name and prove its supported macOS range and architectures.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
@@ -739,11 +740,7 @@ function requireClaim(
 ): ProductClaim {
   const claim = recordsById.get(claimId);
   if (!claim) {
-    throw new ClaimPublicationError(
-      "claim-not-found",
-      claimId,
-      `Unknown product claim ${claimId}`,
-    );
+    throw new ClaimPublicationError("claim-not-found", claimId, `Unknown product claim ${claimId}`);
   }
   return claim;
 }

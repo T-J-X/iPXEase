@@ -50,7 +50,7 @@ describe("metadata and structured data", () => {
       faqPage: false,
     });
     expect(faqStructuredDataPolicy.enabled).toBe(false);
-    expect(faqRecords.every((record) => record.structuredDataEligible === false)).toBe(true);
+    expect(faqRecords.every((record) => !record.structuredDataEligible)).toBe(true);
     expect(JSON.stringify(websiteJsonLd)).not.toMatch(
       /AggregateRating|Review|Offer|SoftwareApplication|Product/,
     );
@@ -71,10 +71,7 @@ describe("metadata and structured data", () => {
 describe("release-note MDX", () => {
   it("accepts the draft sample using only allowlisted components", () => {
     const source = readFileSync(
-      resolve(
-        process.cwd(),
-        "content/release-notes/0.1.0-development-checkpoint.draft.mdx",
-      ),
+      resolve(process.cwd(), "content/release-notes/0.1.0-development-checkpoint.draft.mdx"),
       "utf8",
     );
     expect(validateReleaseNoteMdx(source)).toEqual({
@@ -91,7 +88,7 @@ describe("release-note MDX", () => {
       valid: false,
       errors: ["MDX component UnknownWidget is not on the release-note allowlist"],
     });
-    expect(validateReleaseNoteMdx('<ReleaseCallout title={process.env.SECRET} />')).toMatchObject({
+    expect(validateReleaseNoteMdx("<ReleaseCallout title={process.env.SECRET} />")).toMatchObject({
       valid: false,
     });
   });

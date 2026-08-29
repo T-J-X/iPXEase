@@ -2,12 +2,7 @@ import { z } from "zod";
 
 import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claims";
 import { routeIdSchema } from "./route-ids";
-import {
-  claimBoundCopySchema,
-  claimIdSchema,
-  faqIdSchema,
-  nonEmptyStringSchema,
-} from "./schema";
+import { claimBoundCopySchema, claimIdSchema, faqIdSchema, nonEmptyStringSchema } from "./schema";
 
 const routeCardSchema = z
   .object({
@@ -66,10 +61,7 @@ export const securityPageContent = z
     reportingBody:
       "Use the support contact route and avoid including licence keys, passwords, media contents or other secrets. A dedicated security address is not configured yet.",
     reportingRouteId: "support-contact",
-    claimIds: [
-      "claim-signed-notarised-public-release",
-      "claim-support-service-level",
-    ],
+    claimIds: ["claim-signed-notarised-public-release", "claim-support-service-level"],
   });
 
 export const supportIndexContent = z
@@ -156,10 +148,7 @@ export const licensingSupportContent = z
       },
       {
         text: "Business organisation and signed offline-file controls remain planned.",
-        claimIds: [
-          "claim-business-organisation-controls",
-          "claim-business-offline-licence",
-        ],
+        claimIds: ["claim-business-organisation-controls", "claim-business-offline-licence"],
       },
     ],
     accountRouteId: "account-licence",

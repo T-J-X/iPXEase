@@ -23,15 +23,15 @@ describe("route truth", () => {
   it("covers every documented and system route exactly once", () => {
     expect(routeRecords.map((route) => route.id)).toEqual([...ROUTE_IDS]);
     expect(new Set(routeRecords.map((route) => route.path)).size).toBe(routeRecords.length);
-    expect(routeRecords.filter((route) => route.family === "public").map((route) => route.id)).toEqual(
-      [...DOCUMENTED_PUBLIC_ROUTE_IDS],
-    );
-    expect(routeRecords.filter((route) => route.family === "auth").map((route) => route.id)).toEqual(
-      [...DOCUMENTED_AUTH_ROUTE_IDS],
-    );
-    expect(routeRecords.filter((route) => route.family === "account").map((route) => route.id)).toEqual(
-      [...DOCUMENTED_ACCOUNT_ROUTE_IDS],
-    );
+    expect(
+      routeRecords.filter((route) => route.family === "public").map((route) => route.id),
+    ).toEqual([...DOCUMENTED_PUBLIC_ROUTE_IDS]);
+    expect(
+      routeRecords.filter((route) => route.family === "auth").map((route) => route.id),
+    ).toEqual([...DOCUMENTED_AUTH_ROUTE_IDS]);
+    expect(
+      routeRecords.filter((route) => route.family === "account").map((route) => route.id),
+    ).toEqual([...DOCUMENTED_ACCOUNT_ROUTE_IDS]);
   });
 
   it("resolves static and parameterised public paths", () => {
@@ -51,11 +51,7 @@ describe("claim publication", () => {
 
   it("fails when a claim has expired", () => {
     expect(() =>
-      selectVerifiedClaim(
-        "claim-native-macos-app",
-        "home",
-        new Date("2026-10-01T00:00:00+01:00"),
-      ),
+      selectVerifiedClaim("claim-native-macos-app", "home", new Date("2026-10-01T00:00:00+01:00")),
     ).toThrowError(
       expect.objectContaining<Partial<ClaimPublicationError>>({ code: "claim-expired" }),
     );
