@@ -1361,7 +1361,11 @@ public actor BootScriptPublisher {
         if let payload = profile.unattendedPayload {
             switch (image.classification.family, payload) {
             case (.windows10, .windowsUnattend), (.windows11, .windowsUnattend):
-                return payload
+                return qualificationCapturePayload(
+                    payload,
+                    for: profile,
+                    image: image
+                )
             case (.ubuntu, .ubuntuNoCloud), (.debian, .ubuntuNoCloud),
                  (.fedora, .ubuntuNoCloud), (.archLinux, .ubuntuNoCloud):
                 guard profile.installMode == .automated else {
@@ -1385,32 +1389,64 @@ public actor BootScriptPublisher {
         // always has the profile-bound answer file it references.
         switch image.classification.family {
         case .windows10, .windows11:
-            return .windowsUnattend(PXECore.WindowsUnattendConfiguration(
-                imageName: image.classification.displayName,
-                localAccountUsername: "Admin",
-                localAccountFullName: "Administrator",
-                localAccountPassword: "",
-                hideEULAPage: true,
-                hideLocalAccountScreen: true,
-                hideOnlineAccountScreens: true,
-                hideWirelessSetupInOOBE: true,
-                autoLogon: false,
-                compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(
-                    bypassTPMCheck: true,
-                    bypassSecureBootCheck: true,
-                    bypassRAMCheck: true,
-                    bypassStorageCheck: true,
-                    bypassCPUCheck: true,
-                    preventDeviceEncryption: true
-                ),
-                firstLogonCommands: [
-                    "cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt"
-                ]
-            ))
+            let payload = PXECore.UnattendedInstallPayload.windowsUnattend(
+                PXECore.WindowsUnattendConfiguration(
+                    imageName: image.classification.displayName,
+                    localAccountUsername: "Admin",
+                    localAccountFullName: "Administrator",
+                    localAccountPassword: "",
+                    hideEULAPage: true,
+                    hideLocalAccountScreen: true,
+                    hideOnlineAccountScreens: true,
+                    hideWirelessSetupInOOBE: true,
+                    autoLogon: false,
+                    compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(
+                        bypassTPMCheck: true,
+                        bypassSecureBootCheck: true,
+                        bypassRAMCheck: true,
+                        bypassStorageCheck: true,
+                        bypassCPUCheck: true,
+                        preventDeviceEncryption: true
+                    ),
+                    firstLogonCommands: [
+                        "cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt"
+                    ]
+                )
+            )
+            return qualificationCapturePayload(
+                payload,
+                for: profile,
+                image: image
+            )
         default:
             return nil
         }
     }
+
+    /// A qualification transaction is bounded infrastructure, so its guest
+    /// must terminate after the exact unattended path reaches first logon.
+    /// Keep this out of durable user-authored profiles: only an exact image +
+    /// profile capture receives the graceful shutdown command.
+    private func qualificationCapturePayload(
+        _ payload: PXECore.UnattendedInstallPayload,
+        for profile: PXECore.BootProfile,
+        image: ManagedBootImage
+    ) -> PXECore.UnattendedInstallPayload {
+        guard profile.installMode == .automated,
+              qualificationCaptureImageID == image.id,
+              qualificationCaptureProfileID == profile.id,
+              case .windowsUnattend(var configuration) = payload else {
+            return payload
+        }
+        let shutdownCommand = Self.qualificationGuestShutdownCommand
+        if !configuration.firstLogonCommands.contains(shutdownCommand) {
+            configuration.firstLogonCommands.append(shutdownCommand)
+        }
+        return .windowsUnattend(configuration)
+    }
+
+    private static let qualificationGuestShutdownCommand =
+        #"shutdown.exe /s /t 600 /d p:0:0 /c "PXEase unattended qualification complete""#
 
     func collectWindowsPublicationAssets(
         for image: ManagedBootImage,

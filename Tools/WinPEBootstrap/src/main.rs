@@ -112,7 +112,7 @@ fn run() -> Result<(), String> {
         })?;
         source_diagnostic::record_local_media_binding(&media)?;
         println!(
-            "PXEase controlled SMB diagnostic complete: {} detached; authenticated UNC and local media layout are ready",
+            "PXEase protected SMB verification complete: {} detached; authenticated UNC and local media layout are ready",
             arguments.drive
         );
         Ok(())

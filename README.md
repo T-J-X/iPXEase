@@ -23,7 +23,7 @@
 
 Instead of replacing your router or asking you to hand-maintain a collection of `dnsmasq`, TFTP, HTTP, iPXE, WinPE, mount and share scripts, PXEase brings those pieces behind a SwiftUI control plane with explicit safety boundaries, a managed image library, boot profiles, client/session visibility, diagnostics, and a privileged helper for the operations that macOS will not allow a sandboxed GUI to perform directly.
 
-> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Core application, helper, catalog, proxyDHCP/TFTP/HTTP and image-management foundations are implemented. Linux, Windows, Secure Boot, unattended-install, lifecycle and physical-client claims remain gated by retained end-to-end evidence. See [Current qualification status](#current-qualification-status).
+> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux attended and unattended routes have retained end-to-end PASS evidence. Q2 Windows protected SMB has a complete attended PASS and its unattended lane is currently running; Secure Boot, physical-client, lifecycle, UI/accessibility, performance, soak and final-release claims remain independent. See [Current qualification status](#current-qualification-status).
 
 ## Quick start for contributors
 
@@ -87,15 +87,17 @@ The catalog is persisted in SQLite and tracks image identity, locations, observa
 
 ### Linux and Windows workflows
 
-The repository contains media detection and boot orchestration foundations for Linux and Windows, including:
+The repository contains qualified routes and broader media-detection/boot-orchestration foundations for Linux and Windows, including:
 
-- Ubuntu-oriented Q0/Q1 qualification paths;
+- retained Ubuntu Q1 attended and unattended qualification paths;
 - recipe/detection coverage for Debian, Fedora, Arch and selected derivatives;
 - iPXE kernel/initrd delivery;
 - Windows PE / `wimboot` preparation;
 - attended and unattended Windows installation policy models;
 - driver-source and driver-package selection foundations;
-- temporary read-only SMB source orchestration for the Windows path;
+- one-time, signed/encrypted, read-only protected SMB source orchestration for
+  the Windows path, with a local VirtDisk media-layout binding and remote UNC
+  `install.wim`;
 - generation-atomic publication so incomplete or blocked material is kept out of the client menu.
 
 These are deliberately fail-closed. A recognized filename, locally valid ISO or passing unit test is not enough to claim that a PC can complete the corresponding network boot or installation.
@@ -177,13 +179,13 @@ PXEase intentionally distinguishes **implemented**, **locally validated** and **
 | Privileged helper / authenticated XPC architecture | Implemented; installed lifecycle remains part of R0 acceptance |
 | Managed image catalog, safe-path handling and source observation | Implemented |
 | proxyDHCP / TFTP / HTTP serving foundation | Implemented |
-| Ubuntu 24.04.4 local media handling | Locally validated; final Q0/Q1 client qualification still gated |
-| Windows 11 IoT Enterprise LTSC 2024 local media handling | Implemented foundation; Q2/WinPE/Setup qualification still gated |
+| Ubuntu 24.04.4 Desktop amd64 | Q1 attended and unattended QEMU UEFI routes qualified for the exact retained image/profile identities |
+| Windows 11 IoT Enterprise LTSC 2024 x64 | Q2 protected-SMB attended route qualified; exact unattended lane running and not yet terminally adjudicated |
 | Debian / Fedora / Arch and selected derivatives | Detection/recipe foundation; not release-qualified |
 | Legacy BIOS iPXE | Staged; full retained PXEase client sequence remains an R0 gate |
-| x86-64 UEFI iPXE | Staged; full retained PXEase client sequence remains an R0 gate |
+| x86-64 UEFI iPXE | Qualified as part of the exact retained Q1/Q2 routes; broader firmware and physical-client claims remain gated |
 | Secure Boot | Staged but disabled / Action Required pending complete-chain qualification |
-| Automated Linux / Windows profiles | Contract/workflow foundation exists; release support remains gated |
+| Automated Linux / Windows profiles | Exact Ubuntu profile qualified; exact Windows protected-SMB profile running; no blanket profile/media claim |
 | 24-hour soak, physical-client matrix and final release audit | Open R0 work |
 | Developer ID / notarized public distribution | Optional later lane; not required for the personal R0 target |
 
@@ -191,12 +193,12 @@ The evidence boundary matters: PXEase does not turn a local parser, fixture or V
 
 For the exact current records, see:
 
-- [Supported-image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-09.md)
-- [Known limitations](Docs/KNOWN_LIMITATIONS_2026-08-09.md)
-- [R0 live handover](Docs/PXEASE_R0_LIVE_HANDOVER_AND_NEXT_GOAL_2026-08-13.md)
+- [Q1/Q2 completion record](Docs/PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md)
+- [Supported-image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-29.md)
+- [Known limitations](Docs/KNOWN_LIMITATIONS_2026-08-29.md)
 - [Canonical completion architecture and goal plan](Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md)
-- [Current R0 execution scope](Docs/validation/R0_EXECUTION_SCOPE_2026-08-12-v4.md)
-- [Current R0 gate audit](Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-12.md)
+- [Current R0 execution scope](Docs/validation/R0_EXECUTION_SCOPE_2026-08-29-v5.md)
+- [Current R0 gate audit](Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-29.md)
 
 ## Supported host / development environment
 

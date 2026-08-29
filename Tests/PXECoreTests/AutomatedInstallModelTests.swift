@@ -142,7 +142,7 @@ struct AutomatedInstallModelTests {
             blockedReasons: ["Q2 is not qualified."],
             warnings: ["User override does not unlock publication."]
         )
-        var profile = BootProfile(
+        let profile = BootProfile(
             name: "Windows lab draft",
             imageID: UUID(),
             isEnabled: false,
@@ -170,7 +170,7 @@ struct AutomatedInstallModelTests {
         let customization = BootInstallCustomizationProfile(
             observedFacts: [duplicate, duplicate]
         )
-        var profile = BootProfile(name: "Invalid draft", imageID: UUID(), customization: customization)
+        let profile = BootProfile(name: "Invalid draft", imageID: UUID(), customization: customization)
         do {
             try profile.validateForPersistence()
             Issue.record("Expected duplicate customization facts to be rejected.")
@@ -214,7 +214,7 @@ struct AutomatedInstallModelTests {
                 recipeID: "org.pxestudio.windows11.ltsc2024"
             )
         )
-        var profile = BootProfile(
+        let profile = BootProfile(
             name: "Windows unattended profile",
             imageID: UUID(),
             isEnabled: true,

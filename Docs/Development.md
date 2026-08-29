@@ -139,11 +139,12 @@ Real system/network work begins through the authenticated XPC start request and 
 
 ## Release acceptance still required
 
-Source-level tests are not evidence that firmware will boot. Product acceptance
-still needs SeaBIOS, OVMF UEFI, OVMF Secure Boot, real x86-64 hardware,
-supported USB Ethernet adapters, macOS firewall, sleep/wake, address changes,
-concurrent clients, a 24-hour soak, and clean Windows 10/11 installs through the
-temporary SMB source.
+Source-level tests are not evidence that firmware will boot. Retained Q1 Linux
+and attended Q2 Windows protected-SMB QEMU routes now exist, with the exact
+unattended Q2 lane in progress. Product acceptance still needs the remaining
+firmware dimensions, OVMF/physical Secure Boot, representative real x86-64
+hardware and Ethernet, macOS firewall/lifecycle/address-change/concurrency
+coverage, final-candidate repeats, a 24-hour soak, and the final release audit.
 
 Terry's personal R0 additionally requires a reproducible ad-hoc-signed
 app/helper set, explicit administrator approval, a declared supported host

@@ -43,17 +43,24 @@ struct StudioImageLibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { dropBackground }
         .overlay { dropOverlay }
-        .dropDestination(for: URL.self) { urls, _ in
+        .dropDestination(for: URL.self, isEnabled: model.canImportImage) { urls, _ in
             let isos = StudioImageLibraryImportSelection.isoURLs(from: urls)
-            guard model.canImportImage, !isos.isEmpty else {
-                return false
-            }
+            guard !isos.isEmpty else { return }
             // Keep drag-and-drop consistent with the multi-select importer:
             // every dropped ISO enters the ordered batch and gets progress,
             // revision-bound retries, and per-file error reporting.
             model.importImages(at: isos)
-            return true
-        } isTargeted: { isDropTargeted = $0 }
+        }
+        .onDropSessionUpdated { session in
+            switch session.phase {
+            case .entering, .active:
+                isDropTargeted = model.canImportImage
+            case .exiting, .ended(_), .dataTransferCompleted:
+                isDropTargeted = false
+            @unknown default:
+                isDropTargeted = false
+            }
+        }
         .sheet(isPresented: Binding(
             get: { model.imageRemovalPreflight != nil },
             set: { isPresented in
@@ -835,7 +842,9 @@ private struct StudioImageCard: View {
                                 artwork
                                     .resizable()
                                     .scaledToFill()
-                                    .overlay(.black.opacity(0.28))
+                                    .overlay {
+                                        Color.black.opacity(0.28)
+                                    }
                             case .failure:
                                 Color.clear
                             case .empty:

@@ -6,10 +6,10 @@ PXEase separates the signed user interface from privileged and network-facing wo
 
 1. `PXEStudioApp` is the sandboxed SwiftUI application and menu-bar controller.
 2. `PXEStudioDaemon` is installed as a root launch daemon through `SMAppService` after explicit administrator approval in the signed/notarized lane, or through the exact root-owned legacy `/Library/LaunchDaemons` package contract in the private local lane.
-3. The daemon validates XPC clients before accepting a bounded, versioned request envelope: signed builds require the Developer ID team and `dev.pxestudio.app` bundle identifier, while the private ad-hoc lane requires the exact root-owned application CDHash pairing manifest. The current control-plane contract is protocol v19.
+3. The daemon validates XPC clients before accepting a bounded, versioned request envelope: signed builds require the Developer ID team and `dev.pxestudio.app` bundle identifier, while the private ad-hoc lane requires the exact root-owned application CDHash pairing manifest. The current control-plane contract is protocol v21.
 4. A pinned dnsmasq child supplies proxyDHCP and read-only TFTP. DNS and full DHCP are outside the supported configuration.
 5. `PXEHTTPServer` streams larger assets from the managed content root with `GET`, `HEAD`, ranges, connection limits, and cancellation.
-6. Ubuntu and Windows local readiness remain distinct from client qualification. Production client publication blocks Ubuntu pending retained Q0/Q1 evidence and Windows pending retained Q2 evidence. The lower-level exact Windows qualification-candidate workflow remains testable without advertising it to clients. The current catalog schema is 16; older schema-12 receipt payloads remain migration fixtures, not the current schema number.
+6. Ubuntu and Windows local readiness remain distinct from client qualification. Exact Q1 Linux attended/unattended evidence is retained; Pass 07/Q2 has a complete protected-SMB attended result and its unattended lane is running. Durable production publication still fails closed unless the helper-owned qualification authority contains exact admitted records for the image, firmware, generation, topology, and gate. The current SQLite catalog schema is 22; older schema receipt payloads remain migration fixtures, not the current schema number.
 
 The managed library is the only filesystem tree exposed to clients. The daemon is intended to be the single writer for service configuration and catalog state.
 
@@ -19,10 +19,10 @@ The service engine, production XPC client, helper registration, and authenticate
 
 The daemon's no-argument launch mode constructs a stateful `DaemonServiceRuntime`, reconciles orphaned mounts, child processes, and shares, and routes the versioned authenticated XPC control plane into the managed library and `PXEServiceCoordinator`. Construction remains inert: listeners start only after an authenticated explicit start request. The daemon journals bounded service events, persists and rehydrates observed client sessions, and projects real HTTP/TFTP transfer telemetry with explicit unavailable, stale, and discontinuity states. The daemon's explicit `--preflight` mode validates an engineering configuration without starting listeners.
 
-The 2026-08-09 validation checkpoint proves this composition and its arm64 local
-build gates, but not a bridged VM or physical PXEase boot. See the current
-[supported-image matrix](SUPPORTED_IMAGE_MATRIX_2026-08-09.md) for the boundary
-between local media evidence and qualified PXE entrypoints.
+The retained 2026-08-22/23 Q1 and 2026-08-29 Q2 transactions now prove exact
+bridged-QEMU routes in addition to the local composition gates. They do not
+prove physical-client, Secure Boot, or broad media/driver compatibility. See
+the current [supported-image matrix](SUPPORTED_IMAGE_MATRIX_2026-08-29.md).
 
 ## Boot flow
 
@@ -35,7 +35,7 @@ The target production flow is:
 5. The first iPXE request is detected and chained to `http://<numeric-mac-ip>:8080/boot/menu.ipxe`; option 175 prevents a chainload loop.
 6. A selected image script requests its kernel/initrd or Windows WIM assets over HTTP.
 7. For signed Linux qualification, iPXE loads the exact kernel and initrd, installs the exact distribution shim through its `shim` command, then boots. This path is rendered only from audited payload records and remains Action Required until firmware and entrypoint evidence pass Q2-SB.
-8. For the one exact LTSC qualification candidate, Windows PE is designed to map the session-scoped read-only SMB source and launch interactive Setup through deterministic `install.bat` and `winpeshl.ini` files loaded by wimboot. Production client menus do not include this path until the Q2 evidence gate passes and the qualification policy is explicitly advanced.
+8. For the exact LTSC qualification candidate, wimboot loads WinPE, the deterministic bootstrap files, and a hash-bound local media-layout ISO. The Rust bootstrap maps and verifies the session-scoped protected SMB source, compares mapped and UNC identities, attaches the local ISO read-only through Windows VirtDisk, detaches the temporary drive-letter mapping, and launches local Setup with `install.wim` on the authenticated deviceless UNC source. Durable client-menu admission still requires an exact helper-owned Q2 record after terminal gate adjudication.
 
 ## Supported bootstrap modes
 
@@ -112,14 +112,18 @@ distribution version is gated on actually reaching its installer/live
 environment.
 
 Client qualification is a separate product policy from local media readiness.
-The current policy blocks Ubuntu pending Q0/Q1 and Windows pending Q2 before
-session preparation, capacity planning, and immutable generation construction.
+The current policy blocks Ubuntu or Windows before session preparation,
+capacity planning, and immutable generation construction unless the helper-owned
+authority contains exact admitted Q0/Q1 or Q0/Q2 records for every requested
+dimension. Qualification capture can exercise one exact image/profile without
+turning that capture into durable production authority.
 If a configured default is blocked, the first eligible profile becomes the next
 preferred default; a blocked-only desired menu publishes an empty immutable
 generation so routes from the previous generation are revoked. The Studio
 projection checks the image family directly, so an erroneously Ready cached
-snapshot cannot preview either unqualified family. Protocol v19 prevents a new
-app from negotiating with an older helper that does not enforce the Ubuntu gate.
+snapshot cannot preview an unqualified route. Protocol v21 prevents a new app
+from negotiating with an older helper that lacks the current evidence and
+protected-SMB contracts.
 
 ## Lifecycle
 

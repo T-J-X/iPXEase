@@ -264,6 +264,7 @@ public enum ServiceHealthEvidenceKind: String, Codable, CaseIterable, Hashable, 
     case processExited
     case configuredEndpoint
     case ownedShare
+    case protectedWindowsSMBReady
     case notObserved
 }
 

@@ -857,11 +857,21 @@ struct BootPublicationTests {
         #expect(observedFirst || observedSecond)
     }
 
-    @Test("the HTTP server streams the published menu body end-to-end")
+    @Test("the HTTP server streams descriptor-backed bodies, ranges, and HEAD end-to-end")
     func httpServerStreamsPublishedMenu() async throws {
         let fixture = try PublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let image = try fixture.makeReadyImage(name: "Serve target")
+        var image = try fixture.makeReadyImage(name: "Serve target")
+        var largeSource = Data(repeating: 0x11, count: 1 << 20)
+        largeSource.append(Data(repeating: 0x22, count: 1 << 20))
+        largeSource.append(Data("descriptor-stream-tail".utf8))
+        try largeSource.write(to: fixture.isoURL(for: image.id))
+        image.byteCount = Int64(largeSource.count)
+        image.sha256 = publicationDigest(largeSource)
+        image.sourceIntegrity = SourceIntegrityRecord(
+            byteCount: Int64(largeSource.count),
+            sha256: publicationDigest(largeSource)
+        )
         _ = try await fixture.publisher().publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
             serverAddress: "192.0.2.30",
@@ -883,13 +893,62 @@ struct BootPublicationTests {
             contentRoot: fixture.root
         ))
         try await server.start()
-        defer { Task { try? await server.stop() } }
+        do {
+            let url = URL(string: "http://127.0.0.1:\(port)/boot/menu.ipxe")!
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let http = try #require(response as? HTTPURLResponse)
+            #expect(http.statusCode == 200)
+            #expect(data == expected)
 
-        let url = URL(string: "http://127.0.0.1:\(port)/boot/menu.ipxe")!
-        let (data, response) = try await URLSession.shared.data(from: url)
-        let http = try #require(response as? HTTPURLResponse)
-        #expect(http.statusCode == 200)
-        #expect(data == expected)
+            let rangeStart = 1
+            let rangeEnd = min(31, expected.count - 1)
+            var rangeRequest = URLRequest(url: url)
+            rangeRequest.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            rangeRequest.setValue("bytes=\(rangeStart)-\(rangeEnd)", forHTTPHeaderField: "Range")
+            let (rangeData, rangeResponse) = try await URLSession.shared.data(for: rangeRequest)
+            let rangeHTTP = try #require(rangeResponse as? HTTPURLResponse)
+            #expect(rangeHTTP.statusCode == 206)
+            #expect(rangeHTTP.value(forHTTPHeaderField: "Content-Range") == "bytes \(rangeStart)-\(rangeEnd)/\(expected.count)")
+            #expect(rangeData == expected.subdata(in: rangeStart..<(rangeEnd + 1)))
+
+            var headRequest = URLRequest(url: url)
+            headRequest.httpMethod = "HEAD"
+            headRequest.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            let (headData, headResponse) = try await URLSession.shared.data(for: headRequest)
+            let headHTTP = try #require(headResponse as? HTTPURLResponse)
+            #expect(headHTTP.statusCode == 200)
+            #expect(headHTTP.value(forHTTPHeaderField: "Content-Length") == "\(expected.count)")
+            #expect(headData.isEmpty)
+
+            let sourceURL = URL(
+                string: "http://127.0.0.1:\(port)/assets/\(image.id.uuidString)/source.iso"
+            )!
+            let (sourceData, sourceResponse) = try await URLSession.shared.data(from: sourceURL)
+            let sourceHTTP = try #require(sourceResponse as? HTTPURLResponse)
+            #expect(sourceHTTP.statusCode == 200)
+            #expect(sourceData == largeSource)
+
+            let boundaryStart = (1 << 20) - 16
+            let boundaryEnd = (1 << 20) + 15
+            var boundaryRequest = URLRequest(url: sourceURL)
+            boundaryRequest.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            boundaryRequest.setValue(
+                "bytes=\(boundaryStart)-\(boundaryEnd)",
+                forHTTPHeaderField: "Range"
+            )
+            let (boundaryData, boundaryResponse) = try await URLSession.shared.data(for: boundaryRequest)
+            let boundaryHTTP = try #require(boundaryResponse as? HTTPURLResponse)
+            #expect(boundaryHTTP.statusCode == 206)
+            #expect(
+                boundaryHTTP.value(forHTTPHeaderField: "Content-Range")
+                    == "bytes \(boundaryStart)-\(boundaryEnd)/\(largeSource.count)"
+            )
+            #expect(boundaryData == largeSource.subdata(in: boundaryStart..<(boundaryEnd + 1)))
+        } catch {
+            try? await server.stop()
+            throw error
+        }
+        try await server.stop()
     }
 
     private static func allocateEphemeralPort() throws -> Int {

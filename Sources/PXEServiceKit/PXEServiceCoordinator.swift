@@ -650,7 +650,7 @@ public actor PXEServiceCoordinator {
                 observedAt: date
             ),
             ServiceHealthEvidence(
-                kind: .ownedShare,
+                kind: .protectedWindowsSMBReady,
                 summary: "Protected Windows SMB ready: native TCP 445, \(protectedRecords.count) PXEase-owned share/lease\(protectedRecords.count == 1 ? "" : "s"), credential broker, and signed/encrypted read-only SMB3 verification complete.",
                 observedAt: date
             ),

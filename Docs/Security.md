@@ -9,7 +9,7 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 - iPXE and wimboot release bytes and boot-critical files are pinned by SHA-256. Secure Boot manifest schema 2 additionally binds the exact iPXE 2.0.0 release, staged filenames, file and Authenticode digests, embedded signer/issuer metadata, and activation state to compiled audited provenance. A manifest-only promotion to qualified is rejected.
 - HTTP accepts only `GET` and `HEAD`, implements bounded ranges and connection limits, and resolves content beneath one managed root. Absolute paths, traversal, NULs, and escaping symlinks are rejected.
 - Imported media is treated as untrusted input. External tools receive argument arrays and fixed executable paths rather than interpolated shell commands. Disk images attach without automount; the helper requires one exact canonical image association, a read-only virtual whole device of the managed ISO's size, an owner-only 0700/no-ACL staging root, and a `statfs`-verified ISO9660 or UDF mount carrying read-only, `nodev`, `noexec`, `nosuid`, `nobrowse`, and quarantine flags. Cancellation and crash recovery attempt the exact mount-point unmount before whole-device detach/eject and retain the ledger unless disappearance is confirmed.
-- Temporary SMB shares must be beneath an allowed root, are read-only, use opaque names, expire, and are recorded in a ledger so only PXEase's shares are reconciled. An exact Windows qualification revalidates every pinned mounted-media path and byte count before a share is created. Windows session cleanup removes the share before detaching its exact read-only ISO mount.
+- Protected Windows SMB shares are helper-owned, beneath an allowed APFS snapshot root, read-only, opaque, expiring, and ledgered so only PXEase's lease is reconciled. Admission uses a one-time client-bound credential broker; qualification requires native TCP 445 lease ownership plus signed/encrypted read-only SMB3 verification. WinPE validates mapped and UNC identities without recording credentials. Setup consumes the remote UNC `install.wim` while a separate hash-bound media-layout ISO is attached read-only through Windows VirtDisk. Cleanup removes the share/lease and broker state, verification mounts, role account, local media attachment, and exact snapshot before restoring native `smbd` state.
 - Service leases are owner/PID-bound and expire without heartbeats; stop tears down child processes and shares.
 - XPC envelopes are versioned, command-ID-bearing, and capped at 2 MiB. Imports pass a file handle instead of an arbitrary daemon-side source path.
 - The daemon derives the app requirement from its own signing team and installs it with `NSXPCListener.setConnectionCodeSigningRequirement`; the GUI applies the reciprocal helper requirement before activating its connection. A PID-to-`SecCode` check remains defense in depth after the native listener gate.
@@ -26,11 +26,11 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 
 ## Important limitations
 
-The current validation checkpoint has no accepted physical packet capture or
-PXEase bridged-VM data-plane boot: host BPF and vmnet privileges prevented those
-external gates. User-network firmware/ISO smoke and package tests are retained
-as simulation or local evidence only. Readiness and automated-mode safeguards
-therefore remain unchanged; see the [known limitations](KNOWN_LIMITATIONS_2026-08-09.md).
+The current qualification now has accepted bridged-QEMU Q1 Linux routes and a
+complete attended Q2 protected-SMB Windows route; the exact unattended Q2 lane
+is running. It still has no representative physical-client or Secure Boot PASS,
+and QEMU evidence cannot substitute for either. See the
+[known limitations](KNOWN_LIMITATIONS_2026-08-29.md).
 
 Native XPC signing requirements are the primary peer-authentication boundary. The secondary PID-to-`SecCode` validation is deliberately not treated as sufficient on its own because PIDs can be reused. The signed release still needs adversarial connection and process-lifetime testing.
 
@@ -46,12 +46,12 @@ The personal GitHub/Homebrew/manual distribution lane does not require an Apple 
 
 Imports use a security-scoped read-only ISO handle. The privileged helper validates that descriptor as a regular read-only file and never resolves a GUI-supplied source path.
 
-PXE, TFTP, and HTTP installation assets are visible to the selected LAN. Windows
-installation sources remain fail-closed until a qualified SMB2/3 provider can
-deliver a read-only, per-session ACL and one-time credential to the intended
-client. Guest SMB is not an accepted fallback, and opaque names are not
-authentication. A provider conflict or unavailable worker must advise the user
-and publish no source.
+PXE, TFTP, and HTTP boot assets are visible to the selected LAN. The qualified
+Windows route protects its install source with a read-only per-session ACL,
+one-time client-bound credential, required signing and encryption, and exact
+teardown. Guest SMB is not an accepted fallback, and an opaque name is not
+authentication. A provider conflict, missing worker, stale token, failed mount
+verification, or incomplete cleanup must fail closed and publish no source.
 
 Secure Boot is a complete-chain and firmware-specific property, not a property of one signed file. The current official iPXE 2.0.0 first stage is signed through Microsoft Corporation UEFI CA 2011, whose certificate expired on 2026-06-27. An isolated OVMF run with `SecureBoot=01` rejected that ISO before iPXE appeared. This result is consistent with a firmware trust-database incompatibility but does not by itself prove the exact rejection reason. PXEase therefore stages the audited bytes but keeps activation Action Required. For Ubuntu 24.04.4 the distribution shim and kernel have audited signatures; `casper/initrd` is not Authenticode signed and is protected only by exact server-side ISO/extracted-asset hashes on the trusted home LAN.
 
@@ -68,4 +68,4 @@ Secure Boot is a complete-chain and firmware-specific property, not a property o
 - Review the app sandbox, temporary Mach-service exception, helper entitlements, Hardened Runtime, library validation, update feed, and Sparkle EdDSA key with release signing enabled.
 - Keep Sparkle automatic checks and automatic installation disabled; validate the production HTTPS appcast, Ed25519 archive signatures, downgrade rejection, interruption recovery, and rollback artifacts.
 - Publish complete corresponding source/build materials for GPL payloads with every binary distribution.
-- Pass the exact VM/physical Secure Boot chain and complete Windows-install acceptance matrix before advertising those modes as supported. A Secure Boot result must retain firmware trust state, every loaded payload, the intended entrypoint, network evidence, and cleanup.
+- Finish the exact unattended Q2 terminal result, then admit only the exact helper-owned qualification records that match the retained evidence. Separately pass the VM/physical Secure Boot chain and representative physical-client matrix before advertising those modes. A Secure Boot result must retain firmware trust state, every loaded payload, the intended entrypoint, network evidence, and cleanup.

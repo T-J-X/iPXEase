@@ -568,17 +568,15 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
-    // File bodies stream through pread-based chunked writes instead of NIO
+    // File bodies stream through descriptor-anchored pread(2) calls instead of
     // FileRegion: the sandboxed in-process lane denies sendfile(2), so a
     // file-region response stalls forever after its head (200 + content-length,
-    // zero body bytes). Positional reads are served from the shared thread pool
-    // and never block the event loop; each chunk is flushed so large transfers
-    // respect the socket's high-water mark instead of buffering in memory.
-    private static let streamingIO: NonBlockingFileIO = {
-        let pool = NIOThreadPool(numberOfThreads: max(2, min(4, System.coreCount)))
-        pool.start()
-        return NonBlockingFileIO(threadPool: pool)
-    }()
+    // zero body bytes). Keep the descriptor opened and validated by the
+    // publication store; reopening its URL through NIOFileSystem would restore
+    // a path-based TOCTOU window. Blocking reads run on NIO's managed singleton
+    // pool and never block the event loop. This also avoids the legacy
+    // NIOFileHandle and NonBlockingFileIO APIs.
+    private static let streamingThreadPool = NIOThreadPool.singleton
     private static let streamingChunkBytes = 1 << 20
 
     private let router: HTTPAssetRouter
@@ -698,19 +696,17 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         let telemetryToken = request.method == .GET
             ? telemetry.begin(remoteAddress: context.remoteAddress?.ipAddress, resource: resource)
             : nil
-        let fileHandle: NIOFileHandle?
+        let fileDescriptor: Int32?
         if request.method == .GET, responseSize > 0 {
-            fileHandle = NIOFileHandle(
-                _deprecatedTakingOwnershipOfDescriptor: try file.takeDescriptorOwnership()
-            )
+            fileDescriptor = try file.takeDescriptorOwnership()
         } else {
-            fileHandle = nil
+            fileDescriptor = nil
         }
         context.write(wrapOutboundOut(.head(HTTPResponseHead(version: request.version, status: status, headers: headers))), promise: nil)
-        guard let fileHandle else {
+        guard let fileDescriptor else {
             finish(
                 keepAlive: keepAlive,
-                fileHandle: nil,
+                fileDescriptor: nil,
                 telemetryToken: telemetryToken,
                 bytesTransferred: request.method == .GET ? responseSize : 0,
                 context: context
@@ -720,7 +716,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         let start = Int64(byteRange?.start ?? 0)
         let end = Int64((byteRange?.end ?? (size - 1)) + 1)
         streamFile(
-            fileHandle: fileHandle,
+            fileDescriptor: fileDescriptor,
             from: start,
             to: end,
             keepAlive: keepAlive,
@@ -730,7 +726,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
     }
 
     private func streamFile(
-        fileHandle: NIOFileHandle,
+        fileDescriptor: Int32,
         from start: Int64,
         to end: Int64,
         keepAlive: Bool,
@@ -739,7 +735,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
     ) {
         let boundContext = NIOLoopBound(context, eventLoop: context.eventLoop)
         streamFileChunk(
-            fileHandle: fileHandle,
+            fileDescriptor: fileDescriptor,
             start: start,
             end: end,
             offset: start,
@@ -749,12 +745,12 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         )
     }
 
-    /// `NonBlockingFileIO` completion closures are `@Sendable` in the current
-    /// NIO surface. Preserve the handler's event-loop confinement explicitly
+    /// Thread-pool completion closures are `@Sendable` in the current NIO
+    /// surface. Preserve the handler's event-loop confinement explicitly
     /// instead of capturing a non-Sendable `ChannelHandlerContext` or a local
     /// recursive function across those closures.
     private func streamFileChunk(
-        fileHandle: NIOFileHandle,
+        fileDescriptor: Int32,
         start: Int64,
         end: Int64,
         offset: Int64,
@@ -767,7 +763,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         guard remaining > 0 else {
             finish(
                 keepAlive: keepAlive,
-                fileHandle: fileHandle,
+                fileDescriptor: fileDescriptor,
                 telemetryToken: telemetryToken,
                 bytesTransferred: end - start,
                 context: channelContext
@@ -775,53 +771,92 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
             return
         }
         let byteCount = Int(min(Int64(Self.streamingChunkBytes), remaining))
-        Self.streamingIO.read(
-            fileHandle: fileHandle,
-            fromOffset: offset,
-            byteCount: byteCount,
-            allocator: channelContext.channel.allocator,
-            eventLoop: channelContext.eventLoop
-        ).whenComplete { [self] result in
+        let allocator = channelContext.channel.allocator
+        Self.streamingThreadPool.runIfActive(eventLoop: channelContext.eventLoop) {
+            try Self.readDescriptor(
+                fileDescriptor,
+                fromOffset: offset,
+                byteCount: byteCount,
+                allocator: allocator
+            )
+        }.whenComplete { [self] result in
             let channelContext = context.value
             switch result {
             case .success(let buffer):
                 guard buffer.readableBytes > 0 else {
-                    // A short read at EOF ends the stream with what was
-                    // actually transferred.
-                    finish(
-                        keepAlive: keepAlive,
-                        fileHandle: fileHandle,
-                        telemetryToken: telemetryToken,
-                        bytesTransferred: offset - start,
-                        context: channelContext
-                    )
+                    // The immutable publication advertised bytes through
+                    // `end`; an early EOF is an integrity failure, not a
+                    // successful short response with a false Content-Length.
+                    Darwin.close(fileDescriptor)
+                    telemetryToken?.finish(succeeded: false, bytesTransferred: offset - start)
+                    channelContext.close(promise: nil)
                     return
                 }
                 let advanced = Int64(buffer.readableBytes)
                 channelContext.writeAndFlush(
                     wrapOutboundOut(.body(.byteBuffer(buffer)))
-                ).whenComplete { [self] _ in
-                    streamFileChunk(
-                        fileHandle: fileHandle,
-                        start: start,
-                        end: end,
-                        offset: offset + advanced,
-                        keepAlive: keepAlive,
-                        telemetryToken: telemetryToken,
-                        context: context
-                    )
+                ).whenComplete { [self] writeResult in
+                    let channelContext = context.value
+                    switch writeResult {
+                    case .success:
+                        streamFileChunk(
+                            fileDescriptor: fileDescriptor,
+                            start: start,
+                            end: end,
+                            offset: offset + advanced,
+                            keepAlive: keepAlive,
+                            telemetryToken: telemetryToken,
+                            context: context
+                        )
+                    case .failure:
+                        Darwin.close(fileDescriptor)
+                        telemetryToken?.finish(succeeded: false, bytesTransferred: offset - start)
+                        channelContext.close(promise: nil)
+                    }
                 }
             case .failure:
-                try? fileHandle.close()
-                telemetryToken?.finish(succeeded: false, bytesTransferred: 0)
+                Darwin.close(fileDescriptor)
+                telemetryToken?.finish(succeeded: false, bytesTransferred: offset - start)
                 channelContext.close(promise: nil)
             }
         }
     }
 
+    private static func readDescriptor(
+        _ descriptor: Int32,
+        fromOffset offset: Int64,
+        byteCount: Int,
+        allocator: ByteBufferAllocator
+    ) throws -> ByteBuffer {
+        var buffer = allocator.buffer(capacity: byteCount)
+        var bytesRead = 0
+        while bytesRead < byteCount {
+            let requested = byteCount - bytesRead
+            let count = try buffer.writeWithUnsafeMutableBytes(
+                minimumWritableBytes: requested
+            ) { bytes throws(IOError) -> Int in
+                while true {
+                    let result = Darwin.pread(
+                        descriptor,
+                        bytes.baseAddress,
+                        requested,
+                        off_t(offset + Int64(bytesRead))
+                    )
+                    if result >= 0 { return result }
+                    let code = errno
+                    if code == EINTR { continue }
+                    throw IOError(errnoCode: code, reason: "pread failed for a sealed boot asset")
+                }
+            }
+            if count == 0 { break }
+            bytesRead += count
+        }
+        return buffer
+    }
+
     private func finish(
         keepAlive: Bool,
-        fileHandle: NIOFileHandle?,
+        fileDescriptor: Int32?,
         telemetryToken: HTTPTransferTelemetryToken? = nil,
         bytesTransferred: Int64 = 0,
         context: ChannelHandlerContext
@@ -838,7 +873,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
                 succeeded: succeeded,
                 bytesTransferred: bytesTransferred
             )
-            try? fileHandle?.close()
+            if let fileDescriptor { Darwin.close(fileDescriptor) }
             if !keepAlive { channel.close(promise: nil) }
         }
     }
@@ -863,7 +898,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         for (name, value) in extraHeaders { headers.add(name: name, value: value) }
         context.write(wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers))), promise: nil)
         if includeBody { context.write(wrapOutboundOut(.body(.byteBuffer(body))), promise: nil) }
-        finish(keepAlive: keepAlive, fileHandle: nil, context: context)
+        finish(keepAlive: keepAlive, fileDescriptor: nil, context: context)
     }
 
     private func contentType(for pathExtension: String) -> String {

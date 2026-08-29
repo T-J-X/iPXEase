@@ -983,6 +983,91 @@ struct WindowsInstallTests {
         #expect(attendedFiles.contains { $0.source.rawValue.hasSuffix("/session/\(attendedFilename)") })
     }
 
+    @Test("Windows qualification capture shuts down only its exact automated guest")
+    func windowsQualificationCaptureScopesGracefulShutdown() async throws {
+        var fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let assessment = fixture.validator.assess(
+            image: fixture.image,
+            libraryRoot: fixture.root,
+            endpoint: fixture.endpoint,
+            requireRecordedIntegrity: false
+        )
+        #expect(assessment.isReady)
+        fixture.image.sourceIntegrity = assessment.sourceIntegrity
+        fixture.image.sourceIntegrityState = .verified
+        fixture.image.extractedAssetIntegrity = assessment.assetIntegrity
+        fixture.image.extractedAssetIntegrityState = .verified
+
+        let reference = try PXECore.RecipePackManifest.builtInWindowsUnattendedQualificationReference()
+        let wimboot = fixture.root.appendingPathComponent("wimboot")
+        try Data("verified-wimboot".utf8).write(to: wimboot)
+        let profile = PXECore.BootProfile(
+            name: "Exact Windows unattended capture",
+            imageID: fixture.image.id,
+            isDefault: true,
+            allowedFirmware: [.uefiX64],
+            installMode: .automated,
+            windowsSMBMode: .notRequired,
+            automatedInstall: reference
+        )
+        let answerRelativePath =
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/unattend-\(profile.id.uuidString).xml"
+
+        func publisher(
+            captureImageID: UUID? = nil,
+            captureProfileID: UUID? = nil
+        ) -> BootScriptPublisher {
+            BootScriptPublisher(
+                libraryRoot: fixture.root,
+                faultInjector: { _, _ in },
+                recipeManifest: .builtIn,
+                recipePackID: reference.recipePack.packID,
+                recipePackVersion: reference.recipePack.version.description,
+                recipePackManifestSHA256: reference.recipePackManifestSHA256,
+                windowsWimbootURL: wimboot,
+                windowsMediaQualifications: [fixture.qualification],
+                publicationBlockReasonForFamily: { _ in nil },
+                qualificationCaptureImageID: captureImageID,
+                qualificationCaptureProfileID: captureProfileID,
+                qualificationCaptureFirmware: captureImageID == nil ? nil : .uefiX64,
+                qualificationCaptureSourceMode: captureImageID == nil ? nil : .notRequired
+            )
+        }
+
+        let normalPublication = try await publisher().publish(
+            catalog: ImageCatalog(revision: 1, images: [fixture.image]),
+            profiles: [profile],
+            serverAddress: fixture.endpoint.address.rawValue,
+            httpPort: fixture.endpoint.port,
+            minimumFreeSpaceReserve: 0
+        )
+        let normalAnswer = try String(
+            contentsOf: normalPublication.generationURL.appendingPathComponent(answerRelativePath),
+            encoding: .utf8
+        )
+        #expect(normalAnswer.contains("PXE_LAB_UNATTENDED_COMPLETE"))
+        #expect(!normalAnswer.contains("shutdown.exe /s /t 600"))
+
+        let capturePublication = try await publisher(
+            captureImageID: fixture.image.id,
+            captureProfileID: profile.id
+        ).publish(
+            catalog: ImageCatalog(revision: 1, images: [fixture.image]),
+            profiles: [profile],
+            serverAddress: fixture.endpoint.address.rawValue,
+            httpPort: fixture.endpoint.port,
+            minimumFreeSpaceReserve: 0
+        )
+        let captureAnswer = try String(
+            contentsOf: capturePublication.generationURL.appendingPathComponent(answerRelativePath),
+            encoding: .utf8
+        )
+        #expect(captureAnswer.contains("PXE_LAB_UNATTENDED_COMPLETE"))
+        #expect(captureAnswer.contains("shutdown.exe /s /t 600"))
+        #expect(captureAnswer.contains("PXEase unattended qualification complete"))
+    }
+
     @Test("guest SMB admission fails closed before mounting or creating a share")
     func guestSMBAdmissionFailsClosed() async throws {
         let root = try windowsTemporaryDirectory()
@@ -1172,6 +1257,8 @@ struct WindowsInstallTests {
         #expect(installScript.contains(#"if exist Z:\sources\install.wim goto drive_mapping_retained"#))
         #expect(!installScript.contains(#"if not exist Z:\boot\bcd goto media_missing"#))
         #expect(installScript.contains(#"X:\PXEaseSetupLogs\PXEaseSMBSourceDiagnostic.txt"#))
+        #expect(installScript.contains("protected SMB source verification"))
+        #expect(!installScript.contains("controlled protected-SMB source diagnostic"))
         #expect(installScript.contains(#"cd /d X:\"#))
         #expect(installScript.contains("deviceless authenticated UNC source"))
         #expect(installScript.contains(#"if not exist X:\setup.exe goto setup_engine_missing"#))

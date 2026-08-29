@@ -177,6 +177,7 @@ func protectedWindowsSMBHealthProjection() async throws {
     #expect(smbRunning.healthEvidence.contains {
         $0.summary.contains("credential broker is available")
     })
+    #expect(smbRunning.healthEvidence.last?.kind == .protectedWindowsSMBReady)
     #expect(smbRunning.healthEvidence.last?.summary.contains(
         "signed/encrypted read-only SMB3 verification complete"
     ) == true)

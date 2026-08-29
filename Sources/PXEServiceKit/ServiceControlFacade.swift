@@ -16,9 +16,11 @@ public struct BackendCapabilities: Codable, Sendable, Equatable {
     public init(negotiatedVersion: Int) {
         self.negotiatedVersion = negotiatedVersion
         self.supportsProxyDHCP = true
-        // The share primitive exists, but the end-to-end WinPE/session pipeline is
-        // deliberately gated until physical Windows 10/11 acceptance passes.
-        self.supportsWindowsSMB = false
+        // Protocol v21 carries the complete protected SMB admission,
+        // app-attributed verification, WinPE handoff, and revocation surface.
+        // Exact images and client routes remain independently qualification-
+        // gated; capability negotiation must not preserve the pre-Q2 value.
+        self.supportsWindowsSMB = true
         self.supportsRangeRequests = true
     }
 }

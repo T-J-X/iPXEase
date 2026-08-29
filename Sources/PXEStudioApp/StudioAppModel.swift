@@ -639,6 +639,61 @@ final class StudioAppModel {
             current: snapshot.currentThroughputText
         )
     }
+    var protectedWindowsSMBIsReady: Bool {
+        snapshot.services.contains { service in
+            let tcpEndpoints = service.bindEndpoints.filter { $0.transport == .tcp }
+            let smbAddresses = Set(tcpEndpoints.lazy.filter { $0.port == 445 }.map(\.address))
+            let brokerAddresses = Set(tcpEndpoints.lazy.filter { $0.port != 445 }.map(\.address))
+            guard service.kind == .smb,
+                  service.isHealthy,
+                  service.activeGeneration.flatMap({ UUID(uuidString: $0) }) != nil,
+                  !smbAddresses.isDisjoint(with: brokerAddresses) else {
+                return false
+            }
+            return service.healthEvidence.contains {
+                $0.kind == .protectedWindowsSMBReady
+            }
+        }
+    }
+    var presentedTransferMetricTitle: String {
+        if protectedWindowsSMBIsReady { return "Windows source" }
+        return presentedThroughputTelemetryAvailability == .available
+            ? "Current throughput"
+            : "Throughput"
+    }
+    var presentedTransferMetricValue: String {
+        protectedWindowsSMBIsReady ? "SMB ready" : presentedCurrentThroughputText
+    }
+    var presentedTransferMetricDetail: String {
+        if protectedWindowsSMBIsReady {
+            return "Protected SMB 445 · outside HTTP telemetry"
+        }
+        switch presentedActiveTransferTelemetryAvailability {
+        case .stale:
+            return "Last active-work observation is stale"
+        case .unavailable:
+            return snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
+        case .available:
+            guard let activeWorkCount = presentedActiveWorkCount else {
+                return snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
+            }
+            return activeWorkCount == 1 ? "1 active operation" : "\(activeWorkCount) active operations"
+        }
+    }
+    var presentedThroughputChartSubtitle: String {
+        if protectedWindowsSMBIsReady {
+            return "HTTP boot history · SMB install traffic is not metered"
+        }
+        switch presentedThroughputTelemetryAvailability {
+        case .available: return "Last three minutes · HTTP boot assets"
+        case .stale: return "Retained HTTP boot-asset history"
+        case .unavailable: return "Current transfer-rate evidence unavailable"
+        }
+    }
+    var presentedThroughputChartStatusMessage: String? {
+        guard protectedWindowsSMBIsReady else { return nil }
+        return "Protected Windows SMB is ready. This chart measures HTTP boot assets only and does not include SMB 445 traffic."
+    }
     var presentedActiveWorkCount: Int? {
         guard presentedActiveTransferTelemetryAvailability == .available else { return nil }
         return activeWorkCount

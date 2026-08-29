@@ -62,7 +62,7 @@ impl Reporter {
         let path = Path::new(DIAGNOSTIC_PATH);
         let parent = path
             .parent()
-            .ok_or("the controlled diagnostic path has no parent")?;
+            .ok_or("the protected SMB verification path has no parent")?;
         fs::create_dir_all(parent)
             .map_err(|error| format_io_error("create-diagnostic-directory", parent, &error))?;
         let file = OpenOptions::new()
@@ -110,7 +110,7 @@ pub(super) fn run_mapped_and_unc_comparison(
     mapped_remote: &str,
 ) -> Result<(), String> {
     let mut reporter = Reporter::create()?;
-    reporter.line("PXEase controlled protected-SMB source diagnostic v1")?;
+    reporter.line("PXEase protected-SMB source verification v1")?;
     let current_directory = env::current_dir()
         .map_err(|error| reporter.io_failure("query-current-directory", Path::new("."), &error))?;
     reporter.line(&format!(

@@ -57,16 +57,16 @@ struct StudioOverviewView: View {
                         )
                     )
                     StudioMetricCard(
-                        title: model.presentedThroughputTelemetryAvailability == .available
-                            ? "Current throughput"
-                            : "Throughput",
+                        title: model.presentedTransferMetricTitle,
                         value: currentThroughput,
-                        detail: activeWorkDetail,
+                        detail: model.presentedTransferMetricDetail,
                         symbol: "arrow.up.arrow.down.circle.fill",
-                        tint: evidenceTint(
-                            model.presentedThroughputTelemetryAvailability,
-                            current: StudioPalette.mint
-                        )
+                        tint: model.protectedWindowsSMBIsReady
+                            ? StudioPalette.mint
+                            : evidenceTint(
+                                model.presentedThroughputTelemetryAvailability,
+                                current: StudioPalette.mint
+                            )
                     )
                     StudioMetricCard(
                         title: "Managed storage",
@@ -97,7 +97,7 @@ struct StudioOverviewView: View {
     }
 
     private var currentThroughput: String {
-        model.presentedCurrentThroughputText
+        model.presentedTransferMetricValue
     }
 
     private var sessionMetricDetail: String {
@@ -105,20 +105,6 @@ struct StudioOverviewView: View {
         case .available: return model.isConfirmedOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
         case .stale: return "Last session observation is stale"
         case .unavailable: return "Client-session evidence unavailable"
-        }
-    }
-
-    private var activeWorkDetail: String {
-        switch model.presentedActiveTransferTelemetryAvailability {
-        case .stale:
-            return "Last active-work observation is stale"
-        case .unavailable:
-            return model.snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
-        case .available:
-            guard let activeWorkCount = model.presentedActiveWorkCount else {
-                return model.snapshot.activeTransferTelemetryMessage ?? "Active operations unavailable"
-            }
-            return activeWorkCount == 1 ? "1 active operation" : "\(activeWorkCount) active operations"
         }
     }
 
@@ -202,7 +188,9 @@ struct StudioOverviewView: View {
                                 .textSelection(.enabled)
                         }
                         .frame(maxHeight: 220)
-                        .background(StudioPalette.workspacePanel.opacity(0.6))
+                        .background {
+                            StudioPalette.workspacePanel.opacity(0.6)
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: StudioSpacing.medium))
                     }
                 } else {
@@ -331,7 +319,14 @@ struct StudioOverviewView: View {
                 StudioSectionHeader("Network throughput", subtitle: throughputSubtitle)
                 if model.presentedThroughputTelemetryAvailability != .unavailable,
                    !model.snapshot.throughput.isEmpty {
-                    if model.presentedThroughputTelemetryAvailability == .stale {
+                    if let status = model.presentedThroughputChartStatusMessage {
+                        Label("Protected Windows source ready", systemImage: "lock.shield.fill")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(StudioPalette.mint)
+                        Text(status)
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                    } else if model.presentedThroughputTelemetryAvailability == .stale {
                         Label("Last rate observation is stale", systemImage: "clock.badge.exclamationmark")
                             .font(StudioTypography.caption)
                             .foregroundStyle(StudioPalette.amber)
@@ -387,20 +382,17 @@ struct StudioOverviewView: View {
     }
 
     private var throughputSubtitle: String {
-        switch model.presentedThroughputTelemetryAvailability {
-        case .available: "Last three minutes · HTTP boot assets"
-        case .stale: "Retained HTTP boot-asset history"
-        case .unavailable: "Current transfer-rate evidence unavailable"
-        }
+        model.presentedThroughputChartSubtitle
     }
 
     private var throughputUnavailableDetail: String {
+        if let status = model.presentedThroughputChartStatusMessage { return status }
         switch model.presentedThroughputTelemetryAvailability {
         case .available, .unavailable:
-            model.snapshot.throughputTelemetryMessage
+            return model.snapshot.throughputTelemetryMessage
                 ?? "No authoritative transfer-rate observation is available."
         case .stale:
-            "The last transfer-rate observation is stale. Refresh before relying on it."
+            return "The last transfer-rate observation is stale. Refresh before relying on it."
         }
     }
 

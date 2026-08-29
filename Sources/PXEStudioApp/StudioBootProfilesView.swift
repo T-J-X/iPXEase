@@ -1895,75 +1895,77 @@ struct StudioProfileEditor: View {
                 if selectedImageFamily == .windows {
                     Section {
                         TabView {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label(
-                                    "WinPE/Setup source policy",
-                                    systemImage: "checkmark.shield"
-                                )
-                                Text("Choose whether this user's Windows source is local or network-backed. The qualified network route uses a provider-managed, one-time credential bound to this client and a read-only per-session ACL. Static credentials are never stored in the profile.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if profile.windowsSMBMode == .authenticatedSession {
-                                    Label("Network source selected: authenticated SMB is required for PXE/Q2.", systemImage: "checkmark.shield.fill")
-                                        .foregroundStyle(StudioPalette.mint)
-                                } else {
-                                    Label("Local source selected: this profile does not request an SMB credential.", systemImage: "externaldrive.fill")
-                                        .foregroundStyle(StudioPalette.interactiveTiffany)
-                                }
-                                Label("The Windows local account above is independent from this source-access choice.", systemImage: "person.crop.circle.badge.checkmark")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .tabItem { Label("Policy", systemImage: "checkmark.shield") }
-
-                            VStack(alignment: .leading, spacing: 12) {
-                                GroupBox {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Picker("Source access", selection: $profile.windowsSMBMode) {
-                                            ForEach(PXECore.WindowsSMBProfileMode.allCases, id: \.self) { mode in
-                                                Text(mode.displayName).tag(mode)
-                                            }
-                                        }
-                                        .pickerStyle(.menu)
-                                        .frame(maxWidth: 420, alignment: .leading)
-                                        .accessibilityIdentifier("profiles.editor.windowsSourceAccess")
-                                        Text(profile.windowsSMBMode.help)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
+                            Tab("Policy", systemImage: "checkmark.shield") {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label(
+                                        "WinPE/Setup source policy",
+                                        systemImage: "checkmark.shield"
+                                    )
+                                    Text("Choose whether this user's Windows source is local or network-backed. The qualified network route uses a provider-managed, one-time credential bound to this client and a read-only per-session ACL. Static credentials are never stored in the profile.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if profile.windowsSMBMode == .authenticatedSession {
+                                        Label("Network source selected: authenticated SMB is required for PXE/Q2.", systemImage: "checkmark.shield.fill")
+                                            .foregroundStyle(StudioPalette.mint)
+                                    } else {
+                                        Label("Local source selected: this profile does not request an SMB credential.", systemImage: "externaldrive.fill")
+                                            .foregroundStyle(StudioPalette.interactiveTiffany)
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 2)
+                                    Label("The Windows local account above is independent from this source-access choice.", systemImage: "person.crop.circle.badge.checkmark")
+                                        .foregroundStyle(.secondary)
                                 }
-
-                                if profile.windowsSMBMode != .authenticatedSession {
-                                    Label(
-                                        profile.windowsSMBMode == .guestLabNonQualifying
-                                            ? "Lab-only guest/no-password mode. The profile is forced disabled and cannot satisfy Q2."
-                                            : "Local-source mode: no SMB credential is requested; the Windows ISO/VM source is used instead for this Rufus-style test.",
-                                        systemImage: profile.windowsSMBMode == .guestLabNonQualifying
-                                            ? "exclamationmark.shield.fill"
-                                            : "externaldrive.fill"
-                                    )
-                                    .foregroundStyle(
-                                        profile.windowsSMBMode == .guestLabNonQualifying
-                                            ? StudioPalette.amber
-                                            : StudioPalette.interactiveTiffany
-                                    )
-                                    .fixedSize(horizontal: false, vertical: true)
-                                } else {
-                                    Label(
-                                        "Credential: provider-managed at client admission. No static password field is exposed here.",
-                                        systemImage: "key.fill"
-                                    )
-                                    .foregroundStyle(StudioPalette.mint)
-                                }
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .tabItem { Label("Source access", systemImage: "externaldrive.connected.to.line.below") }
+
+                            Tab("Source access", systemImage: "externaldrive.connected.to.line.below") {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    GroupBox {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            Picker("Source access", selection: $profile.windowsSMBMode) {
+                                                ForEach(PXECore.WindowsSMBProfileMode.allCases, id: \.self) { mode in
+                                                    Text(mode.displayName).tag(mode)
+                                                }
+                                            }
+                                            .pickerStyle(.menu)
+                                            .frame(maxWidth: 420, alignment: .leading)
+                                            .accessibilityIdentifier("profiles.editor.windowsSourceAccess")
+                                            Text(profile.windowsSMBMode.help)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 2)
+                                    }
+
+                                    if profile.windowsSMBMode != .authenticatedSession {
+                                        Label(
+                                            profile.windowsSMBMode == .guestLabNonQualifying
+                                                ? "Lab-only guest/no-password mode. The profile is forced disabled and cannot satisfy Q2."
+                                                : "Local-source mode: no SMB credential is requested; the Windows ISO/VM source is used instead for this Rufus-style test.",
+                                            systemImage: profile.windowsSMBMode == .guestLabNonQualifying
+                                                ? "exclamationmark.shield.fill"
+                                                : "externaldrive.fill"
+                                        )
+                                        .foregroundStyle(
+                                            profile.windowsSMBMode == .guestLabNonQualifying
+                                                ? StudioPalette.amber
+                                                : StudioPalette.interactiveTiffany
+                                        )
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    } else {
+                                        Label(
+                                            "Credential: provider-managed at client admission. No static password field is exposed here.",
+                                            systemImage: "key.fill"
+                                        )
+                                        .foregroundStyle(StudioPalette.mint)
+                                    }
+                                }
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                         .frame(maxWidth: .infinity, minHeight: 235, alignment: .topLeading)
                     } header: {

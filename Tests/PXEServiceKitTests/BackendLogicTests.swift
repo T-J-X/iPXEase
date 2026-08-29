@@ -1653,11 +1653,11 @@ func ISOStagingRootMustBePrivate() async throws {
     #expect(permissions?.intValue == 0o755)
 }
 
-@Test("capability negotiation does not advertise unfinished Windows SMB")
-func conservativeCapabilities() {
+@Test("capability negotiation advertises the protected Windows SMB v21 surface")
+func currentCapabilities() {
     let capabilities = BackendCapabilities(negotiatedVersion: BackendCapabilities.protocolVersion)
     #expect(capabilities.supportsProxyDHCP)
-    #expect(!capabilities.supportsWindowsSMB)
+    #expect(capabilities.supportsWindowsSMB)
 }
 
 @Test("command timeout reaps a stubborn child")

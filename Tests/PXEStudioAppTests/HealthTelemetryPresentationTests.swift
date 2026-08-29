@@ -26,6 +26,97 @@ struct HealthTelemetryPresentationTests {
         #expect(model.isConfirmedOnline)
     }
 
+    @Test("protected SMB readiness replaces misleading stale HTTP throughput copy")
+    func protectedSMBReadinessExplainsHTTPTelemetryBoundary() {
+        let observedAt = Date(timeIntervalSince1970: 10_000)
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        initial.phase = .online
+        initial.connectionState = .available
+        initial.throughputTelemetryAvailability = .stale
+        initial.activeTransferTelemetryAvailability = .stale
+        initial.services = [
+            StudioServiceState(
+                kind: .smb,
+                lifecycle: .running,
+                processIdentifier: nil,
+                bindEndpoints: [
+                    ServiceBindEndpoint(
+                        address: "192.0.2.10",
+                        port: 445,
+                        transport: .tcp,
+                        interfaceName: "en7"
+                    ),
+                    ServiceBindEndpoint(
+                        address: "192.0.2.10",
+                        port: 9_091,
+                        transport: .tcp,
+                        interfaceName: "en7"
+                    ),
+                ],
+                observedAt: observedAt,
+                lastTransitionAt: observedAt,
+                lastError: nil,
+                activeGeneration: UUID().uuidString,
+                healthEvidence: [
+                    ServiceHealthEvidence(
+                        kind: .protectedWindowsSMBReady,
+                        summary: "Protected Windows SMB ready: native TCP 445, 1 PXEase-owned share/lease, credential broker, and signed/encrypted read-only SMB3 verification complete.",
+                        observedAt: observedAt
+                    ),
+                ],
+                observationAvailability: .available
+            ),
+        ]
+        service.initialSnapshot = initial
+        let model = StudioAppModel(service: service)
+
+        #expect(model.protectedWindowsSMBIsReady)
+        #expect(model.presentedTransferMetricTitle == "Windows source")
+        #expect(model.presentedTransferMetricValue == "SMB ready")
+        #expect(model.presentedTransferMetricDetail.contains("outside HTTP telemetry"))
+        #expect(model.presentedThroughputChartSubtitle.contains("SMB install traffic is not metered"))
+        #expect(model.presentedThroughputChartStatusMessage?.contains("does not include SMB 445 traffic") == true)
+
+        model.snapshot.services[0].activeGeneration = ""
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].activeGeneration = "not-a-generation"
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].activeGeneration = UUID().uuidString
+        model.snapshot.services[0].lifecycle = .stopped
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].lifecycle = .running
+        #expect(model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].observationAvailability = .stale
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].observationAvailability = .available
+        #expect(model.protectedWindowsSMBIsReady)
+
+        model.snapshot.services[0].bindEndpoints.removeAll { $0.port != 445 }
+        #expect(!model.protectedWindowsSMBIsReady)
+
+        model.snapshot.services[0].bindEndpoints.append(ServiceBindEndpoint(
+            address: "192.0.2.10",
+            port: 9_091,
+            transport: .tcp,
+            interfaceName: "en7"
+        ))
+        model.snapshot.services[0].bindEndpoints[1].address = "192.0.2.11"
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].bindEndpoints[1].address = "192.0.2.10"
+        #expect(model.protectedWindowsSMBIsReady)
+
+        model.snapshot.services[0].healthEvidence[0].kind = .ownedShare
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].healthEvidence[0].kind = .protectedWindowsSMBReady
+        #expect(model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].healthEvidence = []
+        #expect(!model.protectedWindowsSMBIsReady)
+        #expect(model.presentedTransferMetricTitle == "Throughput")
+        #expect(model.presentedTransferMetricValue == "Stale")
+        #expect(model.presentedThroughputChartStatusMessage == nil)
+    }
+
     @Test("an unused missing helper does not disconnect a non-privileged composition")
     func nonPrivilegedCompositionIgnoresHelperRegistration() {
         let service = StudioServiceStub()

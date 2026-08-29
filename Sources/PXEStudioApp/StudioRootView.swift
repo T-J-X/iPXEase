@@ -134,7 +134,6 @@ struct StudioRootView: View {
                             ? StudioWorkspaceLayoutPolicy.compactDockTopReservation
                             : 0
                     )
-                    .background(Color.clear)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .overlay(alignment: .topTrailing) {
                         StudioToolbarDock()
@@ -689,7 +688,12 @@ private struct StudioServerInspector: View {
                 commonProperties
                 StudioPropertyRow(title: "Ready images", value: "\(model.readyImageCount)", symbol: "checkmark.seal")
                 StudioPropertyRow(title: "Active clients", value: model.presentedActiveSessionCountText, symbol: "laptopcomputer")
-                StudioPropertyRow(title: "Throughput", value: model.presentedCurrentThroughputText, symbol: "arrow.up.arrow.down", monospaced: true)
+                StudioPropertyRow(
+                    title: model.presentedTransferMetricTitle,
+                    value: model.presentedTransferMetricValue,
+                    symbol: model.protectedWindowsSMBIsReady ? "lock.shield.fill" : "arrow.up.arrow.down",
+                    monospaced: !model.protectedWindowsSMBIsReady
+                )
                 Text("Service health").font(StudioTypography.groupTitle).padding(.top, StudioSpacing.xSmall)
                 ForEach(model.snapshot.services) { service in
                     let presentation = StudioServiceHealthPresentation.resolve(
