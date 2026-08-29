@@ -19,7 +19,7 @@ import { createCustomerPortalHandoff } from "@/features/billing/public/create-cu
 import { getInvoiceHandoff } from "@/features/billing/public/get-invoice-handoff";
 import { getOrganisationBillingProjection } from "@/features/billing/public/get-organisation-billing-projection";
 import { getOrganisationLicensingLinks } from "@/features/licensing/public/get-organisation-licensing-links";
-import { getOrCreateRequestId } from "@/lib/observability/request-id";
+import { createRequestId } from "@/lib/observability/request-id";
 import { createAuditContext, type SecurityAuditSink } from "@/lib/security/audit";
 import {
   authorizeMemberInvitation,
@@ -131,15 +131,15 @@ function auditEventId(): AuditEventId {
   return value;
 }
 
+function unsupportedAuthorityState(value: never): never {
+  void value;
+  throw new Error("Unsupported transaction authority state.");
+}
+
 function isoDateTime(value: Date): IsoDateTime {
   const encoded = value.toISOString();
   if (!isIsoDateTime(encoded)) throw new Error("Audit occurrence time is invalid.");
   return encoded;
-}
-
-function unsupportedAuthorityState(value: never): never {
-  void value;
-  throw new Error("Unsupported transaction authority state.");
 }
 
 function canonicalAuditEvent(
@@ -185,8 +185,9 @@ const dependencies: OrganisationServiceDependencies = {
           return { ok: false, reason: "verification" };
         case "degraded":
           return { ok: false, reason: "unavailable" };
+        default:
+          return unsupportedAuthorityState(result);
       }
-      return unsupportedAuthorityState(result);
     },
     async resolveFreshAuth({ operation }) {
       const result = await resolveCurrentOrganisationFreshAuth(operation);
@@ -199,8 +200,8 @@ const dependencies: OrganisationServiceDependencies = {
               freshAuth: result.freshAuth,
             },
           };
-        case "anonymous":
-        case "expired":
+        case "authentication_required":
+        case "session_expired":
           return { ok: false, reason: "authentication" };
         case "verification_required":
           return { ok: false, reason: "verification" };
@@ -210,8 +211,9 @@ const dependencies: OrganisationServiceDependencies = {
           return { ok: false, reason: "mfa" };
         case "degraded":
           return { ok: false, reason: "unavailable" };
+        default:
+          return unsupportedAuthorityState(result);
       }
-      return unsupportedAuthorityState(result);
     },
     createAuditEvent: canonicalAuditEvent,
   },
@@ -401,12 +403,12 @@ export function getOrganisationRuntime() {
     actions: createOrganisationActions({
       service,
       resolveActor,
-      createRequestId: getOrCreateRequestId,
+      createRequestId,
     }),
     queries: createOrganisationQueries({
       service,
       resolveActor,
-      createRequestId: getOrCreateRequestId,
+      createRequestId,
     }),
   } as const;
 }

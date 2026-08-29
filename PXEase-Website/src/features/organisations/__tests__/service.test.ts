@@ -292,7 +292,7 @@ describe("organisation role and action matrix", () => {
       REQUEST_ID,
     );
 
-    expect(failed(denied).code).toBe("organisation_mfa_enrolment_required");
+    expect(failed(denied).code).toBe("mfa_required");
     expect(allowed.ok).toBe(true);
     expect(harness.findOrganisation("org_alpha").name).toBe("Renamed Alpha");
   });
@@ -403,10 +403,10 @@ describe("invitation lifecycle", () => {
     );
 
     expect(results.map((result) => failed(result).code)).toEqual([
-      "organisation_validation_failed",
-      "organisation_validation_failed",
-      "organisation_validation_failed",
-      "organisation_validation_failed",
+      "validation_failed",
+      "validation_failed",
+      "validation_failed",
+      "validation_failed",
     ]);
     expect(harness.notifications).toEqual([]);
   });
@@ -721,7 +721,7 @@ describe("owner and transaction safeguards", () => {
       REQUEST_ID,
     );
 
-    expect(failed(noFresh).code).toBe("organisation_mfa_required");
+    expect(failed(noFresh).code).toBe("mfa_required");
     expect(noFreshHarness.transactionCalls).toEqual([]);
   });
 

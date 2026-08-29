@@ -21,6 +21,7 @@ export interface BillingSummary {
   readonly capabilities: Readonly<{
     canOpenCustomerPortal: boolean;
     canPreviewPlanChange: boolean;
+    allowedPlanChangeOfferCodes: readonly string[];
     canPreviewCancellation: boolean;
   }>;
 }
@@ -92,8 +93,14 @@ export type GetInvoiceHandoffResult =
       supportReference: string;
     }>;
 
+declare const customerPortalHandoffUrlBrand: unique symbol;
+
+export type CustomerPortalHandoffUrl = string & {
+  readonly [customerPortalHandoffUrlBrand]: "paddle.portal";
+};
+
 export type CreateCustomerPortalHandoffResult =
-  | Readonly<{ state: "ready"; url: string; expiresAt: string | null }>
+  | Readonly<{ state: "ready"; url: CustomerPortalHandoffUrl; expiresAt: string | null }>
   | Readonly<{ state: "not_available" }>
   | Readonly<{
       state: "degraded";

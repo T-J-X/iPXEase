@@ -16,6 +16,7 @@ import type {
   UserId,
 } from "@/contracts/shared";
 import type { OrganisationMemberLicensingImpact } from "@/contracts/licensing";
+import type { CustomerPortalHandoffUrl } from "@/features/billing/public/create-customer-portal-handoff";
 
 import { ORGANISATION_PERMISSIONS, type OrganisationPermission } from "../domain/policy";
 import type {
@@ -28,7 +29,7 @@ import type {
   OrganisationServiceDependencies,
   OrganisationSnapshotRecord,
 } from "../application/ports";
-import type { AssignableOrganisationRole } from "../public/types";
+import type { AssignableOrganisationRole, OrganisationProblem } from "../public/types";
 
 type Role = "owner" | AssignableOrganisationRole;
 type InvitationState = "accepted" | "pending" | "revoked";
@@ -443,7 +444,64 @@ function failure<T>(
 }
 
 function canonicalFailure(code: "conflict" | "forbidden" | "not_found") {
-  return { status: "failed", problem: { code } } as const;
+  const status = code === "not_found" ? 404 : code === "conflict" ? 409 : 403;
+  return {
+    status: "failed",
+    problem: {
+      type: `https://ipxease.example/problems/${code}`,
+      title: "Action unavailable",
+      status,
+      code,
+      detail: "The transaction was rejected safely.",
+      requestId: requestId("00000000-0000-4000-8000-000000000015"),
+    },
+  } as const;
+}
+
+type SyntheticSafeProblemCode =
+  | "access_denied"
+  | "authentication_required"
+  | "conflict"
+  | "fresh_auth_required"
+  | "internal_error"
+  | "invalid_request"
+  | "mfa_required"
+  | "rate_limited"
+  | "resource_unavailable"
+  | "session_expired"
+  | "temporarily_unavailable"
+  | "validation_failed";
+
+function syntheticSafeProblemCode(input: {
+  code: string;
+  status: number;
+}): SyntheticSafeProblemCode {
+  if (input.code.includes("validation")) return "validation_failed";
+  if (input.code.includes("invalid_request")) return "invalid_request";
+  if (input.code.includes("session_expired")) return "session_expired";
+  if (input.code.includes("unauthenticated")) return "authentication_required";
+  if (input.code.includes("fresh_auth")) return "fresh_auth_required";
+  if (input.code.includes("mfa")) return "mfa_required";
+  if (input.status === 429) return "rate_limited";
+  if (input.status === 409) return "conflict";
+  if (input.status >= 500) return "temporarily_unavailable";
+  if (input.code.includes("invitation") || input.code.includes("object")) {
+    return "resource_unavailable";
+  }
+  return "access_denied";
+}
+
+function syntheticSafeProblemType(code: SyntheticSafeProblemCode): OrganisationProblem["type"] {
+  // Approved frozen W07 infrastructure namespace; this fixture is never shipped.
+  return `https://pxease.com/problems/${code}`;
+}
+
+function customerPortalHandoffUrl(value: string): CustomerPortalHandoffUrl {
+  if (!value.startsWith("https://billing.ipxease.example/")) {
+    throw new Error("Synthetic billing handoff must use its allowlisted HTTPS origin.");
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Test-only stand-in for W16's server-minted branded URL.
+  return value as CustomerPortalHandoffUrl;
 }
 
 export interface SyntheticOrganisationHarness {
@@ -1081,6 +1139,7 @@ export function createSyntheticOrganisationHarness(): SyntheticOrganisationHarne
             capabilities: {
               canOpenCustomerPortal: true,
               canPreviewPlanChange: true,
+              allowedPlanChangeOfferCodes: [],
               canPreviewCancellation: true,
             },
           },
@@ -1115,7 +1174,7 @@ export function createSyntheticOrganisationHarness(): SyntheticOrganisationHarne
         billingCalls.push("portal");
         return {
           state: "ready",
-          url: "https://billing.ipxease.example/portal/temporary",
+          url: customerPortalHandoffUrl("https://billing.ipxease.example/portal/temporary"),
           expiresAt: "2026-08-29T12:05:00.000Z",
         };
       },
@@ -1152,16 +1211,17 @@ export function createSyntheticOrganisationHarness(): SyntheticOrganisationHarne
     },
     problems: {
       create(input) {
+        const code = syntheticSafeProblemCode(input);
         return {
-          type: `https://ipxease.example/problems/${input.code}`,
+          type: syntheticSafeProblemType(code),
           title: input.title,
           status: input.status,
-          code: input.code,
+          code,
           detail: input.detail,
           requestId: input.requestId,
           ...(input.retryable === undefined ? {} : { retryable: input.retryable }),
           ...(input.fieldErrors === undefined ? {} : { fieldErrors: input.fieldErrors }),
-        };
+        } satisfies OrganisationProblem;
       },
     },
     clock: { now: () => new Date(SYNTHETIC_NOW) },

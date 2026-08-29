@@ -29,7 +29,8 @@ organisation licence reveal by virtue of its role.
 
 ## Producer seams
 
-- W13 exports `getOrganisationActorContext` and
+- W13 final tip `09f26dd6498e70f338f7b5595125002ede55fb8b` exports
+  `getOrganisationActorContext` and
   `betterAuthOrganisationGateway` from
   `@/features/auth/public/organisations`. Browser access to Better Auth's
   organisation endpoints is deny-all; the gateway is server-only. Its
@@ -50,7 +51,8 @@ organisation licence reveal by virtue of its role.
   evaluation from `@/lib/security/fresh-auth`, closed audit events from
   `@/lib/security/audit`, atomic limiting from `@/lib/security/rate-limit`, and
   indistinguishable public failures from `@/lib/security/safe-problem`.
-- W20 exports `getOrCreateRequestId` from the documented observability path.
+- W20 final producer `a4d8f7f9f3b8cdb972236d2b55f35eaf6ce57944`
+  exports `createRequestId` from the documented observability path.
 - W16 producer `064851804c262c9f2bb04d8b3e25baafaa39ffaa` owns billing
   vendor adapters. W15 consumes one server-only, organisation-bound summary
   and history projection plus invoice/portal handoffs and interruption
@@ -64,16 +66,18 @@ organisation licence reveal by virtue of its role.
   are discarded and audited if their server-resolved organisation differs
   from W13's fresh snapshot. Browser-safe models never contain Paddle/Keygen
   identifiers.
-- W19 exhaustively maps the six canonical W05 organisation email intents.
+- W19 final producer `58388c99384c4dcfa0372d5703d460c341f68421`
+  exhaustively maps the six canonical W05 organisation email intents.
   W13 supplies invitation transaction policy; W05 derives role-change,
   removal, and two ownership-transfer intents from locked rows. W15 constructs
   no recipient or presentation payload.
 - W14 owns the account shell and presentation primitives consumed during
   integrated Phase B. No W14 fixture or presentation DTO is authority.
 
-The declarations under `__fixtures__` are compile-only Phase A doubles for
-missing producers. They are not imported by production code and must be
-removed or proven test-only on the Phase B integration baseline.
+The ordinary path-mapped modules under `__fixtures__` are compile-only Phase A
+doubles for missing producers. They are not imported by production code and
+cannot augment or narrow integrated producer modules in the root TypeScript
+project.
 
 ## Better Auth 1.7.2 boundary
 
