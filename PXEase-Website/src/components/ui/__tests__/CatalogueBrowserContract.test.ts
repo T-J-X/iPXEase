@@ -14,7 +14,9 @@ const browserContract = vi.hoisted(() => ({
 }));
 
 vi.mock("@axe-core/playwright", () => ({
-  AxeBuilder: class AxeBuilder {},
+  AxeBuilder: class AxeBuilder {
+    readonly mocked = true;
+  },
 }));
 
 vi.mock("@playwright/test", () => {
@@ -33,7 +35,7 @@ vi.mock("@playwright/test", () => {
     },
   );
 
-  return { expect: vi.fn(), test };
+  return { expect: vi.fn<() => void>(), test };
 });
 
 beforeAll(async () => {

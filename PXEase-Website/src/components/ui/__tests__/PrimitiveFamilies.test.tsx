@@ -78,7 +78,7 @@ describe("small control and loading primitives", () => {
         <IconButton label="Inspect packet" onClick={onClick}>
           <span aria-hidden="true">↗</span>
         </IconButton>
-        <LinkButton href="#evidence" onClick={onClick} tabIndex={2}>
+        <LinkButton href="#evidence" onClick={onClick} tabIndex={0}>
           Evidence
         </LinkButton>
         <Tooltip content="Synthetic explanation" id="tooltip-end" placement="block-end">
@@ -95,7 +95,7 @@ describe("small control and loading primitives", () => {
     fireEvent.click(screen.getByRole("link", { name: "Evidence" }));
 
     expect(onClick).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("link", { name: "Evidence" })).toHaveAttribute("tabindex", "2");
+    expect(screen.getByRole("link", { name: "Evidence" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("button", { name: "Explain" })).toHaveAttribute(
       "aria-describedby",
       "tooltip-end",
