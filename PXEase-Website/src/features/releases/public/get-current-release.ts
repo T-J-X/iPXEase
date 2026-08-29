@@ -1,9 +1,6 @@
 import "server-only";
 
-import {
-  currentApprovedRelease,
-  type ApprovedReleaseManifest,
-} from "@/content/releases";
+import { currentApprovedRelease, type ApprovedReleaseManifest } from "@/content/releases";
 
 import {
   selectCurrentPublicRelease,
@@ -11,10 +8,7 @@ import {
 } from "../domain/release-selection";
 import { getReleaseRuntime } from "../server/release-runtime";
 import { getVerifiedReleaseCatalogue } from "../server/verified-release-catalogue";
-import {
-  getCurrentPublicRelease,
-  type PublicReleaseDTO,
-} from "./current-release";
+import { getCurrentPublicRelease, type PublicReleaseDTO } from "./current-release";
 
 function compareStrings(left: string, right: string): number {
   if (left < right) return -1;
@@ -29,22 +23,17 @@ function matchesContentApproval(
   const selected = selectCurrentPublicRelease(snapshot);
   if (selected.state !== "selected") return false;
   const manifest = selected.manifest;
-  const actualArchitectures =
-    manifest.artifact.architectures.toSorted(compareStrings);
+  const actualArchitectures = manifest.artifact.architectures.toSorted(compareStrings);
   const approvedArchitectures = approved.architectures.toSorted(compareStrings);
-  const actualLimitations =
-    manifest.knownLimitationIds.toSorted(compareStrings);
-  const approvedLimitations =
-    approved.knownLimitationIds.toSorted(compareStrings);
+  const actualLimitations = manifest.knownLimitationIds.toSorted(compareStrings);
+  const approvedLimitations = approved.knownLimitationIds.toSorted(compareStrings);
   return (
     approved.version === manifest.version &&
     approved.buildVersion === manifest.buildVersion &&
     approved.state === manifest.state &&
     manifest.publishedAt?.startsWith(`${approved.publishedAt}T`) === true &&
-    approved.compatibility.macOS.minimum ===
-      manifest.compatibility.macOS.minimum &&
-    approved.compatibility.macOS.maximum ===
-      manifest.compatibility.macOS.maximum &&
+    approved.compatibility.macOS.minimum === manifest.compatibility.macOS.minimum &&
+    approved.compatibility.macOS.maximum === manifest.compatibility.macOS.maximum &&
     actualArchitectures.join(",") === approvedArchitectures.join(",") &&
     approved.artifactObjectVersionId === manifest.artifact.objectVersionId &&
     approved.artifactSizeBytes === manifest.artifact.sizeBytes &&
@@ -57,12 +46,9 @@ function matchesContentApproval(
     approved.rollbackPredecessor === (manifest.predecessorReleaseId ?? null) &&
     manifest.evidence !== undefined &&
     approved.appleTeamIdentity === manifest.evidence.signing.identity &&
-    approved.notarisationEvidence ===
-      manifest.evidence.notarization.reference.path &&
+    approved.notarisationEvidence === manifest.evidence.notarization.reference.path &&
     approved.approvedBy === manifest.evidence.approval.releaseReviewerId &&
-    manifest.evidence.approval.approvedAt.startsWith(
-      `${approved.approvalDate}T`,
-    )
+    manifest.evidence.approval.approvedAt.startsWith(`${approved.approvalDate}T`)
   );
 }
 

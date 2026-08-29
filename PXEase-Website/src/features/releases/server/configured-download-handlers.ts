@@ -1,3 +1,5 @@
+// cspell:words pseudonymize
+
 import "server-only";
 
 import { resolveCurrentAuthPrincipal } from "@/features/auth/public/principal";
@@ -8,18 +10,9 @@ import {
   requireAuthorization,
   type AuthorizationPrincipal,
 } from "@/lib/security/authorize";
-import {
-  evaluateSensitiveRequest,
-  PRIVATE_NO_STORE_HEADERS,
-} from "@/lib/security/cache-policy";
-import {
-  verifyBrowserMutation,
-  verifySameOriginMutationIntent,
-} from "@/lib/security/origin";
-import {
-  asOpaqueRateLimitSubject,
-  consumeRateLimit,
-} from "@/lib/security/rate-limit";
+import { evaluateSensitiveRequest, PRIVATE_NO_STORE_HEADERS } from "@/lib/security/cache-policy";
+import { verifyBrowserMutation, verifySameOriginMutationIntent } from "@/lib/security/origin";
+import { asOpaqueRateLimitSubject, consumeRateLimit } from "@/lib/security/rate-limit";
 import { mapSecurityFailure } from "@/lib/security/safe-problem";
 
 import { issueAccountDownloadGrant } from "../application/account-download-service";
@@ -68,25 +61,19 @@ function artifactFailureResponse(
   const problem = mapSecurityFailure(
     artifactFailurePolicy(input.failure),
     input.requestId,
-    input.retryAfterSeconds === undefined
-      ? {}
-      : { retryAfterSeconds: input.retryAfterSeconds },
+    input.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: input.retryAfterSeconds },
   );
-  return new Response(
-    input.method === "HEAD" ? null : JSON.stringify(problem),
-    {
-      status: problem.status,
-      headers: securityHeaders(problem.retryAfterSeconds),
-    },
-  );
+  return new Response(input.method === "HEAD" ? null : JSON.stringify(problem), {
+    status: problem.status,
+    headers: securityHeaders(problem.retryAfterSeconds),
+  });
 }
 
 function issuanceFailurePolicy(failure: DownloadIssuanceFailure) {
   if (failure === "invalid_request") return "invalid_request" as const;
   if (failure === "authentication_required") return "unauthenticated" as const;
   if (failure === "rate_limited") return "rate_limited" as const;
-  if (failure === "dependency_unavailable")
-    return "dependency_unavailable" as const;
+  if (failure === "dependency_unavailable") return "dependency_unavailable" as const;
   return "forbidden" as const;
 }
 
@@ -100,9 +87,7 @@ function issuanceFailureResponse(
   const problem = mapSecurityFailure(
     issuanceFailurePolicy(input.failure),
     input.requestId,
-    input.retryAfterSeconds === undefined
-      ? {}
-      : { retryAfterSeconds: input.retryAfterSeconds },
+    input.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: input.retryAfterSeconds },
   );
   return new Response(JSON.stringify(problem), {
     status: problem.status,
@@ -110,18 +95,14 @@ function issuanceFailureResponse(
   });
 }
 
-function transferAuditReason(
-  reason: ArtifactDownloadFailure | "allowed",
-): AuditReason {
+function transferAuditReason(reason: ArtifactDownloadFailure | "allowed"): AuditReason {
   if (reason === "allowed") return "allowed";
   if (reason === "authentication_required") return "authentication_required";
   if (reason === "rate_limited") return "rate_limited";
-  if (reason === "grant_invalid" || reason === "grant_expired")
-    return "signature_invalid";
+  if (reason === "grant_invalid" || reason === "grant_expired") return "signature_invalid";
   if (reason === "dependency_unavailable" || reason === "integrity_failure")
     return "dependency_failure";
-  if (reason === "access_denied" || reason === "release_unavailable")
-    return "object_denied";
+  if (reason === "access_denied" || reason === "release_unavailable") return "object_denied";
   return "internal_failure";
 }
 
@@ -139,10 +120,7 @@ function issuanceAuditReason(
 
 function networkKey(runtime: ReleaseRuntime, request: Request) {
   return asOpaqueRateLimitSubject(
-    runtime.pseudonymizeRateLimitSubject(
-      "network",
-      runtime.readNetworkIdentifier(request.headers),
-    ),
+    runtime.pseudonymizeRateLimitSubject("network", runtime.readNetworkIdentifier(request.headers)),
   );
 }
 
@@ -152,25 +130,17 @@ interface DownloadAuditActor {
   readonly authenticationMethod: "session" | "native_oauth";
 }
 
-function toDownloadAuditActor(
-  principal: AuthorizationPrincipal,
-): DownloadAuditActor {
+function toDownloadAuditActor(principal: AuthorizationPrincipal): DownloadAuditActor {
   return Object.freeze({
     actorId: principal.subjectId,
-    ...(principal.organisationId === undefined
-      ? {}
-      : { organisationId: principal.organisationId }),
-    authenticationMethod:
-      principal.kind === "browser_session" ? "session" : "native_oauth",
+    ...(principal.organisationId === undefined ? {} : { organisationId: principal.organisationId }),
+    authenticationMethod: principal.kind === "browser_session" ? "session" : "native_oauth",
   });
 }
 
 async function unavailableResponse(request: Request): Promise<Response> {
   const method = request.method.toUpperCase();
-  const problem = mapSecurityFailure(
-    "dependency_unavailable",
-    createRequestId(),
-  );
+  const problem = mapSecurityFailure("dependency_unavailable", createRequestId());
   return new Response(method === "HEAD" ? null : JSON.stringify(problem), {
     status: problem.status,
     headers: securityHeaders(),
@@ -191,13 +161,8 @@ async function handleConfiguredArtifactDownloadUnsafe(
     artifactAccess: runtime.artifactAccess,
     resolveRequestId: () => createRequestId(),
     evaluateSensitiveRequest: (candidate) =>
-      evaluateSensitiveRequest(candidate.headers).allowed
-        ? "allowed"
-        : "prefetch_denied",
-    consumeTransferRateLimit: async ({
-      request: candidate,
-      releaseId: resource,
-    }) => {
+      evaluateSensitiveRequest(candidate.headers).allowed ? "allowed" : "prefetch_denied",
+    consumeTransferRateLimit: async ({ request: candidate, releaseId: resource }) => {
       const decision = await consumeRateLimit(
         runtime.rateLimitStore,
         "download.artifact_transfer",
@@ -221,15 +186,11 @@ async function handleConfiguredArtifactDownloadUnsafe(
         return Object.freeze({
           allowed: false,
           reason:
-            resolved.state === "degraded"
-              ? "dependency-unavailable"
-              : "authentication-required",
+            resolved.state === "degraded" ? "dependency-unavailable" : "authentication-required",
         });
       }
       try {
-        requireAuthorization(
-          authorizePermission(resolved.principal, "downloads:read"),
-        );
+        requireAuthorization(authorizePermission(resolved.principal, "downloads:read"));
       } catch {
         return Object.freeze({ allowed: false, reason: "access-denied" });
       }
@@ -247,10 +208,7 @@ async function handleConfiguredArtifactDownloadUnsafe(
       });
     },
     authorizeEntitlementObject: async (resolvedPrincipal, entitlement) =>
-      authorizePrincipalForDownloadEntitlement(
-        resolvedPrincipal,
-        entitlement,
-      ) !== null,
+      authorizePrincipalForDownloadEntitlement(resolvedPrincipal, entitlement) !== null,
     getEntitlementForCurrentPrincipal: getCurrentDownloadEntitlementDecision,
     getReleaseCatalogue: () => getVerifiedReleaseCatalogue(runtime),
     toFailureResponse: artifactFailureResponse,
@@ -294,9 +252,7 @@ export async function handleConfiguredArtifactDownload(
   }
 }
 
-async function handleConfiguredDownloadIssuanceUnsafe(
-  request: Request,
-): Promise<Response> {
+async function handleConfiguredDownloadIssuanceUnsafe(request: Request): Promise<Response> {
   const runtime = await getReleaseRuntime();
   if (runtime === null) return unavailableResponse(request);
 
@@ -305,9 +261,7 @@ async function handleConfiguredDownloadIssuanceUnsafe(
   const handler = createDownloadIssuanceHandler<AuthorizationPrincipal>({
     resolveRequestId: () => createRequestId(),
     evaluateSensitiveRequest: (candidate) =>
-      evaluateSensitiveRequest(candidate.headers).allowed
-        ? "allowed"
-        : "prefetch_denied",
+      evaluateSensitiveRequest(candidate.headers).allowed ? "allowed" : "prefetch_denied",
     verifyMutationOrigin: (candidate) =>
       verifyBrowserMutation({
         method: candidate.method,
@@ -336,25 +290,15 @@ async function handleConfiguredDownloadIssuanceUnsafe(
               : "anonymous",
       });
     },
-    consumeIssuanceRateLimit: async ({
-      principal: resolvedPrincipal,
-      releaseId,
-    }) => {
-      const decision = await consumeRateLimit(
-        runtime.rateLimitStore,
-        "download.issue",
-        {
-          principal: asOpaqueRateLimitSubject(
-            runtime.pseudonymizeRateLimitSubject(
-              "principal",
-              resolvedPrincipal.subjectId,
-            ),
-          ),
-          resource: asOpaqueRateLimitSubject(
-            runtime.pseudonymizeRateLimitSubject("resource", releaseId),
-          ),
-        },
-      );
+    consumeIssuanceRateLimit: async ({ principal: resolvedPrincipal, releaseId }) => {
+      const decision = await consumeRateLimit(runtime.rateLimitStore, "download.issue", {
+        principal: asOpaqueRateLimitSubject(
+          runtime.pseudonymizeRateLimitSubject("principal", resolvedPrincipal.subjectId),
+        ),
+        resource: asOpaqueRateLimitSubject(
+          runtime.pseudonymizeRateLimitSubject("resource", releaseId),
+        ),
+      });
       return decision.allowed
         ? Object.freeze({ allowed: true })
         : Object.freeze({
@@ -364,11 +308,9 @@ async function handleConfiguredDownloadIssuanceUnsafe(
     },
     issue: async (resolvedPrincipal, input) =>
       issueAccountDownloadGrant(resolvedPrincipal, input, {
-        authorizePrincipalForEntitlement:
-          authorizePrincipalForDownloadEntitlement,
+        authorizePrincipalForEntitlement: authorizePrincipalForDownloadEntitlement,
         grantRepository: runtime.grantRepository,
-        getEntitlementForCurrentPrincipal:
-          getCurrentDownloadEntitlementDecision,
+        getEntitlementForCurrentPrincipal: getCurrentDownloadEntitlementDecision,
         getReleaseCatalogue: () => getVerifiedReleaseCatalogue(runtime),
         now: () => runtime.now(),
       }),
@@ -386,9 +328,7 @@ async function handleConfiguredDownloadIssuanceUnsafe(
             ? {}
             : { organisationId: auditActor.organisationId }),
           targetType: "release",
-          ...(input.releaseId === undefined
-            ? {}
-            : { targetId: input.releaseId }),
+          ...(input.releaseId === undefined ? {} : { targetId: input.releaseId }),
           networkKey: requestNetworkKey,
           ...(auditActor === undefined
             ? {}
@@ -404,9 +344,7 @@ async function handleConfiguredDownloadIssuanceUnsafe(
   return handler(request);
 }
 
-export async function handleConfiguredDownloadIssuance(
-  request: Request,
-): Promise<Response> {
+export async function handleConfiguredDownloadIssuance(request: Request): Promise<Response> {
   try {
     return await handleConfiguredDownloadIssuanceUnsafe(request);
   } catch {

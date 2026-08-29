@@ -17,9 +17,7 @@ export function generateStaticParams() {
   return listReleaseNotes().map((entry) => ({ version: entry.slug }));
 }
 
-export async function generateMetadata(
-  props: ReleaseNotePageProps,
-): Promise<Metadata> {
+export async function generateMetadata(props: ReleaseNotePageProps): Promise<Metadata> {
   const { version } = await props.params;
   const entry = getReleaseNoteByVersion(version);
   if (entry === null) return { robots: { index: false, follow: false } };

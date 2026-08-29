@@ -15,10 +15,7 @@ function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function sameStrings(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
   const sortedLeft = left.toSorted(compareStrings);
   const sortedRight = right.toSorted(compareStrings);
@@ -30,8 +27,7 @@ function evidenceOfKind<Kind extends ReleaseEvidenceKind>(
   kind: Kind,
 ): readonly Extract<ReleaseEvidenceDto, { kind: Kind }>[] {
   return artifact.evidence.filter(
-    (evidence): evidence is Extract<ReleaseEvidenceDto, { kind: Kind }> =>
-      evidence.kind === kind,
+    (evidence): evidence is Extract<ReleaseEvidenceDto, { kind: Kind }> => evidence.kind === kind,
   );
 }
 
@@ -40,8 +36,7 @@ function retainedReferenceMatches(
   internal: Readonly<{ path: string; sha256: string }>,
 ): boolean {
   return (
-    canonical.evidenceReference === internal.path &&
-    canonical.evidenceDigest === internal.sha256
+    canonical.evidenceReference === internal.path && canonical.evidenceDigest === internal.sha256
   );
 }
 
@@ -52,30 +47,18 @@ export type CanonicalCurrentReleaseInput =
       catalogue: CurrentReleaseCatalogueDto;
     }>;
 
-function sharedEvidenceMatches(
-  canonical: ReleaseArtifactDto,
-  internal: ReleaseManifest,
-): boolean {
+function sharedEvidenceMatches(canonical: ReleaseArtifactDto, internal: ReleaseManifest): boolean {
   const evidence = internal.evidence;
   if (evidence === undefined) return false;
-  const artifactDigest = evidenceOfKind(
-    canonical,
-    "artifact_digest_verified",
-  )[0];
+  const artifactDigest = evidenceOfKind(canonical, "artifact_digest_verified")[0];
   const build = evidenceOfKind(canonical, "build_provenance_verified")[0];
-  const architecture = evidenceOfKind(
-    canonical,
-    "architecture_binding_verified",
-  )[0];
+  const architecture = evidenceOfKind(canonical, "architecture_binding_verified")[0];
   const signing = evidenceOfKind(canonical, "code_signature_verified")[0];
   const notarization = evidenceOfKind(canonical, "notarization_verified")[0];
   const gatekeeper = evidenceOfKind(canonical, "gatekeeper_verified")[0];
   const sparkle = evidenceOfKind(canonical, "sparkle_update_verified")[0];
   const malware = evidenceOfKind(canonical, "malware_scan_passed")[0];
-  const cleanTargets = evidenceOfKind(
-    canonical,
-    "clean_machine_install_launch_passed",
-  );
+  const cleanTargets = evidenceOfKind(canonical, "clean_machine_install_launch_passed");
   if (
     artifactDigest === undefined ||
     build === undefined ||
@@ -90,8 +73,7 @@ function sharedEvidenceMatches(
   }
 
   const canonicalTargets = cleanTargets.map(
-    (target) =>
-      `${target.details.osVersion}\u0000${target.details.architecture}`,
+    (target) => `${target.details.osVersion}\u0000${target.details.architecture}`,
   );
   const internalTargets = evidence.installation.testedTargets.map(
     (target) => `${target.macOSVersion}\u0000${target.architecture}`,
@@ -107,16 +89,14 @@ function sharedEvidenceMatches(
     ) &&
     signing.details.developerIdApplication === evidence.signing.identity &&
     signing.details.teamId === evidence.signing.teamId &&
-    signing.details.designatedRequirement ===
-      evidence.signing.designatedRequirement &&
+    signing.details.designatedRequirement === evidence.signing.designatedRequirement &&
     notarization.details.submissionId === evidence.notarization.submissionId &&
     notarization.details.logDigest === evidence.notarization.logSha256 &&
     notarization.details.stapled === evidence.notarization.ticketStapled &&
-    gatekeeper.passed === true &&
+    gatekeeper.passed &&
     sparkle.details.sparkleVersion === evidence.sparkle.frameworkVersion &&
     sparkle.details.appcastDigest === evidence.sparkle.appcastSha256 &&
-    sparkle.details.enclosureEd25519Signature ===
-      evidence.sparkle.edSignature &&
+    sparkle.details.enclosureEd25519Signature === evidence.sparkle.edSignature &&
     sameStrings(canonicalTargets, internalTargets) &&
     malware.details.engine === evidence.malwareScan.engine &&
     retainedReferenceMatches(build, evidence.build.reference) &&
@@ -153,14 +133,8 @@ export function canonicalReleaseMatchesInternal(
     canonical.maximumMacOS === internal.compatibility.macOS.maximum &&
     canonical.releaseNotesId === internal.releaseNotesSlug &&
     sameStrings(canonical.knownLimitations, internal.knownLimitationIds) &&
-    sameStrings(
-      canonical.eligibility.productKeys,
-      internal.eligibility.productKeys,
-    ) &&
-    sameStrings(
-      canonical.eligibility.entitlementStates,
-      internal.eligibility.entitlementStates,
-    ) &&
+    sameStrings(canonical.eligibility.productKeys, internal.eligibility.productKeys) &&
+    sameStrings(canonical.eligibility.entitlementStates, internal.eligibility.entitlementStates) &&
     canonical.predecessorReleaseId === internal.predecessorReleaseId &&
     artifact.immutableObjectKey === internal.artifact.objectKey &&
     artifact.versionId === internal.artifact.objectVersionId &&
@@ -172,10 +146,8 @@ export function canonicalReleaseMatchesInternal(
       artifact.architectureBindings.map((binding) => binding.architecture),
       internal.artifact.architectures,
     ) &&
-    releaseApproval?.reviewerReference ===
-      internal.evidence.approval.releaseReviewerId &&
-    securityApproval?.reviewerReference ===
-      internal.evidence.approval.securityReviewerId &&
+    releaseApproval?.reviewerReference === internal.evidence.approval.releaseReviewerId &&
+    securityApproval?.reviewerReference === internal.evidence.approval.securityReviewerId &&
     sharedEvidenceMatches(artifact, internal)
   );
 }
@@ -201,8 +173,5 @@ export function canonicalCatalogueMatchesReleaseSnapshot(
       candidate.releaseId === snapshot.currentReleaseId,
   );
   const validated = validateReleaseManifest(current);
-  return (
-    validated.valid &&
-    canonicalReleaseMatchesInternal(canonical.release, validated.manifest)
-  );
+  return validated.valid && canonicalReleaseMatchesInternal(canonical.release, validated.manifest);
 }

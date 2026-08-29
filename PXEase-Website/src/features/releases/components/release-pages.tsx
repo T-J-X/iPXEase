@@ -1,8 +1,7 @@
+// cspell:words lede
+
 import { EvidenceList, type EvidenceItem } from "@/components/ui/EvidenceList";
-import {
-  PrimaryLinkButton,
-  SecondaryLinkButton,
-} from "@/components/ui/LinkButton";
+import { PrimaryLinkButton, SecondaryLinkButton } from "@/components/ui/LinkButton";
 import { Notice } from "@/components/ui/Notice";
 import { PageContainer, ReadingContainer } from "@/components/ui/Container";
 import { EditorialSection } from "@/components/ui/Section";
@@ -10,10 +9,7 @@ import { ContentStack, SectionStack } from "@/components/ui/Stack";
 import { StatusLabel } from "@/components/ui/StatusLabel";
 import type { ReleaseCta, ReleaseNoteEntry } from "@/content/releases";
 
-import type {
-  PublicReleaseDTO,
-  PublicReleaseMetadata,
-} from "../public/current-release";
+import type { PublicReleaseDTO, PublicReleaseMetadata } from "../public/current-release";
 import styles from "./release-pages.module.css";
 
 export interface DownloadExperienceCopy {
@@ -63,9 +59,7 @@ function supportedMacOS(release: PublicReleaseMetadata): string {
     : `${release.minimumMacOS}–${release.maximumMacOS}`;
 }
 
-function evidenceItems(
-  release: PublicReleaseMetadata,
-): readonly EvidenceItem[] {
+function evidenceItems(release: PublicReleaseMetadata): readonly EvidenceItem[] {
   return Object.freeze([
     {
       id: "version",
@@ -118,9 +112,7 @@ function evidenceItems(
       detail: (
         <>
           Appcast SHA-256:{" "}
-          <code className={styles.digest}>
-            {release.evidence.sparkle.appcastSha256}
-          </code>
+          <code className={styles.digest}>{release.evidence.sparkle.appcastSha256}</code>
         </>
       ),
       status: "Signed",
@@ -129,20 +121,14 @@ function evidenceItems(
     {
       id: "sparkle-signature",
       label: "Sparkle Ed25519 signature",
-      value: (
-        <code className={styles.digest}>
-          {release.evidence.sparkle.edSignature}
-        </code>
-      ),
+      value: <code className={styles.digest}>{release.evidence.sparkle.edSignature}</code>,
     },
     {
       id: "installation",
       label: "Install and launch",
       value: "Verified on a clean machine",
       detail: release.evidence.installation.testedTargets
-        .map(
-          (target) => `macOS ${target.macOSVersion} (${target.architecture})`,
-        )
+        .map((target) => `macOS ${target.macOSVersion} (${target.architecture})`)
         .join("; "),
       status: "Passed",
       state: "success",
@@ -183,13 +169,8 @@ function releaseNotice(
   }
   if (release.state === "degraded") {
     return (
-      <Notice
-        live="polite"
-        title="Release status is temporarily unavailable"
-        tone="warning"
-      >
-        No download is offered while the release record cannot be verified. Try
-        again later.
+      <Notice live="polite" title="Release status is temporarily unavailable" tone="warning">
+        No download is offered while the release record cannot be verified. Try again later.
       </Notice>
     );
   }
@@ -209,8 +190,7 @@ export function DownloadExperience(
 ) {
   const primaryDisabled =
     !props.primaryEnabled ||
-    (props.copy.primaryCta.action === "download" &&
-      props.release.state !== "available");
+    (props.copy.primaryCta.action === "download" && props.release.state !== "available");
   const published =
     props.release.state === "available" ||
     props.release.state === "paused" ||
@@ -237,9 +217,7 @@ export function DownloadExperience(
             <p className={styles.lede}>{props.copy.summary}</p>
             <div className={styles.actions}>
               {primaryDisabled ? (
-                <PrimaryLinkButton disabled>
-                  {props.copy.primaryCta.label}
-                </PrimaryLinkButton>
+                <PrimaryLinkButton disabled>{props.copy.primaryCta.label}</PrimaryLinkButton>
               ) : (
                 <PrimaryLinkButton href={props.primaryHref}>
                   {props.copy.primaryCta.label}
@@ -267,9 +245,7 @@ export function DownloadExperience(
               <ContentStack>
                 <div>
                   <p className={styles.eyebrow}>Immutable release manifest</p>
-                  <h2 id="release-evidence-heading">
-                    Verified release evidence
-                  </h2>
+                  <h2 id="release-evidence-heading">Verified release evidence</h2>
                 </div>
                 <EvidenceList items={evidenceItems(published)} />
                 {(props.knownLimitationLabels?.length ?? 0) > 0 ? (
@@ -305,17 +281,14 @@ export function ReleaseNotesIndex(
             <p className={styles.eyebrow}>Release ledger</p>
             <h1>Release notes</h1>
             <p className={styles.lede}>
-              Only approved public releases appear here. Draft checkpoints are
-              never release claims.
+              Only approved public releases appear here. Draft checkpoints are never release claims.
             </p>
-            <PrimaryLinkButton href={props.downloadHref}>
-              Check download status
-            </PrimaryLinkButton>
+            <PrimaryLinkButton href={props.downloadHref}>Check download status</PrimaryLinkButton>
           </header>
           {props.entries.length === 0 ? (
             <Notice title="No approved release notes yet" tone="info">
-              The public release ledger will remain empty until an immutable
-              artifact and its evidence pass every gate.
+              The public release ledger will remain empty until an immutable artifact and its
+              evidence pass every gate.
             </Notice>
           ) : (
             <ol className={styles.releaseList}>
@@ -324,14 +297,10 @@ export function ReleaseNotesIndex(
                   <article className={styles.releaseCard}>
                     <ContentStack>
                       <p className={styles.eyebrow}>
-                        {entry.releaseDate === null
-                          ? "Unpublished"
-                          : formatDate(entry.releaseDate)}
+                        {entry.releaseDate === null ? "Unpublished" : formatDate(entry.releaseDate)}
                       </p>
                       <h2>
-                        <a
-                          href={`/release-notes/${encodeURIComponent(entry.slug)}`}
-                        >
+                        <a href={`/release-notes/${encodeURIComponent(entry.slug)}`}>
                           {entry.title}
                         </a>
                       </h2>
@@ -360,9 +329,7 @@ export function ReleaseNoteDetail(
     indexHref: string;
   }>,
 ) {
-  const evidenceById = new Map(
-    props.evidenceLabels.map((item) => [item.evidenceId, item]),
-  );
+  const evidenceById = new Map(props.evidenceLabels.map((item) => [item.evidenceId, item]));
   return (
     <main id="main-content" className={styles.page}>
       <ReadingContainer>
@@ -394,9 +361,7 @@ export function ReleaseNoteDetail(
                 {props.entry.evidenceIds.map((evidenceId) => {
                   const evidence = evidenceById.get(evidenceId);
                   if (evidence === undefined)
-                    throw new Error(
-                      "Release note references unknown reviewed evidence",
-                    );
+                    throw new Error("Release note references unknown reviewed evidence");
                   return (
                     <li key={evidenceId}>
                       {evidence.label}: {evidence.sourceTitle}
@@ -407,12 +372,8 @@ export function ReleaseNoteDetail(
             </ContentStack>
           </EditorialSection>
           <nav aria-label="Release note actions" className={styles.actions}>
-            <SecondaryLinkButton href={props.indexHref}>
-              All release notes
-            </SecondaryLinkButton>
-            <PrimaryLinkButton href={props.downloadHref}>
-              Check download status
-            </PrimaryLinkButton>
+            <SecondaryLinkButton href={props.indexHref}>All release notes</SecondaryLinkButton>
+            <PrimaryLinkButton href={props.downloadHref}>Check download status</PrimaryLinkButton>
           </nav>
         </SectionStack>
       </ReadingContainer>

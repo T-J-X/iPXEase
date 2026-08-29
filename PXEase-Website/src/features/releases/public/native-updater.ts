@@ -26,9 +26,7 @@ function assertCredentialFreeAppcastUrl(value: string): void {
     parsed.search !== "" ||
     parsed.hash !== ""
   ) {
-    throw new Error(
-      "Native updater appcast must be public, credential-free HTTPS",
-    );
+    throw new Error("Native updater appcast must be public, credential-free HTTPS");
   }
 }
 
@@ -37,9 +35,7 @@ function assertCredentialFreeAppcastUrl(value: string): void {
  * credential or website grant. Native entitlement is a separate native API and
  * Keychain concern; Sparkle consumes a public signed appcast.
  */
-export function getNativeUpdaterContract(
-  release: PublicReleaseDTO,
-): NativeUpdaterContract {
+export function getNativeUpdaterContract(release: PublicReleaseDTO): NativeUpdaterContract {
   if (release.state !== "available") {
     return Object.freeze({
       contractVersion: NATIVE_UPDATER_CONTRACT_VERSION,

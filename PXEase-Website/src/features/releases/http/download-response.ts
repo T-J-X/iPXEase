@@ -1,7 +1,6 @@
-import {
-  releaseArtifactEtag,
-  type ReleaseArtifactIdentity,
-} from "../domain/release-manifest";
+// cspell:words noarchive unsatisfiable
+
+import { releaseArtifactEtag, type ReleaseArtifactIdentity } from "../domain/release-manifest";
 import { expectedArtifactContentDisposition } from "../storage/release-artifact-access";
 import type { ByteRangeDecision } from "./byte-range";
 
@@ -13,9 +12,7 @@ export function buildArtifactDownloadHeaders(
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, no-store, max-age=0, must-revalidate",
     "CDN-Cache-Control": "no-store",
-    "Content-Disposition": expectedArtifactContentDisposition(
-      artifact.fileName,
-    ),
+    "Content-Disposition": expectedArtifactContentDisposition(artifact.fileName),
     "Content-Type": artifact.contentType,
     "Cross-Origin-Resource-Policy": "same-origin",
     "Referrer-Policy": "no-referrer",

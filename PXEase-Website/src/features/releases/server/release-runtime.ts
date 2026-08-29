@@ -1,3 +1,5 @@
+// cspell:words pseudonymize
+
 import "server-only";
 
 import type {
@@ -32,14 +34,9 @@ export interface ReleaseRuntime {
   readonly trustedOrigins: readonly string[];
   readonly allowHttpLocalhost?: boolean;
   /** Adapts the exact W05 read supplied by getVerifiedReleaseCatalogue. */
-  adaptReleaseCatalogue(
-    canonical: CanonicalCurrentReleaseInput,
-  ): Promise<ReleaseCatalogueSnapshot>;
+  adaptReleaseCatalogue(canonical: CanonicalCurrentReleaseInput): Promise<ReleaseCatalogueSnapshot>;
   /** Returns a versioned HMAC; callers still validate it with W07's opaque-subject factory. */
-  pseudonymizeRateLimitSubject(
-    kind: "network" | "principal" | "resource",
-    value: string,
-  ): string;
+  pseudonymizeRateLimitSubject(kind: "network" | "principal" | "resource", value: string): string;
   readNetworkIdentifier(headers: Headers): string;
   generateAuditEventId(): string;
   now(): Date;

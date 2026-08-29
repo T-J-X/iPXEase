@@ -1,3 +1,5 @@
+// cspell:words licen unsatisfiable
+
 import { Buffer } from "node:buffer";
 
 import { describe, expect, it, vi } from "vitest";
@@ -23,10 +25,7 @@ import {
 import { transitionRelease } from "../domain/release-state-machine";
 import { createArtifactDownloadHandler } from "../http/artifact-download-handler";
 import { createDownloadIssuanceHandler } from "../http/download-issuance-handler";
-import {
-  parseSingleByteRange,
-  shouldApplyRequestedRange,
-} from "../http/byte-range";
+import { parseSingleByteRange, shouldApplyRequestedRange } from "../http/byte-range";
 import {
   issueAccountDownloadGrant,
   queryAccountDownload,
@@ -61,10 +60,7 @@ function issuanceRequest(url: string, body: unknown): Request {
   });
 }
 
-function eligibleEntitlement(): Extract<
-  DownloadEntitlementDecision,
-  { state: "eligible" }
-> {
+function eligibleEntitlement(): Extract<DownloadEntitlementDecision, { state: "eligible" }> {
   return Object.freeze({
     state: "eligible",
     entitlementState: "active",
@@ -127,22 +123,10 @@ describe("single byte range and resume semantics", () => {
 
   it("honours strong ETags and second-precision HTTP dates only", () => {
     const lastModified = new Date("2026-08-29T11:00:00.900Z");
+    expect(shouldApplyRequestedRange('"sha256-test"', '"sha256-test"', lastModified)).toBe(true);
+    expect(shouldApplyRequestedRange('W/"sha256-test"', '"sha256-test"', lastModified)).toBe(false);
     expect(
-      shouldApplyRequestedRange('"sha256-test"', '"sha256-test"', lastModified),
-    ).toBe(true);
-    expect(
-      shouldApplyRequestedRange(
-        'W/"sha256-test"',
-        '"sha256-test"',
-        lastModified,
-      ),
-    ).toBe(false);
-    expect(
-      shouldApplyRequestedRange(
-        "Sat, 29 Aug 2026 11:00:00 GMT",
-        '"sha256-test"',
-        lastModified,
-      ),
+      shouldApplyRequestedRange("Sat, 29 Aug 2026 11:00:00 GMT", '"sha256-test"', lastModified),
     ).toBe(true);
   });
 });
@@ -151,29 +135,21 @@ describe("short-lived scoped grants", () => {
   it("stores only a digest and allows bounded same-scope resume replay", async () => {
     const repository = new FakeDownloadGrantRepository();
     const release = createAvailableReleaseFixture();
-    const issued = await issueDownloadGrant(
-      repository,
-      PRINCIPAL_SCOPE,
-      release,
-      {
-        now: NOW,
-        ttlSeconds: 300,
-        generateToken: () => FIXED_TOKEN,
-      },
-    );
+    const issued = await issueDownloadGrant(repository, PRINCIPAL_SCOPE, release, {
+      now: NOW,
+      ttlSeconds: 300,
+      generateToken: () => FIXED_TOKEN,
+    });
     expect(issued.href).toBe(`/api/releases/artifacts/${release.releaseId}`);
     expect(issued.href).not.toContain(issued.token);
     expect(serializeDownloadGrantCookie(issued, NOW)).toContain(
       "Secure; HttpOnly; SameSite=Strict",
     );
 
-    const first = await validateDownloadGrant(
-      repository,
-      issued.token,
-      PRINCIPAL_SCOPE,
-      release,
-      { method: "GET", now: NOW },
-    );
+    const first = await validateDownloadGrant(repository, issued.token, PRINCIPAL_SCOPE, release, {
+      method: "GET",
+      now: NOW,
+    });
     const resumed = await validateDownloadGrant(
       repository,
       issued.token,
@@ -190,15 +166,10 @@ describe("short-lived scoped grants", () => {
   it("rejects a persisted grant whose exact method scope was altered", async () => {
     const repository = new FakeDownloadGrantRepository();
     const release = createAvailableReleaseFixture();
-    const issued = await issueDownloadGrant(
-      repository,
-      PRINCIPAL_SCOPE,
-      release,
-      {
-        now: NOW,
-        generateToken: () => FIXED_TOKEN,
-      },
-    );
+    const issued = await issueDownloadGrant(repository, PRINCIPAL_SCOPE, release, {
+      now: NOW,
+      generateToken: () => FIXED_TOKEN,
+    });
     const corruptedRepository: DownloadGrantRepository = {
       create: (record) => repository.create(record),
       reserveAccess: (input) => repository.reserveAccess(input),
@@ -210,28 +181,20 @@ describe("short-lived scoped grants", () => {
       },
     };
     expect(
-      await validateDownloadGrant(
-        corruptedRepository,
-        issued.token,
-        PRINCIPAL_SCOPE,
-        release,
-        { method: "GET", now: NOW },
-      ),
+      await validateDownloadGrant(corruptedRepository, issued.token, PRINCIPAL_SCOPE, release, {
+        method: "GET",
+        now: NOW,
+      }),
     ).toEqual({ valid: false, reason: "method_mismatch" });
   });
 
   it("caps resumable replay with an atomic byte budget", async () => {
     const repository = new FakeDownloadGrantRepository();
     const release = createAvailableReleaseFixture();
-    const issued = await issueDownloadGrant(
-      repository,
-      PRINCIPAL_SCOPE,
-      release,
-      {
-        now: NOW,
-        generateToken: () => FIXED_TOKEN,
-      },
-    );
+    const issued = await issueDownloadGrant(repository, PRINCIPAL_SCOPE, release, {
+      now: NOW,
+      generateToken: () => FIXED_TOKEN,
+    });
     const validation = await validateDownloadGrant(
       repository,
       issued.token,
@@ -272,16 +235,11 @@ describe("short-lived scoped grants", () => {
       sessionId: "session-test",
       organisationId: "organisation-test",
     });
-    const issued = await issueDownloadGrant(
-      repository,
-      organisationScope,
-      release,
-      {
-        now: NOW,
-        ttlSeconds: 60,
-        generateToken: () => FIXED_TOKEN,
-      },
-    );
+    const issued = await issueDownloadGrant(repository, organisationScope, release, {
+      now: NOW,
+      ttlSeconds: 60,
+      generateToken: () => FIXED_TOKEN,
+    });
 
     expect(
       await validateDownloadGrant(
@@ -323,27 +281,18 @@ describe("short-lived scoped grants", () => {
       ),
     ).toEqual({ valid: false, reason: "artifact_mismatch" });
     expect(
-      await validateDownloadGrant(
-        repository,
-        issued.token,
-        organisationScope,
-        release,
-        { method: "GET", now: new Date(NOW.getTime() + 60_000) },
-      ),
+      await validateDownloadGrant(repository, issued.token, organisationScope, release, {
+        method: "GET",
+        now: new Date(NOW.getTime() + 60_000),
+      }),
     ).toEqual({ valid: false, reason: "expired" });
 
-    await repository.revokeActiveForRelease(
-      release.releaseId,
-      NOW.toISOString(),
-    );
+    await repository.revokeActiveForRelease(release.releaseId, NOW.toISOString());
     expect(
-      await validateDownloadGrant(
-        repository,
-        issued.token,
-        organisationScope,
-        release,
-        { method: "HEAD", now: NOW },
-      ),
+      await validateDownloadGrant(repository, issued.token, organisationScope, release, {
+        method: "HEAD",
+        now: NOW,
+      }),
     ).toEqual({ valid: false, reason: "revoked" });
   });
 });
@@ -351,9 +300,7 @@ describe("short-lived scoped grants", () => {
 describe("account and public release projections", () => {
   it("returns minimal metadata and never an object credential in the initial DTO", async () => {
     const release = createAvailableReleaseFixture();
-    const dependencies: AccountDownloadServiceDependencies<
-      typeof AUTHORIZATION_PRINCIPAL
-    > = {
+    const dependencies: AccountDownloadServiceDependencies<typeof AUTHORIZATION_PRINCIPAL> = {
       authorizePrincipalForEntitlement: authorizeTestPrincipal,
       getEntitlementForCurrentPrincipal: async () => eligibleEntitlement(),
       getReleaseCatalogue: async () => ({
@@ -363,22 +310,14 @@ describe("account and public release projections", () => {
       grantRepository: new FakeDownloadGrantRepository(),
       now: () => NOW,
     };
-    const result = await queryAccountDownload(
-      AUTHORIZATION_PRINCIPAL,
-      {},
-      dependencies,
-    );
+    const result = await queryAccountDownload(AUTHORIZATION_PRINCIPAL, {}, dependencies);
     expect(result.state).toBe("available");
-    expect(JSON.stringify(result)).not.toMatch(
-      /objectKey|objectVersionId|token|signedUrl/iu,
-    );
+    expect(JSON.stringify(result)).not.toMatch(/objectKey|objectVersionId|token|signedUrl/iu);
   });
 
   it("issues only a same-origin credential-free href while keeping the grant separate", async () => {
     const release = createAvailableReleaseFixture();
-    const dependencies: AccountDownloadServiceDependencies<
-      typeof AUTHORIZATION_PRINCIPAL
-    > = {
+    const dependencies: AccountDownloadServiceDependencies<typeof AUTHORIZATION_PRINCIPAL> = {
       authorizePrincipalForEntitlement: authorizeTestPrincipal,
       getEntitlementForCurrentPrincipal: async () => eligibleEntitlement(),
       getReleaseCatalogue: async () => ({
@@ -394,14 +333,9 @@ describe("account and public release projections", () => {
       dependencies,
     );
     expect(issued.result.state).toBe("issued");
-    if (issued.result.state !== "issued")
-      throw new Error("Synthetic download was not issued");
-    expect(issued.result.href).toMatch(
-      /^\/api\/releases\/artifacts\/[A-Za-z0-9._:-]+$/u,
-    );
-    expect(JSON.stringify(issued.result)).not.toContain(
-      issued.grant?.token ?? "not-present",
-    );
+    if (issued.result.state !== "issued") throw new Error("Synthetic download was not issued");
+    expect(issued.result.href).toMatch(/^\/api\/releases\/artifacts\/[A-Za-z0-9._:-]+$/u);
+    expect(JSON.stringify(issued.result)).not.toContain(issued.grant?.token ?? "not-present");
     expect(issued.grant?.token).toMatch(/^v1\./u);
   });
 
@@ -445,8 +379,7 @@ describe("account and public release projections", () => {
           {},
           {
             ...base,
-            getEntitlementForCurrentPrincipal: async () =>
-              eligibleEntitlement(),
+            getEntitlementForCurrentPrincipal: async () => eligibleEntitlement(),
             getReleaseCatalogue: async () => ({
               currentReleaseId: paused.releaseId,
               manifests: [paused],
@@ -459,9 +392,7 @@ describe("account and public release projections", () => {
 
   it("publishes updater metadata only for an available approved release", () => {
     expect(
-      getNativeUpdaterContract(
-        getCurrentPublicRelease({ currentReleaseId: null, manifests: [] }),
-      ),
+      getNativeUpdaterContract(getCurrentPublicRelease({ currentReleaseId: null, manifests: [] })),
     ).toEqual({ contractVersion: 1, state: "disabled", reason: "prelaunch" });
     const release = createAvailableReleaseFixture();
     const updater = getNativeUpdaterContract(
@@ -471,9 +402,7 @@ describe("account and public release projections", () => {
       }),
     );
     expect(updater.state).toBe("available");
-    expect(JSON.stringify(updater)).not.toMatch(
-      /session|token|licen[cs]e|\?/iu,
-    );
+    expect(JSON.stringify(updater)).not.toMatch(/session|token|licen[cs]e|\?/iu);
   });
 });
 
@@ -481,8 +410,7 @@ describe("immutable object identity and authorised transfer", () => {
   it("writes a new version-addressed fake object and scopes internal signed URLs", async () => {
     const release = createAvailableReleaseFixture();
     const artifacts = new FakeReleaseArtifactAccess(() => NOW);
-    const { objectVersionId: ignoredVersion, ...uploadIdentity } =
-      release.artifact;
+    const { objectVersionId: ignoredVersion, ...uploadIdentity } = release.artifact;
     void ignoredVersion;
     const stored = await artifacts.putImmutable({
       identity: uploadIdentity,
@@ -493,9 +421,7 @@ describe("immutable object identity and authorised transfer", () => {
       { ...release.artifact, objectVersionId: stored.objectVersionId },
       { expiresInSeconds: 300 },
     );
-    expect(signed.url).toMatch(
-      /^https:\/\/objects\.ipxease\.test\/internal\//u,
-    );
+    expect(signed.url).toMatch(/^https:\/\/objects\.ipxease\.test\/internal\//u);
     expect(signed.expiresAt.toISOString()).toBe("2026-08-29T11:05:00.000Z");
     await expect(
       artifacts.putImmutable({
@@ -537,16 +463,11 @@ describe("immutable object identity and authorised transfer", () => {
         sha256: "f".repeat(64),
       }),
     ).toEqual({ valid: false, reason: "sha256_mismatch" });
-    artifacts.substitute(
-      release.artifact,
-      fakeStoredObject(release.artifact, new Uint8Array(7)),
-    );
-    expect(
-      verifyStoredArtifactMetadata(
-        release,
-        await artifacts.head(release.artifact),
-      ),
-    ).toEqual({ valid: false, reason: "checksum_mismatch" });
+    artifacts.substitute(release.artifact, fakeStoredObject(release.artifact, new Uint8Array(7)));
+    expect(verifyStoredArtifactMetadata(release, await artifacts.head(release.artifact))).toEqual({
+      valid: false,
+      reason: "checksum_mismatch",
+    });
   });
 
   it("serves GET, HEAD and Range with no-store headers and reauthorises every attempt", async () => {
@@ -590,11 +511,7 @@ describe("immutable object identity and authorised transfer", () => {
       toFailureResponse: ({ failure, retryAfterSeconds }) =>
         new Response(JSON.stringify({ failure }), {
           status:
-            failure === "rate_limited"
-              ? 429
-              : failure === "dependency_unavailable"
-                ? 503
-                : 403,
+            failure === "rate_limited" ? 429 : failure === "dependency_unavailable" ? 503 : 403,
           headers: {
             "Cache-Control": "private, no-store",
             ...(retryAfterSeconds === undefined
@@ -606,8 +523,7 @@ describe("immutable object identity and authorised transfer", () => {
       now: () => NOW,
     });
     const cookie = serializeDownloadGrantCookie(issued, NOW).split(";")[0];
-    if (cookie === undefined)
-      throw new Error("Synthetic download cookie is missing");
+    if (cookie === undefined) throw new Error("Synthetic download cookie is missing");
     const url = `https://www.ipxease.test/api/releases/artifacts/${release.releaseId}`;
 
     const full = await handler(
@@ -617,18 +533,14 @@ describe("immutable object identity and authorised transfer", () => {
     expect(full.status).toBe(200);
     expect(full.headers.get("Cache-Control")).toContain("no-store");
     expect(full.headers.get("Content-Disposition")).toContain("attachment");
-    expect(Buffer.from(await full.arrayBuffer())).toEqual(
-      Buffer.from(TEST_ARTIFACT_BYTES),
-    );
+    expect(Buffer.from(await full.arrayBuffer())).toEqual(Buffer.from(TEST_ARTIFACT_BYTES));
 
     const head = await handler(
       new Request(url, { method: "HEAD", headers: { Cookie: cookie } }),
       release.releaseId,
     );
     expect(head.status).toBe(200);
-    expect(head.headers.get("Content-Length")).toBe(
-      String(TEST_ARTIFACT_BYTES.byteLength),
-    );
+    expect(head.headers.get("Content-Length")).toBe(String(TEST_ARTIFACT_BYTES.byteLength));
 
     const partial = await handler(
       new Request(url, {
@@ -644,13 +556,10 @@ describe("immutable object identity and authorised transfer", () => {
     expect(authorizationChecks).toBe(3);
     expect(entitlementChecks).toBe(3);
     expect(rateLimitChecks).toBe(3);
-    const consumed = await validateDownloadGrant(
-      grants,
-      issued.token,
-      PRINCIPAL_SCOPE,
-      release,
-      { method: "GET", now: NOW },
-    );
+    const consumed = await validateDownloadGrant(grants, issued.token, PRINCIPAL_SCOPE, release, {
+      method: "GET",
+      now: NOW,
+    });
     expect(consumed.valid).toBe(true);
     if (!consumed.valid) throw new Error("Synthetic grant did not validate");
     expect(consumed.grant.requestCount).toBe(3);
@@ -749,18 +658,17 @@ describe("download issuance mutation boundary", () => {
   it("requires origin/rate policy and emits the grant only as an HttpOnly cookie", async () => {
     const release = createAvailableReleaseFixture();
     const grants = new FakeDownloadGrantRepository();
-    const accountDependencies: AccountDownloadServiceDependencies<
-      typeof AUTHORIZATION_PRINCIPAL
-    > = {
-      authorizePrincipalForEntitlement: authorizeTestPrincipal,
-      getEntitlementForCurrentPrincipal: async () => eligibleEntitlement(),
-      getReleaseCatalogue: async () => ({
-        currentReleaseId: release.releaseId,
-        manifests: [release],
-      }),
-      grantRepository: grants,
-      now: () => NOW,
-    };
+    const accountDependencies: AccountDownloadServiceDependencies<typeof AUTHORIZATION_PRINCIPAL> =
+      {
+        authorizePrincipalForEntitlement: authorizeTestPrincipal,
+        getEntitlementForCurrentPrincipal: async () => eligibleEntitlement(),
+        getReleaseCatalogue: async () => ({
+          currentReleaseId: release.releaseId,
+          manifests: [release],
+        }),
+        grantRepository: grants,
+        now: () => NOW,
+      };
     let rateChecks = 0;
     const handler = createDownloadIssuanceHandler({
       resolveRequestId: () => "request-issuance-test",
@@ -777,8 +685,7 @@ describe("download issuance mutation boundary", () => {
         rateChecks += 1;
         return { allowed: true };
       },
-      issue: (principal, input) =>
-        issueAccountDownloadGrant(principal, input, accountDependencies),
+      issue: (principal, input) => issueAccountDownloadGrant(principal, input, accountDependencies),
       toFailureResponse: ({ failure }) =>
         new Response(JSON.stringify({ failure }), {
           status: failure === "rate_limited" ? 429 : 403,
@@ -852,10 +759,9 @@ describe("download issuance mutation boundary", () => {
         now: () => NOW,
       });
     const query = await createHandler(true)(
-      issuanceRequest(
-        `https://www.ipxease.test/api/releases/downloads?token=${FIXED_TOKEN}`,
-        { releaseId: release.releaseId },
-      ),
+      issuanceRequest(`https://www.ipxease.test/api/releases/downloads?token=${FIXED_TOKEN}`, {
+        releaseId: release.releaseId,
+      }),
     );
     expect(await query.text()).not.toContain(FIXED_TOKEN);
 

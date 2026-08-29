@@ -1,3 +1,5 @@
+// cspell:words noarchive
+
 import { getCurrentRelease } from "@/features/releases/public/get-current-release";
 
 const PUBLIC_RELEASE_HEADERS = Object.freeze({
@@ -41,10 +43,7 @@ async function respond(request: Request, head: boolean): Promise<Response> {
   }
   return new Response(head ? null : JSON.stringify(release), {
     status: release.state === "degraded" ? 503 : 200,
-    headers:
-      release.state === "degraded"
-        ? DEGRADED_RELEASE_HEADERS
-        : PUBLIC_RELEASE_HEADERS,
+    headers: release.state === "degraded" ? DEGRADED_RELEASE_HEADERS : PUBLIC_RELEASE_HEADERS,
   });
 }
 

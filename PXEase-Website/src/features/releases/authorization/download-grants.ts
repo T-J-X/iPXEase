@@ -48,19 +48,13 @@ export type ReserveDownloadGrantAccessResult =
   | Readonly<{
       outcome: "unavailable";
       reason:
-        | "not_found"
-        | "expired"
-        | "revoked"
-        | "request_budget_exhausted"
-        | "byte_budget_exhausted";
+        "not_found" | "expired" | "revoked" | "request_budget_exhausted" | "byte_budget_exhausted";
     }>;
 
 export interface DownloadGrantRepository {
   create(record: DownloadGrantRecord): Promise<"created" | "conflict">;
   findByTokenDigest(tokenDigest: string): Promise<DownloadGrantRecord | null>;
-  reserveAccess(
-    input: ReserveDownloadGrantAccessInput,
-  ): Promise<ReserveDownloadGrantAccessResult>;
+  reserveAccess(input: ReserveDownloadGrantAccessInput): Promise<ReserveDownloadGrantAccessResult>;
 }
 
 export interface RevocableDownloadGrantRepository extends DownloadGrantRepository {
@@ -108,10 +102,7 @@ function equalOpaqueValue(left: string, right: string): boolean {
   return timingSafeEqual(leftDigest, rightDigest);
 }
 
-function equalOptionalOpaqueValue(
-  left: string | undefined,
-  right: string | undefined,
-): boolean {
+function equalOptionalOpaqueValue(left: string | undefined, right: string | undefined): boolean {
   if (left === undefined || right === undefined) return left === right;
   return equalOpaqueValue(left, right);
 }
@@ -140,18 +131,14 @@ export async function issueDownloadGrant(
     throw new Error("Download grant lifetime is outside policy");
   }
   if (
-    ![principal.subjectId, principal.sessionId, release.releaseId].every(
-      isBoundedId,
-    ) ||
-    (principal.organisationId !== undefined &&
-      !isBoundedId(principal.organisationId))
+    ![principal.subjectId, principal.sessionId, release.releaseId].every(isBoundedId) ||
+    (principal.organisationId !== undefined && !isBoundedId(principal.organisationId))
   ) {
     throw new Error("Download grant scope is invalid");
   }
 
   const now = options.now ?? new Date();
-  const token =
-    options.generateToken?.() ?? `v1.${randomBytes(32).toString("base64url")}`;
+  const token = options.generateToken?.() ?? `v1.${randomBytes(32).toString("base64url")}`;
   if (!/^v1\.[A-Za-z0-9_-]{43}$/u.test(token))
     throw new Error("Download grant generator returned an invalid token");
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1_000);
@@ -167,9 +154,7 @@ export async function issueDownloadGrant(
     expiresAt: expiresAt.toISOString(),
     maxRequests: DEFAULT_DOWNLOAD_GRANT_MAX_REQUESTS,
     requestCount: 0,
-    maxBytes:
-      BigInt(release.artifact.sizeBytes) *
-      DOWNLOAD_GRANT_BYTE_BUDGET_MULTIPLIER,
+    maxBytes: BigInt(release.artifact.sizeBytes) * DOWNLOAD_GRANT_BYTE_BUDGET_MULTIPLIER,
     bytesServed: 0n,
   });
   if ((await repository.create(record)) !== "created")
@@ -197,18 +182,14 @@ export async function validateDownloadGrant(
   if (!/^v1\.[A-Za-z0-9_-]{43}$/u.test(token))
     return Object.freeze({ valid: false, reason: "invalid" });
   const record = await repository.findByTokenDigest(tokenDigest(token));
-  if (record === null)
-    return Object.freeze({ valid: false, reason: "invalid" });
-  if (record.revokedAt !== undefined)
-    return Object.freeze({ valid: false, reason: "revoked" });
+  if (record === null) return Object.freeze({ valid: false, reason: "invalid" });
+  if (record.revokedAt !== undefined) return Object.freeze({ valid: false, reason: "revoked" });
   if (record.audience !== DOWNLOAD_GRANT_AUDIENCE) {
     return Object.freeze({ valid: false, reason: "audience_mismatch" });
   }
   if (
     record.allowedMethods.length !== DOWNLOAD_GRANT_METHODS.length ||
-    !DOWNLOAD_GRANT_METHODS.every((method) =>
-      record.allowedMethods.includes(method),
-    )
+    !DOWNLOAD_GRANT_METHODS.every((method) => record.allowedMethods.includes(method))
   ) {
     return Object.freeze({ valid: false, reason: "method_mismatch" });
   }
@@ -256,14 +237,8 @@ export async function validateDownloadGrant(
   return Object.freeze({ valid: true, grant: record });
 }
 
-export function serializeDownloadGrantCookie(
-  grant: IssuedDownloadGrant,
-  now = new Date(),
-): string {
-  const maxAge = Math.max(
-    0,
-    Math.floor((Date.parse(grant.expiresAt) - now.getTime()) / 1_000),
-  );
+export function serializeDownloadGrantCookie(grant: IssuedDownloadGrant, now = new Date()): string {
+  const maxAge = Math.max(0, Math.floor((Date.parse(grant.expiresAt) - now.getTime()) / 1_000));
   return `${DOWNLOAD_GRANT_COOKIE_NAME}=${grant.token}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Strict`;
 }
 

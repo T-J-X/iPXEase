@@ -16,8 +16,7 @@ import {
 } from "../integrations/release-content";
 import type { ReleaseRuntime } from "./release-runtime";
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 function isReleaseId(value: string): value is ReleaseId {
   return UUID.test(value);
@@ -48,9 +47,7 @@ export async function getVerifiedReleaseCatalogue(
     }
     if (validated.manifest.releaseId !== canonical?.release.id) {
       if (!isReleaseId(validated.manifest.releaseId)) {
-        throw new Error(
-          "Published release projection has no canonical identity",
-        );
+        throw new Error("Published release projection has no canonical identity");
       }
       // oxlint-disable-next-line no-await-in-loop -- Each historical identity is verified before its content projection.
       const canonicalRelease = await runtime.persistence.releases.getById(
@@ -61,23 +58,15 @@ export async function getVerifiedReleaseCatalogue(
         !validateCanonicalReleaseManifest(canonicalRelease).valid ||
         !canonicalReleaseMatchesInternal(canonicalRelease, validated.manifest)
       ) {
-        throw new Error(
-          "Published release projection failed canonical binding",
-        );
+        throw new Error("Published release projection failed canonical binding");
       }
     }
     if (
-      verifyCanonicalReleasePublicationContent(
-        validated.manifest,
-        contentCheckedAt,
-      ) !== "verified"
+      verifyCanonicalReleasePublicationContent(validated.manifest, contentCheckedAt) !== "verified"
     ) {
       throw new Error("Published release content is not approved");
     }
-    if (
-      validated.manifest.state === "paused" ||
-      validated.manifest.state === "recalled"
-    ) {
+    if (validated.manifest.state === "paused" || validated.manifest.state === "recalled") {
       const notice =
         validated.manifest.state === "paused"
           ? validated.manifest.pause

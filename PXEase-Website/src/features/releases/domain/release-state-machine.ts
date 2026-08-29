@@ -3,11 +3,7 @@ import {
   InvalidReleaseManifestError,
   validateReleaseManifest,
 } from "./manifest-validation";
-import type {
-  ReleaseManifest,
-  ReleaseState,
-  ReleaseStateNotice,
-} from "./release-manifest";
+import type { ReleaseManifest, ReleaseState, ReleaseStateNotice } from "./release-manifest";
 
 export const RELEASE_STATE_TRANSITIONS = Object.freeze({
   draft: Object.freeze(["candidate"] as const),
@@ -46,16 +42,11 @@ export class ReleaseTransitionError extends Error {
   }
 }
 
-export function canTransitionRelease(
-  from: ReleaseState,
-  to: ReleaseState,
-): boolean {
+export function canTransitionRelease(from: ReleaseState, to: ReleaseState): boolean {
   return RELEASE_STATE_TRANSITIONS[from].some((candidate) => candidate === to);
 }
 
-function toNotice(
-  context: ReleaseTransitionContext,
-): ReleaseStateNotice | undefined {
+function toNotice(context: ReleaseTransitionContext): ReleaseStateNotice | undefined {
   return context.notice === undefined
     ? undefined
     : Object.freeze({ ...context.notice, changedAt: context.at });
@@ -80,21 +71,13 @@ export function transitionRelease(
   }
 
   if (!canTransitionRelease(current.state, target)) {
-    throw new ReleaseTransitionError(
-      "invalid_transition",
-      current.state,
-      target,
-    );
+    throw new ReleaseTransitionError("invalid_transition", current.state, target);
   }
   if (
     !Number.isFinite(Date.parse(context.at)) ||
     Date.parse(context.at) < Date.parse(current.updatedAt)
   ) {
-    throw new ReleaseTransitionError(
-      "invalid_transition_time",
-      current.state,
-      target,
-    );
+    throw new ReleaseTransitionError("invalid_transition_time", current.state, target);
   }
 
   const needsNotice = target === "paused" || target === "recalled";
@@ -102,19 +85,11 @@ export function transitionRelease(
     throw new ReleaseTransitionError("notice_required", current.state, target);
   }
   if (!needsNotice && context.notice !== undefined) {
-    throw new ReleaseTransitionError(
-      "notice_not_allowed",
-      current.state,
-      target,
-    );
+    throw new ReleaseTransitionError("notice_not_allowed", current.state, target);
   }
 
   const notice = toNotice(context);
-  const {
-    pause: previousPause,
-    recall: previousRecall,
-    ...releaseWithoutNotices
-  } = current;
+  const { pause: previousPause, recall: previousRecall, ...releaseWithoutNotices } = current;
   void previousPause;
   void previousRecall;
   const next: ReleaseManifest = Object.freeze({
@@ -126,9 +101,7 @@ export function transitionRelease(
       ? { publishedAt: context.at }
       : {}),
     ...(target === "paused" && notice !== undefined ? { pause: notice } : {}),
-    ...(target === "recalled" && notice !== undefined
-      ? { recall: notice }
-      : {}),
+    ...(target === "recalled" && notice !== undefined ? { recall: notice } : {}),
   });
 
   const validation = validateReleaseManifest(next);
@@ -199,8 +172,7 @@ export interface RollbackPlan {
 export function planReleaseRollback(
   current: ReleaseManifest,
   predecessor: ReleaseManifest,
-  context: ReleaseTransitionContext &
-    Readonly<{ disposition: "pause" | "recall" }>,
+  context: ReleaseTransitionContext & Readonly<{ disposition: "pause" | "recall" }>,
 ): RollbackPlan {
   assertValidReleaseManifest(current);
   assertValidReleaseManifest(predecessor);
@@ -208,21 +180,13 @@ export function planReleaseRollback(
     current.predecessorReleaseId !== predecessor.releaseId ||
     current.releaseId === predecessor.releaseId
   ) {
-    throw new ReleaseTransitionError(
-      "invalid_manifest",
-      current.state,
-      predecessor.state,
-    );
+    throw new ReleaseTransitionError("invalid_manifest", current.state, predecessor.state);
   }
   if (
     current.state !== "available" ||
     (predecessor.state !== "available" && predecessor.state !== "paused")
   ) {
-    throw new ReleaseTransitionError(
-      "invalid_transition",
-      current.state,
-      predecessor.state,
-    );
+    throw new ReleaseTransitionError("invalid_transition", current.state, predecessor.state);
   }
 
   const releaseToDeactivate = transitionRelease(

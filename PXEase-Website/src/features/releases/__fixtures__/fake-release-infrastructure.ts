@@ -43,9 +43,7 @@ function metadataFor(
     objectVersionId: stored.identity.objectVersionId,
     sizeBytes,
     contentType: stored.identity.contentType,
-    contentDisposition: expectedArtifactContentDisposition(
-      stored.identity.fileName,
-    ),
+    contentDisposition: expectedArtifactContentDisposition(stored.identity.fileName),
     sha256: stored.identity.sha256,
     checksumSha256Base64: checksumBase64(stored.bytes),
     etag: `"test-${stored.identity.sha256}"`,
@@ -55,9 +53,7 @@ function metadataFor(
   });
 }
 
-async function bytesFromBody(
-  body: ImmutableArtifactUpload["body"],
-): Promise<Uint8Array> {
+async function bytesFromBody(body: ImmutableArtifactUpload["body"]): Promise<Uint8Array> {
   if (body instanceof Uint8Array) return body;
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -82,9 +78,7 @@ export class FakeReleaseArtifactAccess implements ReleaseArtifactAccess {
   readonly #objects = new Map<string, FakeStoredObject>();
   #version = 0;
 
-  constructor(
-    readonly now: () => Date = () => new Date("2026-08-29T10:00:00.000Z"),
-  ) {}
+  constructor(readonly now: () => Date = () => new Date("2026-08-29T10:00:00.000Z")) {}
 
   seed(identity: ReleaseArtifactIdentity, bytes: Uint8Array): void {
     this.#objects.set(
@@ -97,10 +91,7 @@ export class FakeReleaseArtifactAccess implements ReleaseArtifactAccess {
     );
   }
 
-  substitute(
-    address: StoredArtifactAddress,
-    replacement: FakeStoredObject,
-  ): void {
+  substitute(address: StoredArtifactAddress, replacement: FakeStoredObject): void {
     this.#objects.set(addressKey(address), replacement);
   }
 
@@ -133,16 +124,11 @@ export class FakeReleaseArtifactAccess implements ReleaseArtifactAccess {
     });
   }
 
-  async putImmutable(
-    upload: ImmutableArtifactUpload,
-  ): Promise<StoredArtifactMetadata> {
+  async putImmutable(upload: ImmutableArtifactUpload): Promise<StoredArtifactMetadata> {
     const bytes = await bytesFromBody(upload.body);
     if (bytes.byteLength !== upload.identity.sizeBytes)
       throw new Error("test upload size mismatch");
-    if (
-      createHash("sha256").update(bytes).digest("hex") !==
-      upload.identity.sha256
-    ) {
+    if (createHash("sha256").update(bytes).digest("hex") !== upload.identity.sha256) {
       throw new Error("test upload checksum mismatch");
     }
     const existingKey = [...this.#objects.values()].some(
@@ -175,9 +161,7 @@ export class FakeReleaseArtifactAccess implements ReleaseArtifactAccess {
       .digest("base64url");
     return Object.freeze({
       url: `https://objects.ipxease.test/internal/${encodeURIComponent(identity.fileName)}?scope=${scope}`,
-      expiresAt: new Date(
-        this.now().getTime() + options.expiresInSeconds * 1_000,
-      ),
+      expiresAt: new Date(this.now().getTime() + options.expiresInSeconds * 1_000),
     });
   }
 }
@@ -191,9 +175,7 @@ export class FakeDownloadGrantRepository implements RevocableDownloadGrantReposi
     return "created";
   }
 
-  async findByTokenDigest(
-    tokenDigest: string,
-  ): Promise<DownloadGrantRecord | null> {
+  async findByTokenDigest(tokenDigest: string): Promise<DownloadGrantRecord | null> {
     return this.#records.get(tokenDigest) ?? null;
   }
 
@@ -201,8 +183,7 @@ export class FakeDownloadGrantRepository implements RevocableDownloadGrantReposi
     input: ReserveDownloadGrantAccessInput,
   ): Promise<ReserveDownloadGrantAccessResult> {
     const record = this.#records.get(input.tokenDigest);
-    if (record === undefined)
-      return Object.freeze({ outcome: "unavailable", reason: "not_found" });
+    if (record === undefined) return Object.freeze({ outcome: "unavailable", reason: "not_found" });
     if (record.revokedAt !== undefined)
       return Object.freeze({ outcome: "unavailable", reason: "revoked" });
     if (
@@ -211,10 +192,7 @@ export class FakeDownloadGrantRepository implements RevocableDownloadGrantReposi
     ) {
       return Object.freeze({ outcome: "unavailable", reason: "expired" });
     }
-    if (
-      input.requestedBytes < 0n ||
-      (input.method === "HEAD" && input.requestedBytes !== 0n)
-    ) {
+    if (input.requestedBytes < 0n || (input.method === "HEAD" && input.requestedBytes !== 0n)) {
       throw new Error("test grant reservation is invalid");
     }
     if (record.requestCount >= record.maxRequests) {
@@ -238,10 +216,7 @@ export class FakeDownloadGrantRepository implements RevocableDownloadGrantReposi
     return Object.freeze({ outcome: "reserved", grant: reserved });
   }
 
-  async revokeActiveForRelease(
-    releaseId: string,
-    revokedAt: string,
-  ): Promise<number> {
+  async revokeActiveForRelease(releaseId: string, revokedAt: string): Promise<number> {
     let count = 0;
     for (const [digest, record] of this.#records) {
       if (record.releaseId === releaseId && record.revokedAt === undefined) {

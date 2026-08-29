@@ -1,9 +1,6 @@
 import "server-only";
 
-import type {
-  NativeEvidenceReference,
-  ReleaseManifest,
-} from "../domain/release-manifest";
+import type { NativeEvidenceReference, ReleaseManifest } from "../domain/release-manifest";
 import {
   planReleaseRollback,
   transitionRelease,
@@ -15,12 +12,7 @@ import {
 } from "../storage/artifact-integrity";
 import type { ReleaseArtifactAccess } from "../storage/release-artifact-access";
 
-export const RELEASE_ADMIN_ACTIONS = [
-  "publish",
-  "pause",
-  "recall",
-  "rollback",
-] as const;
+export const RELEASE_ADMIN_ACTIONS = ["publish", "pause", "recall", "rollback"] as const;
 export type ReleaseAdminAction = (typeof RELEASE_ADMIN_ACTIONS)[number];
 
 export interface ReleaseCommandPrincipal {
@@ -65,16 +57,12 @@ export interface ReleaseCommandStore {
 
 export interface RetainedNativeEvidenceVerifier {
   /** Read-only verification of a repository/retention reference and its exact digest. */
-  verify(
-    reference: NativeEvidenceReference,
-  ): Promise<"verified" | "missing" | "digest_mismatch">;
+  verify(reference: NativeEvidenceReference): Promise<"verified" | "missing" | "digest_mismatch">;
 }
 
 export interface ReviewedReleaseContentVerifier {
   /** Verifies the exact approved W03 release-note slug and limitation IDs. */
-  verify(
-    manifest: ReleaseManifest,
-  ): Promise<"verified" | "missing" | "mismatch">;
+  verify(manifest: ReleaseManifest): Promise<"verified" | "missing" | "mismatch">;
   /** Verifies reviewed pause/recall copy before exposing its identifier. */
   verifyNotice(
     notice: Readonly<{
@@ -92,10 +80,7 @@ export interface ReleasePublicationDependencies {
   readonly artifactAccess: ReleaseArtifactAccess;
   readonly evidenceVerifier: RetainedNativeEvidenceVerifier;
   readonly contentVerifier: ReviewedReleaseContentVerifier;
-  authorize(
-    principal: ReleaseCommandPrincipal,
-    action: ReleaseAdminAction,
-  ): Promise<boolean>;
+  authorize(principal: ReleaseCommandPrincipal, action: ReleaseAdminAction): Promise<boolean>;
   now(): Date;
   generateAuditEventId(): string;
 }
@@ -136,9 +121,7 @@ function validateCommandInput(input: ReleaseCommandInput): void {
   }
 }
 
-function evidenceReferences(
-  manifest: ReleaseManifest,
-): readonly NativeEvidenceReference[] {
+function evidenceReferences(manifest: ReleaseManifest): readonly NativeEvidenceReference[] {
   const evidence = manifest.evidence;
   if (evidence === undefined) return Object.freeze([]);
   return Object.freeze([
@@ -159,9 +142,7 @@ async function verifyRetainedEvidence(
 ): Promise<boolean> {
   const references = evidenceReferences(manifest);
   if (references.length !== 8) return false;
-  const results = await Promise.all(
-    references.map((reference) => verifier.verify(reference)),
-  );
+  const results = await Promise.all(references.map((reference) => verifier.verify(reference)));
   return results.every((result) => result === "verified");
 }
 
@@ -178,8 +159,7 @@ async function verifyArtifact(
 
   const expectedRange = Object.freeze({ start: 0, end: 0 });
   const stored = await artifactAccess.read(address, expectedRange);
-  if (!verifyStoredArtifactRead(manifest, stored, expectedRange).valid)
-    return false;
+  if (!verifyStoredArtifactRead(manifest, stored, expectedRange).valid) return false;
 
   const reader = stored.body.getReader();
   let byteLength = 0;
@@ -201,8 +181,7 @@ async function verifyReviewedNotice(
   verifier: ReviewedReleaseContentVerifier,
   manifest: ReleaseManifest,
 ): Promise<boolean> {
-  if (manifest.state !== "paused" && manifest.state !== "recalled")
-    return false;
+  if (manifest.state !== "paused" && manifest.state !== "recalled") return false;
   const notice = manifest.state === "paused" ? manifest.pause : manifest.recall;
   if (notice === undefined) return false;
   return (
@@ -244,14 +223,7 @@ async function authorizeOrAudit(
 ): Promise<boolean> {
   if (await dependencies.authorize(input.principal, action)) return true;
   await dependencies.store.appendAudit(
-    auditFor(
-      dependencies,
-      input,
-      action,
-      "denied",
-      "access_denied",
-      occurredAt,
-    ),
+    auditFor(dependencies, input, action, "denied", "access_denied", occurredAt),
   );
   return false;
 }
@@ -290,81 +262,31 @@ export async function publishRelease(
   try {
     current = await dependencies.store.getById(input.releaseId);
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      "publish",
-      "dependency_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "publish", "dependency_unavailable", occurredAt);
   }
   if (current === null)
-    return appendFailure(
-      dependencies,
-      input,
-      "publish",
-      "release_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "publish", "release_unavailable", occurredAt);
   if (current.revision !== input.expectedRevision)
-    return appendFailure(
-      dependencies,
-      input,
-      "publish",
-      "conflict",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "publish", "conflict", occurredAt);
 
   let available: ReleaseManifest;
   try {
     available = transitionRelease(current, "available", { at: occurredAt });
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      "publish",
-      "evidence_gate_failed",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "publish", "evidence_gate_failed", occurredAt);
   }
   try {
-    if (
-      !(await verifyRetainedEvidence(dependencies.evidenceVerifier, available))
-    ) {
-      return appendFailure(
-        dependencies,
-        input,
-        "publish",
-        "evidence_gate_failed",
-        occurredAt,
-      );
+    if (!(await verifyRetainedEvidence(dependencies.evidenceVerifier, available))) {
+      return appendFailure(dependencies, input, "publish", "evidence_gate_failed", occurredAt);
     }
     if ((await dependencies.contentVerifier.verify(available)) !== "verified") {
-      return appendFailure(
-        dependencies,
-        input,
-        "publish",
-        "content_gate_failed",
-        occurredAt,
-      );
+      return appendFailure(dependencies, input, "publish", "content_gate_failed", occurredAt);
     }
     if (!(await verifyArtifact(dependencies.artifactAccess, available))) {
-      return appendFailure(
-        dependencies,
-        input,
-        "publish",
-        "artifact_gate_failed",
-        occurredAt,
-      );
+      return appendFailure(dependencies, input, "publish", "artifact_gate_failed", occurredAt);
     }
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      "publish",
-      "dependency_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "publish", "dependency_unavailable", occurredAt);
   }
 
   const committed = await dependencies.store.commitTransition({
@@ -372,14 +294,7 @@ export async function publishRelease(
     manifest: available,
     setCurrentReleaseId: available.releaseId,
     revokeActiveDownloadGrants: false,
-    audit: auditFor(
-      dependencies,
-      input,
-      "publish",
-      "succeeded",
-      "allowed",
-      occurredAt,
-    ),
+    audit: auditFor(dependencies, input, "publish", "succeeded", "allowed", occurredAt),
   });
   return committed === "committed"
     ? Object.freeze({ ok: true, manifest: available })
@@ -387,33 +302,27 @@ export async function publishRelease(
 }
 
 export async function pauseRelease(
-  input: ReleaseCommandInput &
-    Readonly<{ noticeId: string; reasonCode: string }>,
+  input: ReleaseCommandInput & Readonly<{ noticeId: string; reasonCode: string }>,
   dependencies: ReleasePublicationDependencies,
 ): Promise<ReleaseCommandResult> {
   return transitionPublicRelease(input, "pause", "paused", dependencies);
 }
 
 export async function recallRelease(
-  input: ReleaseCommandInput &
-    Readonly<{ noticeId: string; reasonCode: string }>,
+  input: ReleaseCommandInput & Readonly<{ noticeId: string; reasonCode: string }>,
   dependencies: ReleasePublicationDependencies,
 ): Promise<ReleaseCommandResult> {
   return transitionPublicRelease(input, "recall", "recalled", dependencies);
 }
 
 async function transitionPublicRelease(
-  input: ReleaseCommandInput &
-    Readonly<{ noticeId: string; reasonCode: string }>,
+  input: ReleaseCommandInput & Readonly<{ noticeId: string; reasonCode: string }>,
   action: "pause" | "recall",
   target: "paused" | "recalled",
   dependencies: ReleasePublicationDependencies,
 ): Promise<ReleaseCommandResult> {
   validateCommandInput(input);
-  if (
-    !SAFE_ID.test(input.noticeId) ||
-    !/^[a-z][a-z0-9_.-]{0,95}$/u.test(input.reasonCode)
-  ) {
+  if (!SAFE_ID.test(input.noticeId) || !/^[a-z][a-z0-9_.-]{0,95}$/u.test(input.reasonCode)) {
     throw new Error("Release notice input is invalid");
   }
   const occurredAt = dependencies.now().toISOString();
@@ -424,22 +333,10 @@ async function transitionPublicRelease(
   try {
     current = await dependencies.store.getById(input.releaseId);
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      action,
-      "dependency_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, action, "dependency_unavailable", occurredAt);
   }
   if (current === null)
-    return appendFailure(
-      dependencies,
-      input,
-      action,
-      "release_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, action, "release_unavailable", occurredAt);
   if (current.revision !== input.expectedRevision)
     return appendFailure(dependencies, input, action, "conflict", occurredAt);
   let next: ReleaseManifest;
@@ -449,45 +346,20 @@ async function transitionPublicRelease(
       notice: { noticeId: input.noticeId, reasonCode: input.reasonCode },
     });
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      action,
-      "invalid_transition",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, action, "invalid_transition", occurredAt);
   }
   try {
     if (!(await verifyReviewedNotice(dependencies.contentVerifier, next))) {
-      return appendFailure(
-        dependencies,
-        input,
-        action,
-        "content_gate_failed",
-        occurredAt,
-      );
+      return appendFailure(dependencies, input, action, "content_gate_failed", occurredAt);
     }
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      action,
-      "dependency_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, action, "dependency_unavailable", occurredAt);
   }
   const committed = await dependencies.store.commitTransition({
     expectedRevision: input.expectedRevision,
     manifest: next,
     revokeActiveDownloadGrants: action === "recall",
-    audit: auditFor(
-      dependencies,
-      input,
-      action,
-      "succeeded",
-      "allowed",
-      occurredAt,
-    ),
+    audit: auditFor(dependencies, input, action, "succeeded", "allowed", occurredAt),
   });
   return committed === "committed"
     ? Object.freeze({ ok: true, manifest: next })
@@ -527,34 +399,16 @@ export async function rollbackRelease(
       dependencies.store.getById(input.predecessorReleaseId),
     ]);
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      "rollback",
-      "dependency_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "rollback", "dependency_unavailable", occurredAt);
   }
   if (current === null || predecessor === null) {
-    return appendFailure(
-      dependencies,
-      input,
-      "rollback",
-      "release_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "rollback", "release_unavailable", occurredAt);
   }
   if (
     current.revision !== input.expectedRevision ||
     predecessor.revision !== input.expectedPredecessorRevision
   ) {
-    return appendFailure(
-      dependencies,
-      input,
-      "rollback",
-      "conflict",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "rollback", "conflict", occurredAt);
   }
 
   let plan: RollbackPlan;
@@ -565,77 +419,23 @@ export async function rollbackRelease(
       notice: { noticeId: input.noticeId, reasonCode: input.reasonCode },
     });
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      "rollback",
-      "invalid_transition",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "rollback", "invalid_transition", occurredAt);
   }
   try {
-    if (
-      !(await verifyRetainedEvidence(
-        dependencies.evidenceVerifier,
-        plan.releaseToRestore,
-      ))
-    ) {
-      return appendFailure(
-        dependencies,
-        input,
-        "rollback",
-        "evidence_gate_failed",
-        occurredAt,
-      );
+    if (!(await verifyRetainedEvidence(dependencies.evidenceVerifier, plan.releaseToRestore))) {
+      return appendFailure(dependencies, input, "rollback", "evidence_gate_failed", occurredAt);
     }
-    if (
-      (await dependencies.contentVerifier.verify(plan.releaseToRestore)) !==
-      "verified"
-    ) {
-      return appendFailure(
-        dependencies,
-        input,
-        "rollback",
-        "content_gate_failed",
-        occurredAt,
-      );
+    if ((await dependencies.contentVerifier.verify(plan.releaseToRestore)) !== "verified") {
+      return appendFailure(dependencies, input, "rollback", "content_gate_failed", occurredAt);
     }
-    if (
-      !(await verifyReviewedNotice(
-        dependencies.contentVerifier,
-        plan.releaseToDeactivate,
-      ))
-    ) {
-      return appendFailure(
-        dependencies,
-        input,
-        "rollback",
-        "content_gate_failed",
-        occurredAt,
-      );
+    if (!(await verifyReviewedNotice(dependencies.contentVerifier, plan.releaseToDeactivate))) {
+      return appendFailure(dependencies, input, "rollback", "content_gate_failed", occurredAt);
     }
-    if (
-      !(await verifyArtifact(
-        dependencies.artifactAccess,
-        plan.releaseToRestore,
-      ))
-    ) {
-      return appendFailure(
-        dependencies,
-        input,
-        "rollback",
-        "artifact_gate_failed",
-        occurredAt,
-      );
+    if (!(await verifyArtifact(dependencies.artifactAccess, plan.releaseToRestore))) {
+      return appendFailure(dependencies, input, "rollback", "artifact_gate_failed", occurredAt);
     }
   } catch {
-    return appendFailure(
-      dependencies,
-      input,
-      "rollback",
-      "dependency_unavailable",
-      occurredAt,
-    );
+    return appendFailure(dependencies, input, "rollback", "dependency_unavailable", occurredAt);
   }
   const committed = await dependencies.store.commitRollback({
     expectedCurrentReleaseId: current.releaseId,
@@ -643,14 +443,7 @@ export async function rollbackRelease(
     expectedPredecessorRevision: input.expectedPredecessorRevision,
     plan,
     revokeActiveDownloadGrantsForReleaseId: current.releaseId,
-    audit: auditFor(
-      dependencies,
-      input,
-      "rollback",
-      "succeeded",
-      "allowed",
-      occurredAt,
-    ),
+    audit: auditFor(dependencies, input, "rollback", "succeeded", "allowed", occurredAt),
   });
   return committed === "committed"
     ? Object.freeze({ ok: true, manifest: plan.releaseToRestore })

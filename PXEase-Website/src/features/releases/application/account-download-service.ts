@@ -92,12 +92,7 @@ export function entitlementAllowsRelease(
     )
   )
     return false;
-  if (
-    !release.eligibility.entitlementStates.includes(
-      entitlement.entitlementState,
-    )
-  )
-    return false;
+  if (!release.eligibility.entitlementStates.includes(entitlement.entitlementState)) return false;
   if (!entitlement.channels.includes(release.channel)) return false;
   const entitledArchitectures = entitlement.architectures;
   if (
@@ -111,8 +106,7 @@ export function entitlementAllowsRelease(
   const releaseMajor = Number(release.version.split(".")[0]);
   if (
     !Number.isSafeInteger(releaseMajor) ||
-    (entitlement.maximumMajorVersion !== null &&
-      releaseMajor > entitlement.maximumMajorVersion)
+    (entitlement.maximumMajorVersion !== null && releaseMajor > entitlement.maximumMajorVersion)
   ) {
     return false;
   }
@@ -120,18 +114,14 @@ export function entitlementAllowsRelease(
     entitlement.updateCoverageEndsAt !== null &&
     (release.publishedAt === undefined ||
       !Number.isFinite(Date.parse(entitlement.updateCoverageEndsAt)) ||
-      Date.parse(release.publishedAt) >
-        Date.parse(entitlement.updateCoverageEndsAt))
+      Date.parse(release.publishedAt) > Date.parse(entitlement.updateCoverageEndsAt))
   ) {
     return false;
   }
   return true;
 }
 
-type AvailableAccountDownloadDTO = Extract<
-  AccountDownloadDTO,
-  { state: "available" }
->;
+type AvailableAccountDownloadDTO = Extract<AccountDownloadDTO, { state: "available" }>;
 
 type ResolvedAccountDownload =
   | Readonly<{
@@ -181,10 +171,7 @@ async function resolveAccountDownload<Principal>(
   }
 
   // ASVS 8.2.2: both tenant and assigned subject are server-derived here.
-  const principalScope = dependencies.authorizePrincipalForEntitlement(
-    principal,
-    entitlement,
-  );
+  const principalScope = dependencies.authorizePrincipalForEntitlement(principal, entitlement);
   if (principalScope === null) {
     return Object.freeze({
       dto: Object.freeze({
@@ -196,8 +183,7 @@ async function resolveAccountDownload<Principal>(
   }
 
   const current = selectCurrentPublicRelease(catalogue);
-  if (current.state === "prelaunch")
-    return Object.freeze({ dto: noCompatible(null) });
+  if (current.state === "prelaunch") return Object.freeze({ dto: noCompatible(null) });
   if (current.state === "degraded") {
     return Object.freeze({
       dto: Object.freeze({ state: "degraded", canRequestDownload: false }),
@@ -236,10 +222,7 @@ async function resolveAccountDownload<Principal>(
 
   let selected = current.manifest;
   if (input.target !== undefined) {
-    const compatibility = selectCurrentCompatibleRelease(
-      catalogue,
-      input.target,
-    );
+    const compatibility = selectCurrentCompatibleRelease(catalogue, input.target);
     if (compatibility.state === "degraded") {
       return Object.freeze({
         dto: Object.freeze({ state: "degraded", canRequestDownload: false }),
@@ -279,10 +262,7 @@ export async function issueAccountDownloadGrant<Principal>(
   dependencies: AccountDownloadServiceDependencies<Principal>,
 ): Promise<IssuedAccountDownload> {
   const resolved = await resolveAccountDownload(principal, input, dependencies);
-  if (
-    !("manifest" in resolved) ||
-    resolved.dto.release.releaseId !== input.releaseId
-  ) {
+  if (!("manifest" in resolved) || resolved.dto.release.releaseId !== input.releaseId) {
     return Object.freeze({
       result:
         resolved.dto.state === "available"

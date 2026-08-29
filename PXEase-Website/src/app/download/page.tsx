@@ -56,10 +56,7 @@ export default async function DownloadPage() {
   const resolvedRelease = await getCurrentRelease();
   let release: PublicReleaseDTO = resolvedRelease;
   let reviewedNotice: ReviewedNoticePresentation | undefined;
-  if (
-    resolvedRelease.state === "paused" ||
-    resolvedRelease.state === "recalled"
-  ) {
+  if (resolvedRelease.state === "paused" || resolvedRelease.state === "recalled") {
     try {
       reviewedNotice = verifyReleaseStateNotice(resolvedRelease.notice).notice;
     } catch {
@@ -67,9 +64,7 @@ export default async function DownloadPage() {
     }
   }
   const publishedRelease =
-    release.state === "available" ||
-    release.state === "paused" ||
-    release.state === "recalled"
+    release.state === "available" || release.state === "paused" || release.state === "recalled"
       ? release.release
       : null;
   const knownLimitationLabels =

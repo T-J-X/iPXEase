@@ -1,5 +1,7 @@
 "use server";
 
+// cspell:words pseudonymize
+
 import "server-only";
 
 import { cookies, headers } from "next/headers";
@@ -9,10 +11,7 @@ import { createRequestId } from "@/lib/observability/request-id";
 import { createAuditContext } from "@/lib/security/audit";
 import { evaluateSensitiveRequest } from "@/lib/security/cache-policy";
 import { verifyBrowserMutation } from "@/lib/security/origin";
-import {
-  asOpaqueRateLimitSubject,
-  consumeRateLimit,
-} from "@/lib/security/rate-limit";
+import { asOpaqueRateLimitSubject, consumeRateLimit } from "@/lib/security/rate-limit";
 
 import {
   issueAccountDownloadGrant,
@@ -22,10 +21,7 @@ import {
 import { DOWNLOAD_GRANT_COOKIE_NAME } from "../authorization/download-grants";
 import { getCurrentDownloadEntitlementDecision } from "../integrations/licensing-entitlement";
 import { authorizePrincipalForDownloadEntitlement } from "../integrations/security-authorization";
-import {
-  getReleaseRuntime,
-  type ReleaseRuntime,
-} from "../server/release-runtime";
+import { getReleaseRuntime, type ReleaseRuntime } from "../server/release-runtime";
 import { getVerifiedReleaseCatalogue } from "../server/verified-release-catalogue";
 import type {
   AccountDownloadDTO,
@@ -37,9 +33,7 @@ import type {
 const RELEASE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const MACOS_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
-function degraded(
-  retryAfterSeconds?: number,
-): Extract<AccountDownloadDTO, { state: "degraded" }> {
+function degraded(retryAfterSeconds?: number): Extract<AccountDownloadDTO, { state: "degraded" }> {
   return Object.freeze({
     state: "degraded",
     ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
@@ -51,21 +45,15 @@ function isRecord(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
 }
 
-function validInput(
-  input: unknown,
-  allowReleaseId = false,
-): input is CurrentAccountDownloadInput {
+function validInput(input: unknown, allowReleaseId = false): input is CurrentAccountDownloadInput {
   if (!isRecord(input)) return false;
   const allowedKeys = allowReleaseId ? ["releaseId", "target"] : ["target"];
-  if (!Object.keys(input).every((key) => allowedKeys.includes(key)))
-    return false;
+  if (!Object.keys(input).every((key) => allowedKeys.includes(key))) return false;
   const target = input.target;
   if (target === undefined) return true;
   if (
     !isRecord(target) ||
-    !Object.keys(target).every(
-      (key) => key === "architecture" || key === "macOSVersion",
-    )
+    !Object.keys(target).every((key) => key === "architecture" || key === "macOSVersion")
   ) {
     return false;
   }
@@ -82,18 +70,12 @@ function principalFailure(
   if (state === "degraded") return degraded();
   return Object.freeze({
     state: "ineligible",
-    reason:
-      state === "verification_required"
-        ? "access-denied"
-        : "authentication-required",
+    reason: state === "verification_required" ? "access-denied" : "authentication-required",
     canRequestDownload: false,
   });
 }
 
-function serviceDependencies(
-  runtime: ReleaseRuntime,
-  entitlement: DownloadEntitlementDecision,
-) {
+function serviceDependencies(runtime: ReleaseRuntime, entitlement: DownloadEntitlementDecision) {
   return Object.freeze({
     authorizePrincipalForEntitlement: authorizePrincipalForDownloadEntitlement,
     grantRepository: runtime.grantRepository,
@@ -114,8 +96,7 @@ export async function getCurrentAccountDownload(
 
   try {
     const resolved = await resolveCurrentAuthPrincipal();
-    if (resolved.state !== "authenticated")
-      return principalFailure(resolved.state);
+    if (resolved.state !== "authenticated") return principalFailure(resolved.state);
 
     const [runtime, entitlement] = await Promise.all([
       getReleaseRuntime(),
@@ -145,10 +126,7 @@ function auditReason(result: IssueAccountDownloadResult) {
       reason: "dependency_failure" as const,
     });
   }
-  if (
-    result.state === "ineligible" &&
-    result.reason === "authentication-required"
-  ) {
+  if (result.state === "ineligible" && result.reason === "authentication-required") {
     return Object.freeze({
       outcome: "denied" as const,
       reason: "authentication_required" as const,
@@ -194,8 +172,7 @@ async function emitIssuanceAudit(
         targetType: "release",
         targetId: releaseId,
         networkKey,
-        authenticationMethod:
-          principal.kind === "browser_session" ? "session" : "native_oauth",
+        authenticationMethod: principal.kind === "browser_session" ? "session" : "native_oauth",
         occurredAt: runtime.now(),
       }),
     );
@@ -224,8 +201,7 @@ export async function issueAccountDownload(
   const requestId = createRequestId();
   try {
     const resolved = await resolveCurrentAuthPrincipal();
-    if (resolved.state !== "authenticated")
-      return principalFailure(resolved.state);
+    if (resolved.state !== "authenticated") return principalFailure(resolved.state);
 
     const [runtime, entitlement, requestHeaders] = await Promise.all([
       getReleaseRuntime(),
@@ -277,21 +253,14 @@ export async function issueAccountDownload(
       return result;
     }
 
-    const rateLimit = await consumeRateLimit(
-      runtime.rateLimitStore,
-      "download.issue",
-      {
-        principal: asOpaqueRateLimitSubject(
-          runtime.pseudonymizeRateLimitSubject(
-            "principal",
-            resolved.principal.subjectId,
-          ),
-        ),
-        resource: asOpaqueRateLimitSubject(
-          runtime.pseudonymizeRateLimitSubject("resource", input.releaseId),
-        ),
-      },
-    );
+    const rateLimit = await consumeRateLimit(runtime.rateLimitStore, "download.issue", {
+      principal: asOpaqueRateLimitSubject(
+        runtime.pseudonymizeRateLimitSubject("principal", resolved.principal.subjectId),
+      ),
+      resource: asOpaqueRateLimitSubject(
+        runtime.pseudonymizeRateLimitSubject("resource", input.releaseId),
+      ),
+    });
     if (!rateLimit.allowed) {
       const result = degraded(rateLimit.retryAfterSeconds);
       await emitIssuanceAudit(
@@ -322,8 +291,7 @@ export async function issueAccountDownload(
     ) {
       return degraded();
     }
-    if (issued.result.state !== "issued" || issued.grant === undefined)
-      return issued.result;
+    if (issued.result.state !== "issued" || issued.grant === undefined) return issued.result;
 
     const cookieStore = await cookies();
     cookieStore.set(DOWNLOAD_GRANT_COOKIE_NAME, issued.grant.token, {

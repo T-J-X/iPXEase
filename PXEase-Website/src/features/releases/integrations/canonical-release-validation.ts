@@ -1,3 +1,5 @@
+// cspell:words diskimage
+
 import { createHash } from "node:crypto";
 
 import {
@@ -60,19 +62,15 @@ function assertValidUnicode(value: string): void {
   }
 }
 
-function isPlainJsonRecord(
-  value: unknown,
-): value is Readonly<Record<string, unknown>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
+function isPlainJsonRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
 
 /** RFC 8785 JCS for the JSON-compatible W05 digest material. */
 export function canonicalizeReleaseManifestJcs(value: unknown): string {
-  if (value === null || typeof value === "boolean")
-    return JSON.stringify(value);
+  if (value === null || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "string") {
     assertValidUnicode(value);
     return JSON.stringify(value);
@@ -84,35 +82,25 @@ export function canonicalizeReleaseManifestJcs(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalizeReleaseManifestJcs(item)).join(",")}]`;
   }
-  if (!isPlainJsonRecord(value))
-    throw new Error("JCS objects must be plain records");
+  if (!isPlainJsonRecord(value)) throw new Error("JCS objects must be plain records");
   const record = value;
   const keys = Object.keys(record)
     .filter((key) => record[key] !== undefined)
     .toSorted(compareStrings);
   for (const key of keys) assertValidUnicode(key);
   return `{${keys
-    .map(
-      (key) =>
-        `${JSON.stringify(key)}:${canonicalizeReleaseManifestJcs(record[key])}`,
-    )
+    .map((key) => `${JSON.stringify(key)}:${canonicalizeReleaseManifestJcs(record[key])}`)
     .join(",")}}`;
 }
 
-function compareEvidence(
-  left: ReleaseEvidenceDto,
-  right: ReleaseEvidenceDto,
-): number {
+function compareEvidence(left: ReleaseEvidenceDto, right: ReleaseEvidenceDto): number {
   const kindDifference = compareStrings(left.kind, right.kind);
   if (kindDifference !== 0) return kindDifference;
   if (
     left.kind === "clean_machine_install_launch_passed" &&
     right.kind === "clean_machine_install_launch_passed"
   ) {
-    const osDifference = compareStrings(
-      left.details.osVersion,
-      right.details.osVersion,
-    );
+    const osDifference = compareStrings(left.details.osVersion, right.details.osVersion);
     return osDifference !== 0
       ? osDifference
       : compareStrings(left.details.architecture, right.details.architecture);
@@ -148,24 +136,17 @@ export function createReleaseManifestDigestMaterialV1(
     build: manifest.build,
     channel: manifest.channel,
     minimumMacOS: manifest.minimumMacOS,
-    ...(manifest.maximumMacOS === undefined
-      ? {}
-      : { maximumMacOS: manifest.maximumMacOS }),
+    ...(manifest.maximumMacOS === undefined ? {} : { maximumMacOS: manifest.maximumMacOS }),
     releaseNotesId: manifest.releaseNotesId,
     knownLimitations: Object.freeze([...manifest.knownLimitations]),
     eligibility: Object.freeze({
       productKeys: Object.freeze([...manifest.eligibility.productKeys]),
-      entitlementStates: Object.freeze([
-        ...manifest.eligibility.entitlementStates,
-      ]),
+      entitlementStates: Object.freeze([...manifest.eligibility.entitlementStates]),
     }),
     artifacts: Object.freeze(
       manifest.artifacts
         .toSorted((left, right) => {
-          const keyDifference = compareStrings(
-            left.immutableObjectKey,
-            right.immutableObjectKey,
-          );
+          const keyDifference = compareStrings(left.immutableObjectKey, right.immutableObjectKey);
           return keyDifference !== 0
             ? keyDifference
             : compareStrings(left.versionId, right.versionId);
@@ -181,23 +162,13 @@ export function createReleaseManifestDigestMaterialV1(
   });
 }
 
-export function computeCanonicalReleaseManifestDigest(
-  manifest: ReleaseManifestDto,
-): string {
+export function computeCanonicalReleaseManifestDigest(manifest: ReleaseManifestDto): string {
   return createHash("sha256")
-    .update(
-      canonicalizeReleaseManifestJcs(
-        createReleaseManifestDigestMaterialV1(manifest),
-      ),
-      "utf8",
-    )
+    .update(canonicalizeReleaseManifestJcs(createReleaseManifestDigestMaterialV1(manifest)), "utf8")
     .digest("hex");
 }
 
-function artifactIsComplete(
-  artifact: ReleaseArtifactDto,
-  minimumMacOS: string,
-): boolean {
+function artifactIsComplete(artifact: ReleaseArtifactDto, minimumMacOS: string): boolean {
   const expectedContentType = {
     zip: "application/zip",
     dmg: "application/x-apple-diskimage",
@@ -208,12 +179,9 @@ function artifactIsComplete(
     artifact.contentType !== expectedContentType[artifact.artifactKind] ||
     !SHA256.test(artifact.sha256) ||
     artifact.architectureBindings.length < 1 ||
-    new Set(
-      artifact.architectureBindings.map((binding) => binding.architecture),
-    ).size !== artifact.architectureBindings.length ||
-    artifact.architectureBindings.some(
-      (binding) => !SHA256.test(binding.sha256),
-    )
+    new Set(artifact.architectureBindings.map((binding) => binding.architecture)).size !==
+      artifact.architectureBindings.length ||
+    artifact.architectureBindings.some((binding) => !SHA256.test(binding.sha256))
   ) {
     return false;
   }
@@ -224,7 +192,7 @@ function artifactIsComplete(
     existing.push(evidence);
     evidenceByKind.set(evidence.kind, existing);
     if (
-      evidence.passed !== true ||
+      !evidence.passed ||
       !SHA256.test(evidence.evidenceDigest) ||
       evidence.evidenceReference.length < 1
     ) {
@@ -232,13 +200,10 @@ function artifactIsComplete(
     }
   }
   if (
-    REQUIRED_EVIDENCE_KINDS.some(
-      (kind) => (evidenceByKind.get(kind)?.length ?? 0) < 1,
-    ) ||
+    REQUIRED_EVIDENCE_KINDS.some((kind) => (evidenceByKind.get(kind)?.length ?? 0) < 1) ||
     REQUIRED_EVIDENCE_KINDS.some(
       (kind) =>
-        kind !== "clean_machine_install_launch_passed" &&
-        evidenceByKind.get(kind)?.length !== 1,
+        kind !== "clean_machine_install_launch_passed" && evidenceByKind.get(kind)?.length !== 1,
     )
   ) {
     return false;
@@ -252,14 +217,11 @@ function artifactIsComplete(
     return false;
   }
 
-  const cleanTargets =
-    evidenceByKind.get("clean_machine_install_launch_passed") ?? [];
+  const cleanTargets = evidenceByKind.get("clean_machine_install_launch_passed") ?? [];
   const uniqueTargets = new Set(
     cleanTargets.flatMap((evidence) =>
       evidence.kind === "clean_machine_install_launch_passed"
-        ? [
-            `${evidence.details.osVersion}\u0000${evidence.details.architecture}`,
-          ]
+        ? [`${evidence.details.osVersion}\u0000${evidence.details.architecture}`]
         : [],
     ),
   );
@@ -302,8 +264,7 @@ export function validateCanonicalReleaseManifest(
   try {
     if (
       !SHA256.test(manifest.manifestDigest) ||
-      computeCanonicalReleaseManifestDigest(manifest) !==
-        manifest.manifestDigest
+      computeCanonicalReleaseManifestDigest(manifest) !== manifest.manifestDigest
     ) {
       failures.add("digest_mismatch");
     }
@@ -312,9 +273,7 @@ export function validateCanonicalReleaseManifest(
   }
   if (
     manifest.artifacts.length < 1 ||
-    manifest.artifacts.some(
-      (artifact) => !artifactIsComplete(artifact, manifest.minimumMacOS),
-    )
+    manifest.artifacts.some((artifact) => !artifactIsComplete(artifact, manifest.minimumMacOS))
   ) {
     failures.add("artifact_incomplete");
     failures.add("evidence_incomplete");

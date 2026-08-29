@@ -1,11 +1,5 @@
-import {
-  IPXEASE_MUTATION_HEADER,
-  IPXEASE_MUTATION_HEADER_VALUE,
-} from "@/lib/security/origin";
+import { IPXEASE_MUTATION_HEADER, IPXEASE_MUTATION_HEADER_VALUE } from "@/lib/security/origin";
 
-export {
-  DOWNLOAD_ARTIFACT_ROUTE_PREFIX,
-  DOWNLOAD_ISSUANCE_ROUTE,
-} from "../http/download-routes";
+export { DOWNLOAD_ARTIFACT_ROUTE_PREFIX, DOWNLOAD_ISSUANCE_ROUTE } from "../http/download-routes";
 
 export { IPXEASE_MUTATION_HEADER, IPXEASE_MUTATION_HEADER_VALUE };

@@ -1,3 +1,5 @@
+// cspell:words unsatisfiable
+
 import "server-only";
 
 import {
@@ -22,10 +24,7 @@ import {
 } from "../storage/artifact-integrity";
 import type { ReleaseArtifactAccess } from "../storage/release-artifact-access";
 import { parseSingleByteRange, shouldApplyRequestedRange } from "./byte-range";
-import {
-  buildArtifactDownloadHeaders,
-  buildUnsatisfiableRangeHeaders,
-} from "./download-response";
+import { buildArtifactDownloadHeaders, buildUnsatisfiableRangeHeaders } from "./download-response";
 
 const RELEASE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const MAX_COOKIE_HEADER_LENGTH = 8_192;
@@ -63,8 +62,7 @@ export type DownloadPrincipalDecision =
   | Readonly<{ allowed: true; scope: DownloadGrantPrincipalScope }>
   | Readonly<{
       allowed: false;
-      reason:
-        "authentication-required" | "access-denied" | "dependency-unavailable";
+      reason: "authentication-required" | "access-denied" | "dependency-unavailable";
     }>;
 
 export interface ArtifactDownloadHandlerDependencies<Principal> {
@@ -77,10 +75,7 @@ export interface ArtifactDownloadHandlerDependencies<Principal> {
       request: Request;
       releaseId: string;
     }>,
-  ): Promise<
-    | Readonly<{ allowed: true }>
-    | Readonly<{ allowed: false; retryAfterSeconds: number }>
-  >;
+  ): Promise<Readonly<{ allowed: true }> | Readonly<{ allowed: false; retryAfterSeconds: number }>>;
   resolveAndAuthorizePrincipal(
     request: Request,
   ): Promise<DownloadPrincipalDecision & Readonly<{ principal?: Principal }>>;
@@ -96,8 +91,7 @@ export interface ArtifactDownloadHandlerDependencies<Principal> {
 }
 
 type GrantCookie =
-  | Readonly<{ state: "present"; token: string }>
-  | Readonly<{ state: "missing" | "invalid" }>;
+  Readonly<{ state: "present"; token: string }> | Readonly<{ state: "missing" | "invalid" }>;
 
 function readGrantCookie(headers: Headers): GrantCookie {
   const value = headers.get("cookie");
@@ -174,8 +168,7 @@ export function createArtifactDownloadHandler<Principal>(
           requestId,
           outcome:
             options.auditOutcome ??
-            (failure === "dependency_unavailable" ||
-            failure === "integrity_failure"
+            (failure === "dependency_unavailable" || failure === "integrity_failure"
               ? "failed"
               : "denied"),
           reason: failure,
@@ -200,9 +193,7 @@ export function createArtifactDownloadHandler<Principal>(
           ? {}
           : { expireGrantCookie: options.expireGrantCookie }),
       });
-      return options.expireGrantCookie === true
-        ? withExpiredGrantCookie(response)
-        : response;
+      return options.expireGrantCookie === true ? withExpiredGrantCookie(response) : response;
     };
 
     let parsedUrl: URL;
@@ -226,9 +217,7 @@ export function createArtifactDownloadHandler<Principal>(
       return fail("dependency_unavailable");
     }
 
-    let rateLimit: Awaited<
-      ReturnType<typeof dependencies.consumeTransferRateLimit>
-    >;
+    let rateLimit: Awaited<ReturnType<typeof dependencies.consumeTransferRateLimit>>;
     try {
       rateLimit = await dependencies.consumeTransferRateLimit({
         request,
@@ -243,9 +232,7 @@ export function createArtifactDownloadHandler<Principal>(
       });
     }
 
-    let principal: Awaited<
-      ReturnType<typeof dependencies.resolveAndAuthorizePrincipal>
-    >;
+    let principal: Awaited<ReturnType<typeof dependencies.resolveAndAuthorizePrincipal>>;
     try {
       principal = await dependencies.resolveAndAuthorizePrincipal(request);
     } catch {
@@ -321,12 +308,9 @@ export function createArtifactDownloadHandler<Principal>(
       return fail("dependency_unavailable");
     }
     if (!grant.valid) {
-      return fail(
-        grant.reason === "expired" ? "grant_expired" : "grant_invalid",
-        {
-          expireGrantCookie: true,
-        },
-      );
+      return fail(grant.reason === "expired" ? "grant_expired" : "grant_invalid", {
+        expireGrantCookie: true,
+      });
     }
 
     const address = {
@@ -355,10 +339,7 @@ export function createArtifactDownloadHandler<Principal>(
     )
       ? request.headers.get("range")
       : null;
-    const range = parseSingleByteRange(
-      requestedRange,
-      selected.manifest.artifact.sizeBytes,
-    );
+    const range = parseSingleByteRange(requestedRange, selected.manifest.artifact.sizeBytes);
     if (range.state === "invalid" || range.state === "unsatisfiable") {
       try {
         await dependencies.audit({
@@ -377,15 +358,11 @@ export function createArtifactDownloadHandler<Principal>(
       }
       return new Response(null, {
         status: 416,
-        headers: buildUnsatisfiableRangeHeaders(
-          selected.manifest.artifact.sizeBytes,
-        ),
+        headers: buildUnsatisfiableRangeHeaders(selected.manifest.artifact.sizeBytes),
       });
     }
 
-    let reservation: Awaited<
-      ReturnType<typeof dependencies.grantRepository.reserveAccess>
-    >;
+    let reservation: Awaited<ReturnType<typeof dependencies.grantRepository.reserveAccess>>;
     try {
       reservation = await dependencies.grantRepository.reserveAccess({
         tokenDigest: grant.grant.tokenDigest,
@@ -394,9 +371,7 @@ export function createArtifactDownloadHandler<Principal>(
           safeMethod === "HEAD"
             ? 0n
             : BigInt(
-                range.state === "partial"
-                  ? range.length
-                  : selected.manifest.artifact.sizeBytes,
+                range.state === "partial" ? range.length : selected.manifest.artifact.sizeBytes,
               ),
         accessedAt: dependencies.now().toISOString(),
       });
@@ -406,16 +381,12 @@ export function createArtifactDownloadHandler<Principal>(
       });
     }
     if (reservation.outcome !== "reserved") {
-      return fail(
-        reservation.reason === "expired" ? "grant_expired" : "grant_invalid",
-        { expireGrantCookie: true },
-      );
+      return fail(reservation.reason === "expired" ? "grant_expired" : "grant_invalid", {
+        expireGrantCookie: true,
+      });
     }
 
-    const headers = buildArtifactDownloadHeaders(
-      selected.manifest.artifact,
-      range,
-    );
+    const headers = buildArtifactDownloadHeaders(selected.manifest.artifact, range);
     const status = range.state === "partial" ? 206 : 200;
     if (safeMethod === "HEAD") {
       try {
@@ -437,9 +408,7 @@ export function createArtifactDownloadHandler<Principal>(
     }
 
     const expectedRange =
-      range.state === "partial"
-        ? { start: range.start, end: range.end }
-        : undefined;
+      range.state === "partial" ? { start: range.start, end: range.end } : undefined;
     let read;
     try {
       read = await dependencies.artifactAccess.read(address, expectedRange);
@@ -448,9 +417,7 @@ export function createArtifactDownloadHandler<Principal>(
         artifactSha256: selected.manifest.artifact.sha256,
       });
     }
-    if (
-      !verifyStoredArtifactRead(selected.manifest, read, expectedRange).valid
-    ) {
+    if (!verifyStoredArtifactRead(selected.manifest, read, expectedRange).valid) {
       return fail("integrity_failure", {
         artifactSha256: selected.manifest.artifact.sha256,
       });

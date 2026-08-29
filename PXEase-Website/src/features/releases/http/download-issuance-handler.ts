@@ -1,3 +1,5 @@
+// cspell:words noarchive
+
 import "server-only";
 
 import { Buffer } from "node:buffer";
@@ -37,14 +39,8 @@ export interface DownloadIssuanceHandlerDependencies<Principal> {
       principal: Principal;
       releaseId: string;
     }>,
-  ): Promise<
-    | Readonly<{ allowed: true }>
-    | Readonly<{ allowed: false; retryAfterSeconds: number }>
-  >;
-  issue(
-    principal: Principal,
-    input: DownloadIssuanceInput,
-  ): Promise<IssuedAccountDownload>;
+  ): Promise<Readonly<{ allowed: true }> | Readonly<{ allowed: false; retryAfterSeconds: number }>>;
+  issue(principal: Principal, input: DownloadIssuanceInput): Promise<IssuedAccountDownload>;
   toFailureResponse(
     input: Readonly<{
       failure: DownloadIssuanceFailure;
@@ -70,24 +66,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseInput(value: unknown): DownloadIssuanceInput | null {
   if (!isRecord(value)) return null;
   const record = value;
-  if (
-    !Object.keys(record).every((key) => key === "releaseId" || key === "target")
-  )
+  if (!Object.keys(record).every((key) => key === "releaseId" || key === "target")) return null;
+  if (typeof record.releaseId !== "string" || !RELEASE_ID_PATTERN.test(record.releaseId))
     return null;
-  if (
-    typeof record.releaseId !== "string" ||
-    !RELEASE_ID_PATTERN.test(record.releaseId)
-  )
-    return null;
-  if (record.target === undefined)
-    return Object.freeze({ releaseId: record.releaseId });
+  if (record.target === undefined) return Object.freeze({ releaseId: record.releaseId });
   if (!isRecord(record.target)) return null;
   const target = record.target;
-  if (
-    !Object.keys(target).every(
-      (key) => key === "architecture" || key === "macOSVersion",
-    )
-  )
+  if (!Object.keys(target).every((key) => key === "architecture" || key === "macOSVersion"))
     return null;
   if (
     (target.architecture !== "arm64" && target.architecture !== "x86_64") ||
@@ -107,8 +92,7 @@ function parseInput(value: unknown): DownloadIssuanceInput | null {
 
 function responseStatus(result: IssuedAccountDownload["result"]): number {
   if (result.state === "issued") return 201;
-  if (result.state === "ineligible")
-    return result.reason === "authentication-required" ? 401 : 403;
+  if (result.state === "ineligible") return result.reason === "authentication-required" ? 401 : 403;
   if (result.state === "recalled") return 410;
   if (result.state === "paused" || result.state === "no-compatible") return 409;
   return 503;
@@ -118,15 +102,11 @@ function assertSafeIssuedNavigation(issued: IssuedAccountDownload): void {
   if (issued.result.state !== "issued" || issued.grant === undefined) return;
   if (
     issued.result.href !== issued.grant.href ||
-    !/^\/api\/releases\/artifacts\/[A-Za-z0-9._:-]+$/u.test(
-      issued.result.href,
-    ) ||
+    !/^\/api\/releases\/artifacts\/[A-Za-z0-9._:-]+$/u.test(issued.result.href) ||
     issued.result.href.includes("?") ||
     issued.result.href.includes("#")
   ) {
-    throw new Error(
-      "Issued download navigation is not a safe same-origin path",
-    );
+    throw new Error("Issued download navigation is not a safe same-origin path");
   }
   const serialized = JSON.stringify(issued.result);
   if (serialized.includes(issued.grant.token)) {
@@ -152,9 +132,7 @@ export function createDownloadIssuanceHandler<Principal>(
           requestId,
           outcome: failure === "dependency_unavailable" ? "failed" : "denied",
           reason: failure,
-          ...(options.releaseId === undefined
-            ? {}
-            : { releaseId: options.releaseId }),
+          ...(options.releaseId === undefined ? {} : { releaseId: options.releaseId }),
         });
       } catch {
         // Preserve a controlled no-store failure if supplemental audit delivery is unavailable.
@@ -185,25 +163,18 @@ export function createDownloadIssuanceHandler<Principal>(
     try {
       if (dependencies.evaluateSensitiveRequest(request) !== "allowed")
         return fail("invalid_request");
-      if (!dependencies.verifyMutationOrigin(request))
-        return fail("origin_denied");
+      if (!dependencies.verifyMutationOrigin(request)) return fail("origin_denied");
     } catch {
       return fail("dependency_unavailable");
     }
     if (
-      request.headers
-        .get("content-type")
-        ?.split(";", 1)[0]
-        ?.trim()
-        .toLowerCase() !== "application/json"
+      request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
+      "application/json"
     ) {
       return fail("invalid_request");
     }
     const contentLength = Number(request.headers.get("content-length"));
-    if (
-      Number.isFinite(contentLength) &&
-      contentLength > MAX_ISSUANCE_BODY_BYTES
-    )
+    if (Number.isFinite(contentLength) && contentLength > MAX_ISSUANCE_BODY_BYTES)
       return fail("invalid_request");
 
     let rawBody: string;
@@ -223,9 +194,7 @@ export function createDownloadIssuanceHandler<Principal>(
     const input = parseInput(parsed);
     if (input === null) return fail("invalid_request");
 
-    let principal: Awaited<
-      ReturnType<typeof dependencies.resolveCurrentPrincipal>
-    >;
+    let principal: Awaited<ReturnType<typeof dependencies.resolveCurrentPrincipal>>;
     try {
       principal = await dependencies.resolveCurrentPrincipal(request);
     } catch {
@@ -233,15 +202,11 @@ export function createDownloadIssuanceHandler<Principal>(
     }
     if (principal.state !== "authenticated") {
       return fail(
-        principal.state === "degraded"
-          ? "dependency_unavailable"
-          : "authentication_required",
+        principal.state === "degraded" ? "dependency_unavailable" : "authentication_required",
         { releaseId: input.releaseId },
       );
     }
-    let rateLimit: Awaited<
-      ReturnType<typeof dependencies.consumeIssuanceRateLimit>
-    >;
+    let rateLimit: Awaited<ReturnType<typeof dependencies.consumeIssuanceRateLimit>>;
     try {
       rateLimit = await dependencies.consumeIssuanceRateLimit({
         request,
@@ -278,19 +243,10 @@ export function createDownloadIssuanceHandler<Principal>(
       "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
     });
     if (issued.result.state === "issued" && issued.grant !== undefined) {
-      headers.append(
-        "Set-Cookie",
-        serializeDownloadGrantCookie(issued.grant, dependencies.now()),
-      );
+      headers.append("Set-Cookie", serializeDownloadGrantCookie(issued.grant, dependencies.now()));
     }
-    if (
-      issued.result.state === "degraded" &&
-      issued.result.retryAfterSeconds !== undefined
-    ) {
-      headers.set(
-        "Retry-After",
-        String(Math.ceil(issued.result.retryAfterSeconds)),
-      );
+    if (issued.result.state === "degraded" && issued.result.retryAfterSeconds !== undefined) {
+      headers.set("Retry-After", String(Math.ceil(issued.result.retryAfterSeconds)));
     }
     try {
       await dependencies.audit({

@@ -1,7 +1,4 @@
-import type {
-  MacArchitecture,
-  ReleaseManifest,
-} from "../domain/release-manifest";
+import type { MacArchitecture, ReleaseManifest } from "../domain/release-manifest";
 
 export const ACCOUNT_DOWNLOAD_STATES = [
   "available",
@@ -54,11 +51,7 @@ export type AccountDownloadDTO =
   | Readonly<{
       state: "ineligible";
       reason:
-        | "authentication-required"
-        | "access-denied"
-        | "no-entitlement"
-        | "expired"
-        | "revoked";
+        "authentication-required" | "access-denied" | "no-entitlement" | "expired" | "revoked";
       canRequestDownload: false;
     }>
   | Readonly<{
@@ -90,13 +83,9 @@ export type IssueAccountDownloadResult =
     }>
   | Exclude<AccountDownloadDTO, Readonly<{ state: "available" }>>;
 
-export function toAccountReleaseMetadata(
-  manifest: ReleaseManifest,
-): AccountReleaseMetadata {
+export function toAccountReleaseMetadata(manifest: ReleaseManifest): AccountReleaseMetadata {
   if (manifest.publishedAt === undefined || manifest.evidence === undefined) {
-    throw new Error(
-      "Only approved published releases can be projected to an account DTO",
-    );
+    throw new Error("Only approved published releases can be projected to an account DTO");
   }
   return Object.freeze({
     releaseId: manifest.releaseId,

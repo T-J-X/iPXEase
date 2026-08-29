@@ -1,3 +1,5 @@
+// cspell:words diskimage
+
 import { createHash } from "node:crypto";
 
 /**
@@ -7,13 +9,7 @@ import { createHash } from "node:crypto";
  * may only reference retained evidence produced by the native release pipeline.
  */
 
-export const RELEASE_STATES = [
-  "draft",
-  "candidate",
-  "available",
-  "paused",
-  "recalled",
-] as const;
+export const RELEASE_STATES = ["draft", "candidate", "available", "paused", "recalled"] as const;
 export type ReleaseState = (typeof RELEASE_STATES)[number];
 
 /** W05 currently freezes the website release catalogue to the stable channel. */
@@ -210,8 +206,7 @@ function canonicalJson(value: unknown): string {
     if (!Number.isFinite(value)) throw new Error("Non-finite release payload");
     return JSON.stringify(value);
   }
-  if (Array.isArray(value))
-    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("Unsupported release payload value");
   const record = Object.fromEntries(Object.entries(value));
@@ -230,9 +225,7 @@ function canonicalJson(value: unknown): string {
  * Binds every material release claim and retained evidence reference while
  * excluding mutable catalogue lifecycle fields and the approval itself.
  */
-export function computeReleaseApprovalPayloadSha256(
-  manifest: ReleaseManifest,
-): Sha256Hex {
+export function computeReleaseApprovalPayloadSha256(manifest: ReleaseManifest): Sha256Hex {
   const evidence = manifest.evidence;
   const materialPayload = {
     schemaVersion: manifest.schemaVersion,
@@ -260,7 +253,5 @@ export function computeReleaseApprovalPayloadSha256(
             malwareScan: evidence.malwareScan,
           },
   };
-  return createHash("sha256")
-    .update(canonicalJson(materialPayload), "utf8")
-    .digest("hex");
+  return createHash("sha256").update(canonicalJson(materialPayload), "utf8").digest("hex");
 }

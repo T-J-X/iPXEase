@@ -1,4 +1,5 @@
 /* oxlint-disable typescript/no-unsafe-type-assertion */
+// cspell:words diskimage
 
 import { Buffer } from "node:buffer";
 
@@ -13,11 +14,9 @@ type ReleaseManifestFixtureOverrides = {
   [Key in keyof ReleaseManifest]?: ReleaseManifest[Key] | undefined;
 };
 
-const ARTIFACT_SHA256 =
-  "27cf9fff035dbc922b4fe2acc8c17ec4bc41ecb8abfaf7fcd499f59b11d14062";
+const ARTIFACT_SHA256 = "27cf9fff035dbc922b4fe2acc8c17ec4bc41ecb8abfaf7fcd499f59b11d14062";
 const SOURCE_COMMIT = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const NOTARIZATION_LOG_SHA256 =
-  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const NOTARIZATION_LOG_SHA256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
 function reference(
   name: string,
@@ -43,12 +42,7 @@ export function createCandidateReleaseFixture(
   const sizeBytes = 7;
   const contentType = "application/x-apple-diskimage" as const;
   const artifact = Object.freeze({
-    objectKey: buildImmutableArtifactKey(
-      "stable",
-      version,
-      ARTIFACT_SHA256,
-      fileName,
-    ),
+    objectKey: buildImmutableArtifactKey("stable", version, ARTIFACT_SHA256, fileName),
     objectVersionId: "test-object-version-1",
     fileName,
     contentType,
@@ -102,11 +96,9 @@ export function createCandidateReleaseFixture(
       }),
       signing: Object.freeze({
         certificateType: "Developer ID Application",
-        identity:
-          "Developer ID Application: Test Release Identity (ABCDE12345)",
+        identity: "Developer ID Application: Test Release Identity (ABCDE12345)",
         teamId: "ABCDE12345",
-        designatedRequirement:
-          "identifier com.example.ipxease and anchor apple generic",
+        designatedRequirement: "identifier com.example.ipxease and anchor apple generic",
         hardenedRuntime: true,
         secureTimestamp: true,
         nestedCodeVerified: true,
@@ -130,8 +122,7 @@ export function createCandidateReleaseFixture(
       sparkle: Object.freeze({
         frameworkVersion: "2.9.6",
         appcastUrl: "https://updates.ipxease.test/appcast.xml",
-        appcastSha256:
-          "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        appcastSha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
         enclosureLength: sizeBytes,
         edSignature: Buffer.alloc(64).toString("base64"),
         artifactSha256: ARTIFACT_SHA256,
@@ -175,8 +166,7 @@ export function createCandidateReleaseFixture(
     const versions = [
       mergedManifest.compatibility.macOS.minimum,
       ...(mergedManifest.compatibility.macOS.maximum === undefined ||
-      mergedManifest.compatibility.macOS.maximum ===
-        mergedManifest.compatibility.macOS.minimum
+      mergedManifest.compatibility.macOS.maximum === mergedManifest.compatibility.macOS.minimum
         ? []
         : [mergedManifest.compatibility.macOS.maximum]),
     ];
@@ -186,9 +176,7 @@ export function createCandidateReleaseFixture(
         ...mergedManifest.evidence.installation,
         testedTargets: Object.freeze(
           mergedManifest.artifact.architectures.flatMap((architecture) =>
-            versions.map((macOSVersion) =>
-              Object.freeze({ macOSVersion, architecture }),
-            ),
+            versions.map((macOSVersion) => Object.freeze({ macOSVersion, architecture })),
           ),
         ),
       }),
@@ -202,8 +190,7 @@ export function createCandidateReleaseFixture(
         ...mergedManifest.evidence,
         approval: Object.freeze({
           ...mergedManifest.evidence.approval,
-          approvedPayloadSha256:
-            computeReleaseApprovalPayloadSha256(mergedManifest),
+          approvedPayloadSha256: computeReleaseApprovalPayloadSha256(mergedManifest),
         }),
       }),
     };
@@ -223,6 +210,4 @@ export function createAvailableReleaseFixture(
   });
 }
 
-export const TEST_ARTIFACT_BYTES = new Uint8Array([
-  0x49, 0x50, 0x58, 0x45, 0x61, 0x73, 0x65,
-]);
+export const TEST_ARTIFACT_BYTES = new Uint8Array([0x49, 0x50, 0x58, 0x45, 0x61, 0x73, 0x65]);

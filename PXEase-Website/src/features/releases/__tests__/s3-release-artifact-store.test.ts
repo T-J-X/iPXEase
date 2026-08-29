@@ -48,7 +48,7 @@ function storedOutput(
 }
 
 function fakeClient(send: MockS3Send): S3Client {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-unnecessary-type-assertion -- The SDK client is narrowed to its injected send boundary in tests.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The SDK client is narrowed to its injected send boundary in tests.
   return { send } as unknown as S3Client;
 }
 
@@ -61,7 +61,7 @@ function config() {
 }
 
 describe("S3-compatible immutable artifact adapter", () => {
-  it("rejects credentialled, query-bearing and insecure remote endpoints", () => {
+  it("rejects credential-bearing, query-bearing and insecure remote endpoints", () => {
     expect(
       () =>
         new S3ReleaseArtifactStore({
@@ -90,11 +90,7 @@ describe("S3-compatible immutable artifact adapter", () => {
     const send = vi
       .fn<MockS3Send>()
       .mockResolvedValue(storedOutput(release.artifact.objectVersionId));
-    const store = new S3ReleaseArtifactStore(
-      config(),
-      fakeClient(send),
-      () => NOW,
-    );
+    const store = new S3ReleaseArtifactStore(config(), fakeClient(send), () => NOW);
     await expect(store.head(release.artifact)).resolves.toEqual(
       expect.objectContaining({
         objectKey: release.artifact.objectKey,
@@ -136,9 +132,9 @@ describe("S3-compatible immutable artifact adapter", () => {
       },
     });
     const store = new S3ReleaseArtifactStore(config(), fakeClient(send));
-    await expect(
-      store.read(release.artifact, { start: 0, end: 0 }),
-    ).rejects.toEqual(expect.objectContaining({ kind: "invalid_response" }));
+    await expect(store.read(release.artifact, { start: 0, end: 0 })).rejects.toEqual(
+      expect.objectContaining({ kind: "invalid_response" }),
+    );
     expect(send.mock.calls[0]?.[0]).toBeInstanceOf(GetObjectCommand);
   });
 
@@ -149,15 +145,9 @@ describe("S3-compatible immutable artifact adapter", () => {
       .fn<MockS3Send>()
       .mockResolvedValueOnce({ VersionId: objectVersionId })
       .mockResolvedValueOnce(storedOutput(objectVersionId));
-    const store = new S3ReleaseArtifactStore(
-      config(),
-      fakeClient(send),
-      () => NOW,
-    );
+    const store = new S3ReleaseArtifactStore(config(), fakeClient(send), () => NOW);
     const { objectVersionId: _existingVersion, ...identity } = release.artifact;
-    await expect(
-      store.putImmutable({ identity, body: TEST_ARTIFACT_BYTES }),
-    ).resolves.toEqual(
+    await expect(store.putImmutable({ identity, body: TEST_ARTIFACT_BYTES })).resolves.toEqual(
       expect.objectContaining({
         objectVersionId,
         sha256: release.artifact.sha256,
@@ -171,17 +161,11 @@ describe("S3-compatible immutable artifact adapter", () => {
       expect.objectContaining({
         Key: release.artifact.objectKey,
         IfNoneMatch: "*",
-        ChecksumSHA256: Buffer.from(release.artifact.sha256, "hex").toString(
-          "base64",
-        ),
-        ContentDisposition: expectedArtifactContentDisposition(
-          release.artifact.fileName,
-        ),
+        ChecksumSHA256: Buffer.from(release.artifact.sha256, "hex").toString("base64"),
+        ContentDisposition: expectedArtifactContentDisposition(release.artifact.fileName),
       }),
     );
-    expect(JSON.stringify(put.input)).not.toMatch(
-      /credential|secret|access.?key/iu,
-    );
+    expect(JSON.stringify(put.input)).not.toMatch(/credential|secret|access.?key/iu);
     const head = send.mock.calls[1]?.[0];
     expect(head).toBeInstanceOf(HeadObjectCommand);
     if (!(head instanceof HeadObjectCommand))

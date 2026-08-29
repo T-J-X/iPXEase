@@ -1,3 +1,5 @@
+// cspell:words diskimage SSEKMS
+
 import "server-only";
 
 import { Buffer } from "node:buffer";
@@ -48,10 +50,7 @@ const CONTENT_TYPE_EXTENSION = Object.freeze({
   "application/vnd.apple.installer+xml": ".pkg",
 } as const);
 
-class S3ReleaseArtifactStoreError
-  extends Error
-  implements ReleaseArtifactStoreFailure
-{
+class S3ReleaseArtifactStoreError extends Error implements ReleaseArtifactStoreFailure {
   override readonly name = "S3ReleaseArtifactStoreError";
 
   constructor(
@@ -85,9 +84,7 @@ async function* streamUploadChunks(
 function toS3UploadBody(
   body: ImmutableArtifactUpload["body"],
 ): NonNullable<PutObjectCommandInput["Body"]> {
-  return body instanceof Uint8Array
-    ? body
-    : Readable.from(streamUploadChunks(body));
+  return body instanceof Uint8Array ? body : Readable.from(streamUploadChunks(body));
 }
 
 function hasControlCharacters(value: string): boolean {
@@ -101,16 +98,9 @@ function hasControlCharacters(value: string): boolean {
 function validateConfig(config: S3ReleaseArtifactStoreConfig): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]{1,61}[A-Za-z0-9]$/u.test(config.bucket))
     throw new Error("Invalid artifact bucket name");
-  if (
-    config.region.length < 1 ||
-    config.region.length > 64 ||
-    hasControlCharacters(config.region)
-  )
+  if (config.region.length < 1 || config.region.length > 64 || hasControlCharacters(config.region))
     throw new Error("Invalid artifact region");
-  if (
-    config.expectedBucketOwner !== undefined &&
-    !/^\d{12}$/u.test(config.expectedBucketOwner)
-  )
+  if (config.expectedBucketOwner !== undefined && !/^\d{12}$/u.test(config.expectedBucketOwner))
     throw new Error("Invalid expected bucket owner");
   if (config.serverSideEncryption === "aws:kms" && !config.kmsKeyId)
     throw new Error("KMS encryption requires a key ID");
@@ -131,9 +121,7 @@ function validateConfig(config: S3ReleaseArtifactStoreConfig): void {
     endpoint.hostname === "localhost";
   const protocolAllowed =
     endpoint.protocol === "https:" ||
-    (config.allowInsecureLoopbackEndpoint === true &&
-      isLoopback &&
-      endpoint.protocol === "http:");
+    (config.allowInsecureLoopbackEndpoint === true && isLoopback && endpoint.protocol === "http:");
   if (
     !protocolAllowed ||
     endpoint.username !== "" ||
@@ -163,9 +151,7 @@ function validateAddress(address: StoredArtifactAddress): void {
   }
 }
 
-function validateUploadIdentity(
-  identity: ImmutableArtifactUpload["identity"],
-): void {
+function validateUploadIdentity(identity: ImmutableArtifactUpload["identity"]): void {
   const expectedKey = buildImmutableArtifactKey(
     "stable",
     identity.metadata.version,
@@ -218,17 +204,12 @@ function validateReturnedRange(
   output: GetObjectCommandOutput,
   requested: ArtifactByteRange | undefined,
 ): number {
-  const declaredSize = Number(
-    output.Metadata?.[S3_METADATA_KEYS.sizeBytes] ?? Number.NaN,
-  );
+  const declaredSize = Number(output.Metadata?.[S3_METADATA_KEYS.sizeBytes] ?? Number.NaN);
   if (!Number.isSafeInteger(declaredSize) || declaredSize < 1) {
     throw new S3ReleaseArtifactStoreError("invalid_response");
   }
   if (requested === undefined) {
-    if (
-      output.ContentRange !== undefined ||
-      output.ContentLength !== declaredSize
-    )
+    if (output.ContentRange !== undefined || output.ContentLength !== declaredSize)
       throw new S3ReleaseArtifactStoreError("invalid_response");
     return declaredSize;
   }
@@ -305,9 +286,7 @@ function normalizeMetadata(
     ...(metadata[S3_METADATA_KEYS.sha256] === undefined
       ? {}
       : { sha256: metadata[S3_METADATA_KEYS.sha256] }),
-    ...(output.ChecksumSHA256 === undefined
-      ? {}
-      : { checksumSha256Base64: output.ChecksumSHA256 }),
+    ...(output.ChecksumSHA256 === undefined ? {} : { checksumSha256Base64: output.ChecksumSHA256 }),
     ...(output.ETag === undefined ? {} : { etag: output.ETag }),
     ...(metadata[S3_METADATA_KEYS.releaseId] === undefined
       ? {}
@@ -315,9 +294,7 @@ function normalizeMetadata(
     ...(metadata[S3_METADATA_KEYS.releaseVersion] === undefined
       ? {}
       : { releaseVersion: metadata[S3_METADATA_KEYS.releaseVersion] }),
-    ...(output.LastModified === undefined
-      ? {}
-      : { lastModified: output.LastModified }),
+    ...(output.LastModified === undefined ? {} : { lastModified: output.LastModified }),
   });
 }
 
@@ -326,10 +303,7 @@ function mapS3Failure(error: unknown): S3ReleaseArtifactStoreError {
   if (error instanceof S3ServiceException) {
     if (error.$metadata.httpStatusCode === 404 || error.name === "NoSuchKey")
       return new S3ReleaseArtifactStoreError("not_found", { cause: error });
-    if (
-      error.$metadata.httpStatusCode === 409 ||
-      error.$metadata.httpStatusCode === 412
-    )
+    if (error.$metadata.httpStatusCode === 409 || error.$metadata.httpStatusCode === 412)
       return new S3ReleaseArtifactStoreError("precondition_failed", {
         cause: error,
       });
@@ -357,9 +331,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
       new S3Client({
         region: config.region,
         ...(config.endpoint === undefined ? {} : { endpoint: config.endpoint }),
-        ...(config.forcePathStyle === undefined
-          ? {}
-          : { forcePathStyle: config.forcePathStyle }),
+        ...(config.forcePathStyle === undefined ? {} : { forcePathStyle: config.forcePathStyle }),
       });
   }
 
@@ -402,8 +374,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
             : { ExpectedBucketOwner: this.config.expectedBucketOwner }),
         }),
       );
-      if (output.Body === undefined)
-        throw new S3ReleaseArtifactStoreError("invalid_response");
+      if (output.Body === undefined) throw new S3ReleaseArtifactStoreError("invalid_response");
       const totalSizeBytes = validateReturnedRange(output, range);
       validateDeclaredMetadata(output, totalSizeBytes);
       const metadata = normalizeMetadata(address, output);
@@ -417,9 +388,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
     }
   }
 
-  async putImmutable(
-    upload: ImmutableArtifactUpload,
-  ): Promise<StoredArtifactMetadata> {
+  async putImmutable(upload: ImmutableArtifactUpload): Promise<StoredArtifactMetadata> {
     const identity = upload.identity;
     validateUploadIdentity(identity);
     if (
@@ -436,9 +405,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
         Body: toS3UploadBody(upload.body),
         ContentLength: identity.sizeBytes,
         ContentType: identity.contentType,
-        ContentDisposition: expectedArtifactContentDisposition(
-          identity.fileName,
-        ),
+        ContentDisposition: expectedArtifactContentDisposition(identity.fileName),
         CacheControl: "private, no-store, max-age=0, must-revalidate",
         ChecksumSHA256: sha256HexToBase64(identity.sha256),
         IfNoneMatch: "*",
@@ -452,9 +419,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
         ...(this.config.serverSideEncryption === undefined
           ? {}
           : { ServerSideEncryption: this.config.serverSideEncryption }),
-        ...(this.config.kmsKeyId === undefined
-          ? {}
-          : { SSEKMSKeyId: this.config.kmsKeyId }),
+        ...(this.config.kmsKeyId === undefined ? {} : { SSEKMSKeyId: this.config.kmsKeyId }),
         ...(this.config.expectedBucketOwner === undefined
           ? {}
           : { ExpectedBucketOwner: this.config.expectedBucketOwner }),
@@ -507,9 +472,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
         Key: identity.objectKey,
         VersionId: identity.objectVersionId,
         ResponseContentType: identity.contentType,
-        ResponseContentDisposition: expectedArtifactContentDisposition(
-          identity.fileName,
-        ),
+        ResponseContentDisposition: expectedArtifactContentDisposition(identity.fileName),
         ResponseCacheControl: "private, no-store, max-age=0, must-revalidate",
         ...(this.config.expectedBucketOwner === undefined
           ? {}
@@ -530,9 +493,7 @@ export class S3ReleaseArtifactStore implements ReleaseArtifactAccess {
       }
       return Object.freeze({
         url,
-        expiresAt: new Date(
-          this.now().getTime() + options.expiresInSeconds * 1_000,
-        ),
+        expiresAt: new Date(this.now().getTime() + options.expiresInSeconds * 1_000),
       });
     } catch (error) {
       throw mapS3Failure(error);

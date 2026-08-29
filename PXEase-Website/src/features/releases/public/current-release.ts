@@ -2,10 +2,7 @@ import {
   selectCurrentPublicRelease,
   type ReleaseCatalogueSnapshot,
 } from "../domain/release-selection";
-import type {
-  MacArchitecture,
-  ReleaseManifest,
-} from "../domain/release-manifest";
+import type { MacArchitecture, ReleaseManifest } from "../domain/release-manifest";
 
 export const PUBLIC_RELEASE_STATES = [
   "prelaunch",
@@ -96,13 +93,9 @@ export type PublicReleaseDTO =
     }>
   | Readonly<{ state: "degraded"; retryAfterSeconds?: number }>;
 
-export function toPublicReleaseMetadata(
-  manifest: ReleaseManifest,
-): PublicReleaseMetadata {
+export function toPublicReleaseMetadata(manifest: ReleaseManifest): PublicReleaseMetadata {
   if (manifest.publishedAt === undefined || manifest.evidence === undefined) {
-    throw new Error(
-      "Only a validated published release can be exposed publicly",
-    );
+    throw new Error("Only a validated published release can be exposed publicly");
   }
   const evidence = manifest.evidence;
   return Object.freeze({
@@ -148,9 +141,7 @@ export function toPublicReleaseMetadata(
         installed: evidence.installation.installed,
         launched: evidence.installation.launched,
         testedTargets: Object.freeze(
-          evidence.installation.testedTargets.map((target) =>
-            Object.freeze({ ...target }),
-          ),
+          evidence.installation.testedTargets.map((target) => Object.freeze({ ...target })),
         ),
       }),
       malwareScan: Object.freeze({
@@ -164,14 +155,10 @@ export function toPublicReleaseMetadata(
 }
 
 /** Selects only an explicit validated current pointer; malformed data degrades rather than disappearing. */
-export function getCurrentPublicRelease(
-  snapshot: ReleaseCatalogueSnapshot,
-): PublicReleaseDTO {
+export function getCurrentPublicRelease(snapshot: ReleaseCatalogueSnapshot): PublicReleaseDTO {
   const selected = selectCurrentPublicRelease(snapshot);
-  if (selected.state === "prelaunch")
-    return Object.freeze({ state: "prelaunch" });
-  if (selected.state === "degraded")
-    return Object.freeze({ state: "degraded" });
+  if (selected.state === "prelaunch") return Object.freeze({ state: "prelaunch" });
+  if (selected.state === "degraded") return Object.freeze({ state: "degraded" });
 
   const release = toPublicReleaseMetadata(selected.manifest);
   if (selected.manifest.state === "paused") {

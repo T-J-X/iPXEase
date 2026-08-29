@@ -22,8 +22,7 @@ describe("canonical W03 release-state notice integration", () => {
       new Date("2026-08-29T11:01:00.000Z"),
     );
     expect(decision.state).toBe("verified");
-    if (decision.state !== "verified")
-      throw new Error("Synthetic notice was not verified");
+    if (decision.state !== "verified") throw new Error("Synthetic notice was not verified");
     expect(decision.value.notice.copy.heading).toContain("IPXEase");
     expect(decision.value.notice.seo.index).toBe(false);
     await expect(

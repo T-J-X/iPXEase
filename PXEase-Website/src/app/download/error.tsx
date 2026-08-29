@@ -9,9 +9,7 @@ export default function DownloadError(props: Readonly<{ reset: () => void }>) {
     <main id="main-content">
       <PageContainer>
         <Notice
-          action={
-            <PrimaryButton onClick={props.reset}>Try again</PrimaryButton>
-          }
+          action={<PrimaryButton onClick={props.reset}>Try again</PrimaryButton>}
           live="assertive"
           title="Release status is temporarily unavailable"
           tone="warning"

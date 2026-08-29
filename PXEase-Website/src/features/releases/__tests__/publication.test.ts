@@ -32,8 +32,7 @@ class FakeReleaseCommandStore implements ReleaseCommandStore {
   revokedGrantReleaseIds: string[] = [];
 
   constructor(...releases: ReleaseManifest[]) {
-    for (const release of releases)
-      this.releases.set(release.releaseId, release);
+    for (const release of releases) this.releases.set(release.releaseId, release);
   }
 
   async getById(releaseId: string): Promise<ReleaseManifest | null> {
@@ -46,8 +45,7 @@ class FakeReleaseCommandStore implements ReleaseCommandStore {
     const current = this.releases.get(input.manifest.releaseId);
     if (current?.revision !== input.expectedRevision) return "conflict";
     this.releases.set(input.manifest.releaseId, input.manifest);
-    if (input.setCurrentReleaseId !== undefined)
-      this.currentReleaseId = input.setCurrentReleaseId;
+    if (input.setCurrentReleaseId !== undefined) this.currentReleaseId = input.setCurrentReleaseId;
     if (input.revokeActiveDownloadGrants)
       this.revokedGrantReleaseIds.push(input.manifest.releaseId);
     this.audits.push(input.audit);
@@ -58,9 +56,7 @@ class FakeReleaseCommandStore implements ReleaseCommandStore {
     input: Parameters<ReleaseCommandStore["commitRollback"]>[0],
   ): Promise<"committed" | "conflict"> {
     const current = this.releases.get(input.plan.releaseToDeactivate.releaseId);
-    const predecessor = this.releases.get(
-      input.plan.releaseToRestore.releaseId,
-    );
+    const predecessor = this.releases.get(input.plan.releaseToRestore.releaseId);
     if (
       this.currentReleaseId !== input.expectedCurrentReleaseId ||
       current?.revision !== input.expectedCurrentRevision ||
@@ -68,18 +64,10 @@ class FakeReleaseCommandStore implements ReleaseCommandStore {
     ) {
       return "conflict";
     }
-    this.releases.set(
-      input.plan.releaseToDeactivate.releaseId,
-      input.plan.releaseToDeactivate,
-    );
-    this.releases.set(
-      input.plan.releaseToRestore.releaseId,
-      input.plan.releaseToRestore,
-    );
+    this.releases.set(input.plan.releaseToDeactivate.releaseId, input.plan.releaseToDeactivate);
+    this.releases.set(input.plan.releaseToRestore.releaseId, input.plan.releaseToRestore);
     this.currentReleaseId = input.plan.newCurrentReleaseId;
-    this.revokedGrantReleaseIds.push(
-      input.revokeActiveDownloadGrantsForReleaseId,
-    );
+    this.revokedGrantReleaseIds.push(input.revokeActiveDownloadGrantsForReleaseId);
     this.audits.push(input.audit);
     return "committed";
   }
@@ -130,10 +118,7 @@ describe("release publication commands", () => {
     const artifacts = new FakeReleaseArtifactAccess(() => NOW);
     artifacts.seed(candidate.artifact, TEST_ARTIFACT_BYTES);
 
-    const result = await publishRelease(
-      command(candidate),
-      dependencies(store, artifacts),
-    );
+    const result = await publishRelease(command(candidate), dependencies(store, artifacts));
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("Synthetic publication was rejected");
     expect(result.manifest.state).toBe("available");
@@ -149,21 +134,18 @@ describe("release publication commands", () => {
   it.each([
     ["missing", "evidence_gate_failed"],
     ["digest_mismatch", "evidence_gate_failed"],
-  ] as const)(
-    "blocks publication when retained evidence is %s",
-    async (evidence, reason) => {
-      const candidate = createCandidateReleaseFixture();
-      const store = new FakeReleaseCommandStore(candidate);
-      const artifacts = new FakeReleaseArtifactAccess(() => NOW);
-      artifacts.seed(candidate.artifact, TEST_ARTIFACT_BYTES);
-      const result = await publishRelease(
-        command(candidate),
-        dependencies(store, artifacts, { evidence }),
-      );
-      expect(result).toEqual({ ok: false, reason });
-      expect(store.currentReleaseId).toBeNull();
-    },
-  );
+  ] as const)("blocks publication when retained evidence is %s", async (evidence, reason) => {
+    const candidate = createCandidateReleaseFixture();
+    const store = new FakeReleaseCommandStore(candidate);
+    const artifacts = new FakeReleaseArtifactAccess(() => NOW);
+    artifacts.seed(candidate.artifact, TEST_ARTIFACT_BYTES);
+    const result = await publishRelease(
+      command(candidate),
+      dependencies(store, artifacts, { evidence }),
+    );
+    expect(result).toEqual({ ok: false, reason });
+    expect(store.currentReleaseId).toBeNull();
+  });
 
   it("blocks publication when the approved W03 release content does not match", async () => {
     const candidate = createCandidateReleaseFixture();
@@ -171,10 +153,7 @@ describe("release publication commands", () => {
     const artifacts = new FakeReleaseArtifactAccess(() => NOW);
     artifacts.seed(candidate.artifact, TEST_ARTIFACT_BYTES);
     await expect(
-      publishRelease(
-        command(candidate),
-        dependencies(store, artifacts, { content: "mismatch" }),
-      ),
+      publishRelease(command(candidate), dependencies(store, artifacts, { content: "mismatch" })),
     ).resolves.toEqual({ ok: false, reason: "content_gate_failed" });
     expect(store.currentReleaseId).toBeNull();
   });
@@ -183,12 +162,9 @@ describe("release publication commands", () => {
     const candidate = createCandidateReleaseFixture();
     const store = new FakeReleaseCommandStore(candidate);
     const missingArtifacts = new FakeReleaseArtifactAccess(() => NOW);
-    expect(
-      await publishRelease(
-        command(candidate),
-        dependencies(store, missingArtifacts),
-      ),
-    ).toEqual({ ok: false, reason: "dependency_unavailable" });
+    expect(await publishRelease(command(candidate), dependencies(store, missingArtifacts))).toEqual(
+      { ok: false, reason: "dependency_unavailable" },
+    );
 
     const substituted = new FakeReleaseArtifactAccess(() => NOW);
     substituted.seed(
@@ -237,9 +213,7 @@ describe("release publication commands", () => {
       ),
     ).toEqual({ ok: false, reason: "access_denied" });
     expect(store.releases.get(candidate.releaseId)?.state).toBe("candidate");
-    expect(store.audits).toContainEqual(
-      expect.objectContaining({ outcome: "denied" }),
-    );
+    expect(store.audits).toContainEqual(expect.objectContaining({ outcome: "denied" }));
   });
 
   it("enforces optimistic revisions", async () => {
@@ -300,9 +274,7 @@ describe("pause, recall and rollback commands", () => {
         dependencies(pauseStore, artifacts, { notice: "missing" }),
       ),
     ).resolves.toEqual({ ok: false, reason: "content_gate_failed" });
-    expect(pauseStore.releases.get(available.releaseId)?.state).toBe(
-      "available",
-    );
+    expect(pauseStore.releases.get(available.releaseId)?.state).toBe("available");
 
     const recallStore = new FakeReleaseCommandStore(available);
     await expect(
@@ -315,9 +287,7 @@ describe("pause, recall and rollback commands", () => {
         dependencies(recallStore, artifacts, { notice: "mismatch" }),
       ),
     ).resolves.toEqual({ ok: false, reason: "content_gate_failed" });
-    expect(recallStore.releases.get(available.releaseId)?.state).toBe(
-      "available",
-    );
+    expect(recallStore.releases.get(available.releaseId)?.state).toBe("available");
   });
 
   it("atomically restores an approved predecessor and revokes current grants", async () => {

@@ -1,3 +1,5 @@
+// cspell:words dtos
+
 import "server-only";
 
 import { getDownloadEntitlement } from "@/features/licensing/public/get-download-entitlement";
@@ -28,9 +30,7 @@ function mapIneligibleReason(
   return "no-entitlement";
 }
 
-function mapEligible(
-  entitlement: PrincipalDownloadEntitlement,
-): DownloadEntitlementDecision {
+function mapEligible(entitlement: PrincipalDownloadEntitlement): DownloadEntitlementDecision {
   const compatibility = entitlement.compatibility;
   const productCodes = compatibility.productCodes;
   const channels = compatibility.releaseChannels;
@@ -116,13 +116,10 @@ export async function getCurrentDownloadEntitlementDecision(): Promise<DownloadE
   }
   const entitlement = result.data.entitlement;
   if (entitlement.decision === "eligible") return mapEligible(entitlement);
-  if (entitlement.decision === "degraded")
-    return Object.freeze({ state: "degraded" });
+  if (entitlement.decision === "degraded") return Object.freeze({ state: "degraded" });
   return Object.freeze({
     state: "ineligible",
     reason:
-      entitlement.decision === "revoked"
-        ? "revoked"
-        : mapIneligibleReason(entitlement.reason),
+      entitlement.decision === "revoked" ? "revoked" : mapIneligibleReason(entitlement.reason),
   });
 }

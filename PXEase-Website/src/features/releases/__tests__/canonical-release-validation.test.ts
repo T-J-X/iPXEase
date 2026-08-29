@@ -1,4 +1,5 @@
-/* oxlint-disable typescript/no-unsafe-type-assertion, typescript/no-unnecessary-type-assertion */
+/* oxlint-disable typescript/no-unsafe-type-assertion */
+// cspell:words diskimage TEAMTEST
 
 import { describe, expect, it } from "vitest";
 
@@ -39,8 +40,7 @@ function canonicalManifestFixture(): ReleaseManifestDto {
     artifacts: [
       {
         id: "00000000-0000-4000-8000-000000000019",
-        immutableObjectKey:
-          "releases/stable/1.0.0/" + HASH_A + "/IPXEase-1.0.0.dmg",
+        immutableObjectKey: "releases/stable/1.0.0/" + HASH_A + "/IPXEase-1.0.0.dmg",
         versionId: "object-version-test",
         artifactKind: "dmg",
         fileName: "IPXEase-1.0.0.dmg",
@@ -222,99 +222,96 @@ function matchingCatalogueFixture() {
   const internalEvidence = internal.evidence!;
   const baseCanonical = canonicalManifestFixture();
   const baseArtifact = baseCanonical.artifacts[0]!;
-  const evidence = baseArtifact.evidence.flatMap<unknown>(
-    (entry): unknown[] => {
-      if (entry.kind === "clean_machine_install_launch_passed") return [];
-      if (entry.kind === "artifact_digest_verified") {
-        return [{ ...entry, details: { sha256: internal.artifact.sha256 } }];
-      }
-      if (entry.kind === "build_provenance_verified") {
-        return [
-          {
-            ...entry,
-            evidenceReference: internalEvidence.build.reference.path,
-            evidenceDigest: internalEvidence.build.reference.sha256,
-          },
-        ];
-      }
-      if (entry.kind === "architecture_binding_verified") {
-        return [
-          {
-            ...entry,
-            evidenceReference: internalEvidence.architecture.reference.path,
-            evidenceDigest: internalEvidence.architecture.reference.sha256,
-          },
-        ];
-      }
-      if (entry.kind === "code_signature_verified") {
-        return [
-          {
-            ...entry,
-            evidenceReference: internalEvidence.signing.reference.path,
-            evidenceDigest: internalEvidence.signing.reference.sha256,
-            details: {
-              developerIdApplication: internalEvidence.signing.identity,
-              teamId: internalEvidence.signing.teamId,
-              designatedRequirement:
-                internalEvidence.signing.designatedRequirement,
-              hardenedRuntime: true,
-              secureTimestamp: true,
-              nestedCodeVerified: true,
-            },
-          },
-        ];
-      }
-      if (entry.kind === "notarization_verified") {
-        return [
-          {
-            ...entry,
-            evidenceReference: internalEvidence.notarization.reference.path,
-            evidenceDigest: internalEvidence.notarization.reference.sha256,
-            details: {
-              submissionId: internalEvidence.notarization.submissionId,
-              logDigest: internalEvidence.notarization.logSha256,
-              ticketDigest: HASH_C,
-              stapled: true,
-            },
-          },
-        ];
-      }
-      if (entry.kind === "gatekeeper_verified") {
-        return [
-          {
-            ...entry,
-            evidenceReference: internalEvidence.gatekeeper.reference.path,
-            evidenceDigest: internalEvidence.gatekeeper.reference.sha256,
-          },
-        ];
-      }
-      if (entry.kind === "sparkle_update_verified") {
-        return [
-          {
-            ...entry,
-            evidenceReference: internalEvidence.sparkle.reference.path,
-            evidenceDigest: internalEvidence.sparkle.reference.sha256,
-            details: {
-              sparkleVersion: internalEvidence.sparkle.frameworkVersion,
-              appcastDigest: internalEvidence.sparkle.appcastSha256,
-              enclosureEd25519Signature: internalEvidence.sparkle.edSignature,
-            },
-          },
-        ];
-      }
+  const evidence = baseArtifact.evidence.flatMap<unknown>((entry): unknown[] => {
+    if (entry.kind === "clean_machine_install_launch_passed") return [];
+    if (entry.kind === "artifact_digest_verified") {
+      return [{ ...entry, details: { sha256: internal.artifact.sha256 } }];
+    }
+    if (entry.kind === "build_provenance_verified") {
       return [
         {
           ...entry,
-          evidenceReference: internalEvidence.malwareScan.reference.path,
-          evidenceDigest: internalEvidence.malwareScan.reference.sha256,
+          evidenceReference: internalEvidence.build.reference.path,
+          evidenceDigest: internalEvidence.build.reference.sha256,
+        },
+      ];
+    }
+    if (entry.kind === "architecture_binding_verified") {
+      return [
+        {
+          ...entry,
+          evidenceReference: internalEvidence.architecture.reference.path,
+          evidenceDigest: internalEvidence.architecture.reference.sha256,
+        },
+      ];
+    }
+    if (entry.kind === "code_signature_verified") {
+      return [
+        {
+          ...entry,
+          evidenceReference: internalEvidence.signing.reference.path,
+          evidenceDigest: internalEvidence.signing.reference.sha256,
           details: {
-            ...entry.details,
-            engine: internalEvidence.malwareScan.engine,
+            developerIdApplication: internalEvidence.signing.identity,
+            teamId: internalEvidence.signing.teamId,
+            designatedRequirement: internalEvidence.signing.designatedRequirement,
+            hardenedRuntime: true,
+            secureTimestamp: true,
+            nestedCodeVerified: true,
           },
         },
       ];
-    },
-  ) as unknown as ReleaseEvidenceDto[];
+    }
+    if (entry.kind === "notarization_verified") {
+      return [
+        {
+          ...entry,
+          evidenceReference: internalEvidence.notarization.reference.path,
+          evidenceDigest: internalEvidence.notarization.reference.sha256,
+          details: {
+            submissionId: internalEvidence.notarization.submissionId,
+            logDigest: internalEvidence.notarization.logSha256,
+            ticketDigest: HASH_C,
+            stapled: true,
+          },
+        },
+      ];
+    }
+    if (entry.kind === "gatekeeper_verified") {
+      return [
+        {
+          ...entry,
+          evidenceReference: internalEvidence.gatekeeper.reference.path,
+          evidenceDigest: internalEvidence.gatekeeper.reference.sha256,
+        },
+      ];
+    }
+    if (entry.kind === "sparkle_update_verified") {
+      return [
+        {
+          ...entry,
+          evidenceReference: internalEvidence.sparkle.reference.path,
+          evidenceDigest: internalEvidence.sparkle.reference.sha256,
+          details: {
+            sparkleVersion: internalEvidence.sparkle.frameworkVersion,
+            appcastDigest: internalEvidence.sparkle.appcastSha256,
+            enclosureEd25519Signature: internalEvidence.sparkle.edSignature,
+          },
+        },
+      ];
+    }
+    return [
+      {
+        ...entry,
+        evidenceReference: internalEvidence.malwareScan.reference.path,
+        evidenceDigest: internalEvidence.malwareScan.reference.sha256,
+        details: {
+          ...entry.details,
+          engine: internalEvidence.malwareScan.engine,
+        },
+      },
+    ];
+  }) as unknown as ReleaseEvidenceDto[];
   evidence.push(
     ...(internalEvidence.installation.testedTargets.map((target) => ({
       kind: "clean_machine_install_launch_passed" as const,
@@ -351,9 +348,10 @@ function matchingCatalogueFixture() {
         sizeBytes: BigInt(internal.artifact.sizeBytes),
         contentType: internal.artifact.contentType,
         sha256: internal.artifact.sha256,
-        architectureBindings: internal.artifact.architectures.map(
-          (architecture) => ({ architecture, sha256: HASH_B }),
-        ),
+        architectureBindings: internal.artifact.architectures.map((architecture) => ({
+          architecture,
+          sha256: HASH_B,
+        })),
         provenance: {
           ...baseArtifact.provenance,
           sourceCommit: internalEvidence.build.sourceCommit,
@@ -422,9 +420,7 @@ describe("canonical W05 release validation", () => {
         evidence: artifact.evidence.toReversed(),
       })),
     } as unknown as ReleaseManifestDto;
-    expect(computeCanonicalReleaseManifestDigest(reordered)).toBe(
-      manifest.manifestDigest,
-    );
+    expect(computeCanonicalReleaseManifestDigest(reordered)).toBe(manifest.manifestDigest);
   });
 
   it("rejects claim substitution, approval substitution and missing hardening targets", () => {
@@ -444,9 +440,7 @@ describe("canonical W05 release validation", () => {
       validateCanonicalReleaseManifest({
         ...manifest,
         approvals: manifest.approvals.map((approval, index) =>
-          index === 0
-            ? { ...approval, approvedManifestDigest: HASH_C }
-            : approval,
+          index === 0 ? { ...approval, approvedManifestDigest: HASH_C } : approval,
         ),
       } as unknown as ReleaseManifestDto),
     ).toEqual(
@@ -500,9 +494,7 @@ describe("canonical W05 release validation", () => {
       manifestDigest: manifest.manifestDigest,
       updatedAt: "2026-08-29T10:00:00.000Z",
     } as CurrentReleaseCatalogueDto;
-    expect(validateCanonicalCurrentReleaseCatalogue(catalogue).valid).toBe(
-      true,
-    );
+    expect(validateCanonicalCurrentReleaseCatalogue(catalogue).valid).toBe(true);
     expect(
       validateCanonicalCurrentReleaseCatalogue({
         ...catalogue,

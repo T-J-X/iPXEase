@@ -48,9 +48,7 @@ interface MutableFixture extends Record<string, unknown> {
 }
 
 function mutableFixture(): MutableFixture {
-  return structuredClone(
-    createCandidateReleaseFixture(),
-  ) as unknown as MutableFixture;
+  return structuredClone(createCandidateReleaseFixture()) as unknown as MutableFixture;
 }
 
 const manifestFailureCases: readonly Readonly<
@@ -134,16 +132,14 @@ const manifestFailureCases: readonly Readonly<
   [
     "same release and security reviewer",
     (value) => {
-      value.evidence!.approval.securityReviewerId =
-        value.evidence!.approval.releaseReviewerId;
+      value.evidence!.approval.securityReviewerId = value.evidence!.approval.releaseReviewerId;
     },
     "inconsistent_release_evidence",
   ],
   [
-    "credentialled appcast",
+    "credential-bearing appcast",
     (value) => {
-      value.evidence!.sparkle.appcastUrl =
-        "https://user:secret@updates.ipxease.test/appcast.xml";
+      value.evidence!.sparkle.appcastUrl = "https://user:secret@updates.ipxease.test/appcast.xml";
     },
     "invalid_format",
   ],
@@ -151,12 +147,8 @@ const manifestFailureCases: readonly Readonly<
 
 describe("release manifest publication gate", () => {
   it("accepts complete synthetic candidate and available fixtures", () => {
-    expect(validateReleaseManifest(createCandidateReleaseFixture()).valid).toBe(
-      true,
-    );
-    expect(validateReleaseManifest(createAvailableReleaseFixture()).valid).toBe(
-      true,
-    );
+    expect(validateReleaseManifest(createCandidateReleaseFixture()).valid).toBe(true);
+    expect(validateReleaseManifest(createAvailableReleaseFixture()).valid).toBe(true);
   });
 
   it.each(manifestFailureCases)("rejects %s", (_name, mutate, expectedCode) => {
@@ -164,11 +156,8 @@ describe("release manifest publication gate", () => {
     mutate(fixture);
     const result = validateReleaseManifest(fixture);
     expect(result.valid).toBe(false);
-    if (result.valid)
-      throw new Error("Synthetic invalid manifest was accepted");
-    expect(result.issues.some((issue) => issue.code === expectedCode)).toBe(
-      true,
-    );
+    if (result.valid) throw new Error("Synthetic invalid manifest was accepted");
+    expect(result.issues.some((issue) => issue.code === expectedCode)).toBe(true);
   });
 
   it("rejects unknown manifest fields instead of silently accepting drift", () => {
@@ -177,21 +166,15 @@ describe("release manifest publication gate", () => {
     const result = validateReleaseManifest(fixture);
     expect(result.valid).toBe(false);
     if (result.valid) throw new Error("Manifest field drift was accepted");
-    expect(result.issues).toContainEqual(
-      expect.objectContaining({ code: "unknown_field" }),
-    );
+    expect(result.issues).toContainEqual(expect.objectContaining({ code: "unknown_field" }));
   });
 });
 
 describe("release state machine", () => {
   it("publishes only a fully evidenced candidate", () => {
-    const available = transitionRelease(
-      createCandidateReleaseFixture(),
-      "available",
-      {
-        at: "2026-08-29T10:30:00.000Z",
-      },
-    );
+    const available = transitionRelease(createCandidateReleaseFixture(), "available", {
+      at: "2026-08-29T10:30:00.000Z",
+    });
     expect(available.state).toBe("available");
     expect(available.revision).toBe(2);
     expect(available.publishedAt).toBe("2026-08-29T10:30:00.000Z");
@@ -282,9 +265,9 @@ describe("explicit current and compatibility selection", () => {
       state: "degraded",
       reason: "missing_current_release",
     });
-    expect(
-      selectCurrentPublicRelease({ currentReleaseId: null, manifests: [] }),
-    ).toEqual({ state: "prelaunch" });
+    expect(selectCurrentPublicRelease({ currentReleaseId: null, manifests: [] })).toEqual({
+      state: "prelaunch",
+    });
   });
 
   it("selects the newest compatible approved release no later than current", () => {

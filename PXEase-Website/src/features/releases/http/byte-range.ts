@@ -1,3 +1,5 @@
+// cspell:words unsatisfiable
+
 export type ByteRangeDecision =
   | Readonly<{ state: "full" }>
   | Readonly<{
@@ -16,10 +18,7 @@ const MAX_RANGE_HEADER_LENGTH = 128;
  * Parses the single byte range supported by S3 GetObject. Multi-range input is
  * rejected instead of being silently reinterpreted.
  */
-export function parseSingleByteRange(
-  header: string | null,
-  totalSize: number,
-): ByteRangeDecision {
+export function parseSingleByteRange(header: string | null, totalSize: number): ByteRangeDecision {
   if (header === null) return Object.freeze({ state: "full" });
   if (
     !Number.isSafeInteger(totalSize) ||
@@ -34,8 +33,7 @@ export function parseSingleByteRange(
   if (match === null) return Object.freeze({ state: "invalid" });
   const rawStart = match[1] ?? "";
   const rawEnd = match[2] ?? "";
-  if (rawStart === "" && rawEnd === "")
-    return Object.freeze({ state: "invalid" });
+  if (rawStart === "" && rawEnd === "") return Object.freeze({ state: "invalid" });
 
   let start: number;
   let end: number;
@@ -47,8 +45,7 @@ export function parseSingleByteRange(
     end = totalSize - 1;
   } else {
     start = Number(rawStart);
-    if (!Number.isSafeInteger(start) || start < 0)
-      return Object.freeze({ state: "invalid" });
+    if (!Number.isSafeInteger(start) || start < 0) return Object.freeze({ state: "invalid" });
     if (start >= totalSize)
       return Object.freeze({
         state: "unsatisfiable",
@@ -58,8 +55,7 @@ export function parseSingleByteRange(
       end = totalSize - 1;
     } else {
       end = Number(rawEnd);
-      if (!Number.isSafeInteger(end) || end < start)
-        return Object.freeze({ state: "invalid" });
+      if (!Number.isSafeInteger(end) || end < start) return Object.freeze({ state: "invalid" });
       end = Math.min(end, totalSize - 1);
     }
   }
@@ -79,8 +75,7 @@ export function shouldApplyRequestedRange(
   lastModified?: Date,
 ): boolean {
   if (ifRange === null) return true;
-  if (ifRange.startsWith('"') && !ifRange.startsWith("W/"))
-    return ifRange === currentEtag;
+  if (ifRange.startsWith('"') && !ifRange.startsWith("W/")) return ifRange === currentEtag;
   const parsedDate = Date.parse(ifRange);
   if (!Number.isFinite(parsedDate) || lastModified === undefined) return false;
   return Math.floor(lastModified.getTime() / 1_000) * 1_000 <= parsedDate;

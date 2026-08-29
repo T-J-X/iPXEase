@@ -1,4 +1,5 @@
 /* oxlint-disable typescript/no-unsafe-type-assertion */
+// cspell:words diskimage
 
 import {
   ARTIFACT_CONTENT_TYPES,
@@ -213,12 +214,7 @@ function validateIsoUtc(
   issues: ManifestValidationIssue[],
 ): void {
   if (value !== undefined && !isIsoUtc(value))
-    issue(
-      issues,
-      "invalid_format",
-      path,
-      "Expected a valid UTC ISO-8601 timestamp.",
-    );
+    issue(issues, "invalid_format", path, "Expected a valid UTC ISO-8601 timestamp.");
 }
 
 function validateOpaqueId(
@@ -227,12 +223,7 @@ function validateOpaqueId(
   issues: ManifestValidationIssue[],
 ): void {
   if (value !== undefined && !OPAQUE_ID_PATTERN.test(value))
-    issue(
-      issues,
-      "invalid_format",
-      path,
-      "Expected a bounded opaque identifier.",
-    );
+    issue(issues, "invalid_format", path, "Expected a bounded opaque identifier.");
 }
 
 function validateSha256(
@@ -241,22 +232,13 @@ function validateSha256(
   issues: ManifestValidationIssue[],
 ): void {
   if (value !== undefined && !SHA256_PATTERN.test(value))
-    issue(
-      issues,
-      "invalid_format",
-      path,
-      "Expected a lowercase SHA-256 digest.",
-    );
+    issue(issues, "invalid_format", path, "Expected a lowercase SHA-256 digest.");
 }
 
 function compareVersions(left: string, right: string): number {
   const leftParts = left.split(".").map(Number);
   const rightParts = right.split(".").map(Number);
-  for (
-    let index = 0;
-    index < Math.max(leftParts.length, rightParts.length);
-    index += 1
-  ) {
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
     const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
     if (difference !== 0) return difference;
   }
@@ -264,8 +246,7 @@ function compareVersions(left: string, right: string): number {
 }
 
 function decodedBase64Length(value: string): number | undefined {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(value) || value.length % 4 !== 0)
-    return undefined;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(value) || value.length % 4 !== 0) return undefined;
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   return (value.length / 4) * 3 - padding;
 }
@@ -335,25 +316,12 @@ function validateArchitectures(
     return undefined;
   }
   if (value.length < 1 || value.length > MAC_ARCHITECTURES.length) {
-    issue(
-      issues,
-      "invalid_value",
-      path,
-      "Expected one or two supported architectures.",
-    );
+    issue(issues, "invalid_value", path, "Expected one or two supported architectures.");
   }
   if (
-    !value.every(
-      (item) =>
-        typeof item === "string" && MAC_ARCHITECTURES.includes(item as never),
-    )
+    !value.every((item) => typeof item === "string" && MAC_ARCHITECTURES.includes(item as never))
   ) {
-    issue(
-      issues,
-      "invalid_value",
-      path,
-      "Only arm64 and x86_64 are valid architecture claims.",
-    );
+    issue(issues, "invalid_value", path, "Only arm64 and x86_64 are valid architecture claims.");
   }
   if (new Set(value).size !== value.length)
     issue(issues, "invalid_value", path, "Architecture claims must be unique.");
@@ -408,10 +376,7 @@ function validateArtifact(
       "Artifact filenames must be trusted single path components.",
     );
   }
-  if (
-    contentType !== undefined &&
-    !ARTIFACT_CONTENT_TYPES.includes(contentType as never)
-  ) {
+  if (contentType !== undefined && !ARTIFACT_CONTENT_TYPES.includes(contentType as never)) {
     issue(
       issues,
       "invalid_value",
@@ -419,10 +384,7 @@ function validateArtifact(
       "Artifact content type is not allowlisted.",
     );
   }
-  if (
-    sizeBytes !== undefined &&
-    (sizeBytes < 1 || sizeBytes > MAX_RELEASE_ARTIFACT_SIZE_BYTES)
-  ) {
+  if (sizeBytes !== undefined && (sizeBytes < 1 || sizeBytes > MAX_RELEASE_ARTIFACT_SIZE_BYTES)) {
     issue(
       issues,
       "invalid_value",
@@ -434,11 +396,7 @@ function validateArtifact(
     fileName !== undefined &&
     contentType !== undefined &&
     ARTIFACT_CONTENT_TYPES.includes(contentType as never) &&
-    !fileName.endsWith(
-      CONTENT_TYPE_EXTENSION[
-        contentType as keyof typeof CONTENT_TYPE_EXTENSION
-      ],
-    )
+    !fileName.endsWith(CONTENT_TYPE_EXTENSION[contentType as keyof typeof CONTENT_TYPE_EXTENSION])
   ) {
     issue(
       issues,
@@ -480,36 +438,11 @@ function validateArtifact(
       `${path}.metadata`,
       issues,
     );
-    const metadataReleaseId = expectString(
-      metadata,
-      "releaseId",
-      `${path}.metadata`,
-      issues,
-    );
-    const metadataVersion = expectString(
-      metadata,
-      "version",
-      `${path}.metadata`,
-      issues,
-    );
-    const metadataSha = expectString(
-      metadata,
-      "sha256",
-      `${path}.metadata`,
-      issues,
-    );
-    const metadataContentType = expectString(
-      metadata,
-      "contentType",
-      `${path}.metadata`,
-      issues,
-    );
-    const metadataSize = expectString(
-      metadata,
-      "sizeBytes",
-      `${path}.metadata`,
-      issues,
-    );
+    const metadataReleaseId = expectString(metadata, "releaseId", `${path}.metadata`, issues);
+    const metadataVersion = expectString(metadata, "version", `${path}.metadata`, issues);
+    const metadataSha = expectString(metadata, "sha256", `${path}.metadata`, issues);
+    const metadataContentType = expectString(metadata, "contentType", `${path}.metadata`, issues);
+    const metadataSize = expectString(metadata, "sizeBytes", `${path}.metadata`, issues);
     if (metadataReleaseId !== manifestIdentity.releaseId)
       issue(
         issues,
@@ -538,9 +471,7 @@ function validateArtifact(
         `${path}.metadata.contentType`,
         "Metadata content type mismatch.",
       );
-    if (
-      metadataSize !== (sizeBytes === undefined ? undefined : String(sizeBytes))
-    )
+    if (metadataSize !== (sizeBytes === undefined ? undefined : String(sizeBytes)))
       issue(
         issues,
         "invalid_identity_binding",
@@ -560,12 +491,7 @@ function validateNotice(
 ): ReleaseStateNotice | undefined {
   const record = expectRecord(value, path, issues);
   if (record === undefined) return undefined;
-  rejectUnknownFields(
-    record,
-    new Set(["noticeId", "changedAt", "reasonCode"]),
-    path,
-    issues,
-  );
+  rejectUnknownFields(record, new Set(["noticeId", "changedAt", "reasonCode"]), path, issues);
   const noticeId = expectString(record, "noticeId", path, issues);
   const changedAt = expectString(record, "changedAt", path, issues);
   const reasonCode = expectString(record, "reasonCode", path, issues);
@@ -654,9 +580,7 @@ function validateEvidence(
       const valueForKey = expectString(build, key, `${path}.build`, issues);
       if (
         valueForKey !== undefined &&
-        (valueForKey.length < 1 ||
-          valueForKey.length > 160 ||
-          hasControlCharacters(valueForKey))
+        (valueForKey.length < 1 || valueForKey.length > 160 || hasControlCharacters(valueForKey))
       ) {
         issue(
           issues,
@@ -683,12 +607,7 @@ function validateEvidence(
       issues,
     );
     if (typeof architecture.universal2 !== "boolean")
-      issue(
-        issues,
-        "invalid_type",
-        `${path}.architecture.universal2`,
-        "Expected a boolean.",
-      );
+      issue(issues, "invalid_type", `${path}.architecture.universal2`, "Expected a boolean.");
     if (
       evidenceArchitectures !== undefined &&
       architecture.universal2 !== (evidenceArchitectures.length === 2)
@@ -728,18 +647,8 @@ function validateEvidence(
         "Ad hoc and development signatures are not release evidence.",
       );
     const teamId = expectString(signing, "teamId", `${path}.signing`, issues);
-    const identity = expectString(
-      signing,
-      "identity",
-      `${path}.signing`,
-      issues,
-    );
-    const requirement = expectString(
-      signing,
-      "designatedRequirement",
-      `${path}.signing`,
-      issues,
-    );
+    const identity = expectString(signing, "identity", `${path}.signing`, issues);
+    const requirement = expectString(signing, "designatedRequirement", `${path}.signing`, issues);
     if (teamId !== undefined && !/^[A-Z0-9]{10}$/u.test(teamId))
       issue(
         issues,
@@ -762,9 +671,7 @@ function validateEvidence(
     }
     if (
       requirement !== undefined &&
-      (requirement.length < 20 ||
-        requirement.length > 2048 ||
-        hasControlCharacters(requirement))
+      (requirement.length < 20 || requirement.length > 2048 || hasControlCharacters(requirement))
     ) {
       issue(
         issues,
@@ -773,27 +680,9 @@ function validateEvidence(
         "Expected a bounded designated requirement.",
       );
     }
-    expectBooleanLiteral(
-      signing,
-      "hardenedRuntime",
-      true,
-      `${path}.signing`,
-      issues,
-    );
-    expectBooleanLiteral(
-      signing,
-      "secureTimestamp",
-      true,
-      `${path}.signing`,
-      issues,
-    );
-    expectBooleanLiteral(
-      signing,
-      "nestedCodeVerified",
-      true,
-      `${path}.signing`,
-      issues,
-    );
+    expectBooleanLiteral(signing, "hardenedRuntime", true, `${path}.signing`, issues);
+    expectBooleanLiteral(signing, "secureTimestamp", true, `${path}.signing`, issues);
+    expectBooleanLiteral(signing, "nestedCodeVerified", true, `${path}.signing`, issues);
   }
 
   const notarization = sectionRecords.notarization;
@@ -819,32 +708,15 @@ function validateEvidence(
         `${path}.notarization.status`,
         "Only an accepted notarization result is publishable.",
       );
-    const submissionId = expectString(
-      notarization,
-      "submissionId",
-      `${path}.notarization`,
-      issues,
-    );
+    const submissionId = expectString(notarization, "submissionId", `${path}.notarization`, issues);
     validateOpaqueId(submissionId, `${path}.notarization.submissionId`, issues);
     validateSha256(
       expectString(notarization, "logSha256", `${path}.notarization`, issues),
       `${path}.notarization.logSha256`,
       issues,
     );
-    expectBooleanLiteral(
-      notarization,
-      "ticketStapled",
-      true,
-      `${path}.notarization`,
-      issues,
-    );
-    expectBooleanLiteral(
-      notarization,
-      "stapleValidated",
-      true,
-      `${path}.notarization`,
-      issues,
-    );
+    expectBooleanLiteral(notarization, "ticketStapled", true, `${path}.notarization`, issues);
+    expectBooleanLiteral(notarization, "stapleValidated", true, `${path}.notarization`, issues);
   }
 
   const gatekeeper = sectionRecords.gatekeeper;
@@ -880,20 +752,12 @@ function validateEvidence(
       `${path}.sparkle`,
       issues,
     );
-    const frameworkVersion = expectString(
-      sparkle,
-      "frameworkVersion",
-      `${path}.sparkle`,
-      issues,
-    );
+    const frameworkVersion = expectString(sparkle, "frameworkVersion", `${path}.sparkle`, issues);
     if (
       frameworkVersion !== undefined &&
       (!SEMVER_PATTERN.test(frameworkVersion) ||
         frameworkVersion.includes("-") ||
-        compareVersions(
-          frameworkVersion.split("-")[0] ?? frameworkVersion,
-          "2.9.6",
-        ) < 0)
+        compareVersions(frameworkVersion.split("-")[0] ?? frameworkVersion, "2.9.6") < 0)
     ) {
       issue(
         issues,
@@ -902,12 +766,7 @@ function validateEvidence(
         "Sparkle must meet the current stable security baseline (2.9.6 or later).",
       );
     }
-    const appcastUrl = expectString(
-      sparkle,
-      "appcastUrl",
-      `${path}.sparkle`,
-      issues,
-    );
+    const appcastUrl = expectString(sparkle, "appcastUrl", `${path}.sparkle`, issues);
     if (appcastUrl !== undefined) {
       try {
         const parsed = new URL(appcastUrl);
@@ -953,12 +812,7 @@ function validateEvidence(
         "Sparkle enclosure length must match the retained artifact.",
       );
     }
-    const signature = expectString(
-      sparkle,
-      "edSignature",
-      `${path}.sparkle`,
-      issues,
-    );
+    const signature = expectString(sparkle, "edSignature", `${path}.sparkle`, issues);
     if (signature !== undefined && decodedBase64Length(signature) !== 64) {
       issue(
         issues,
@@ -984,42 +838,19 @@ function validateEvidence(
       `${path}.installation`,
       issues,
     );
-    expectBooleanLiteral(
-      installation,
-      "cleanMachine",
-      true,
-      `${path}.installation`,
-      issues,
-    );
-    expectBooleanLiteral(
-      installation,
-      "installed",
-      true,
-      `${path}.installation`,
-      issues,
-    );
-    expectBooleanLiteral(
-      installation,
-      "launched",
-      true,
-      `${path}.installation`,
-      issues,
-    );
+    expectBooleanLiteral(installation, "cleanMachine", true, `${path}.installation`, issues);
+    expectBooleanLiteral(installation, "installed", true, `${path}.installation`, issues);
+    expectBooleanLiteral(installation, "launched", true, `${path}.installation`, issues);
     if (!Array.isArray(installation.testedTargets)) {
       issue(
         issues,
-        installation.testedTargets === undefined
-          ? "missing_field"
-          : "invalid_type",
+        installation.testedTargets === undefined ? "missing_field" : "invalid_type",
         `${path}.installation.testedTargets`,
         "Expected tested macOS and architecture targets.",
       );
     } else {
       const targetKeys = new Set<string>();
-      if (
-        installation.testedTargets.length < 1 ||
-        installation.testedTargets.length > 16
-      ) {
+      if (installation.testedTargets.length < 1 || installation.testedTargets.length > 16) {
         issue(
           issues,
           "invalid_value",
@@ -1031,28 +862,10 @@ function validateEvidence(
         const targetPath = `${path}.installation.testedTargets[${index}]`;
         const target = expectRecord(targetValue, targetPath, issues);
         if (target === undefined) continue;
-        rejectUnknownFields(
-          target,
-          new Set(["macOSVersion", "architecture"]),
-          targetPath,
-          issues,
-        );
-        const macOSVersion = expectString(
-          target,
-          "macOSVersion",
-          targetPath,
-          issues,
-        );
-        const targetArchitecture = expectString(
-          target,
-          "architecture",
-          targetPath,
-          issues,
-        );
-        if (
-          macOSVersion !== undefined &&
-          !MACOS_VERSION_PATTERN.test(macOSVersion)
-        ) {
+        rejectUnknownFields(target, new Set(["macOSVersion", "architecture"]), targetPath, issues);
+        const macOSVersion = expectString(target, "macOSVersion", targetPath, issues);
+        const targetArchitecture = expectString(target, "architecture", targetPath, issues);
+        if (macOSVersion !== undefined && !MACOS_VERSION_PATTERN.test(macOSVersion)) {
           issue(
             issues,
             "invalid_format",
@@ -1138,13 +951,7 @@ function validateEvidence(
   if (malwareScan !== undefined) {
     rejectUnknownFields(
       malwareScan,
-      new Set([
-        "verdict",
-        "engine",
-        "definitionsAt",
-        "artifactSha256",
-        "reference",
-      ]),
+      new Set(["verdict", "engine", "definitionsAt", "artifactSha256", "reference"]),
       `${path}.malwareScan`,
       issues,
     );
@@ -1155,12 +962,7 @@ function validateEvidence(
         `${path}.malwareScan.verdict`,
         "Only a clean malware result is publishable.",
       );
-    const engine = expectString(
-      malwareScan,
-      "engine",
-      `${path}.malwareScan`,
-      issues,
-    );
+    const engine = expectString(malwareScan, "engine", `${path}.malwareScan`, issues);
     if (
       engine !== undefined &&
       (engine.length < 1 || engine.length > 160 || hasControlCharacters(engine))
@@ -1183,12 +985,7 @@ function validateEvidence(
   if (approval !== undefined) {
     rejectUnknownFields(
       approval,
-      new Set([
-        "releaseReviewerId",
-        "securityReviewerId",
-        "approvedAt",
-        "approvedPayloadSha256",
-      ]),
+      new Set(["releaseReviewerId", "securityReviewerId", "approvedAt", "approvedPayloadSha256"]),
       `${path}.approval`,
       issues,
     );
@@ -1204,37 +1001,16 @@ function validateEvidence(
       `${path}.approval`,
       issues,
     );
-    approvedAt = expectString(
-      approval,
-      "approvedAt",
-      `${path}.approval`,
-      issues,
-    );
+    approvedAt = expectString(approval, "approvedAt", `${path}.approval`, issues);
     validateSha256(
-      expectString(
-        approval,
-        "approvedPayloadSha256",
-        `${path}.approval`,
-        issues,
-      ),
+      expectString(approval, "approvedPayloadSha256", `${path}.approval`, issues),
       `${path}.approval.approvedPayloadSha256`,
       issues,
     );
-    validateOpaqueId(
-      releaseReviewerId,
-      `${path}.approval.releaseReviewerId`,
-      issues,
-    );
-    validateOpaqueId(
-      securityReviewerId,
-      `${path}.approval.securityReviewerId`,
-      issues,
-    );
+    validateOpaqueId(releaseReviewerId, `${path}.approval.releaseReviewerId`, issues);
+    validateOpaqueId(securityReviewerId, `${path}.approval.securityReviewerId`, issues);
     validateIsoUtc(approvedAt, `${path}.approval.approvedAt`, issues);
-    if (
-      releaseReviewerId !== undefined &&
-      releaseReviewerId === securityReviewerId
-    ) {
+    if (releaseReviewerId !== undefined && releaseReviewerId === securityReviewerId) {
       issue(
         issues,
         "inconsistent_release_evidence",
@@ -1244,9 +1020,8 @@ function validateEvidence(
     }
   }
 
-  const references: Array<
-    Readonly<{ path: string; value: NativeEvidenceReference | undefined }>
-  > = [];
+  const references: Array<Readonly<{ path: string; value: NativeEvidenceReference | undefined }>> =
+    [];
   for (const section of sections) {
     if (section === "approval") continue;
     const sectionRecord = sectionRecords[section];
@@ -1258,12 +1033,7 @@ function validateEvidence(
     );
     references.push({ path: `${path}.${section}.reference`, value: reference });
     if (section === "build") continue;
-    const boundSha = expectString(
-      sectionRecord,
-      "artifactSha256",
-      `${path}.${section}`,
-      issues,
-    );
+    const boundSha = expectString(sectionRecord, "artifactSha256", `${path}.${section}`, issues);
     if (boundSha !== undefined)
       validateSha256(boundSha, `${path}.${section}.artifactSha256`, issues);
     if (boundSha !== artifact?.sha256) {
@@ -1322,8 +1092,7 @@ function validateEvidence(
   }
   if (
     notarization !== undefined &&
-    notarization.logSha256 !==
-      (notarization.reference as UnknownRecord | undefined)?.sha256
+    notarization.logSha256 !== (notarization.reference as UnknownRecord | undefined)?.sha256
   ) {
     issue(
       issues,
@@ -1336,13 +1105,10 @@ function validateEvidence(
   return record as unknown as ReleaseEvidence;
 }
 
-export function validateReleaseManifest(
-  input: unknown,
-): ManifestValidationResult {
+export function validateReleaseManifest(input: unknown): ManifestValidationResult {
   const issues: ManifestValidationIssue[] = [];
   const record = expectRecord(input, "$", issues);
-  if (record === undefined)
-    return Object.freeze({ valid: false, issues: Object.freeze(issues) });
+  if (record === undefined) return Object.freeze({ valid: false, issues: Object.freeze(issues) });
   rejectUnknownFields(record, TOP_LEVEL_KEYS, "$", issues);
 
   if (record.schemaVersion !== 1)
@@ -1360,18 +1126,10 @@ export function validateReleaseManifest(
   const state = expectString(record, "state", "$", issues);
   const createdAt = expectString(record, "createdAt", "$", issues);
   const updatedAt = expectString(record, "updatedAt", "$", issues);
-  const releaseNotesSlug = expectString(
-    record,
-    "releaseNotesSlug",
-    "$",
-    issues,
-  );
-  const publishedAt =
-    typeof record.publishedAt === "string" ? record.publishedAt : undefined;
+  const releaseNotesSlug = expectString(record, "releaseNotesSlug", "$", issues);
+  const publishedAt = typeof record.publishedAt === "string" ? record.publishedAt : undefined;
   const predecessorReleaseId =
-    typeof record.predecessorReleaseId === "string"
-      ? record.predecessorReleaseId
-      : undefined;
+    typeof record.predecessorReleaseId === "string" ? record.predecessorReleaseId : undefined;
 
   validateOpaqueId(releaseId, "$.releaseId", issues);
   if (revision !== undefined && revision < 1)
@@ -1379,19 +1137,9 @@ export function validateReleaseManifest(
   if (channel !== undefined && !RELEASE_CHANNELS.includes(channel as never))
     issue(issues, "invalid_value", "$.channel", "Unknown release channel.");
   if (version !== undefined && !SEMVER_PATTERN.test(version))
-    issue(
-      issues,
-      "invalid_format",
-      "$.version",
-      "Expected a semantic version.",
-    );
+    issue(issues, "invalid_format", "$.version", "Expected a semantic version.");
   if (channel === "stable" && version?.includes("-"))
-    issue(
-      issues,
-      "invalid_value",
-      "$.version",
-      "Stable releases cannot use prerelease versions.",
-    );
+    issue(issues, "invalid_value", "$.version", "Stable releases cannot use prerelease versions.");
   if (buildVersion !== undefined && !BUILD_VERSION_PATTERN.test(buildVersion))
     issue(
       issues,
@@ -1403,22 +1151,11 @@ export function validateReleaseManifest(
     issue(issues, "invalid_state", "$.state", "Unknown release state.");
   validateIsoUtc(createdAt, "$.createdAt", issues);
   validateIsoUtc(updatedAt, "$.updatedAt", issues);
-  if (
-    record.publishedAt !== undefined &&
-    typeof record.publishedAt !== "string"
-  )
+  if (record.publishedAt !== undefined && typeof record.publishedAt !== "string")
     issue(issues, "invalid_type", "$.publishedAt", "Expected a timestamp.");
   validateIsoUtc(publishedAt, "$.publishedAt", issues);
-  if (
-    record.predecessorReleaseId !== undefined &&
-    typeof record.predecessorReleaseId !== "string"
-  )
-    issue(
-      issues,
-      "invalid_type",
-      "$.predecessorReleaseId",
-      "Expected an identifier.",
-    );
+  if (record.predecessorReleaseId !== undefined && typeof record.predecessorReleaseId !== "string")
+    issue(issues, "invalid_type", "$.predecessorReleaseId", "Expected an identifier.");
   validateOpaqueId(predecessorReleaseId, "$.predecessorReleaseId", issues);
   if (predecessorReleaseId !== undefined && predecessorReleaseId === releaseId)
     issue(
@@ -1444,12 +1181,7 @@ export function validateReleaseManifest(
     updatedAt !== undefined &&
     Date.parse(createdAt) > Date.parse(updatedAt)
   )
-    issue(
-      issues,
-      "invalid_value",
-      "$.updatedAt",
-      "Update time cannot pre-date creation.",
-    );
+    issue(issues, "invalid_value", "$.updatedAt", "Update time cannot pre-date creation.");
   if (
     publishedAt !== undefined &&
     updatedAt !== undefined &&
@@ -1465,9 +1197,7 @@ export function validateReleaseManifest(
   if (!Array.isArray(record.knownLimitationIds)) {
     issue(
       issues,
-      record.knownLimitationIds === undefined
-        ? "missing_field"
-        : "invalid_type",
+      record.knownLimitationIds === undefined ? "missing_field" : "invalid_type",
       "$.knownLimitationIds",
       "Expected reviewed limitation identifiers.",
     );
@@ -1485,10 +1215,7 @@ export function validateReleaseManifest(
         "Limitation identifiers must be bounded reviewed IDs.",
       );
     }
-    if (
-      new Set(record.knownLimitationIds).size !==
-      record.knownLimitationIds.length
-    )
+    if (new Set(record.knownLimitationIds).size !== record.knownLimitationIds.length)
       issue(
         issues,
         "invalid_value",
@@ -1519,8 +1246,7 @@ export function validateReleaseManifest(
         productKeys.length > 16 ||
         !productKeys.every(
           (productKey) =>
-            typeof productKey === "string" &&
-            /^[a-z][a-z0-9._-]{0,63}$/u.test(productKey),
+            typeof productKey === "string" && /^[a-z][a-z0-9._-]{0,63}$/u.test(productKey),
         )
       ) {
         issue(
@@ -1531,12 +1257,7 @@ export function validateReleaseManifest(
         );
       }
       if (new Set(productKeys).size !== productKeys.length) {
-        issue(
-          issues,
-          "invalid_value",
-          "$.eligibility.productKeys",
-          "Product keys must be unique.",
-        );
+        issue(issues, "invalid_value", "$.eligibility.productKeys", "Product keys must be unique.");
       }
     }
     const entitlementStates = eligibility.entitlementStates;
@@ -1578,45 +1299,16 @@ export function validateReleaseManifest(
   }
 
   let validatedMacOSCompatibility: MacOSCompatibility | undefined;
-  const compatibility = expectRecord(
-    record.compatibility,
-    "$.compatibility",
-    issues,
-  );
+  const compatibility = expectRecord(record.compatibility, "$.compatibility", issues);
   if (compatibility !== undefined) {
-    rejectUnknownFields(
-      compatibility,
-      new Set(["macOS"]),
-      "$.compatibility",
-      issues,
-    );
-    const macOS = expectRecord(
-      compatibility.macOS,
-      "$.compatibility.macOS",
-      issues,
-    );
+    rejectUnknownFields(compatibility, new Set(["macOS"]), "$.compatibility", issues);
+    const macOS = expectRecord(compatibility.macOS, "$.compatibility.macOS", issues);
     if (macOS !== undefined) {
-      rejectUnknownFields(
-        macOS,
-        new Set(["minimum", "maximum"]),
-        "$.compatibility.macOS",
-        issues,
-      );
-      const minimum = expectString(
-        macOS,
-        "minimum",
-        "$.compatibility.macOS",
-        issues,
-      );
-      const maximum =
-        typeof macOS.maximum === "string" ? macOS.maximum : undefined;
+      rejectUnknownFields(macOS, new Set(["minimum", "maximum"]), "$.compatibility.macOS", issues);
+      const minimum = expectString(macOS, "minimum", "$.compatibility.macOS", issues);
+      const maximum = typeof macOS.maximum === "string" ? macOS.maximum : undefined;
       if (macOS.maximum !== undefined && typeof macOS.maximum !== "string")
-        issue(
-          issues,
-          "invalid_type",
-          "$.compatibility.macOS.maximum",
-          "Expected a version.",
-        );
+        issue(issues, "invalid_type", "$.compatibility.macOS.maximum", "Expected a version.");
       if (minimum !== undefined && !MACOS_VERSION_PATTERN.test(minimum))
         issue(
           issues,
@@ -1649,8 +1341,7 @@ export function validateReleaseManifest(
         minimum !== undefined &&
         MACOS_VERSION_PATTERN.test(minimum) &&
         (maximum === undefined ||
-          (MACOS_VERSION_PATTERN.test(maximum) &&
-            compareVersions(minimum, maximum) <= 0))
+          (MACOS_VERSION_PATTERN.test(maximum) && compareVersions(minimum, maximum) <= 0))
       ) {
         validatedMacOSCompatibility = Object.freeze({
           minimum,
@@ -1682,13 +1373,9 @@ export function validateReleaseManifest(
           issues,
         );
   const pause =
-    record.pause === undefined
-      ? undefined
-      : validateNotice(record.pause, "$.pause", issues);
+    record.pause === undefined ? undefined : validateNotice(record.pause, "$.pause", issues);
   const recall =
-    record.recall === undefined
-      ? undefined
-      : validateNotice(record.recall, "$.recall", issues);
+    record.recall === undefined ? undefined : validateNotice(record.recall, "$.recall", issues);
 
   if (state === "draft" || state === "candidate") {
     if (publishedAt !== undefined)
@@ -1722,26 +1409,11 @@ export function validateReleaseManifest(
       );
   } else if (state === "paused") {
     if (publishedAt === undefined)
-      issue(
-        issues,
-        "missing_field",
-        "$.publishedAt",
-        "Paused releases must have been published.",
-      );
+      issue(issues, "missing_field", "$.publishedAt", "Paused releases must have been published.");
     if (pause === undefined)
-      issue(
-        issues,
-        "missing_field",
-        "$.pause",
-        "Paused releases require reviewed pause metadata.",
-      );
+      issue(issues, "missing_field", "$.pause", "Paused releases require reviewed pause metadata.");
     if (recall !== undefined)
-      issue(
-        issues,
-        "invalid_state",
-        "$.recall",
-        "Paused releases cannot also be recalled.",
-      );
+      issue(issues, "invalid_state", "$.recall", "Paused releases cannot also be recalled.");
   } else if (state === "recalled") {
     if (publishedAt === undefined)
       issue(
@@ -1758,12 +1430,7 @@ export function validateReleaseManifest(
         "Recalled releases require reviewed recall metadata.",
       );
     if (pause !== undefined)
-      issue(
-        issues,
-        "invalid_state",
-        "$.pause",
-        "Recalled releases cannot also be paused.",
-      );
+      issue(issues, "invalid_state", "$.pause", "Recalled releases cannot also be paused.");
   }
 
   if (
@@ -1792,15 +1459,9 @@ export function validateReleaseManifest(
   }
 
   const approvedPayloadSha256 = evidence?.approval?.approvedPayloadSha256;
-  if (
-    approvedPayloadSha256 !== undefined &&
-    SHA256_PATTERN.test(approvedPayloadSha256)
-  ) {
+  if (approvedPayloadSha256 !== undefined && SHA256_PATTERN.test(approvedPayloadSha256)) {
     try {
-      if (
-        approvedPayloadSha256 !==
-        computeReleaseApprovalPayloadSha256(input as ReleaseManifest)
-      ) {
+      if (approvedPayloadSha256 !== computeReleaseApprovalPayloadSha256(input as ReleaseManifest)) {
         issue(
           issues,
           "invalid_identity_binding",
@@ -1818,8 +1479,7 @@ export function validateReleaseManifest(
     }
   }
 
-  if (issues.length > 0)
-    return Object.freeze({ valid: false, issues: Object.freeze(issues) });
+  if (issues.length > 0) return Object.freeze({ valid: false, issues: Object.freeze(issues) });
   return Object.freeze({ valid: true, manifest: input as ReleaseManifest });
 }
 

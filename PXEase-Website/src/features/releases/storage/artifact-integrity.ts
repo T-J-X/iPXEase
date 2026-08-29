@@ -2,10 +2,7 @@ import { Buffer } from "node:buffer";
 
 import { expectedArtifactContentDisposition } from "./release-artifact-access";
 import type { ReleaseArtifactIdentity } from "../domain/release-manifest";
-import type {
-  StoredArtifactMetadata,
-  StoredArtifactRead,
-} from "./release-artifact-access";
+import type { StoredArtifactMetadata, StoredArtifactRead } from "./release-artifact-access";
 
 export const ARTIFACT_INTEGRITY_FAILURES = [
   "address_mismatch",
@@ -20,12 +17,10 @@ export const ARTIFACT_INTEGRITY_FAILURES = [
   "range_mismatch",
 ] as const;
 
-export type ArtifactIntegrityFailure =
-  (typeof ARTIFACT_INTEGRITY_FAILURES)[number];
+export type ArtifactIntegrityFailure = (typeof ARTIFACT_INTEGRITY_FAILURES)[number];
 
 export type ArtifactIntegrityDecision =
-  | Readonly<{ valid: true }>
-  | Readonly<{ valid: false; reason: ArtifactIntegrityFailure }>;
+  Readonly<{ valid: true }> | Readonly<{ valid: false; reason: ArtifactIntegrityFailure }>;
 
 function sha256HexToBase64(value: string): string {
   return Buffer.from(value, "hex").toString("base64");
@@ -57,10 +52,7 @@ export function verifyStoredArtifactMetadata(
   if (stored.contentType !== artifact.contentType) {
     return Object.freeze({ valid: false, reason: "content_type_mismatch" });
   }
-  if (
-    stored.contentDisposition !==
-    expectedArtifactContentDisposition(artifact.fileName)
-  ) {
+  if (stored.contentDisposition !== expectedArtifactContentDisposition(artifact.fileName)) {
     return Object.freeze({
       valid: false,
       reason: "content_disposition_mismatch",
@@ -78,10 +70,7 @@ export function verifyStoredArtifactMetadata(
   if (stored.checksumSha256Base64 !== sha256HexToBase64(artifact.sha256)) {
     return Object.freeze({ valid: false, reason: "checksum_mismatch" });
   }
-  if (
-    stored.releaseId !== release.releaseId ||
-    stored.releaseVersion !== release.version
-  ) {
+  if (stored.releaseId !== release.releaseId || stored.releaseVersion !== release.version) {
     return Object.freeze({ valid: false, reason: "release_binding_mismatch" });
   }
   return Object.freeze({ valid: true });
@@ -107,10 +96,7 @@ export function verifyStoredArtifactRead(
   if (stored.contentType !== artifact.contentType) {
     return Object.freeze({ valid: false, reason: "content_type_mismatch" });
   }
-  if (
-    stored.contentDisposition !==
-    expectedArtifactContentDisposition(artifact.fileName)
-  ) {
+  if (stored.contentDisposition !== expectedArtifactContentDisposition(artifact.fileName)) {
     return Object.freeze({
       valid: false,
       reason: "content_disposition_mismatch",
@@ -119,16 +105,10 @@ export function verifyStoredArtifactRead(
   if (stored.sha256 !== artifact.sha256) {
     return Object.freeze({
       valid: false,
-      reason:
-        stored.sha256 === undefined
-          ? "sha256_metadata_missing"
-          : "sha256_mismatch",
+      reason: stored.sha256 === undefined ? "sha256_metadata_missing" : "sha256_mismatch",
     });
   }
-  if (
-    expectedRange === undefined &&
-    stored.checksumSha256Base64 === undefined
-  ) {
+  if (expectedRange === undefined && stored.checksumSha256Base64 === undefined) {
     return Object.freeze({ valid: false, reason: "checksum_missing" });
   }
   if (
@@ -137,24 +117,18 @@ export function verifyStoredArtifactRead(
   ) {
     return Object.freeze({ valid: false, reason: "checksum_mismatch" });
   }
-  if (
-    stored.releaseId !== release.releaseId ||
-    stored.releaseVersion !== release.version
-  ) {
+  if (stored.releaseId !== release.releaseId || stored.releaseVersion !== release.version) {
     return Object.freeze({ valid: false, reason: "release_binding_mismatch" });
   }
   if (
     (expectedRange === undefined && stored.range !== undefined) ||
     (expectedRange !== undefined &&
-      (stored.range?.start !== expectedRange.start ||
-        stored.range.end !== expectedRange.end))
+      (stored.range?.start !== expectedRange.start || stored.range.end !== expectedRange.end))
   ) {
     return Object.freeze({ valid: false, reason: "range_mismatch" });
   }
   const expectedLength =
-    expectedRange === undefined
-      ? artifact.sizeBytes
-      : expectedRange.end - expectedRange.start + 1;
+    expectedRange === undefined ? artifact.sizeBytes : expectedRange.end - expectedRange.start + 1;
   if (stored.sizeBytes !== expectedLength) {
     return Object.freeze({ valid: false, reason: "size_mismatch" });
   }

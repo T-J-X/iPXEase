@@ -1,7 +1,4 @@
-import {
-  validateReleaseManifest,
-  type ManifestValidationIssue,
-} from "./manifest-validation";
+import { validateReleaseManifest, type ManifestValidationIssue } from "./manifest-validation";
 import type { MacArchitecture, ReleaseManifest } from "./release-manifest";
 
 export interface ReleaseCatalogueSnapshot {
@@ -14,10 +11,7 @@ export type CurrentReleaseSelection =
   | Readonly<{ state: "selected"; manifest: ReleaseManifest }>
   | Readonly<{
       state: "degraded";
-      reason:
-        | "invalid_manifest"
-        | "missing_current_release"
-        | "current_release_not_public";
+      reason: "invalid_manifest" | "missing_current_release" | "current_release_not_public";
       issues?: readonly ManifestValidationIssue[];
     }>;
 
@@ -34,10 +28,7 @@ export type CompatibleReleaseSelection =
   | Readonly<{ state: "prelaunch" }>
   | Readonly<{
       state: "degraded";
-      reason:
-        | "invalid_manifest"
-        | "missing_current_release"
-        | "current_release_not_public";
+      reason: "invalid_manifest" | "missing_current_release" | "current_release_not_public";
     }>;
 
 export type ReleaseByIdSelection =
@@ -54,11 +45,7 @@ export type ReleaseByIdSelection =
 function compareNumericVersions(left: string, right: string): number {
   const leftParts = left.split(".").map(Number);
   const rightParts = right.split(".").map(Number);
-  for (
-    let index = 0;
-    index < Math.max(leftParts.length, rightParts.length);
-    index += 1
-  ) {
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
     const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
     if (difference !== 0) return difference;
   }
@@ -71,21 +58,12 @@ export function isReleaseCompatible(
 ): boolean {
   const validation = validateReleaseManifest(manifest);
   if (!validation.valid || manifest.state !== "available") return false;
-  if (!manifest.artifact.architectures.includes(requested.architecture))
-    return false;
+  if (!manifest.artifact.architectures.includes(requested.architecture)) return false;
   if (!/^\d+\.\d+\.\d+$/u.test(requested.macOSVersion)) return false;
-  if (
-    compareNumericVersions(
-      requested.macOSVersion,
-      manifest.compatibility.macOS.minimum,
-    ) < 0
-  )
+  if (compareNumericVersions(requested.macOSVersion, manifest.compatibility.macOS.minimum) < 0)
     return false;
   const maximum = manifest.compatibility.macOS.maximum;
-  return (
-    maximum === undefined ||
-    compareNumericVersions(requested.macOSVersion, maximum) <= 0
-  );
+  return maximum === undefined || compareNumericVersions(requested.macOSVersion, maximum) <= 0;
 }
 
 /**
@@ -98,10 +76,7 @@ export function selectCurrentPublicRelease(
   if (snapshot.currentReleaseId === null) {
     const hasPublishedRows = snapshot.manifests.some((candidate) => {
       const result = validateReleaseManifest(candidate);
-      return (
-        result.valid &&
-        ["available", "paused", "recalled"].includes(result.manifest.state)
-      );
+      return result.valid && ["available", "paused", "recalled"].includes(result.manifest.state);
     });
     return hasPublishedRows
       ? Object.freeze({ state: "degraded", reason: "missing_current_release" })
@@ -130,10 +105,7 @@ export function selectCurrentPublicRelease(
       issues: validation.issues,
     });
   }
-  if (
-    validation.manifest.state === "draft" ||
-    validation.manifest.state === "candidate"
-  ) {
+  if (validation.manifest.state === "draft" || validation.manifest.state === "candidate") {
     return Object.freeze({
       state: "degraded",
       reason: "current_release_not_public",
@@ -209,10 +181,7 @@ export function selectPublicReleaseById(
       issues: validation.issues,
     });
   }
-  if (
-    validation.manifest.state === "draft" ||
-    validation.manifest.state === "candidate"
-  ) {
+  if (validation.manifest.state === "draft" || validation.manifest.state === "candidate") {
     return Object.freeze({ state: "unavailable" });
   }
   return Object.freeze({

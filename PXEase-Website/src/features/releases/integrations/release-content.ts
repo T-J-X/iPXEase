@@ -23,8 +23,7 @@ export function verifyCanonicalReleasePublicationContent(
     return "verified";
   } catch (error) {
     if (!(error instanceof ReleaseContentPublicationError)) throw error;
-    return error.code === "release-note-not-found" ||
-      error.code === "limitation-not-found"
+    return error.code === "release-note-not-found" || error.code === "limitation-not-found"
       ? "missing"
       : "mismatch";
   }
@@ -58,15 +57,9 @@ export function verifyCanonicalReleaseStateNotice(
 export const canonicalReviewedReleaseContentVerifier =
   Object.freeze<ReviewedReleaseContentVerifier>({
     verify: async (manifest: ReleaseManifest) =>
-      verifyCanonicalReleasePublicationContent(
-        manifest,
-        new Date(manifest.updatedAt),
-      ),
+      verifyCanonicalReleasePublicationContent(manifest, new Date(manifest.updatedAt)),
     verifyNotice: async (
       reference: ReleaseStateNoticeReference,
     ): Promise<ReviewedContentDecision> =>
-      verifyCanonicalReleaseStateNotice(
-        reference,
-        new Date(reference.effectiveAt),
-      ).state,
+      verifyCanonicalReleaseStateNotice(reference, new Date(reference.effectiveAt)).state,
   });

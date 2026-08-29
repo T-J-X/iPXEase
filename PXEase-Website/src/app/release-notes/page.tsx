@@ -12,9 +12,6 @@ export const metadata: Metadata = {
 
 export default function ReleaseNotesPage() {
   return (
-    <ReleaseNotesIndex
-      entries={listReleaseNotes()}
-      downloadHref={resolveRoutePath("download")}
-    />
+    <ReleaseNotesIndex entries={listReleaseNotes()} downloadHref={resolveRoutePath("download")} />
   );
 }

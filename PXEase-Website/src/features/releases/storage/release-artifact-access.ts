@@ -1,3 +1,5 @@
+// cspell:words diskimage
+
 import type {
   ArtifactContentType,
   ReleaseArtifactIdentity,
@@ -49,13 +51,8 @@ export interface InternalSignedArtifactUrl {
  */
 export interface ReleaseArtifactAccess {
   head(address: StoredArtifactAddress): Promise<StoredArtifactMetadata>;
-  read(
-    address: StoredArtifactAddress,
-    range?: ArtifactByteRange,
-  ): Promise<StoredArtifactRead>;
-  putImmutable(
-    upload: ImmutableArtifactUpload,
-  ): Promise<StoredArtifactMetadata>;
+  read(address: StoredArtifactAddress, range?: ArtifactByteRange): Promise<StoredArtifactRead>;
+  putImmutable(upload: ImmutableArtifactUpload): Promise<StoredArtifactMetadata>;
   createInternalSignedGetUrl(
     identity: ReleaseArtifactIdentity,
     options: Readonly<{ expiresInSeconds: number }>,
@@ -75,17 +72,14 @@ export interface S3ReleaseArtifactStoreConfig {
 }
 
 export interface ReleaseArtifactStoreFailure extends Error {
-  readonly kind:
-    "not_found" | "precondition_failed" | "unavailable" | "invalid_response";
+  readonly kind: "not_found" | "precondition_failed" | "unavailable" | "invalid_response";
 }
 
 export function expectedArtifactContentDisposition(fileName: string): string {
   return `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
-export function isApprovedArtifactContentType(
-  value: string,
-): value is ArtifactContentType {
+export function isApprovedArtifactContentType(value: string): value is ArtifactContentType {
   return (
     value === "application/zip" ||
     value === "application/x-apple-diskimage" ||
