@@ -51,6 +51,14 @@ export type ActivationTerminalDenial = "limit_reached" | "fingerprint_conflict";
 export const ACTIVATION_CLAIM_CANONICALIZATION =
   "ipxease.activation-claim.v1+ordered-json" as const;
 
+/**
+ * Server adapters use the fallback when Retry-After is absent, malformed, or
+ * non-positive, and cap valid provider delays at the maximum before deriving
+ * the trusted absolute retryAt value.
+ */
+export const LICENSING_RETRY_DELAY_FALLBACK_SECONDS = 30 as const;
+export const LICENSING_RETRY_DELAY_MAX_SECONDS = 3_600 as const;
+
 export type ActivationClaimActor = Extract<AuditActor, { kind: "user" | "system" }>;
 
 /**
@@ -85,6 +93,7 @@ export interface DurableActivationClaim {
   readonly payloadDigest: Sha256Digest;
   readonly payload: ActivationClaimPayloadV1;
   readonly state: "processing" | "queued" | "succeeded" | "denied" | "manual_review";
+  readonly availableAt: IsoDateTime;
 }
 
 export type ActivationClaim =
@@ -125,6 +134,8 @@ export interface ActivationStore {
     input: Readonly<{
       operationId: string;
       reason: "vendor_unavailable" | "ambiguous_activation";
+      /** Trusted, bounded absolute retry time; never derived from an unvalidated client value. */
+      retryAt: IsoDateTime;
     }>,
   ): Promise<void>;
   markManualReview(

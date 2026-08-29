@@ -309,6 +309,7 @@ export const licensingOperationReceipts = pgTable(
     bindingPseudonymDigest: varchar("binding_pseudonym_digest", {
       length: 64,
     }),
+    availableAt: dateTime("available_at").defaultNow().notNull(),
     leaseExpiresAt: dateTime("lease_expires_at"),
     completedAt: dateTime("completed_at"),
     version: version(),
@@ -317,6 +318,7 @@ export const licensingOperationReceipts = pgTable(
   },
   (table) => [
     uniqueIndex("licensing_operation_receipts_request_uidx").on(table.kind, table.requestKeyDigest),
+    index("licensing_operation_receipts_status_available_idx").on(table.status, table.availableAt),
     index("licensing_operation_receipts_status_lease_idx").on(table.status, table.leaseExpiresAt),
     index("licensing_operation_receipts_license_idx").on(table.licenseId),
     index("licensing_operation_receipts_activation_idx").on(table.activationId),
@@ -339,6 +341,10 @@ export const licensingOperationReceipts = pgTable(
     check(
       "licensing_operation_receipts_completion_check",
       sql`(${table.status} in ('succeeded','denied','manual_review') and ${table.completedAt} is not null) or (${table.status} in ('processing','queued') and ${table.completedAt} is null)`,
+    ),
+    check(
+      "licensing_operation_receipts_schedule_check",
+      sql`${table.status} <> 'queued' or ${table.availableAt} > ${table.updatedAt}`,
     ),
     check(
       "licensing_operation_receipts_activation_outcome_check",

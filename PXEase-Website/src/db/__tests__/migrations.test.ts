@@ -16,6 +16,10 @@ const reliabilityHardening = readFileSync(
   new URL("../../../drizzle/0002_contract_reliability_hardening.sql", import.meta.url),
   "utf8",
 );
+const recoveryRevealAndLicensingRetry = readFileSync(
+  new URL("../../../drizzle/0003_recovery_reveal_and_licensing_retry.sql", import.meta.url),
+  "utf8",
+);
 
 describe("database migration invariants", () => {
   it("freezes provider idempotency and exact ownership constraints", () => {
@@ -36,6 +40,24 @@ describe("database migration invariants", () => {
     expect(baseline).toContain("'limit_reached','fingerprint_conflict'");
     expect(baseline).not.toMatch(
       /"(?:raw_)?(?:license|licence)_key"|"card_number"|"payment_instrument"|"device_fingerprint"/iu,
+    );
+  });
+
+  it("persists bounded activation retries and secret-free recovery reveal state", () => {
+    expect(recoveryRevealAndLicensingRetry).toContain(
+      'ADD COLUMN "available_at" timestamp with time zone',
+    );
+    expect(recoveryRevealAndLicensingRetry).toContain(
+      "licensing_operation_receipts_schedule_check",
+    );
+    expect(recoveryRevealAndLicensingRetry).toContain(
+      'CREATE TABLE "auth_recovery_reveal_operations"',
+    );
+    expect(recoveryRevealAndLicensingRetry).toContain(
+      "auth_recovery_reveal_operations_state_time_check",
+    );
+    expect(recoveryRevealAndLicensingRetry).not.toMatch(
+      /raw_operation_reference|recovery_code|totp_secret/iu,
     );
   });
 

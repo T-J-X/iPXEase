@@ -31,6 +31,9 @@ compatibility.
 - `0002_contract_reliability_hardening.sql` binds activation idempotency keys to
   secret-free durable payloads, adds Keygen retry-token uniqueness, operation-
   keyed email intents, and the entitlement current-major projection.
+- `0003_recovery_reveal_and_licensing_retry.sql` adds the secret-free,
+  principal/session-bound recovery reveal state machine and prevents queued
+  activation work from being reclaimed before its trusted bounded retry time.
 
 The publication transaction must insert its audit event, transition, catalogue
 revision, and current-head compare-and-set in one transaction. Use `SERIALIZABLE`
@@ -54,6 +57,10 @@ rows, catalogue revisions, release transitions, or audit events.
   duplicate Keygen idempotency digest exists. Quarantine those rows, reconcile
   against Keygen using redacted identifiers, and approve a one-off repair
   migration; never invent the missing activation payload or discard a conflict.
+- `0003` gives existing operation receipts an immediately available timestamp;
+  only later queued transitions may move it forward. Never repair a pending
+  recovery reveal to completed: after its locked lease-expiry check it may only
+  become failed, because one-time codes and TOTP reveals are not replayable.
 - A bad release is recalled and the current pointer advances to the validated
   predecessor in the same audited transaction. Immutable object versions and
   their evidence remain retained.

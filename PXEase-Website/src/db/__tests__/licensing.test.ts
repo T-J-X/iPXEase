@@ -69,6 +69,60 @@ function scriptedDatabase(
   return { database: database as unknown as Database, writes };
 }
 
+function statefulActivationRetryDatabase(): Readonly<{
+  database: Database;
+  receipt: () => Readonly<Record<string, unknown>> | undefined;
+}> {
+  let receipt: Record<string, unknown> | undefined;
+  type Operation = "insert" | "select" | "update";
+  const builder = (operation: Operation) => {
+    let values: Record<string, unknown> = {};
+    const execute = (): readonly unknown[] => {
+      if (operation === "select") return receipt ? [{ ...receipt }] : [];
+      if (operation === "insert") {
+        if (receipt) return [];
+        receipt = { id: "operation-stateful", availableAt: NOW, ...values };
+      } else {
+        if (!receipt) return [];
+        receipt = { ...receipt, ...values };
+      }
+      return [{ id: receipt.id }];
+    };
+    const chain = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (property === "then") {
+            return (resolve: (value: readonly unknown[]) => unknown) => resolve(execute());
+          }
+          return (value: unknown) => {
+            if (property === "values" || property === "set") {
+              values = fixture<Record<string, unknown>>(value);
+            }
+            return chain;
+          };
+        },
+      },
+    );
+    return chain;
+  };
+  const transaction = {
+    insert: () => builder("insert"),
+    select: () => builder("select"),
+    update: () => builder("update"),
+  };
+  const database = {
+    ...transaction,
+    transaction: async <Result>(callback: (value: typeof transaction) => Promise<Result>) =>
+      callback(transaction),
+  };
+  return {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stateful Drizzle test double
+    database: database as unknown as Database,
+    receipt: () => receipt,
+  };
+}
+
 const NOW = new Date("2026-08-29T12:00:00.000Z");
 const PSEUDONYM = "A".repeat(43);
 const payload = fixture<ActivationClaimPayloadV1>({
@@ -222,6 +276,7 @@ describe("durable activation claims", () => {
       [
         [
           {
+            availableAt: NOW,
             ...existing,
             requestPayloadDigest:
               existing.requestPayloadDigest === "computed"
@@ -314,7 +369,7 @@ describe("durable activation replay and completion", () => {
     "reconstructs a validated %s claim",
     async (state) => {
       const scripted = scriptedDatabase([
-        [{ id: "operation-1", state, payloadDigest: DIGEST, payload }],
+        [{ id: "operation-1", state, payloadDigest: DIGEST, payload, availableAt: NOW }],
       ]);
       await expect(
         createActivationStore(scripted.database).getDurableClaim("operation-1"),
@@ -323,6 +378,7 @@ describe("durable activation replay and completion", () => {
         state,
         payloadDigest: DIGEST,
         payload,
+        availableAt: "2026-08-29T12:00:00.000Z",
       });
     },
   );
@@ -340,6 +396,7 @@ describe("durable activation replay and completion", () => {
               state: "expired",
               payloadDigest: DIGEST,
               payload,
+              availableAt: NOW,
             },
           ],
         ]).database,
@@ -354,6 +411,7 @@ describe("durable activation replay and completion", () => {
               state: "queued",
               payloadDigest: "raw",
               payload,
+              availableAt: NOW,
             },
           ],
         ]).database,
@@ -368,6 +426,7 @@ describe("durable activation replay and completion", () => {
               state: "queued",
               payloadDigest: DIGEST,
               payload: null,
+              availableAt: NOW,
             },
           ],
         ]).database,
@@ -472,11 +531,13 @@ describe("durable activation replay and completion", () => {
       await store.queue({
         operationId: "operation-1",
         reason: "vendor_unavailable",
+        retryAt: fixture("2026-08-29T12:00:30.000Z"),
       });
       // oxlint-disable-next-line vitest/no-conditional-expect -- method-specific persisted state
       expect(scripted.writes[0]?.values).toMatchObject({
         status: "queued",
         outcome: "vendor_unavailable",
+        availableAt: new Date("2026-08-29T12:00:30.000Z"),
       });
     } else {
       await store.markManualReview({
@@ -505,6 +566,7 @@ describe("durable activation replay and completion", () => {
             ? store.queue({
                 operationId: "operation-1",
                 reason: "ambiguous_activation",
+                retryAt: fixture("2026-08-29T12:00:30.000Z"),
               })
             : store.markManualReview({
                 operationId: "operation-1",
@@ -513,4 +575,61 @@ describe("durable activation replay and completion", () => {
       await expect(promise).rejects.toThrow("no longer active");
     },
   );
+
+  it("uses the queued durable retry time to control later claim eligibility", async () => {
+    const stateful = statefulActivationRetryDatabase();
+    let now = NOW;
+    const store = createActivationStore(stateful.database, () => now);
+    await expect(store.claim(claimInput)).resolves.toMatchObject({
+      status: "acquired",
+      operationId: "operation-stateful",
+    });
+    await store.queue({
+      operationId: "operation-stateful",
+      reason: "vendor_unavailable",
+      retryAt: fixture("2026-08-29T12:00:30.000Z"),
+    });
+    expect(stateful.receipt()).toMatchObject({
+      status: "queued",
+      availableAt: new Date("2026-08-29T12:00:30.000Z"),
+    });
+
+    now = new Date("2026-08-29T12:00:29.999Z");
+    await expect(store.claim(claimInput)).resolves.toEqual({ status: "busy" });
+    expect(stateful.receipt()).toMatchObject({ status: "queued" });
+
+    now = new Date("2026-08-29T12:00:30.000Z");
+    await expect(store.claim(claimInput)).resolves.toMatchObject({
+      status: "acquired",
+      operationId: "operation-stateful",
+    });
+    expect(stateful.receipt()).toMatchObject({
+      status: "processing",
+      availableAt: now,
+    });
+  });
+
+  it.each([
+    ["malformed", "not-a-date", "valid date-time"],
+    ["past", "2026-08-29T11:59:59.000Z", "after now"],
+    ["too distant", "2026-08-29T13:00:01.000Z", "no more than 3600 seconds"],
+  ] as const)("rejects a %s activation retry time", async (_label, retryAt, message) => {
+    await expect(
+      createActivationStore(scriptedDatabase().database, () => NOW).queue({
+        operationId: "operation-1",
+        reason: "vendor_unavailable",
+        retryAt: fixture(retryAt),
+      }),
+    ).rejects.toThrow(message);
+  });
+
+  it("rejects an invalid retry scheduling clock", async () => {
+    await expect(
+      createActivationStore(scriptedDatabase().database, () => new Date("invalid")).queue({
+        operationId: "operation-1",
+        reason: "vendor_unavailable",
+        retryAt: fixture("2026-08-29T12:00:30.000Z"),
+      }),
+    ).rejects.toThrow("clock");
+  });
 });

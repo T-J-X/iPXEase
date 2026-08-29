@@ -11,8 +11,11 @@ import type {
   ActivationTerminalDenial,
   DurableActivationClaim,
 } from "../contracts/gateways/licensing-repository";
-import { ACTIVATION_CLAIM_CANONICALIZATION } from "../contracts/gateways/licensing-repository";
-import type { Sha256Digest } from "../contracts/shared";
+import {
+  ACTIVATION_CLAIM_CANONICALIZATION,
+  LICENSING_RETRY_DELAY_MAX_SECONDS,
+} from "../contracts/gateways/licensing-repository";
+import type { IsoDateTime, Sha256Digest } from "../contracts/shared";
 import type { Database } from "./client";
 import { deviceLabels, licenseActivations, licenses, licensingOperationReceipts } from "./schema";
 
@@ -136,6 +139,11 @@ function validDate(value: string, label: string): Date {
   return date;
 }
 
+function asIsoDateTime(value: Date): IsoDateTime {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Date#toISOString branding boundary
+  return value.toISOString() as IsoDateTime;
+}
+
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
@@ -240,6 +248,7 @@ export function createActivationStore(
             outcome: licensingOperationReceipts.outcome,
             requestPayloadDigest: licensingOperationReceipts.requestPayloadDigest,
             providerProjection: licensingOperationReceipts.providerProjection,
+            availableAt: licensingOperationReceipts.availableAt,
             leaseExpiresAt: licensingOperationReceipts.leaseExpiresAt,
           })
           .from(licensingOperationReceipts)
@@ -262,7 +271,7 @@ export function createActivationStore(
         );
         if (duplicate) return duplicate;
         if (
-          existing.status === "queued" ||
+          (existing.status === "queued" && existing.availableAt <= now) ||
           (existing.status === "processing" &&
             existing.leaseExpiresAt &&
             existing.leaseExpiresAt <= now)
@@ -272,6 +281,7 @@ export function createActivationStore(
             .set({
               status: "processing",
               outcome: null,
+              availableAt: now,
               leaseExpiresAt,
               version: sql`${licensingOperationReceipts.version} + 1`,
               updatedAt: now,
@@ -294,6 +304,7 @@ export function createActivationStore(
           state: licensingOperationReceipts.status,
           payloadDigest: licensingOperationReceipts.requestPayloadDigest,
           payload: licensingOperationReceipts.requestPayload,
+          availableAt: licensingOperationReceipts.availableAt,
         })
         .from(licensingOperationReceipts)
         .where(
@@ -319,6 +330,7 @@ export function createActivationStore(
         payloadDigest: storedSha256(row.payloadDigest, "Activation payload digest"),
         payload: parseActivationPayload(row.payload),
         state: row.state,
+        availableAt: asIsoDateTime(row.availableAt),
       };
     },
 
@@ -494,11 +506,22 @@ export function createActivationStore(
 
     async queue(input: Parameters<ActivationStore["queue"]>[0]): Promise<void> {
       const now = clock();
+      if (!Number.isFinite(now.getTime())) {
+        throw new TypeError("Activation clock must return a valid date");
+      }
+      const retryAt = validDate(input.retryAt, "retryAt");
+      const maximumRetryAt = new Date(now.getTime() + LICENSING_RETRY_DELAY_MAX_SECONDS * 1_000);
+      if (retryAt <= now || retryAt > maximumRetryAt) {
+        throw new RangeError(
+          `retryAt must be after now and no more than ${LICENSING_RETRY_DELAY_MAX_SECONDS} seconds ahead`,
+        );
+      }
       const rows = await database
         .update(licensingOperationReceipts)
         .set({
           status: "queued",
           outcome: input.reason,
+          availableAt: retryAt,
           leaseExpiresAt: null,
           version: sql`${licensingOperationReceipts.version} + 1`,
           updatedAt: now,

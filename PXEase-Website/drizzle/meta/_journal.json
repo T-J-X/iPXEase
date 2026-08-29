@@ -22,6 +22,13 @@
       "when": 1787999178416,
       "tag": "0002_contract_reliability_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1788015080704,
+      "tag": "0003_recovery_reveal_and_licensing_retry",
+      "breakpoints": true
     }
   ]
 }

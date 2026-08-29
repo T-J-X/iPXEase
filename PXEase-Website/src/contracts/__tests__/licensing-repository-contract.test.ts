@@ -4,12 +4,15 @@ import {
   type ActivationClaimInput,
   type ActivationStore,
   LICENCE_ROTATION_MANUAL_REVIEW_REASONS,
+  LICENSING_RETRY_DELAY_FALLBACK_SECONDS,
+  LICENSING_RETRY_DELAY_MAX_SECONDS,
 } from "../gateways/licensing-repository";
 import {
   ORGANISATION_MEMBER_DEVICE_DEACTIVATION_JOB_CONTRACT,
   ORGANISATION_MEMBER_LICENSING_CONSEQUENCE_CONTRACT,
 } from "../licensing";
 import type { PersistWebhookEventResult } from "../jobs";
+import type { IsoDateTime } from "../shared";
 import type {
   PersistKeygenWebhookAcceptanceCommand,
   PersistKeygenWebhookAcceptanceResult,
@@ -25,6 +28,15 @@ describe("licensing persistence contract", () => {
       | { readonly status: "payload_mismatch" }
       | { readonly status: Exclude<string, "payload_mismatch"> }
     >();
+  });
+
+  it("requires a bounded absolute activation retry schedule", () => {
+    expect(LICENSING_RETRY_DELAY_FALLBACK_SECONDS).toBe(30);
+    expect(LICENSING_RETRY_DELAY_MAX_SECONDS).toBe(3_600);
+    expectTypeOf<ActivationStore["queue"]>()
+      .parameter(0)
+      .toHaveProperty("retryAt")
+      .toEqualTypeOf<IsoDateTime>();
   });
 
   it("keeps member licensing consequences producer-owned", () => {

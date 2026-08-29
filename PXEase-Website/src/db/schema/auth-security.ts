@@ -32,6 +32,7 @@ export const authCeremonyPurposeEnum = pgEnum("auth_ceremony_purpose", [
   "passkey_enrollment",
   "email_change",
   "fresh_auth",
+  "recovery_reveal",
 ]);
 
 export const authCeremonyStateEnum = pgEnum("auth_ceremony_state", [
@@ -39,6 +40,18 @@ export const authCeremonyStateEnum = pgEnum("auth_ceremony_state", [
   "consumed",
   "expired",
   "revoked",
+]);
+
+export const recoveryRevealPurposeEnum = pgEnum("recovery_reveal_purpose", [
+  "totp_enrolment",
+  "rotation",
+]);
+
+export const recoveryRevealStateEnum = pgEnum("recovery_reveal_state", [
+  "not_started",
+  "pending",
+  "completed",
+  "failed",
 ]);
 
 export const authAssuranceLevelEnum = pgEnum("auth_assurance_level", [
@@ -135,6 +148,68 @@ export const authCeremonies = pgTable(
     ),
     check("auth_ceremonies_expiry_check", sql`${table.expiresAt} > ${table.createdAt}`),
     check("auth_ceremonies_version_check", sql`${table.version} >= 0`),
+  ],
+);
+
+/** Secret-free, one-attempt recovery/TOTP reveal lifecycle. */
+export const authRecoveryRevealOperations = pgTable(
+  "auth_recovery_reveal_operations",
+  {
+    id: appId().primaryKey(),
+    operationReferenceDigest: varchar("operation_reference_digest", { length: 64 }).notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => session.id, { onDelete: "cascade" }),
+    purpose: recoveryRevealPurposeEnum("purpose").notNull(),
+    ceremonyId: uuid("ceremony_id")
+      .notNull()
+      .references(() => authCeremonies.id, { onDelete: "restrict" }),
+    state: recoveryRevealStateEnum("state").default("not_started").notNull(),
+    startedAt: dateTime("started_at"),
+    leaseExpiresAt: dateTime("lease_expires_at"),
+    startedRequestId: uuid("started_request_id"),
+    completedAt: dateTime("completed_at"),
+    completedRequestId: uuid("completed_request_id"),
+    failedAt: dateTime("failed_at"),
+    failedRequestId: uuid("failed_request_id"),
+    expiresAt: dateTime("expires_at").notNull(),
+    version: bigint("version", { mode: "bigint" })
+      .default(sql`0`)
+      .notNull(),
+    createdAt: dateTime("created_at").defaultNow().notNull(),
+    updatedAt: dateTime("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("auth_recovery_reveal_operations_reference_uidx").on(
+      table.operationReferenceDigest,
+    ),
+    uniqueIndex("auth_recovery_reveal_operations_ceremony_uidx").on(table.ceremonyId),
+    index("auth_recovery_reveal_operations_binding_idx").on(
+      table.userId,
+      table.sessionId,
+      table.operationReferenceDigest,
+    ),
+    index("auth_recovery_reveal_operations_pending_lease_idx").on(
+      table.state,
+      table.leaseExpiresAt,
+    ),
+    index("auth_recovery_reveal_operations_expires_at_idx").on(table.expiresAt),
+    check(
+      "auth_recovery_reveal_operations_digest_check",
+      sql`${table.operationReferenceDigest} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      "auth_recovery_reveal_operations_expiry_check",
+      sql`${table.expiresAt} > ${table.createdAt}`,
+    ),
+    check(
+      "auth_recovery_reveal_operations_state_time_check",
+      sql`(${table.state} = 'not_started' and ${table.startedAt} is null and ${table.leaseExpiresAt} is null and ${table.completedAt} is null and ${table.failedAt} is null) or (${table.state} = 'pending' and ${table.startedAt} is not null and ${table.leaseExpiresAt} > ${table.startedAt} and ${table.leaseExpiresAt} <= ${table.expiresAt} and ${table.startedRequestId} is not null and ${table.completedAt} is null and ${table.failedAt} is null) or (${table.state} = 'completed' and ${table.startedAt} is not null and ${table.leaseExpiresAt} is null and ${table.completedAt} >= ${table.startedAt} and ${table.completedRequestId} is not null and ${table.failedAt} is null) or (${table.state} = 'failed' and ${table.startedAt} is not null and ${table.leaseExpiresAt} is null and ${table.completedAt} is null and ${table.failedAt} >= ${table.startedAt} and ${table.failedRequestId} is not null)`,
+    ),
+    check("auth_recovery_reveal_operations_version_check", sql`${table.version} >= 0`),
   ],
 );
 

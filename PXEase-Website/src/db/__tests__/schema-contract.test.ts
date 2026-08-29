@@ -26,9 +26,10 @@ describe("PostgreSQL schema contract", () => {
         "outbox_jobs",
         "releases",
         "download_grants",
+        "auth_recovery_reveal_operations",
       ]),
     );
-    expect(configs).toHaveLength(58);
+    expect(configs).toHaveLength(59);
     for (const config of configs) {
       expect(config.columns.length).toBeGreaterThan(1);
       expect(config.name).toBe(getTableName(config.columns[0]!.table));
@@ -68,6 +69,17 @@ describe("PostgreSQL schema contract", () => {
     );
     expect(byName.get("release_catalogue_heads")?.checks.map((check) => check.name)).toContain(
       "release_catalogue_heads_channel_check",
+    );
+    expect(
+      byName.get("auth_recovery_reveal_operations")?.indexes.map((index) => index.config.name),
+    ).toEqual(
+      expect.arrayContaining([
+        "auth_recovery_reveal_operations_reference_uidx",
+        "auth_recovery_reveal_operations_pending_lease_idx",
+      ]),
+    );
+    expect(byName.get("licensing_operation_receipts")?.checks.map((check) => check.name)).toContain(
+      "licensing_operation_receipts_schedule_check",
     );
   });
 });
