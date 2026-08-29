@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-// cspell:words einmalig enthält Jahr Monat Steuer Steuern
+// cspell:words ausgewiesen einmalig enthält Jahr Monat Steuer Steuern wird
 
 import { BusinessPageShell } from "../../business/BusinessPageShell";
 import { BusinessPrice, BusinessPriceLoading } from "../../business/BusinessPrice";
@@ -60,7 +60,10 @@ describe("commercial route composition", () => {
     );
 
     expect(
-      screen.getByRole("heading", { level: 1, name: pricingContentFixture.title }),
+      screen.getByRole("heading", {
+        level: 1,
+        name: pricingContentFixture.title,
+      }),
     ).toBeVisible();
     expect(screen.getByRole("radio", { name: /^Annual/u })).toBeChecked();
     expect(view.container.querySelector('[data-preview-state="fallback"]')).not.toBeNull();
@@ -240,7 +243,10 @@ describe("commercial route composition", () => {
     );
 
     expect(
-      screen.getByRole("heading", { level: 1, name: businessContentFixture.title }),
+      screen.getByRole("heading", {
+        level: 1,
+        name: businessContentFixture.title,
+      }),
     ).toBeVisible();
     expect(view.container.textContent).toContain("from£749");
     expect(screen.queryByText(firstValue.description)).toBeNull();

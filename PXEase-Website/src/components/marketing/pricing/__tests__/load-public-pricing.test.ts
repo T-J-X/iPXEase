@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { GetPublicPricing } from "@/features/billing/public/get-public-pricing";
+
+interface HeaderReader {
+  get(name: string): string | null;
+}
+
 const pricingMocks = vi.hoisted(() => ({
-  getPublicPricing: vi.fn(),
-  headers: vi.fn(),
+  getPublicPricing: vi.fn<GetPublicPricing>(),
+  headers: vi.fn<() => Promise<HeaderReader>>(),
 }));
 
 vi.mock("next/headers", () => ({ headers: pricingMocks.headers }));
@@ -21,7 +27,7 @@ describe("loadPublicPricingProjection", () => {
 
   it("passes one canonical request locale to W16 and preserves its safe fallback", async () => {
     pricingMocks.headers.mockResolvedValue({
-      get: vi.fn(() => "de-de;q=0.9, en-GB;q=0.8"),
+      get: vi.fn<(name: string) => string | null>(() => "de-de;q=0.9, en-GB;q=0.8"),
     });
     pricingMocks.getPublicPricing.mockResolvedValue({
       state: "fallback",
@@ -35,7 +41,9 @@ describe("loadPublicPricingProjection", () => {
       checkoutMode: "disabled",
       state: "fallback",
     });
-    expect(pricingMocks.getPublicPricing).toHaveBeenCalledWith({ locale: "de-DE" });
+    expect(pricingMocks.getPublicPricing).toHaveBeenCalledWith({
+      locale: "de-DE",
+    });
   });
 
   it("fails closed when request headers or the pricing boundary throws", async () => {
@@ -47,12 +55,16 @@ describe("loadPublicPricingProjection", () => {
     });
     expect(pricingMocks.getPublicPricing).not.toHaveBeenCalled();
 
-    pricingMocks.headers.mockResolvedValue({ get: vi.fn(() => null) });
+    pricingMocks.headers.mockResolvedValue({
+      get: vi.fn<(name: string) => string | null>(() => null),
+    });
     pricingMocks.getPublicPricing.mockRejectedValue(new Error("private vendor failure"));
     await expect(loadPublicPricingProjection(pricingContentFixture)).resolves.toEqual({
       checkoutMode: "disabled",
       state: "error",
     });
-    expect(pricingMocks.getPublicPricing).toHaveBeenCalledWith({ locale: "en-GB" });
+    expect(pricingMocks.getPublicPricing).toHaveBeenCalledWith({
+      locale: "en-GB",
+    });
   });
 });

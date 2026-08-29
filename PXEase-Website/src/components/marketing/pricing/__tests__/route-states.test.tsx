@@ -1,11 +1,15 @@
+import type { ReactElement } from "react";
+
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 const routeMocks = vi.hoisted(() => ({
-  businessProjection: vi.fn(() => <div data-testid="business-projection" />),
-  pricingProjection: vi.fn(({ billingTerm }: { billingTerm: string }) => (
-    <div data-billing-term={billingTerm} data-testid="pricing-projection" />
+  businessProjection: vi.fn<(props: Readonly<Record<string, unknown>>) => ReactElement>(() => (
+    <div data-testid="business-projection" />
   )),
+  pricingProjection: vi.fn<(props: { billingTerm: string; content: unknown }) => ReactElement>(
+    ({ billingTerm }) => <div data-billing-term={billingTerm} data-testid="pricing-projection" />,
+  ),
 }));
 
 vi.mock("@/components/marketing/business/BusinessPricingProjection", () => ({
@@ -23,11 +27,14 @@ import BusinessPage, {
 import PricingError from "../../../../app/(marketing)/pricing/error";
 import PricingLoading from "../../../../app/(marketing)/pricing/loading";
 import PricingPage, { metadata as pricingMetadata } from "../../../../app/(marketing)/pricing/page";
+import { businessPageContent, pricingPageContent } from "../commercial-content";
 
 describe("commercial route modules", () => {
   it("preserves URL billing state and safely defaults unknown values to annual", async () => {
     const monthlyView = render(
-      await PricingPage({ searchParams: Promise.resolve({ billing: "monthly" }) }),
+      await PricingPage({
+        searchParams: Promise.resolve({ billing: "monthly" }),
+      }),
     );
 
     expect(screen.getByRole("radio", { name: /^Monthly/u })).toBeChecked();
@@ -37,7 +44,11 @@ describe("commercial route modules", () => {
     );
     monthlyView.unmount();
 
-    render(await PricingPage({ searchParams: Promise.resolve({ billing: "weekly" }) }));
+    render(
+      await PricingPage({
+        searchParams: Promise.resolve({ billing: "weekly" }),
+      }),
+    );
     expect(screen.getByRole("radio", { name: /^Annual/u })).toBeChecked();
     expect(screen.getByTestId("pricing-projection")).toHaveAttribute("data-billing-term", "annual");
     expect(pricingMetadata).toHaveProperty("alternates.canonical");
@@ -45,14 +56,12 @@ describe("commercial route modules", () => {
 
   it("renders both complete route loading states", () => {
     const pricingView = render(<PricingLoading />);
-    expect(
-      screen.getByText("Static catalogue prices are visible while Paddle PricePreview is checked."),
-    ).toBeVisible();
+    expect(screen.getAllByText(pricingPageContent.previewMessages.loading.message)).toHaveLength(2);
     expect(pricingView.container.querySelector('[data-preview-state="loading"]')).not.toBeNull();
     pricingView.unmount();
 
     const businessView = render(<BusinessLoading />);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Business");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(businessPageContent.title);
     expect(businessView.container.textContent).toContain("£749");
     expect(businessView.container.querySelector('[data-preview-state="loading"]')).not.toBeNull();
   });
@@ -61,7 +70,7 @@ describe("commercial route modules", () => {
     render(<BusinessPage />);
 
     expect(screen.getByTestId("business-projection")).toBeVisible();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Business");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(businessPageContent.title);
     expect(businessPageMetadata).toHaveProperty("alternates.canonical");
   });
 
@@ -70,7 +79,9 @@ describe("commercial route modules", () => {
     const pricingView = render(<PricingError reset={pricingReset} />);
 
     expect(
-      screen.getByRole("heading", { name: "Pricing is temporarily unavailable" }),
+      screen.getByRole("heading", {
+        name: "Pricing is temporarily unavailable",
+      }),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(pricingReset).toHaveBeenCalledOnce();
@@ -80,7 +91,9 @@ describe("commercial route modules", () => {
     const businessReset = vi.fn<() => void>();
     render(<BusinessError reset={businessReset} />);
     expect(
-      screen.getByRole("heading", { name: "Business information is temporarily unavailable" }),
+      screen.getByRole("heading", {
+        name: "Business information is temporarily unavailable",
+      }),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(businessReset).toHaveBeenCalledOnce();

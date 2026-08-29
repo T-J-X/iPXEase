@@ -1,8 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import type { PricingPageContent, PublicPricingProjection } from "../pricing-view-model";
+
 const projectionMocks = vi.hoisted(() => ({
-  load: vi.fn(),
+  load: vi.fn<(content: PricingPageContent) => Promise<PublicPricingProjection>>(),
 }));
 
 vi.mock("../load-public-pricing", () => ({
@@ -20,7 +22,12 @@ describe("commercial pricing projections", () => {
       state: "unsupported-locale",
     }));
 
-    render(await PricingProjection({ billingTerm: "monthly", content: pricingContentFixture }));
+    render(
+      await PricingProjection({
+        billingTerm: "monthly",
+        content: pricingContentFixture,
+      }),
+    );
 
     expect(
       screen.getByText(pricingContentFixture.previewMessages["unsupported-locale"].message),
