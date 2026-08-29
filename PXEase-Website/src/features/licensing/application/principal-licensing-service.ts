@@ -198,7 +198,8 @@ async function getOrganisationLicensingLinks(
 ): Promise<OrganisationLicensingLinksResult> {
   const boundary = await beginReadBoundary(dependencies, "account");
   if (!boundary.allowed) return boundary.result;
-  if (boundary.context.principal.organisationId === undefined) {
+  const organisationId = boundary.context.principal.organisationId;
+  if (organisationId === undefined) {
     return unavailable(boundary.context.requestId);
   }
 
@@ -224,6 +225,7 @@ async function getOrganisationLicensingLinks(
 
   return successActionResult(
     {
+      organisationId,
       links: {
         ...(licence !== null && licenceDenied === null
           ? { licence: "/account/licence" as const }

@@ -387,6 +387,59 @@ describe("principal-scoped read models", () => {
     expect(deps.rotationStore.claim).not.toHaveBeenCalled();
   });
 
+  it("binds organisation links to the principal resolved at the read boundary", async () => {
+    const principal: AuthorizationPrincipal = {
+      kind: "browser_session",
+      subjectId: "user_owner_0002",
+      sessionId: "session_owner_0002",
+      organisationId: "organisation_0002",
+      role: "owner",
+    };
+    const deps = dependencies({
+      security: {
+        ...dependencies().security,
+        resolveCurrentPrincipal: async () => ({
+          authenticated: true,
+          context: {
+            principal,
+            assurance: {
+              primaryAuthenticatedAt: TEST_NOW.getTime(),
+              mfaAuthenticatedAt: TEST_NOW.getTime(),
+              mfaEnrolled: true,
+              risk: "normal",
+            },
+          },
+        }),
+      },
+      readStore: {
+        readCurrentLicenceForPrincipal: vi.fn(async () =>
+          licenceRecord({
+            owner: { kind: "organisation", id: "organisation_0002" },
+            authorization: { organisationId: "organisation_0002" },
+          }),
+        ),
+        listDevicesForPrincipal: vi.fn(async () => ({
+          authorization: { organisationId: "organisation_0002" },
+          devices: [DEVICE],
+        })),
+        readDeviceForPrincipal: vi.fn(async () => null),
+      },
+    });
+
+    await expect(
+      createPrincipalLicensingApplication(deps).getOrganisationLicensingLinks(),
+    ).resolves.toMatchObject({
+      state: "success",
+      data: {
+        organisationId: "organisation_0002",
+        links: {
+          licence: "/account/licence",
+          devices: "/account/devices",
+        },
+      },
+    });
+  });
+
   it("does not grant licensing links to the billing role", async () => {
     const billing: AuthorizationPrincipal = {
       kind: "browser_session",
@@ -426,7 +479,10 @@ describe("principal-scoped read models", () => {
     });
     await expect(
       createPrincipalLicensingApplication(deps).getOrganisationLicensingLinks(),
-    ).resolves.toMatchObject({ state: "success", data: { links: {} } });
+    ).resolves.toMatchObject({
+      state: "success",
+      data: { organisationId: "organisation_0001", links: {} },
+    });
   });
 
   it("maps a member assignment mismatch to the same unavailable outcome", async () => {

@@ -50,6 +50,7 @@ export interface OrganisationLicensingLinks {
 
 export type OrganisationLicensingLinksResult = SecurityActionResult<
   Readonly<{
+    organisationId: string;
     links: OrganisationLicensingLinks;
     responsePolicy: SensitiveResponsePolicy;
   }>
