@@ -179,7 +179,8 @@ fi
 if [[ -e "$gemma_payload_staged" || -L "$gemma_payload_staged" ]]; then
   fail "Isolated clone unexpectedly contains the ignored Gemma payload"
 fi
-if ! /usr/bin/git -C "$qualification_project_root" check-ignore -q "$gemma_payload_relative"; then
+if ! /usr/bin/git -C "$qualification_project_root" check-ignore -q --no-index \
+  "$gemma_payload_relative/model-manifest.json"; then
   fail "Gemma qualification payload must remain explicitly ignored from Git"
 fi
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl --clone \
