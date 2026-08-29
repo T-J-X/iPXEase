@@ -1,0 +1,88 @@
+.page {
+  min-width: 0;
+  padding-block: clamp(2.5rem, 7vw, 7rem);
+}
+
+.hero {
+  display: grid;
+  max-width: 72rem;
+  gap: clamp(0.75rem, 2vw, 1.5rem);
+  align-items: start;
+}
+
+.hero h1 {
+  max-width: 18ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--color-text-muted, currentColor);
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.lede {
+  max-width: 66ch;
+  margin: 0;
+  font-size: clamp(1.05rem, 2vw, 1.35rem);
+  line-height: 1.55;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.digest {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.list,
+.releaseList {
+  display: grid;
+  gap: 0.8rem;
+  padding-inline-start: 1.25rem;
+}
+
+.releaseList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.releaseCard {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  border: 1px solid var(--color-border-subtle, currentColor);
+  border-radius: var(--radius-panel, 0.75rem);
+}
+
+.releaseCard h2,
+.releaseCard p {
+  margin: 0;
+}
+
+@media (max-width: 30rem) {
+  .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .actions > * {
+    width: 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  .releaseCard {
+    border-color: CanvasText;
+  }
+}
