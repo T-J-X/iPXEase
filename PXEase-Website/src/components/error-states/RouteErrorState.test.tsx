@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ captureException: vi.fn() }));
+
+vi.mock("@sentry/nextjs", () => ({ captureException: mocks.captureException }));
+
+import { LoadingState } from "./LoadingState";
+import { RecoveryState } from "./RecoveryState";
+import { RouteErrorState } from "./RouteErrorState";
+
+describe("route recovery components", () => {
+  beforeEach(() => mocks.captureException.mockReset());
+
+  it("focuses the safe heading, reports once, and invokes retry", async () => {
+    const retry = vi.fn();
+    const firstError = new Error("Bearer secret customer@example.com");
+    const view = render(
+      <RouteErrorState
+        component="support"
+        error={firstError}
+        errorCode="support_submission_failed"
+        retry={retry}
+        routeClass="support-sensitive"
+      />,
+    );
+
+    const heading = screen.getByRole("heading", { level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(
+      screen.queryByText(/Bearer secret|customer@example\.com/),
+    ).toBeNull();
+    expect(mocks.captureException).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    const nextError = Object.assign(new Error("second private error"), {
+      digest: "digest_02",
+    });
+    view.rerender(
+      <RouteErrorState
+        component="support"
+        error={nextError}
+        errorCode="support_submission_failed"
+        retry={retry}
+        routeClass="support-sensitive"
+      />,
+    );
+    await waitFor(() =>
+      expect(mocks.captureException).toHaveBeenCalledTimes(2),
+    );
+    expect(screen.getByText("Reference: digest_02")).not.toBeNull();
+  });
+
+  it("uses the required provisioning and recalled language", () => {
+    const { rerender } = render(<RecoveryState kind="provisioning" />);
+    expect(
+      screen.getByRole("heading", {
+        name: "Payment is confirmed; licence setup is still reconciling",
+      }),
+    ).not.toBeNull();
+
+    rerender(<RecoveryState kind="recalled" />);
+    expect(
+      screen.getByRole("heading", { name: "This release is not available" }),
+    ).not.toBeNull();
+  });
+
+  it("never renders an unsafe recovery URL", () => {
+    render(
+      <RecoveryState
+        kind="failed"
+        primaryAction={{ label: "Continue", href: "javascript:alert(1)" }}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "Continue" }).getAttribute("href"),
+    ).toBe("/support");
+  });
+
+  it("announces loading while reserving a stable region", () => {
+    render(<LoadingState />);
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+  });
+});
