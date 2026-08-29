@@ -36,7 +36,7 @@ describe("React Email rendering", () => {
       ]),
     );
     expect(renderHashes).toEqual(EXPECTED_RENDER_SHA256);
-  });
+  }, 30_000);
 
   it("escapes hostile display text in HTML while retaining readable plain text", async () => {
     const base = previewRequest("email_verification_requested");

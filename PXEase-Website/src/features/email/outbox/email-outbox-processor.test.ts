@@ -9,6 +9,7 @@ import {
   type EmailRetryState,
   type EmailSentState,
 } from "./email-outbox-processor";
+import { EMAIL_MAX_DELIVERY_ATTEMPTS } from "./retry-policy";
 
 interface Job {
   readonly attempt: number;
@@ -88,6 +89,50 @@ function job(overrides: Partial<Job> = {}): Job {
 }
 
 describe("email outbox processor", () => {
+  it("returns empty without rendering or contacting a transport", async () => {
+    const state = new State(null);
+    const inbox = createFakeInbox();
+    let renderCount = 0;
+
+    await expect(
+      drainOneEmailJob({
+        clock: { now: () => now },
+        jitter: () => 0.5,
+        render: async () => {
+          renderCount += 1;
+          return rendered;
+        },
+        state,
+        transport: inbox,
+      }),
+    ).resolves.toEqual({ status: "empty" });
+
+    expect(renderCount).toBe(0);
+    expect(inbox.messages()).toHaveLength(0);
+  });
+
+  it("fails a corrupt durable expiry before rendering or delivery", async () => {
+    const state = new State(job({ expiresAt: new Date(Number.NaN) }));
+    const inbox = createFakeInbox();
+
+    await expect(
+      drainOneEmailJob({
+        clock: { now: () => now },
+        jitter: () => 0.5,
+        render: async () => rendered,
+        state,
+        transport: inbox,
+      }),
+    ).resolves.toEqual({ status: "failed", code: "invalid_job_expiry" });
+
+    expect(state.failed).toEqual({
+      code: "invalid_job_expiry",
+      failedAt: now,
+      providerStatusCode: null,
+    });
+    expect(inbox.messages()).toHaveLength(0);
+  });
+
   it("records provider ID and deduplicates repeated provider calls", async () => {
     const inbox = createFakeInbox();
     const first = new State(job());
@@ -185,7 +230,10 @@ describe("email outbox processor", () => {
       status: "retry_scheduled",
       nextAttemptAt: new Date(now.getTime() + 30_000),
     });
-    expect(state.retry).toMatchObject({ attempt: 2, code: "application_error" });
+    expect(state.retry).toMatchObject({
+      attempt: 2,
+      code: "application_error",
+    });
   });
 
   it("retries a durable security notice without inventing an expiry", async () => {
@@ -217,7 +265,100 @@ describe("email outbox processor", () => {
       transport: createFakeInbox(),
     });
 
-    expect(result).toEqual({ status: "failed", code: "render_policy_rejected" });
+    expect(result).toEqual({
+      status: "failed",
+      code: "render_policy_rejected",
+    });
     expect(state.failed?.code).toBe("render_policy_rejected");
+  });
+
+  it("converts a thrown transport outage into a bounded retry", async () => {
+    const state = new State(job());
+
+    await expect(
+      drainOneEmailJob({
+        clock: { now: () => now },
+        jitter: () => 0.5,
+        render: async () => rendered,
+        state,
+        transport: {
+          async send() {
+            throw new Error("synthetic transport outage");
+          },
+        },
+      }),
+    ).resolves.toEqual({
+      status: "retry_scheduled",
+      nextAttemptAt: new Date(now.getTime() + 30_000),
+    });
+
+    expect(state.retry).toMatchObject({
+      attempt: 2,
+      code: "application_error",
+      providerStatusCode: null,
+    });
+  });
+
+  it("fails a retryable provider response after the final durable attempt", async () => {
+    const state = new State(job({ attempt: EMAIL_MAX_DELIVERY_ATTEMPTS }));
+
+    await expect(
+      drainOneEmailJob({
+        clock: { now: () => now },
+        jitter: () => 0.5,
+        render: async () => rendered,
+        state,
+        transport: {
+          async send() {
+            return {
+              status: "rejected" as const,
+              code: "rate_limit_exceeded",
+              providerStatusCode: 429,
+              retryable: true,
+            };
+          },
+        },
+      }),
+    ).resolves.toEqual({ status: "failed", code: "rate_limit_exceeded" });
+
+    expect(state.retry).toBeUndefined();
+    expect(state.failed).toEqual({
+      code: "rate_limit_exceeded",
+      failedAt: now,
+      providerStatusCode: 429,
+    });
+  });
+
+  it("expires a claimed job when its retry window closes during delivery", async () => {
+    const completedAt = new Date(now.getTime() + 1_000);
+    const state = new State(job({ expiresAt: completedAt }));
+    let clockReads = 0;
+
+    await expect(
+      drainOneEmailJob({
+        clock: {
+          now: () => {
+            clockReads += 1;
+            return clockReads === 1 ? now : completedAt;
+          },
+        },
+        jitter: () => 0.5,
+        render: async () => rendered,
+        state,
+        transport: {
+          async send() {
+            return {
+              status: "rejected" as const,
+              code: "application_error",
+              providerStatusCode: null,
+              retryable: true,
+            };
+          },
+        },
+      }),
+    ).resolves.toEqual({ status: "expired" });
+
+    expect(state.expiredAt).toEqual(completedAt);
+    expect(state.retry).toBeUndefined();
   });
 });

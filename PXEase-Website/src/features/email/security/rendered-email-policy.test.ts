@@ -55,10 +55,54 @@ describe("rendered email policy", () => {
     ).toThrow(/contains|payment-card/iu);
   });
 
+  it.each([
+    ["empty HTML", { html: "" }, /HTML size/iu],
+    ["oversized HTML", { html: "x".repeat(250_001) }, /HTML size/iu],
+    ["empty plain text", { text: "" }, /plain-text size/iu],
+    ["oversized plain text", { text: "x".repeat(50_001) }, /plain-text size/iu],
+  ] satisfies readonly (readonly [string, Partial<RenderedEmail>, RegExp])[])(
+    "rejects rendered output with %s",
+    (_name, override, expectedError) => {
+      expect(() => assertRenderedEmailPolicy({ ...rendered, ...override }, copy)).toThrow(
+        expectedError,
+      );
+    },
+  );
+
+  it("requires complete plain-text content and category-appropriate preference wording", () => {
+    expect(() =>
+      assertRenderedEmailPolicy({ ...rendered, text: "Safe heading\n\nHello," }, copy),
+    ).toThrow(/missing required content/iu);
+
+    expect(() =>
+      assertRenderedEmailPolicy(
+        { ...rendered, html: `${rendered.html}<p>Unsubscribe here.</p>` },
+        copy,
+      ),
+    ).toThrow(/unsubscribe/iu);
+
+    expect(() =>
+      assertRenderedEmailPolicy(
+        { ...rendered, category: "marketing" },
+        { ...copy, category: "marketing" },
+      ),
+    ).toThrow(/preference-management/iu);
+  });
+
   it("rejects recipient PII repeated in the content", () => {
     expect(() =>
       assertRecipientNotRepeated(
         { ...rendered, text: `${rendered.text}\ncustomer@example.invalid` },
+        "customer@example.invalid",
+      ),
+    ).toThrow(/recipient/iu);
+
+    expect(() =>
+      assertRecipientNotRepeated(
+        {
+          ...rendered,
+          html: `${rendered.html}<p>CUSTOMER@EXAMPLE.INVALID</p>`,
+        },
         "customer@example.invalid",
       ),
     ).toThrow(/recipient/iu);

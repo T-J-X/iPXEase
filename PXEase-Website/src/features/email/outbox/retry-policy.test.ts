@@ -16,6 +16,19 @@ describe("email retry policy", () => {
     expect(emailRetryDelayMs(99, 1)).toBe(Math.round(EMAIL_RETRY_MAX_DELAY_MS * 1.2));
   });
 
+  it.each([
+    [0, 0.5, /positive integer/u],
+    [1.5, 0.5, /positive integer/u],
+    [1, Number.NaN, /between zero and one/u],
+    [1, -0.01, /between zero and one/u],
+    [1, 1.01, /between zero and one/u],
+  ] satisfies readonly (readonly [number, number, RegExp])[])(
+    "rejects invalid retry input before calculating a delay: %s/%s",
+    (attempt, jitter, expectedError) => {
+      expect(() => emailRetryDelayMs(attempt, jitter)).toThrow(expectedError);
+    },
+  );
+
   it("stops after the bounded attempt count", () => {
     expect(canRetryEmail(EMAIL_MAX_DELIVERY_ATTEMPTS - 1)).toBe(true);
     expect(canRetryEmail(EMAIL_MAX_DELIVERY_ATTEMPTS)).toBe(false);
