@@ -28,7 +28,7 @@ export interface TopologyTraceProps extends TracePresentationProps {
 
 interface TraceModel {
   accessibility: { kind: "decorative" } | { kind: "labelled"; label: string };
-  className?: string;
+  className: string | undefined;
   layout: "compact" | "horizontal";
   outcome: EvidenceOutcome;
   props: TracePresentationProps;

@@ -53,6 +53,7 @@ export function IPXEaseMark({ className, label = "IPXEase", ...props }: IPXEaseM
       {...props}
       aria-label={label}
       className={classNames(styles.mark, className)}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- The labelled inline SVG is the meaningful mark, not replaceable image content.
       role="img"
       viewBox="0 0 128 128"
     >
