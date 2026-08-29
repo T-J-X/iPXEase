@@ -381,7 +381,8 @@ describe("Keygen webhook verification", () => {
 describe("Keygen webhook route", () => {
   function routeDependencies(
     overrides: Readonly<{
-      rateAllowed?: boolean;
+      networkRateAllowed?: boolean;
+      providerRateAllowed?: boolean;
       auditFailure?: boolean;
       store?: KeygenWebhookStore;
     }> = {},
@@ -397,14 +398,20 @@ describe("Keygen webhook route", () => {
             persistReceiptAndEnqueueReconciliation: vi.fn(async () => "inserted" as const),
           } satisfies KeygenWebhookStore),
         rateLimits: {
-          consume: vi.fn(async (requests: readonly RateLimitRequest[]) =>
-            requests.map((request) => ({
-              key: request.key,
-              allowed: overrides.rateAllowed ?? true,
-              remaining: overrides.rateAllowed === false ? 0 : 10,
-              retryAfterSeconds: overrides.rateAllowed === false ? 7 : null,
-            })),
-          ),
+          consume: vi.fn(async (requests: readonly RateLimitRequest[]) => {
+            return requests.map((request) => {
+              const allowed =
+                request.dimension === "network"
+                  ? (overrides.networkRateAllowed ?? true)
+                  : (overrides.providerRateAllowed ?? true);
+              return {
+                key: request.key,
+                allowed,
+                remaining: allowed ? 10 : 0,
+                retryAfterSeconds: allowed ? null : 7,
+              };
+            });
+          }),
         },
         audit: {
           emit: vi.fn(async (event: SecurityAuditContext) => {
@@ -460,11 +467,40 @@ describe("Keygen webhook route", () => {
     const store: KeygenWebhookStore = {
       persistReceiptAndEnqueueReconciliation: vi.fn(async () => "inserted" as const),
     };
-    const route = routeDependencies({ rateAllowed: false, store });
+    const route = routeDependencies({ providerRateAllowed: false, store });
     const response = await createKeygenWebhookRoute(route.dependencies)(requestFor(webhookBody()));
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("7");
     expect(store.persistReceiptAndEnqueueReconciliation).not.toHaveBeenCalled();
+    expect(vi.mocked(route.dependencies.rateLimits.consume).mock.calls).toEqual([
+      [expect.arrayContaining([expect.objectContaining({ dimension: "network" })])],
+      [expect.arrayContaining([expect.objectContaining({ dimension: "provider" })])],
+    ]);
+  });
+
+  it("bounds forged traffic before body and signature work without consuming provider quota", async () => {
+    const store: KeygenWebhookStore = {
+      persistReceiptAndEnqueueReconciliation: vi.fn(async () => "inserted" as const),
+    };
+    const route = routeDependencies({ networkRateAllowed: false, store });
+    const response = await createKeygenWebhookRoute(route.dependencies)(
+      new Request("https://app.ipxease.test/api/webhooks/keygen", {
+        method: "POST",
+        headers: { "Content-Length": "1000000" },
+        body: new Uint8Array(1_000_000),
+      }),
+    );
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("7");
+    expect(store.persistReceiptAndEnqueueReconciliation).not.toHaveBeenCalled();
+    expect(route.events).toContainEqual(
+      expect.objectContaining({ event: "webhook.reject", reason: "rate_limited" }),
+    );
+    expect(route.dependencies.rateLimits.consume).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(route.dependencies.rateLimits.consume).mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({ dimension: "network" }),
+    ]);
   });
 
   it("fails closed when the atomic receipt and audit transaction is unavailable", async () => {
@@ -520,7 +556,10 @@ describe("Keygen webhook route", () => {
       event: "webhook.reject",
       reason: "signature_invalid",
     });
-    expect(route.dependencies.rateLimits.consume).not.toHaveBeenCalled();
+    expect(route.dependencies.rateLimits.consume).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(route.dependencies.rateLimits.consume).mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({ dimension: "network" }),
+    ]);
   });
 
   it("returns within the acknowledgement deadline when persistence stalls", async () => {

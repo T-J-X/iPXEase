@@ -9,6 +9,8 @@ import {
 import {
   consumeRateLimit,
   type AtomicRateLimitStore,
+  type RateLimitDecision,
+  RateLimitStoreError,
   type RateLimitSubjects,
 } from "@/lib/security/rate-limit";
 
@@ -52,6 +54,37 @@ export function createKeygenWebhookRoute(
           return webhookResponse(503, "5");
         }
         return webhookResponse(405, undefined, { Allow: "POST" });
+      }
+
+      let rateSubjects: RateLimitSubjects;
+      try {
+        rateSubjects = await deadline.wait(dependencies.getRateLimitSubjects());
+        const rateDecision = await deadline.wait(
+          consumeKeygenWebhookRateLimitDimension(dependencies.rateLimits, rateSubjects, "network"),
+        );
+        if (!rateDecision.allowed) {
+          if (
+            !(await tryAuditWebhook(
+              dependencies,
+              requestId,
+              "webhook.reject",
+              "rate_limited",
+              deadline,
+            ))
+          ) {
+            return webhookResponse(503, "5");
+          }
+          return webhookResponse(429, String(rateDecision.retryAfterSeconds));
+        }
+      } catch {
+        await tryAuditWebhook(
+          dependencies,
+          requestId,
+          "webhook.reject",
+          "dependency_failure",
+          deadline,
+        );
+        return webhookResponse(503, "5");
       }
 
       const contentLength = Number(request.headers.get("content-length") ?? "0");
@@ -133,9 +166,8 @@ export function createKeygenWebhookRoute(
       }
 
       try {
-        const rateSubjects = await deadline.wait(dependencies.getRateLimitSubjects());
         const rateDecision = await deadline.wait(
-          consumeRateLimit(dependencies.rateLimits, "webhook.keygen", rateSubjects),
+          consumeKeygenWebhookRateLimitDimension(dependencies.rateLimits, rateSubjects, "provider"),
         );
         if (!rateDecision.allowed) {
           if (
@@ -201,6 +233,49 @@ export function createKeygenWebhookRoute(
       deadline.dispose();
     }
   };
+}
+
+/**
+ * The canonical webhook policy has network and provider counters. Consume them
+ * separately so unsigned traffic is bounded without touching Keygen's verified
+ * provider identity bucket.
+ */
+async function consumeKeygenWebhookRateLimitDimension(
+  store: AtomicRateLimitStore,
+  subjects: RateLimitSubjects,
+  dimension: "network" | "provider",
+): Promise<RateLimitDecision> {
+  const scopedStore: AtomicRateLimitStore = {
+    async consume(requests) {
+      const hasExpectedPolicyShape =
+        requests.length === 2 &&
+        requests.filter((request) => request.dimension === "network").length === 1 &&
+        requests.filter((request) => request.dimension === "provider").length === 1;
+      if (!hasExpectedPolicyShape) {
+        throw new RateLimitStoreError("Unexpected Keygen webhook rate-limit policy shape");
+      }
+      const selected = requests.filter((request) => request.dimension === dimension);
+
+      const selectedResults = await store.consume(selected);
+      if (selectedResults.length !== selected.length) {
+        throw new RateLimitStoreError("Rate-limit storage returned an invalid result set");
+      }
+      const selectedResult = selectedResults[0]!;
+
+      return requests.map((request) =>
+        request.dimension === dimension
+          ? selectedResult
+          : {
+              key: request.key,
+              allowed: true,
+              remaining: Number.MAX_SAFE_INTEGER,
+              retryAfterSeconds: null,
+            },
+      );
+    },
+  };
+
+  return consumeRateLimit(scopedStore, "webhook.keygen", subjects);
 }
 
 async function tryAuditWebhook(
