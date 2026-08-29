@@ -12,12 +12,8 @@ import type {
   ReleaseCallToAction,
   RequirementsContent,
   SectionHeading,
-  TrustDestination,
 } from "./content-seams";
-import {
-  EvidenceReferences,
-  InlineEvidenceReferences,
-} from "./evidence-references";
+import { EvidenceReferences, InlineEvidenceReferences } from "./evidence-references";
 import { ExperienceStatus, statusStateForTone } from "./experience-status";
 import styles from "./product-workflow.module.css";
 import { VersionedProductFigure } from "./versioned-product-figure";
@@ -38,7 +34,6 @@ export function SectionHeadingBlock({ heading }: SectionHeadingBlockProps) {
 
 type ActionClusterProps = Readonly<{
   primary: ActionLink;
-  secondary?: ActionLink;
 }>;
 
 type ActionLinkViewProps = Readonly<{
@@ -47,26 +42,33 @@ type ActionLinkViewProps = Readonly<{
 }>;
 
 function ActionLinkView({ action, appearance }: ActionLinkViewProps) {
-  return (
-    <Link
-      href={action.href}
-      className={
-        appearance === "primary" ? styles.primaryAction : styles.secondaryAction
-      }
-    >
+  const className = appearance === "primary" ? styles.primaryAction : styles.secondaryAction;
+  const content = (
+    <>
       <span>{action.label}</span>
-      {action.description ? <small>{action.description}</small> : null}
+      <small>{action.description}</small>
+    </>
+  );
+
+  if (!action.enabled) {
+    return (
+      <span className={className} aria-disabled="true" data-disabled="true">
+        {content}
+      </span>
+    );
+  }
+
+  return (
+    <Link href={action.href} className={className}>
+      {content}
     </Link>
   );
 }
 
-export function ActionCluster({ primary, secondary }: ActionClusterProps) {
+export function ActionCluster({ primary }: ActionClusterProps) {
   return (
     <div className={styles.actionCluster}>
       <ActionLinkView action={primary} appearance="primary" />
-      {secondary ? (
-        <ActionLinkView action={secondary} appearance="secondary" />
-      ) : null}
     </div>
   );
 }
@@ -77,19 +79,14 @@ export function ExperienceHeroBlock({ content }: { content: ExperienceHero }) {
       <SignalAperture
         actions={
           <div className={styles.heroActions}>
-            <ActionCluster
-              primary={content.primaryAction}
-              secondary={content.secondaryAction}
-            />
+            <ActionCluster primary={content.primaryAction} />
             <EvidenceReferences references={content.evidence} />
           </div>
         }
         description={content.summary}
         eyebrow={content.eyebrow}
         productFrame={<VersionedProductFigure media={content.media} />}
-        releaseStatus={
-          <p className={styles.releaseTruth}>{content.releaseTruth}</p>
-        }
+        releaseStatus={<p className={styles.releaseTruth}>{content.releaseTruth}</p>}
         signal={
           <div className={styles.heroSignal} aria-hidden="true">
             <IPXEaseMark />
@@ -102,11 +99,7 @@ export function ExperienceHeroBlock({ content }: { content: ExperienceHero }) {
   );
 }
 
-export function ExperienceRequirements({
-  content,
-}: {
-  content: RequirementsContent;
-}) {
+export function ExperienceRequirements({ content }: { content: RequirementsContent }) {
   return (
     <div className={styles.requirementsSection}>
       <RequirementsTranscript
@@ -126,55 +119,17 @@ export function ExperienceRequirements({
   );
 }
 
-export function TrustNavigation({
-  items,
-}: {
-  items: readonly TrustDestination[];
-}) {
-  return (
-    <nav
-      className={styles.trustNavigation}
-      aria-label="Product evidence and help"
-    >
-      <p className={styles.eyebrow}>Continue with current evidence</p>
-      <ul>
-        {items.map((item) => (
-          <li key={item.href}>
-            <Link href={item.href}>
-              <span>{item.label}</span>
-              <small>{item.description}</small>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
-
 export function ReleaseAction({ content }: { content: ReleaseCallToAction }) {
   return (
     <div className={styles.releaseAction}>
       <ReleaseCTA
         description={content.summary}
         eyebrow={content.eyebrow}
-        primaryAction={
-          <ActionLinkView action={content.primaryAction} appearance="primary" />
-        }
-        secondaryAction={
-          content.secondaryAction ? (
-            <ActionLinkView
-              action={content.secondaryAction}
-              appearance="secondary"
-            />
-          ) : undefined
-        }
+        primaryAction={<ActionLinkView action={content.primaryAction} appearance="primary" />}
         status={
           <div className={styles.releaseStatus}>
             <ExperienceStatus label={content.statusLabel} tone={content.tone} />
-            <EvidenceReferences
-              references={content.evidence}
-              density="compact"
-            />
+            <EvidenceReferences references={content.evidence} density="compact" />
           </div>
         }
         title={content.title}

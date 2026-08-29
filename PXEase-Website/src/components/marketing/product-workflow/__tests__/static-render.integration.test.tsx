@@ -1,50 +1,47 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
-  productFixtureDocument,
-  workflowFixtureDocument,
-} from "../__fixtures__/route-documents";
+import { productRouteDocument, workflowRouteDocument } from "../content-seams";
 import { ProductExperience } from "../product-experience";
 import { WorkflowExperience } from "../workflow-experience";
 
-describe("W09 static route rendering", () => {
-  it("renders the complete product sequence without client-side triggers", () => {
+describe("W09 production static route rendering", () => {
+  it("renders the source-backed product sequence without client triggers", () => {
     const markup = renderToStaticMarkup(
-      <ProductExperience content={productFixtureDocument.content} />,
+      <ProductExperience content={productRouteDocument.content} />,
     );
 
     expect(markup).toContain('data-route="/product"');
-    expect(markup).toContain('id="fixture-short-answer"');
-    expect(markup).toContain('id="fixture-boundaries"');
-    expect(markup).toContain('id="fixture-capabilities"');
-    expect(markup).toContain('id="fixture-requirements"');
-    expect(markup).toContain('id="fixture-limitations"');
-    expect(markup).toContain('id="fixture-questions"');
-    expect(markup).toContain("Product preview");
-    expect(markup).toContain("FIXTURE-EVIDENCE-capability");
+    expect(markup).toContain('id="product-short-answer"');
+    expect(markup).toContain('id="product-control-boundaries"');
+    expect(markup).toContain('id="product-capability-index"');
+    expect(markup).toContain('id="product-requirements"');
+    expect(markup).toContain(productRouteDocument.content.hero.media.caption);
+    expect(markup).toContain(productRouteDocument.content.capabilityIndex.items[0]!.id);
+    expect(markup).toContain('aria-disabled="true"');
+    expect(markup).not.toContain("fixture-");
     expect(markup).not.toMatch(/\shidden(?:=|\s|>)/u);
     expect(markup).not.toMatch(/<(?:dd|p)>\s*<\/(?:dd|p)>/u);
   });
 
-  it("renders all five workflow stages and their evidence chapters", () => {
+  it("renders all source-backed workflow stages and media chapters", () => {
     const markup = renderToStaticMarkup(
-      <WorkflowExperience content={workflowFixtureDocument.content} />,
+      <WorkflowExperience content={workflowRouteDocument.content} />,
     );
-    const stagePositions = [
-      'id="discover"',
-      'id="prepare"',
-      'id="publish"',
-      'id="observe"',
-      'id="diagnose-recover"',
-    ].map((token) => markup.indexOf(token));
+    const stagePositions = workflowRouteDocument.content.ledger.stages.map((stage) =>
+      markup.indexOf(`id="${stage.id}"`),
+    );
 
     expect(markup).toContain('data-route="/workflow"');
     expect(stagePositions.every((position) => position >= 0)).toBe(true);
-    expect(stagePositions).toEqual([...stagePositions].sort((a, b) => a - b));
-    expect(markup).toContain('id="fixture-chapter-diagnose-recover"');
-    expect(markup).toContain("Fixture evidence output");
+    expect(stagePositions).toEqual(stagePositions.toSorted((a, b) => a - b));
+    for (const chapter of workflowRouteDocument.content.chapters) {
+      expect(markup).toContain(`id="${chapter.id}"`);
+      expect(markup).toContain(chapter.media.caption);
+    }
+    expect(markup).toContain(workflowRouteDocument.content.ledger.stages[0]!.evidenceEmitted);
     expect(markup).toContain("<details");
+    expect(markup).not.toContain("fixture-");
     expect(markup).not.toMatch(/\shidden(?:=|\s|>)/u);
     expect(markup).not.toMatch(/<(?:dd|p)>\s*<\/(?:dd|p)>/u);
   });

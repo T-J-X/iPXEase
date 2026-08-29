@@ -12,15 +12,11 @@ function serializeStructuredData(value: unknown): string {
 }
 
 export function StructuredData({ values }: StructuredDataProps) {
-  return values.map((value, index) => {
-    const serializedValue = serializeStructuredData(value);
-
-    return (
-      <script
-        key={`${index}:${serializedValue}`}
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: serializedValue }}
-      />
-    );
-  });
+  return [...new Set(values.map(serializeStructuredData))].map((serializedValue) => (
+    <script
+      key={serializedValue}
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{ __html: serializedValue }}
+    />
+  ));
 }

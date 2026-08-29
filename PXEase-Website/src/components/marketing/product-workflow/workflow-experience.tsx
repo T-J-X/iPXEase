@@ -12,14 +12,7 @@ import { OperationalLedger } from "@/components/ui/marketing/OperationalLedger";
 
 import type { WorkflowExperienceModel } from "./content-seams";
 import { EvidenceReferences } from "./evidence-references";
-import { ExperienceStatus } from "./experience-status";
-import {
-  ExperienceHeroBlock,
-  ExperienceRequirements,
-  ReleaseAction,
-  SectionHeadingBlock,
-  TrustNavigation,
-} from "./experience-elements";
+import { ExperienceHeroBlock, ReleaseAction } from "./experience-elements";
 import styles from "./product-workflow.module.css";
 import { VersionedProductFigure } from "./versioned-product-figure";
 
@@ -54,22 +47,14 @@ export function WorkflowExperience({ content }: WorkflowExperienceProps) {
         <OperationalLedger
           eyebrow={content.ledger.heading.eyebrow}
           intro={content.ledger.heading.introduction}
-          title={
-            <span id={content.ledger.heading.id}>
-              {content.ledger.heading.title}
-            </span>
-          }
+          title={<span id={content.ledger.heading.id}>{content.ledger.heading.title}</span>}
         >
           {content.ledger.stages.map((stage) => (
-            <li
-              key={stage.id}
-              id={stage.id}
-              className={styles.operationalLedgerRecord}
-            >
+            <li key={stage.id} id={stage.id} className={styles.operationalLedgerRecord}>
               <header>
                 <span className={styles.ledgerIndex}>{stage.index}</span>
                 <div>
-                  <PacketLabel kind="evidence">{stage.packetLabel}</PacketLabel>
+                  <PacketLabel kind="evidence">{stage.mediaChapterId}</PacketLabel>
                   <h3>{stage.name}</h3>
                   <p>{stage.summary}</p>
                 </div>
@@ -88,76 +73,80 @@ export function WorkflowExperience({ content }: WorkflowExperienceProps) {
                   <dd>{stage.action}</dd>
                 </div>
                 <div>
-                  <dt>Evidence emitted</dt>
+                  <dt>Evidence</dt>
                   <dd>{stage.evidenceEmitted}</dd>
                 </div>
                 <div>
-                  <dt>Blocked or degraded</dt>
+                  <dt>Blocked</dt>
                   <dd>{stage.blockedState}</dd>
+                </div>
+                <div>
+                  <dt>Degraded</dt>
+                  <dd>{stage.degradedState}</dd>
                 </div>
                 <div>
                   <dt>Next action</dt>
                   <dd>{stage.nextAction}</dd>
                 </div>
               </dl>
-              <EvidenceReferences
-                references={stage.evidence}
-                density="compact"
-              />
+              <EvidenceReferences references={stage.evidence} density="compact" />
             </li>
           ))}
         </OperationalLedger>
       </div>
 
-      <section
-        className={styles.chaptersSection}
-        aria-labelledby={content.chapters.heading.id}
-      >
-        <SectionHeadingBlock heading={content.chapters.heading} />
+      <section className={styles.chaptersSection} aria-label={content.routePurpose}>
         <div className={styles.evidenceChapters}>
-          {content.chapters.items.map((chapter, index) => {
+          {content.chapters.map((chapter, index) => {
             const ChapterLayout =
-              index % 2 === 0
-                ? CopyLeadingEvidenceChapter
-                : MediaLeadingEvidenceChapter;
-            const topologyState = topologyStateFor(chapter.stageId);
+              index % 2 === 0 ? CopyLeadingEvidenceChapter : MediaLeadingEvidenceChapter;
+            const topologyState = topologyStateFor(chapter.stage.id);
 
             return (
-              <div
-                key={chapter.id}
-                id={chapter.id}
-                className={styles.chapterFrame}
-              >
+              <div key={chapter.id} id={chapter.id} className={styles.chapterFrame}>
                 <ChapterLayout
                   body={
                     <div className={styles.chapterBody}>
-                      {chapter.paragraphs.map((paragraph) => (
-                        <p key={paragraph}>{paragraph}</p>
-                      ))}
+                      <p>{chapter.stage.summary}</p>
                       <details className={styles.technicalDisclosure}>
-                        <summary>{chapter.detailSummary}</summary>
+                        <summary>{chapter.stage.evidenceEmitted}</summary>
                         <dl>
-                          {chapter.details.map((detail) => (
-                            <div key={`${detail.label}:${detail.value}`}>
-                              <dt>{detail.label}</dt>
-                              <dd>{detail.value}</dd>
-                            </div>
-                          ))}
+                          <div>
+                            <dt>Input</dt>
+                            <dd>{chapter.stage.input}</dd>
+                          </div>
+                          <div>
+                            <dt>Authority</dt>
+                            <dd>{chapter.stage.authority}</dd>
+                          </div>
+                          <div>
+                            <dt>Action</dt>
+                            <dd>{chapter.stage.action}</dd>
+                          </div>
+                          <div>
+                            <dt>Blocked</dt>
+                            <dd>{chapter.stage.blockedState}</dd>
+                          </div>
+                          <div>
+                            <dt>Degraded</dt>
+                            <dd>{chapter.stage.degradedState}</dd>
+                          </div>
+                          <div>
+                            <dt>Next action</dt>
+                            <dd>{chapter.stage.nextAction}</dd>
+                          </div>
                         </dl>
                       </details>
-                      <EvidenceReferences
-                        references={chapter.evidence}
-                        density="compact"
-                      />
+                      <EvidenceReferences references={chapter.stage.evidence} density="compact" />
                     </div>
                   }
-                  eyebrow={chapter.eyebrow}
+                  eyebrow={chapter.media.title}
                   media={<VersionedProductFigure media={chapter.media} />}
-                  title={chapter.title}
+                  title={chapter.stage.name}
                   topology={
                     <div className={styles.chapterRoute}>
                       <PacketLabel kind="interface">
-                        {chapter.topologyLabel}
+                        {chapter.media.chapterId ?? chapter.id}
                       </PacketLabel>
                       <DecorativeTopologyTrace
                         outcome={topologyState.outcome}
@@ -171,89 +160,6 @@ export function WorkflowExperience({ content }: WorkflowExperienceProps) {
           })}
         </div>
       </section>
-
-      <section
-        className={styles.stateModelSection}
-        aria-labelledby={content.stateModel.heading.id}
-      >
-        <SectionHeadingBlock heading={content.stateModel.heading} />
-        <ol className={styles.stateSequence}>
-          {content.stateModel.items.map((item) => (
-            <li key={item.label}>
-              <span className={styles.indexNumber}>{item.index}</span>
-              <div>
-                <h3>{item.label}</h3>
-                <p>{item.definition}</p>
-                <p className={styles.stateConsequence}>{item.consequence}</p>
-                <EvidenceReferences
-                  references={item.evidence}
-                  density="compact"
-                />
-              </div>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section
-        className={styles.readinessSection}
-        aria-labelledby={content.readiness.heading.id}
-      >
-        <SectionHeadingBlock heading={content.readiness.heading} />
-        <dl className={styles.readinessLedger}>
-          {content.readiness.items.map((item) => (
-            <div key={item.label} data-tone={item.tone}>
-              <dt>
-                <span>{item.label}</span>
-                <ExperienceStatus label={item.status} tone={item.tone} />
-              </dt>
-              <dd>
-                <p>{item.explanation}</p>
-                <EvidenceReferences
-                  references={item.evidence}
-                  density="compact"
-                />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      <section
-        className={styles.failureSection}
-        aria-labelledby={content.failureRoute.heading.id}
-      >
-        <SectionHeadingBlock heading={content.failureRoute.heading} />
-        <ol className={styles.failureRoute}>
-          {content.failureRoute.items.map((item) => (
-            <li key={item.index}>
-              <span className={styles.indexNumber}>{item.index}</span>
-              <dl>
-                <div>
-                  <dt>Observed</dt>
-                  <dd>{item.observation}</dd>
-                </div>
-                <div>
-                  <dt>Interpretation</dt>
-                  <dd>{item.interpretation}</dd>
-                </div>
-                <div>
-                  <dt>Next action</dt>
-                  <dd>{item.nextAction}</dd>
-                </div>
-              </dl>
-              <EvidenceReferences
-                references={item.evidence}
-                density="compact"
-              />
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <ExperienceRequirements content={content.requirements} />
-
-      <TrustNavigation items={content.trustDestinations} />
 
       <ReleaseAction content={content.releaseAction} />
     </article>

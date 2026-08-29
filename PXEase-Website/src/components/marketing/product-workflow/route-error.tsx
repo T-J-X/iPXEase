@@ -20,8 +20,8 @@ export function RouteError(props: RouteErrorProps) {
       <p className={styles.eyebrow}>The evidence route failed safely</p>
       <h1>{props.routeLabel} is temporarily unavailable</h1>
       <p>
-        No product claim has been substituted. Retry the reviewed route or use a
-        current support path.
+        No product claim has been substituted. Retry the reviewed route or use a current support
+        path.
       </p>
       <div className={styles.errorActions}>
         <PrimaryButton type="button" onClick={props.reset}>

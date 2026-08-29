@@ -8,11 +8,7 @@ type EvidenceReferencesProps = Readonly<{
   density?: "default" | "compact";
 }>;
 
-function EvidenceReferenceValue({
-  reference,
-}: {
-  reference: EvidenceReference;
-}) {
+function EvidenceReferenceValue({ reference }: { reference: EvidenceReference }) {
   const content = (
     <>
       <span>{reference.label}</span>
@@ -29,24 +25,13 @@ function EvidenceReferenceValue({
   );
 }
 
-export function EvidenceReferences({
-  references,
-  density = "default",
-}: EvidenceReferencesProps) {
+export function EvidenceReferences({ references, density = "default" }: EvidenceReferencesProps) {
   if (references.length === 0) {
     return null;
   }
 
   return (
-    <div
-      className={
-        density === "compact"
-          ? styles.evidenceCompact
-          : styles.evidenceReferences
-      }
-      role="group"
-      aria-label="Evidence references"
-    >
+    <div className={density === "compact" ? styles.evidenceCompact : styles.evidenceReferences}>
       <span className={styles.evidenceHeading}>Evidence</span>
       <ul className={styles.evidenceList}>
         {references.map((reference) => (
@@ -75,11 +60,7 @@ export function InlineEvidenceReferences({
   }
 
   return (
-    <span
-      className={styles.evidenceInline}
-      role="group"
-      aria-label="Evidence references"
-    >
+    <span className={styles.evidenceInline}>
       <span className={styles.evidenceHeading}>Evidence</span>
       {references.map((reference) => (
         <span
