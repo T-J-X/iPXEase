@@ -26,7 +26,7 @@ a production-capacity or field-telemetry claim.
 
 ## Decision summary
 
-The candidate is not ready to release. Three high-severity launch blockers remain:
+The candidate is not ready to release. Five high-severity launch blockers remain:
 
 1. The production server composition root is absent. Billing, licensing,
    authentication and release/download seams are left uninstalled or return constant
@@ -39,6 +39,12 @@ The candidate is not ready to release. Three high-severity launch blockers remai
 3. The frozen simulated-mobile Lighthouse profile repeatedly misses the inherited
    tighter lab LCP gates on every measured marketing route and on the account route.
    The public field objective is not proven because no CrUX/RUM population exists.
+4. Recovery-code regeneration can consume and rotate the one-time server ceremony
+   without a client deadline; backgrounding or unmounting deliberately discards a late
+   success, leaving the old codes invalid and the replacement set unseen.
+5. Keygen webhook ingress performs the bounded one-megabyte body read, signature check
+   and JSON/schema work before rate limiting. Invalid signatures exit without consuming
+   any limiter, leaving a public resource-amplification path.
 
 Current Chromium cold initial JavaScript **passes** the 153,600-byte public-route
 target. A deterministic gzip-9 manifest method overcounts an unfetched legacy
@@ -269,6 +275,30 @@ The Home narrative also remained complete under each fault:
 
 No trigger-created product field was blank in these cases.
 
+### Account ceremony and failed-action lifetime
+
+Recovery-code replacement has no caller-owned deadline or abort signal. The UI marks a
+ceremony active, awaits preparation and the one-time reveal, then uses a version check
+to discard a result after backgrounding or unmounting
+(`src/components/account/recovery-codes-control.tsx:55-65`, `:87-93` and `:125-192`).
+The client fetch itself has no signal or deadline
+(`src/features/auth/public/recovery-codes.client.ts:35-80`). The server consumes the
+ceremony and calls the identity provider to regenerate codes before the HTTP response
+is delivered (`src/features/auth/server/create-auth-application.ts:1194-1212`).
+
+The integrated regression test deliberately proves the late-result branch: begin the
+reveal, background the page, resolve new codes, and assert that the replacement value
+is absent while the Generate button returns. The test passes, but the behaviour is the
+reliability defect W25-011: the previous set may already be invalid while no definitive
+replacement outcome remains in the UI.
+
+The shared account action form also calls `router.refresh()` for every ordinary error
+and conflict (`src/components/account/account-action-form.tsx:87-99`). On billing this
+reissues profile plus four parallel dependency reads. The integrated test explicitly
+expects two refreshes for one conflict and one unavailable result. This is W25-014;
+failed requests should not automatically amplify an outage unless the producer marks
+the result as requiring authoritative reconciliation.
+
 ### Navigation listener retention
 
 Twelve forced-GC Home → product → Home cycles at 1440-by-1200 produced:
@@ -363,6 +393,24 @@ commits could cause Paddle to retry after the application has already accepted t
 event, contradicting the returned failure. A bounded timeout without late-write
 fencing is insufficient.
 
+### Keygen ingress amplification and durable backoff
+
+Keygen's 4.5-second overall webhook timer correctly bounds a never-settling persistence
+fake and passes its focused test. It does not bound request frequency before expensive
+verification. `src/features/licensing/webhooks/keygen-webhook-route.ts:73-123` reads the
+body and verifies/parses it; only lines 135-153 consume the rate limit. Invalid
+signatures return at line 123. The integrated forged-signature test explicitly asserts
+that the rate-limit store was not called. Repeating maximum-size invalid requests from
+one network identity therefore repeats the body/crypto path without source-level
+throttling; this is W25-012.
+
+The outbound HTTP layer preserves a vendor `Retry-After` value
+(`src/features/licensing/server/keygen/http-client.ts:294-297`), but activation,
+provisioning and terminal-event handlers collapse every recoverable failure to a queue
+reason without carrying a not-before time. A 429 with `Retry-After: 600` can therefore
+be queued on the scheduler's ordinary short delay and hammer the constrained provider.
+This is W25-013.
+
 ### Other outbound deadlines
 
 The Paddle SDK adapter, Resend transport and S3 artifact operations do not receive
@@ -380,11 +428,11 @@ not bound an individual attempt. They are separately attributed as W25-005, W25-
 and W25-007; the missing production composition prevented stronger end-to-end runtime
 evidence.
 
-Keygen's tested webhook path accepted a 4.5-second bounded positive fixture and its
-HTTP client exposes bounded behaviour. Duplicate, shuffled and out-of-order synthetic
-event suites, lease/retry/manual-review terminal-state suites, and range/hash/expiry
-release tests passed. They prove application logic under fakes, not durable production
-operation. Credentialed webhook/job/download and reconciliation evidence remains OPEN.
+Keygen's HTTP client still exposes bounded per-request behaviour. Duplicate, shuffled
+and out-of-order synthetic event suites, lease/retry/manual-review terminal-state
+suites, and range/hash/expiry release tests passed. They prove application logic under
+fakes, not durable production operation. Credentialed webhook/job/download and
+reconciliation evidence remains OPEN.
 
 ### Fault matrix
 
@@ -393,6 +441,9 @@ operation. Credentialed webhook/job/download and reconciliation evidence remains
 | Database absent                             | readiness 503; dependent routes fail closed         | PASS for bounded local classification; production recovery OPEN |
 | Production applications absent              | constant-null/uninstalled source plus endpoint 503s | FAIL, W25-001                                                   |
 | Paddle verification/receipt never settles   | deterministic injected pending promise              | FAIL, W25-002                                                   |
+| Recovery-code reveal resolves after hiding  | integrated deferred-result regression test          | FAIL, W25-011                                                   |
+| Invalid Keygen signature flood              | verification precedes limiter; limiter-call test    | FAIL, W25-012                                                   |
+| Keygen 429 durable handoff                  | `Retry-After` is dropped from queue input           | FAIL, W25-013                                                   |
 | Paddle SDK request never settles            | injected fetch remains pending                      | FAIL, W25-005                                                   |
 | Resend transport never settles              | injected transport remains pending                  | FAIL, W25-006                                                   |
 | S3 outage/slow request                      | static no-signal trace; no credentialed fault       | OPEN, W25-007                                                   |
@@ -401,6 +452,7 @@ operation. Credentialed webhook/job/download and reconciliation evidence remains
 | Download range/resume/hash/expiry           | focused release suites                              | PASS under fakes; storage transfer OPEN                         |
 | Observer/reduced-motion/lazy import failure | browser fault injection                             | PASS                                                            |
 | Navigation cancellation/unmount             | listener-count cycles                               | FAIL, W25-004                                                   |
+| Failed account action                       | error/conflict regression test triggers refresh     | FAIL, W25-014                                                   |
 
 No flaky retry is marked green. The only notable run variance is the simulated
 workflow LCP range; its raw values remain in the report.
@@ -436,6 +488,9 @@ validated in a disposable credentialed environment before launch.
 | GSAP only in lazy Home narrative           | PASS                       | Separate 45,442-byte gzip-9 chunk; route isolation retained       |
 | Account private/no-store/minimal RSC       | PARTIAL/OPEN               | Headers pass; real authenticated DTO unavailable                  |
 | Paddle durable acknowledgement <5 s        | FAIL                       | No enforced deadline; deterministic pending proof                 |
+| Recovery-code one-time delivery            | FAIL                       | Late success is discarded after the server can rotate codes       |
+| Keygen pre-verification abuse bound        | FAIL                       | Invalid signatures bypass the application rate limiter            |
+| Keygen durable `Retry-After`               | FAIL                       | Queue handoffs discard the provider not-before duration           |
 | Durable Postgres outbox/reconciliation     | OPEN                       | Logic tests pass; production store/composition absent             |
 | Download range/resume/hash/expiry          | OPEN end-to-end            | Synthetic logic passes; release runtime/storage absent            |
 
@@ -489,6 +544,41 @@ validated in a disposable credentialed environment before launch.
   both profiles on a production-like preview with server timing.
 - **Confidence:** High for the lab-gate failure; Medium for field impact because no
   representative RUM exists.
+
+### W25-011 — P1 / high: recovery-code rotation can complete after the reveal is discarded
+
+- **Location:** `src/components/account/recovery-codes-control.tsx:55-65`, `:87-93`
+  and `:125-192`; `src/features/auth/public/recovery-codes.client.ts:35-80`;
+  `src/features/auth/server/create-auth-application.ts:1194-1212`.
+- **Reproduction:** start replacement, background or unmount while the reveal is
+  pending, then resolve the one-time response. The integrated deferred-result test
+  passes while asserting that the returned code is absent and Generate is offered
+  again. A never-settling fetch has no deadline.
+- **Measured impact:** the server transaction consumes the ceremony and regenerates
+  codes before response delivery, so old recovery codes can be invalid while the new
+  one-time values are silently discarded. The person is left with an outcome-unknown
+  recovery state and must rotate again if their authenticated ceremony is still usable.
+- **Recommended fix:** give the reveal a bounded caller deadline and explicit
+  outcome-unknown terminal state; coordinate a recoverable operation-status or
+  delivery-acknowledgement protocol so hide/unmount cannot turn a committed rotation
+  back into idle. Never retry the mutation blindly.
+- **Confidence:** High for the deterministic client discard and server ordering; Medium
+  for provider commit timing under a real network loss.
+
+### W25-012 — P1 / high: invalid Keygen webhooks bypass rate limiting before expensive work
+
+- **Location:** `src/features/licensing/webhooks/keygen-webhook-route.ts:73-123` versus
+  `:135-153`.
+- **Reproduction:** repeatedly POST maximum-size bodies with an invalid signature from
+  one network identity. Each request reads/verifies/parses and returns 400 before
+  `consumeRateLimit`; the integrated forged-signature test asserts zero limiter calls.
+- **Measured impact:** unauthenticated traffic can repeatedly allocate the bounded
+  body and consume signature/JSON CPU without an application request-rate bound,
+  starving valid webhook acknowledgement.
+- **Recommended fix:** add a cheap network-scoped pre-auth limiter before body/signature
+  processing and retain the verified-provider limiter after verification. Test that
+  invalid traffic becomes bounded without allowing it to exhaust the provider bucket.
+- **Confidence:** High; control flow and the passing regression assertion agree.
 
 ### W25-004 — P2 / medium: Home navigation retains five media-query listeners per cycle
 
@@ -579,6 +669,37 @@ validated in a disposable credentialed environment before launch.
 - **Confidence:** High; byte identity and browser request absence were repeated with
   zero variance.
 
+### W25-013 — P2 / medium: Keygen `Retry-After` is lost at durable queue handoff
+
+- **Location:** preservation at `src/features/licensing/server/keygen/http-client.ts:294-297`;
+  loss at `src/features/licensing/application/activation-lifecycle.ts:167-171`,
+  `provision-entitlement.ts:196-201` and `process-billing-entitlement.ts:162-167`.
+- **Reproduction:** return 429 with `Retry-After: 600` during activation, provisioning
+  or a terminal entitlement action. The `KeygenRequestError` carries 600, but the queue
+  receives only a generic vendor-unavailable reason.
+- **Measured impact:** the durable scheduler cannot honour provider backoff and may
+  retry on its shorter default cadence, amplifying rate limiting and delaying recovery.
+- **Recommended fix:** carry a bounded `retryNotBefore`/`retryAfterSeconds` into every
+  durable queue record, combine it with jitter and preserve the operation idempotency
+  key.
+- **Confidence:** High; the value is present at the boundary and absent from every
+  queue interface/call.
+
+### W25-014 — P2 / medium: ordinary account action failures trigger duplicate route reads
+
+- **Location:** `src/components/account/account-action-form.tsx:87-99`; billing fan-out
+  at `src/app/account/billing/page.tsx:29-43`.
+- **Reproduction:** return one conflict and one temporarily-unavailable result from an
+  account action. The integrated test expects two `router.refresh()` calls; each
+  billing refresh reissues profile plus four dependency reads.
+- **Measured impact:** failed mutations create immediate duplicate account/vendor I/O
+  during the outage that caused the failure, while the stable view could have remained
+  available.
+- **Recommended fix:** make refresh intent explicit in the action result and refresh
+  only success or documented ambiguous/partial outcomes. Retain context and honour
+  retry/backoff for ordinary failures.
+- **Confidence:** High; source and deterministic test expectation agree.
+
 ### W25-010 — P3 / low: intended production fonts are installed but not emitted
 
 - **Location:** installed Fontsource packages versus absence of source imports and
@@ -598,12 +719,17 @@ No measured micro-optimisation finding is raised beyond these user/operational i
 
 1. Install one bounded production composition root and broaden readiness; then exercise
    billing, licensing, jobs and downloads in a disposable credentialed environment.
-2. Enforce Paddle ingress deadlines with cancellation and commit fencing; then bound
+2. Make recovery-code rotation deadline-bounded and outcome-recoverable without
+   retaining raw codes or blindly replaying the mutation.
+3. Enforce Paddle ingress deadlines with cancellation and commit fencing; then bound
    Paddle SDK, Resend and S3 attempts without weakening idempotency.
-3. Reduce frozen-profile LCP critical-path delay while preserving route isolation.
-4. Fix GSAP match-media unmount cleanup and prove listener-count stability.
-5. Repair and enforce the modern/legacy-aware bundle analysis policy.
-6. Wire the intended font subsets only if their product requirement remains.
+4. Add cheap pre-verification Keygen throttling and preserve provider not-before times
+   in durable queues.
+5. Reduce frozen-profile LCP critical-path delay while preserving route isolation.
+6. Fix GSAP match-media unmount cleanup and prove listener-count stability; stop
+   refreshing account routes after ordinary failures.
+7. Repair and enforce the modern/legacy-aware bundle analysis policy.
+8. Wire the intended font subsets only if their product requirement remains.
 
 ## Commands and reproducibility
 
@@ -630,6 +756,12 @@ for route transfer, LCP/CLS/long-task samples, no-JavaScript, motion faults, end
 latency and navigation lifetime. Synthetic never-settling promises were raced only by
 the audit harness observation timer; candidate implementation was not changed.
 
+A final exact-candidate targeted run covered the Keygen forged/stalled webhook and
+account secret/action lifetime regressions: 3 files / 51 tests passed. The pass confirms
+the implementation's deliberate late-code discard and failed-action refresh branches;
+those behavioural assertions are evidence for W25-011, W25-012 and W25-014, not a green
+reliability adjudication.
+
 ## Unavailable/manual evidence and capacity assumptions
 
 - No production-like authenticated principal, billing history, licence/device set or
@@ -647,9 +779,10 @@ the audit harness observation timer; candidate implementation was not changed.
 
 ## Launch blockers and A1 handoff
 
-Launch blockers are W25-001, W25-002 and W25-003. Medium findings W25-004 through
-W25-009 should be scheduled before release qualification because they affect long-session
-stability, outage bounds and the ability to enforce bundle policy. W25-010 is low.
+Launch blockers are W25-001, W25-002, W25-003, W25-011 and W25-012. Medium findings
+W25-004 through W25-009 plus W25-013 and W25-014 should be scheduled before release
+qualification because they affect long-session stability, outage bounds, retry pressure
+and the ability to enforce bundle policy. W25-010 is low.
 
 W28 should consume:
 
@@ -661,9 +794,12 @@ W28 should consume:
 - constant-null/uninstalled composition traces and database-only readiness scope;
 - never-settling Paddle ingress proof, plus the separate outbound-adapter deadline
   finding;
+- recovery-code late-success discard/server-rotation ordering and Keygen's
+  pre-verification limiter gap;
+- lost Keygen durable `Retry-After` and failed-account-action refresh amplification;
 - navigation listener slope, no-JavaScript/motion fault results and focused test totals;
   and
 - every OPEN external/manual evidence item and the absence of a capacity claim.
 
 The report is complete for common A1 assembly. A1 may aggregate it, but release remains
-blocked until the three high findings are remediated and independently reverified.
+blocked until the five high findings are remediated and independently reverified.
