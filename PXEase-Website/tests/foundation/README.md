@@ -3,7 +3,7 @@
 Status: `phase_b_complete_awaiting_C1`. Phase B was validated in a disposable
 overlay rooted at exact F1 commit
 `e9031ea1312fd70b9793f7593cedbed5b1b570b9`, including the accepted W05
-producer at `0ce94db4ee25233546d619290b6760bec5074170`; the W06 implementation
+producer at `2e668903593c6bfe299a196ed9bd445ef78bbd87`; the W06 implementation
 branch remains rooted at planning baseline
 `275b000c155a097966ef8503d9f633d9c84f308a`.
 
@@ -55,10 +55,12 @@ collection, links, secrets, SCA, deterministic SBOM generation, report
 redaction, workflow policy, and actionlint. Deliberately bad Node and browser
 fixtures were rejected.
 
-The accepted W05 producer overlay passed its shared F1 unit command (6 files,
-19 tests). Its migration and synthetic-seed commands failed closed without the
-required environment, emitted no supplied connection-string sentinel, and
-exposed the canonical synthetic fixture, adversarial event, and seed exports.
+The authoritative W05 producer's exact F1 repeat passed its shared unit command
+(14 files, 23 tests) and regenerated a 58-table Drizzle schema without drift.
+It adds forward migration `drizzle/0002_contract_reliability_hardening.sql`.
+Its migration and synthetic-seed commands fail closed without the required
+environment and disclose no connection details; the canonical synthetic
+fixture, adversarial event, and seed exports are unchanged.
 The combined TypeScript check remains integration-pending on W05 imports from
 feature/security producer paths that are not present in F1.
 
