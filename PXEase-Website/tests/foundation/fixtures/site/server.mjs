@@ -4,7 +4,7 @@ const host = "127.0.0.1";
 const port = Number.parseInt(process.env.PORT ?? "4173", 10);
 
 function pageDocument({ status = 200, failure = "", title = "IPXEase quality fixture" } = {}) {
-  const axeFailure = failure === "axe" ? '<input type="text" placeholder="Unlabelled input">' : "";
+  const axeFailure = failure === "axe" ? '<button type="button"></button>' : "";
   const overflowFailure =
     failure === "overflow" ? '<div role="alert" style="width:200vw">Overflow proof</div>' : "";
 
@@ -60,7 +60,7 @@ function pageDocument({ status = 200, failure = "", title = "IPXEase quality fix
 </html>`;
 }
 
-const server = createServer(async (request, response) => {
+async function handleRequest(request, response) {
   const url = new URL(request.url ?? "/", `http://${host}:${port}`);
 
   if (url.pathname === "/__quality__/health") {
@@ -94,6 +94,22 @@ const server = createServer(async (request, response) => {
     "x-content-type-options": "nosniff",
   });
   response.end(pageDocument({ status, failure, title }));
+}
+
+const server = createServer((request, response) => {
+  void handleRequest(request, response).catch(() => {
+    if (response.headersSent) {
+      response.destroy();
+      return;
+    }
+
+    response.writeHead(500, {
+      "cache-control": "no-store",
+      "content-type": "text/plain; charset=utf-8",
+      "x-content-type-options": "nosniff",
+    });
+    response.end("Safe fixture error");
+  });
 });
 
 server.listen(port, host, () => {

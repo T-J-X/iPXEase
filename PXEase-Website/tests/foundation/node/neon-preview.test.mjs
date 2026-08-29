@@ -59,7 +59,7 @@ function fakeNeon() {
   };
 }
 
-test("creates a schema-only, expiring branch and emits only safe metadata", async () => {
+void test("creates a schema-only, expiring branch and emits only safe metadata", async () => {
   const { client, state } = fakeNeon();
   const result = await createPreviewBranch({
     client,
@@ -78,7 +78,7 @@ test("creates a schema-only, expiring branch and emits only safe metadata", asyn
   assert.equal(JSON.stringify(result.metadata).includes("postgresql://"), false);
 });
 
-test("cleanup is exact, prefix-guarded, and idempotent", async () => {
+void test("cleanup is exact, prefix-guarded, and idempotent", async () => {
   const { client, state } = fakeNeon();
   await createPreviewBranch({
     client,
@@ -106,7 +106,7 @@ test("cleanup is exact, prefix-guarded, and idempotent", async () => {
   assert.equal(state.branches.length, 0);
 });
 
-test("cleanup refuses a protected branch even when its name matches", async () => {
+void test("cleanup refuses a protected branch even when its name matches", async () => {
   const { client, state } = fakeNeon();
   state.branches.push({
     id: "br-protected-synthetic",
@@ -123,6 +123,6 @@ test("cleanup refuses a protected branch even when its name matches", async () =
   assert.equal(state.branches.length, 1);
 });
 
-test("rejects non-numeric pull request input", () => {
+void test("rejects non-numeric pull request input", () => {
   assert.throws(() => previewBranchName("7-feature"), /positive base-10 integer/);
 });

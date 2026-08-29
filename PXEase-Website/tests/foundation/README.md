@@ -1,6 +1,9 @@
 # IPXEase test, CI, and preview harness
 
-Status: `phase_a_complete_awaiting_baseline` on planning baseline
+Status: `phase_b_complete_awaiting_C1`. Phase B was validated in a disposable
+overlay rooted at exact F1 commit
+`e9031ea1312fd70b9793f7593cedbed5b1b570b9`; the W06 implementation branch
+remains rooted at planning baseline
 `275b000c155a097966ef8503d9f633d9c84f308a`.
 
 This subtree is credential-free and test-only. It does not implement a product
@@ -16,9 +19,12 @@ React and React DOM 19.2.8, Tailwind CSS 4.3.3, TypeScript 7.0.2, oxlint
 6.9.3, with server-only 0.0.1.
 ESLint, eslint-config-next, typescript-eslint, and direct `@typescript-eslint/*`
 packages are intentionally absent. W01 remains the only package/shared-config
-writer. W01 froze this lock at `fdd2744acad4ef48983089aa6a5b0e9b795065c2`;
-until W00 names the combined F1 baseline, package-backed checks below are
-pending and must not be reported as passed.
+writer. W01 froze this lock at `fdd2744acad4ef48983089aa6a5b0e9b795065c2`,
+and W00 supplied combined F1
+`e9031ea1312fd70b9793f7593cedbed5b1b570b9` for Phase B validation. The
+official Node 26.8.1 distribution contains npm 11.19.0, so every dependency-
+installing workflow bootstraps exact npm 12.0.2 without lifecycle scripts and
+asserts the active version before `npm ci`.
 
 W06 consumes the exact W01 entries Vitest/coverage-v8 4.1.11, Testing Library
 React 16.3.3, jest-dom 7.0.1, jsdom 30.0.1, Playwright 1.62.1, axe Playwright
@@ -37,6 +43,30 @@ The W06 configs are intentionally self-contained:
 - `config/lighthouserc.cjs`: three-run mobile lab budgets;
 - `config/quality-budgets.json`: field objectives, lab targets, and bundle
   budgets from docs/09.
+
+## F1 Phase B evidence
+
+The credential-free F1 overlay passed clean install, formatting, Markdown,
+spelling, exact Oxlint/tsgolint, TypeScript 7, production build, W01 foundation
+tests, the W06 unit/integration/contract projects, three browser engines, the
+complete responsive/motion/contrast/touch/no-JavaScript matrix, axe, Lighthouse
+collection, links, secrets, SCA, deterministic SBOM generation, report
+redaction, workflow policy, and actionlint. Deliberately bad Node and browser
+fixtures were rejected.
+
+The following remain explicit integration or approval gates:
+
+- W06 whole-`src` 85% coverage remains red until producer tests exercise the
+  integrated runtime; F1's package-level coverage command passes independently.
+- Missing or changed visual baselines remain red until snapshots from a named
+  integrated Linux CI candidate receive human review.
+- W05 migration and synthetic-seed execution remains pending its accepted
+  producer commit and a credential-free disposable database.
+- Real Neon/Vercel lifecycle, protected preview, VoiceOver, and physical-device
+  evidence remain pending authorised environments; fake Neon lifecycle coverage
+  is green and performs no vendor writes.
+- The route-budget consumer passes valid and deliberately invalid synthetic
+  contracts; an actual per-route bundle report remains pending its producer.
 
 ## Commands available on P0
 
@@ -74,9 +104,9 @@ npm run build
 npm run security:sca
 npm run security:secrets
 npm run security:sbom
-npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project unit --run
-npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project integration --run
-npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project contract --run
+npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=unit --run
+npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=integration --run
+npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=contract --run
 npx --no-install vitest --config tests/foundation/config/vitest.coverage.config.ts --run
 npx --no-install playwright install chromium firefox webkit
 npm run test:e2e
@@ -168,15 +198,17 @@ Required protected environment values:
 - variable `NEON_DATABASE_NAME`;
 - variable `NEON_ROLE_NAME`.
 
-The API key exists only in the trusted lifecycle step. Pull-request code sees
-only isolated branch connection strings. Connection strings are masked, passed
-through `GITHUB_ENV`, never emitted as outputs/artifacts, and rejected by the
-report-redaction gate. Fork and Dependabot PRs receive no preview credentials.
+The API key exists only in the trusted lifecycle step. Provisioning, metadata
+redaction, and metadata retention finish before any pull-request dependency or
+script executes. Pull-request code sees only isolated branch connection strings.
+Connection strings are masked, passed through `GITHUB_ENV`, never emitted as
+outputs/artifacts, and rejected by the report-redaction gate. Fork and Dependabot
+PRs receive no preview credentials.
 
 W05 has frozen package scripts named `db:migrate` and `db:seed:synthetic` and
 the seed fails closed unless `IPXEASE_DATA_CLASSIFICATION=synthetic-only`.
-W01 must add those shared package entries when W05 lands; execution is pending
-until that integrated baseline exists.
+W01's F1 manifest exposes those shared entries; their command implementations
+and execution remain pending W05's accepted producer commit.
 Vercel preview environment injection is also pending a project-scoped,
 owner-authorised integration; this packet does not mutate Vercel.
 

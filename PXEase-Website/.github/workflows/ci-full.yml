@@ -14,6 +14,7 @@ concurrency:
 
 env:
   NODE_VERSION: 26.8.1
+  NPM_VERSION: 12.0.2
   IPXEASE_TEST_REPORT_DIR: /tmp/ipxease-quality
   SOURCE_DATE_EPOCH: 1787990400
   PW_INFRA_RETRIES: 0
@@ -32,16 +33,20 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Integration tests with deterministic fakes
         env:
           VITEST_JUNIT_OUTPUT_FILE: ${{ env.IPXEASE_TEST_REPORT_DIR }}/vitest/integration.xml
-        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project integration --run
+        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=integration --run
       - name: Contract tests
         env:
           VITEST_JUNIT_OUTPUT_FILE: ${{ env.IPXEASE_TEST_REPORT_DIR }}/vitest/contract.xml
-        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project contract --run
+        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=contract --run
       - name: Fake Neon creation and cleanup
         run: node --test tests/foundation/node/neon-preview.test.mjs
       - name: Verify integration reports are redacted
@@ -84,6 +89,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Install pinned browser runtime
@@ -118,6 +127,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Install pinned Chromium runtime
@@ -152,6 +165,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Lighthouse mobile laboratory budgets

@@ -20,11 +20,12 @@ if (
 export default defineConfig({
   testDir: "../playwright",
   outputDir: `${reportRoot}/playwright/artifacts`,
-  snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{arg}{ext}",
+  snapshotPathTemplate: "{testDir}/__screenshots__/{platform}/{projectName}/{arg}{ext}",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: infrastructureRetries,
-  workers: process.env.CI ? 2 : undefined,
+  ...(process.env.CI ? { workers: 2 } : {}),
+  updateSnapshots: "none",
   timeout: 30_000,
   expect: {
     timeout: 7_500,
@@ -51,17 +52,19 @@ export default defineConfig({
     video: retainLocalDiagnostics ? "retain-on-failure" : "off",
     serviceWorkers: "block",
   },
-  webServer: externalBaseUrl
-    ? undefined
+  ...(externalBaseUrl
+    ? {}
     : {
-        command: "node tests/foundation/fixtures/site/server.mjs",
-        cwd: resolve(process.cwd()),
-        url: `${baseURL}/__quality__/health`,
-        timeout: 20_000,
-        reuseExistingServer: !process.env.CI,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+        webServer: {
+          command: "node tests/foundation/fixtures/site/server.mjs",
+          cwd: resolve(process.cwd()),
+          url: `${baseURL}/__quality__/health`,
+          timeout: 20_000,
+          reuseExistingServer: !process.env.CI,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      }),
   projects: [
     {
       name: "chromium-desktop-light",
@@ -84,7 +87,7 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1280, height: 720 },
-        reducedMotion: "reduce",
+        contextOptions: { reducedMotion: "reduce" },
       },
     },
     {
@@ -92,8 +95,7 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1280, height: 720 },
-        forcedColors: "active",
-        contrast: "more",
+        contextOptions: { forcedColors: "active", contrast: "more" },
       },
     },
     {

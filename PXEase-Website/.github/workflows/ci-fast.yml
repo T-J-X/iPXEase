@@ -16,6 +16,7 @@ concurrency:
 
 env:
   NODE_VERSION: 26.8.1
+  NPM_VERSION: 12.0.2
   IPXEASE_TEST_REPORT_DIR: /tmp/ipxease-quality
   SOURCE_DATE_EPOCH: 1787990400
 
@@ -33,6 +34,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Formatting
@@ -79,6 +84,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Pure-Node infrastructure tests
@@ -86,11 +95,11 @@ jobs:
       - name: Unit tests
         env:
           VITEST_JUNIT_OUTPUT_FILE: ${{ env.IPXEASE_TEST_REPORT_DIR }}/vitest/unit.xml
-        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project unit --run
+        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=unit --run
       - name: Contract tests
         env:
           VITEST_JUNIT_OUTPUT_FILE: ${{ env.IPXEASE_TEST_REPORT_DIR }}/vitest/contract.xml
-        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project contract --run
+        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project=contract --run
       - name: Coverage threshold
         run: npx --no-install vitest --config tests/foundation/config/vitest.coverage.config.ts --run
       - name: Verify test reports are redacted
@@ -121,6 +130,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Production build
@@ -158,6 +171,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+      - name: Use locked npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
       - name: Install exact dependency graph
         run: npm ci
       - name: Current-tree secret scan

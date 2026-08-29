@@ -91,6 +91,25 @@ function inspectWorkflow(content) {
   if (/secrets:\s*inherit/.test(content)) failures.push("secrets: inherit is prohibited.");
   if (/persist-credentials:\s*true/.test(content))
     failures.push("Checkout credentials may not persist.");
+  if (/actions\/setup-node@/.test(content) && !/^\s+NODE_VERSION:\s*26\.8\.1\s*$/m.test(content)) {
+    failures.push("setup-node workflows must pin NODE_VERSION to 26.8.1.");
+  }
+  if (/\bnpm ci\b/.test(content) && !/^\s+NPM_VERSION:\s*12\.0\.2\s*$/m.test(content)) {
+    failures.push("npm install workflows must pin NPM_VERSION to 12.0.2.");
+  }
+  const pullRequestInstallIndex = content.search(/\brun:\s*npm ci\b/);
+  const neonCredentialIndex = content.indexOf("NEON_API_KEY:");
+  if (pullRequestInstallIndex >= 0 && neonCredentialIndex >= 0) {
+    if (neonCredentialIndex > pullRequestInstallIndex) {
+      failures.push("Neon credentials must be consumed before pull-request dependency execution.");
+    }
+    const artifactUploadIndex = content.indexOf("uses: actions/upload-artifact@");
+    if (artifactUploadIndex < 0 || artifactUploadIndex > pullRequestInstallIndex) {
+      failures.push(
+        "Preview metadata must be redacted and retained before pull-request execution.",
+      );
+    }
+  }
 
   const untrustedRunContexts = [
     "github.event.pull_request.title",
@@ -157,6 +176,14 @@ function inspectWorkflow(content) {
       const reusableJob = /^\s{4}uses:/m.test(block);
       if (!reusableJob && !/^\s{4}timeout-minutes:\s*[0-9]+\s*$/m.test(block)) {
         failures.push(`Job ${jobMatch[1]} must declare timeout-minutes.`);
+      }
+      if (/\bnpm ci\b/.test(block)) {
+        if (!/npm install --global --ignore-scripts ["']npm@\$NPM_VERSION["']/.test(block)) {
+          failures.push(`Job ${jobMatch[1]} must bootstrap the exact locked npm before npm ci.`);
+        }
+        if (!/test ["']\$\(npm --version\)["'] = ["']\$NPM_VERSION["']/.test(block)) {
+          failures.push(`Job ${jobMatch[1]} must assert the active npm version before npm ci.`);
+        }
       }
     }
   }

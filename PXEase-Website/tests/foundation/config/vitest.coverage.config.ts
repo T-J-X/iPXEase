@@ -1,24 +1,23 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import { defineConfig } from "vitest/config";
 
-const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
-const configRoot = fileURLToPath(new URL("./", import.meta.url));
+import contractProject from "./vitest.contract.config";
+import integrationProject from "./vitest.integration.config";
+import unitProject from "./vitest.unit.config";
+
+const repositoryRoot = resolve(process.cwd());
 const reportRoot = process.env.IPXEASE_TEST_REPORT_DIR ?? "/tmp/ipxease-quality";
 
 export default defineConfig({
   root: repositoryRoot,
   resolve: {
     alias: {
-      "@": fileURLToPath(new URL("../../../src/", import.meta.url)),
+      "@": resolve(repositoryRoot, "src"),
     },
   },
   test: {
-    projects: [
-      `${configRoot}vitest.unit.config.ts`,
-      `${configRoot}vitest.integration.config.ts`,
-      `${configRoot}vitest.contract.config.ts`,
-    ],
+    projects: [unitProject, integrationProject, contractProject],
     coverage: {
       provider: "v8",
       enabled: true,

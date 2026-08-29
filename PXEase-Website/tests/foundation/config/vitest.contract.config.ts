@@ -1,10 +1,10 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import { defineProject } from "vitest/config";
 
 // cspell:words unstub
 
-const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const repositoryRoot = resolve(process.cwd());
 
 export default defineProject({
   root: repositoryRoot,

@@ -36,7 +36,7 @@ async function startServer() {
   return { baseUrl, child };
 }
 
-test("fixture server exposes real health, 404, and safe-error statuses", async () => {
+void test("fixture server exposes real health, 404, and safe-error statuses", async () => {
   const { baseUrl, child } = await startServer();
   try {
     const health = await fetch(`${baseUrl}/__quality__/health`);

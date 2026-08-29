@@ -1,9 +1,13 @@
-import AxeBuilder from "@axe-core/playwright";
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 import { assertFocusedElementVisible } from "./support/quality-assertions";
 
-test("axe reports no violations in the selected WCAG tags", async ({ page }) => {
+test("axe reports no violations in the selected WCAG tags", async ({ page }, testInfo) => {
+  test.skip(
+    testInfo.project.use.javaScriptEnabled === false,
+    "Axe injection requires JavaScript; the no-JavaScript project has separate static checks.",
+  );
   await page.goto("/");
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag22aa"])

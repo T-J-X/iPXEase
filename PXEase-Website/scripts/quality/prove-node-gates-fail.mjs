@@ -68,6 +68,32 @@ try {
     /artifact upload must require a successful redaction step/,
   );
 
+  const wrongNpmWorkflow = join(workflowDirectory, "wrong-npm.yml");
+  await writeFile(
+    wrongNpmWorkflow,
+    `name: Wrong npm\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: wrong-npm\n  cancel-in-progress: true\nenv:\n  NODE_VERSION: 26.8.1\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020\n        with:\n          node-version: \${{ env.NODE_VERSION }}\n      - run: npm ci\n`,
+    "utf8",
+  );
+  run(
+    "workflow npm toolchain",
+    "node",
+    ["scripts/quality/validate-workflows.mjs", "--path", wrongNpmWorkflow],
+    /must pin NPM_VERSION to 12\.0\.2/,
+  );
+
+  const latePreviewSecretWorkflow = join(workflowDirectory, "late-preview-secret.yml");
+  await writeFile(
+    latePreviewSecretWorkflow,
+    `name: Late preview secret\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: late-preview-secret\n  cancel-in-progress: true\nenv:\n  NODE_VERSION: 26.8.1\n  NPM_VERSION: 12.0.2\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020\n        with:\n          node-version: \${{ env.NODE_VERSION }}\n      - run: |\n          npm install --global --ignore-scripts "npm@$NPM_VERSION"\n          test "$(npm --version)" = "$NPM_VERSION"\n      - run: npm ci\n      - run: node scripts/quality/neon-preview.mjs create\n        env:\n          NEON_API_KEY: \${{ secrets.NEON_API_KEY }}\n`,
+    "utf8",
+  );
+  run(
+    "preview credential ordering",
+    "node",
+    ["scripts/quality/validate-workflows.mjs", "--path", latePreviewSecretWorkflow],
+    /Neon credentials must be consumed before pull-request dependency execution/,
+  );
+
   const reportDirectory = join(temporaryRoot, "reports");
   await mkdir(reportDirectory);
   const credentialedUri = [

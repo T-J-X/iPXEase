@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // cspell:ignore qqqspelingmistakke
 
@@ -46,7 +46,7 @@ try {
   expectFailure(
     "Spelling",
     "npx",
-    ["--no-install", "cspell", "--no-progress", markdownFixture],
+    ["--no-install", "cspell", "--no-progress", pathToFileURL(markdownFixture).href],
     /qqqspelingmistakke/,
   );
 
@@ -58,8 +58,7 @@ try {
       "vitest",
       "--config",
       "tests/foundation/config/vitest.config.ts",
-      "--project",
-      "unit",
+      "--project=unit",
       "--run",
       "tests/foundation/unit/intentional-failure.test.ts",
     ],

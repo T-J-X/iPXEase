@@ -73,7 +73,7 @@ test("reduced-motion project disables the synthetic signal animation", async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-reduced-motion");
-  expect(testInfo.project.use.reducedMotion).toBe("reduce");
+  expect(testInfo.project.use.contextOptions?.reducedMotion).toBe("reduce");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
 
@@ -85,7 +85,7 @@ test("reduced-motion project disables the synthetic signal animation", async ({
 
 test("forced-colour project exposes the platform contrast mode", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-forced-colours");
-  expect(testInfo.project.use.forcedColors).toBe("active");
+  expect(testInfo.project.use.contextOptions?.forcedColors).toBe("active");
   await page.emulateMedia({ contrast: "more", forcedColors: "active" });
   await page.goto("/");
 
