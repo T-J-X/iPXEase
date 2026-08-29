@@ -13,6 +13,7 @@ import {
   TEST_ACCOUNT_ID,
   TEST_ENVIRONMENT_ID,
   TEST_LICENCE_ID,
+  TEST_MACHINE_ID,
   TEST_NOW,
   TEST_ONLY_RAW_LICENCE_KEY,
   TEST_POLICY_IDS,
@@ -20,6 +21,8 @@ import {
   signedJsonResponse,
   testKeygenConfig,
   testKeylessLicenceResource,
+  testLicenceResource,
+  testMachineResource,
   testPolicyResource,
 } from "../__fixtures__/keygen";
 import { KeygenAmbiguousWriteError } from "../server/keygen/errors";
@@ -50,11 +53,12 @@ function clientWith(
     wait?: (milliseconds: number) => Promise<void>;
     guard?: KeygenOutboundGuard;
     timeoutMs?: number;
+    maxResponseBytes?: number;
   }> = {},
 ): KeygenHttpClient {
   return new KeygenHttpClient(
     testKeygenConfig({
-      maxResponseBytes: 1_024,
+      maxResponseBytes: overrides.maxResponseBytes ?? 1_024,
       timeoutMs: overrides.timeoutMs ?? 1_000,
     }),
     {
@@ -655,5 +659,374 @@ describe("Keygen licensing gateway", () => {
       kind: "invalid_response",
       vendorCodes: ["OFFLINE_MATERIAL_INVALID"],
     });
+  });
+
+  it("isolates sensitive key retrieval from ordinary keyless projections", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      signedJsonResponse({
+        method: "GET",
+        requestTarget: targetOf(input),
+        body: { data: testLicenceResource() },
+      }),
+    );
+    const gateway = new KeygenLicensingGateway(
+      testKeygenConfig(),
+      clientWith(fetchMock as typeof fetch),
+      () => TEST_NOW,
+    );
+    const key = await gateway.retrieveSensitiveLicenceKey(TEST_LICENCE_ID);
+    expect(key.expose((value) => value)).toBe(TEST_ONLY_RAW_LICENCE_KEY);
+    expect(() => key.expose((value) => value)).toThrow("already been consumed");
+    expect(targetOf(fetchMock.mock.calls[0]![0] as RequestInfo | URL)).toContain("key");
+  });
+
+  it("finds only metadata-bound licences and rejects mismatched provisioning metadata", async () => {
+    const provisioningKey = "ipxease:sandbox:entitlement:lookup_1";
+    const resource = testKeylessLicenceResource({
+      metadata: { ipxeaseProvisioningKey: provisioningKey },
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      signedJsonResponse({
+        method: "GET",
+        requestTarget: targetOf(input),
+        body: { data: [resource] },
+      }),
+    );
+    const gateway = new KeygenLicensingGateway(
+      testKeygenConfig(),
+      clientWith(fetchMock as typeof fetch),
+      () => TEST_NOW,
+    );
+    await expect(gateway.findLicenceByProvisioningKey(provisioningKey)).resolves.toHaveLength(1);
+    const query = new URLSearchParams(
+      targetOf(fetchMock.mock.calls[0]![0] as RequestInfo | URL).split("?", 2)[1],
+    );
+    expect(query.get("fields[licenses]")?.split(",")).not.toContain("key");
+
+    const mismatch = new KeygenLicensingGateway(
+      testKeygenConfig(),
+      clientWith(
+        vi.fn(async (input: RequestInfo | URL) =>
+          signedJsonResponse({
+            method: "GET",
+            requestTarget: targetOf(input),
+            body: {
+              data: [
+                testKeylessLicenceResource({
+                  metadata: { ipxeaseProvisioningKey: "different-key" },
+                }),
+              ],
+            },
+          }),
+        ) as typeof fetch,
+      ),
+      () => TEST_NOW,
+    );
+    await expect(mismatch.findLicenceByProvisioningKey(provisioningKey)).rejects.toMatchObject({
+      vendorCodes: ["RESOURCE_METADATA_MISMATCH"],
+    });
+  });
+
+  it("updates, suspends, and reinstates through attested idempotent mutations", async () => {
+    const operation = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const target = targetOf(input);
+      if (init?.method === "PATCH") {
+        return signedJsonResponse({
+          method: "PATCH",
+          requestTarget: target,
+          body: {
+            data: testKeylessLicenceResource({
+              expiry: "2028-08-29T12:00:00.000Z",
+              maxMachines: 6,
+            }),
+          },
+        });
+      }
+      const suspended = target.includes("/actions/suspend");
+      return signedJsonResponse({
+        method: "POST",
+        requestTarget: target,
+        body: { data: testKeylessLicenceResource({ suspended }) },
+      });
+    });
+    const { gateway } = await validatedGateway(operation);
+    await expect(
+      gateway.updateLicence({
+        externalLicenceId: TEST_LICENCE_ID,
+        expiresAt: "2028-08-29T12:00:00.000Z",
+        maxDevices: 6,
+        idempotencyKey: "operation_update_00000001",
+      }),
+    ).resolves.toMatchObject({ maxDevices: 6, expiresAt: "2028-08-29T12:00:00.000Z" });
+    await expect(
+      gateway.suspendLicence(TEST_LICENCE_ID, "operation_suspend_0000001"),
+    ).resolves.toMatchObject({ suspended: true });
+    await expect(
+      gateway.reinstateLicence(TEST_LICENCE_ID, "operation_reinstate_00001"),
+    ).resolves.toMatchObject({ suspended: false });
+  });
+
+  it("maps an ambiguous licence action and rejects a contradictory action response", async () => {
+    const unavailable = vi.fn(async () => {
+      throw new TypeError("test-only action connection loss");
+    });
+    const ambiguous = await validatedGateway(unavailable);
+    await expect(
+      ambiguous.gateway.suspendLicence(TEST_LICENCE_ID, "operation_suspend_0000001"),
+    ).rejects.toBeInstanceOf(KeygenAmbiguousWriteError);
+
+    const contradictory = await validatedGateway(async (input) =>
+      signedJsonResponse({
+        method: "POST",
+        requestTarget: targetOf(input),
+        body: { data: testKeylessLicenceResource({ suspended: false }) },
+      }),
+    );
+    await expect(
+      contradictory.gateway.suspendLicence(TEST_LICENCE_ID, "operation_suspend_0000002"),
+    ).rejects.toMatchObject({ vendorCodes: ["RESOURCE_ATTRIBUTE_MISMATCH"] });
+  });
+
+  it("lists, retrieves, and fingerprint-filters verified machine projections", async () => {
+    const operation = vi.fn(async (input: RequestInfo | URL) => {
+      const target = targetOf(input);
+      return signedJsonResponse({
+        method: "GET",
+        requestTarget: target,
+        body: target.includes("/machines/")
+          ? { data: testMachineResource() }
+          : { data: [testMachineResource(), testMachineResource({ fingerprint: "other" })] },
+      });
+    });
+    const gateway = new KeygenLicensingGateway(
+      testKeygenConfig(),
+      clientWith(operation as typeof fetch),
+      () => TEST_NOW,
+    );
+    await expect(gateway.listMachines(TEST_LICENCE_ID)).resolves.toHaveLength(2);
+    await expect(gateway.retrieveMachine(TEST_MACHINE_ID)).resolves.toMatchObject({
+      externalMachineId: TEST_MACHINE_ID,
+      architecture: "arm64",
+    });
+    await expect(
+      gateway.findMachineByFingerprint(TEST_LICENCE_ID, "test-only-device-fingerprint"),
+    ).resolves.toHaveLength(1);
+  });
+
+  it("rejects pagination and machine relationship tampering", async () => {
+    const paginated = new KeygenLicensingGateway(
+      testKeygenConfig(),
+      clientWith(
+        vi.fn(async (input: RequestInfo | URL) =>
+          signedJsonResponse({
+            method: "GET",
+            requestTarget: targetOf(input),
+            body: {
+              data: Array.from({ length: 100 }, (_, index) => ({
+                ...testMachineResource(),
+                id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}`,
+              })),
+            },
+          }),
+        ) as typeof fetch,
+        { maxResponseBytes: 100_000 },
+      ),
+      () => TEST_NOW,
+    );
+    await expect(paginated.listMachines(TEST_LICENCE_ID)).rejects.toMatchObject({
+      vendorCodes: ["PAGINATION_REQUIRED"],
+    });
+
+    const wrongRelationship = {
+      ...testMachineResource(),
+      relationships: {
+        license: {
+          data: { type: "licenses", id: "00000000-0000-4000-8000-000000000099" },
+        },
+      },
+    };
+    const tampered = new KeygenLicensingGateway(
+      testKeygenConfig(),
+      clientWith(
+        vi.fn(async (input: RequestInfo | URL) =>
+          signedJsonResponse({
+            method: "GET",
+            requestTarget: targetOf(input),
+            body: { data: [wrongRelationship] },
+          }),
+        ) as typeof fetch,
+      ),
+      () => TEST_NOW,
+    );
+    await expect(tampered.listMachines(TEST_LICENCE_ID)).rejects.toMatchObject({
+      vendorCodes: ["RESOURCE_RELATIONSHIP_MISMATCH"],
+    });
+  });
+
+  it("activates a pseudonymous machine with both explicit and absent architecture", async () => {
+    const fingerprint = "A".repeat(43);
+    const operation = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        data: { attributes: { name: string; platform: string; metadata: Record<string, string> } };
+      };
+      const architecture = body.data.attributes.metadata.architecture;
+      return signedJsonResponse({
+        method: "POST",
+        requestTarget: targetOf(input),
+        body: {
+          data: testMachineResource({
+            fingerprint,
+            name: body.data.attributes.name,
+            platform: body.data.attributes.platform,
+            metadata: architecture === undefined ? {} : { architecture },
+          }),
+        },
+      });
+    });
+    const { gateway } = await validatedGateway(operation);
+    await expect(
+      gateway.activateMachine({
+        externalLicenceId: TEST_LICENCE_ID,
+        fingerprintPseudonym: fingerprint,
+        label: "Bound Mac",
+        platform: "macos",
+        architecture: "arm64",
+        idempotencyKey: "operation_activate_0000001",
+      }),
+    ).resolves.toMatchObject({ label: "Bound Mac", architecture: "arm64" });
+    await expect(
+      gateway.activateMachine({
+        externalLicenceId: TEST_LICENCE_ID,
+        fingerprintPseudonym: fingerprint,
+        label: "Bound Mac",
+        platform: "macos",
+        architecture: null,
+        idempotencyKey: "operation_activate_0000002",
+      }),
+    ).resolves.toMatchObject({ architecture: null });
+  });
+
+  it.each([
+    ["licence ID", { externalLicenceId: "invalid" }],
+    ["fingerprint", { fingerprintPseudonym: "raw-fingerprint" }],
+    ["label", { label: "" }],
+    ["platform", { platform: "macos\nforged" }],
+    ["architecture", { architecture: "x".repeat(65) }],
+  ] as const)("rejects invalid activation %s before provider work", async (_label, override) => {
+    const operation = vi.fn(async () => new Response(null, { status: 204 }));
+    const { gateway } = await validatedGateway(operation);
+    await expect(
+      gateway.activateMachine({
+        externalLicenceId: TEST_LICENCE_ID,
+        fingerprintPseudonym: "A".repeat(43),
+        label: "Test Mac",
+        platform: "macos",
+        architecture: "arm64",
+        idempotencyKey: "operation_activate_invalid_1",
+        ...override,
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed update fields and a clock that moves before attestation", async () => {
+    let nowMilliseconds = TEST_NOW.getTime();
+    const operation = vi.fn(async () => new Response(null, { status: 204 }));
+    const { gateway } = await validatedGateway(operation, {
+      now: () => new Date(nowMilliseconds),
+    });
+    await expect(
+      gateway.updateLicence({
+        externalLicenceId: "invalid",
+        expiresAt: null,
+        maxDevices: 5,
+        idempotencyKey: "operation_invalid_update_1",
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      gateway.updateLicence({
+        externalLicenceId: TEST_LICENCE_ID,
+        expiresAt: "invalid",
+        maxDevices: 5,
+        idempotencyKey: "operation_invalid_update_2",
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      gateway.updateLicence({
+        externalLicenceId: TEST_LICENCE_ID,
+        expiresAt: null,
+        maxDevices: 0,
+        idempotencyKey: "operation_invalid_update_3",
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+    nowMilliseconds -= 60_001;
+    await expect(
+      gateway.revokeLicence(TEST_LICENCE_ID, "operation_clock_rollback_1"),
+    ).rejects.toBeInstanceOf(KeygenConfigurationNotValidatedError);
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [3_599, "2026-08-29T13:00:00.000Z", "base64+ed25519"],
+    [2_592_001, "2026-09-30T12:00:00.000Z", "base64+ed25519"],
+    [3_600.5, "2026-08-29T13:00:00.000Z", "base64+ed25519"],
+    [3_600, "invalid", "base64+ed25519"],
+    [3_600, "2026-08-29T12:59:59.000Z", "base64+ed25519"],
+    [3_600, "2026-08-29T13:00:00.000Z", "invalid-algorithm"],
+  ] as const)(
+    "rejects invalid offline request ttl=%s bound=%s algorithm=%s",
+    async (ttl, bound, algorithm) => {
+      const operation = vi.fn(async () => new Response(null, { status: 204 }));
+      const { gateway } = await validatedGateway(operation);
+      await expect(
+        gateway.checkOutLicenceFile({
+          externalLicenceId: TEST_LICENCE_ID,
+          ttlSeconds: ttl,
+          notAfter: bound,
+          idempotencyKey: "operation_invalid_checkout_1",
+          algorithm: algorithm as "base64+ed25519",
+        }),
+      ).rejects.toBeInstanceOf(TypeError);
+      expect(operation).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["missing include", { includes: ["entitlements", "product"] }],
+    ["future issue", { issued: "2026-08-29T12:06:00.000Z" }],
+    ["expired", { expiry: "2026-08-29T11:59:59.000Z" }],
+    ["past entitlement", { expiry: "2026-08-29T13:01:00.000Z" }],
+    ["expanded TTL", { ttl: 7_200 }],
+  ] as const)("rejects offline response with %s", async (_label, override) => {
+    const operation = vi.fn(async (input: RequestInfo | URL) =>
+      signedJsonResponse({
+        method: "POST",
+        requestTarget: targetOf(input),
+        body: {
+          data: {
+            id: "00000000-0000-4000-8000-000000000071",
+            type: "license-files",
+            attributes: {
+              certificate: "VENDOR-SIGNED-OFFLINE-MATERIAL-".repeat(3),
+              algorithm: "base64+ed25519",
+              includes: ["entitlements", "product", "policy"],
+              ttl: 3_600,
+              issued: "2026-08-29T11:59:00.000Z",
+              expiry: "2026-08-29T12:59:00.000Z",
+              ...override,
+            },
+          },
+        },
+      }),
+    );
+    const { gateway } = await validatedGateway(operation);
+    await expect(
+      gateway.checkOutLicenceFile({
+        externalLicenceId: TEST_LICENCE_ID,
+        ttlSeconds: 3_600,
+        notAfter: "2026-08-29T13:00:00.000Z",
+        idempotencyKey: "operation_invalid_material_1",
+      }),
+    ).rejects.toMatchObject({ vendorCodes: ["OFFLINE_MATERIAL_INVALID"] });
   });
 });

@@ -17,7 +17,7 @@ import {
   processBillingEntitlementEvent,
   type BillingEntitlementDependencies,
 } from "../application/process-billing-entitlement";
-import { KeygenAmbiguousWriteError } from "../server/keygen/errors";
+import { KeygenAmbiguousWriteError, KeygenRequestError } from "../server/keygen/errors";
 
 function billingEvent(
   input: Readonly<{
@@ -256,5 +256,155 @@ describe("W16 paid-entitlement ingestion", () => {
       processBillingEntitlementEvent(deps, billingEvent({ environment: "live" })),
     ).rejects.toThrow("Billing entitlement environment mismatch");
     expect(deps.store.claim).not.toHaveBeenCalled();
+  });
+
+  it("ignores pending payment before any durable or provider work", async () => {
+    const deps = dependencies();
+    await expect(
+      processBillingEntitlementEvent(deps, billingEvent({ status: "pending_payment" })),
+    ).resolves.toEqual({ status: "ignored_pending_payment" });
+    expect(deps.store.claim).not.toHaveBeenCalled();
+    expect(deps.terminalStore.claimTerminal).not.toHaveBeenCalled();
+  });
+
+  it("maps Business ownership to the canonical organisation provisioning authority", async () => {
+    const store = {
+      claim: vi.fn(async () => ({
+        status: "duplicate" as const,
+        current: testLicenceProjection(),
+      })),
+      complete: vi.fn(async () => undefined),
+      queueRetry: vi.fn(async () => undefined),
+      markManualReview: vi.fn(async () => undefined),
+    };
+    await processBillingEntitlementEvent(
+      dependencies({ store }),
+      billingEvent({ plan: "business" }),
+    );
+    expect(store.claim).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { kind: "organisation", id: "organisation_0001" },
+        maxDevices: 10,
+        offlineAccess: true,
+      }),
+    );
+  });
+
+  it.each([
+    ["duplicate", { status: "terminal_duplicate" }],
+    ["busy", { status: "terminal_queued", reason: "busy" }],
+    ["out_of_order", { status: "ignored_out_of_order" }],
+    ["payload_mismatch", { status: "manual_review", reason: "idempotency_payload_mismatch" }],
+  ] as const)("maps terminal claim %s without provider work", async (status, expected) => {
+    const terminalStore = {
+      claimTerminal: vi.fn(async () => ({ status })),
+      completeTerminal: vi.fn(async () => undefined),
+      queueTerminal: vi.fn(async () => undefined),
+    };
+    const deps = dependencies({ terminalStore });
+    await expect(
+      processBillingEntitlementEvent(deps, billingEvent({ plan: null, status: "revoked" })),
+    ).resolves.toEqual(expected);
+    expect(deps.gateway.revokeLicence).not.toHaveBeenCalled();
+  });
+
+  it.each(["revoked", "manual_review"] as const)(
+    "completes a %s terminal event locally when no vendor licence exists",
+    async (status) => {
+      const terminalStore = {
+        claimTerminal: vi.fn(async () => ({
+          status: "acquired" as const,
+          operationId: "operation_terminal_empty_0001",
+          current: null,
+        })),
+        completeTerminal: vi.fn(async () => undefined),
+        queueTerminal: vi.fn(async () => undefined),
+      };
+      const deps = dependencies({ terminalStore });
+      await expect(
+        processBillingEntitlementEvent(deps, billingEvent({ plan: null, status })),
+      ).resolves.toMatchObject({ status: "terminal_applied", disposition: status });
+      expect(terminalStore.completeTerminal).toHaveBeenCalledWith(
+        expect.objectContaining({ licence: null, disposition: status }),
+      );
+      expect(deps.gateway.revokeLicence).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "applies manual review with current suspension=%s without granting access",
+    async (alreadySuspended) => {
+      const current = testLicenceProjection({ suspended: alreadySuspended });
+      const terminalStore = {
+        claimTerminal: vi.fn(async () => ({
+          status: "acquired" as const,
+          operationId: "operation_terminal_review_0001",
+          current,
+        })),
+        completeTerminal: vi.fn(async () => undefined),
+        queueTerminal: vi.fn(async () => undefined),
+      };
+      const gateway = {
+        ...dependencies().gateway,
+        suspendLicence: vi.fn(async () => ({ ...current, suspended: true })),
+      };
+      await expect(
+        processBillingEntitlementEvent(
+          dependencies({ terminalStore, gateway }),
+          billingEvent({ plan: null, status: "manual_review" }),
+        ),
+      ).resolves.toMatchObject({ status: "terminal_applied", disposition: "manual_review" });
+      expect(gateway.suspendLicence).toHaveBeenCalledTimes(alreadySuspended ? 0 : 1);
+    },
+  );
+
+  it("queues recoverable terminal outages and rethrows non-recoverable failures", async () => {
+    const current = testLicenceProjection();
+    const terminalStore = {
+      claimTerminal: vi.fn(async () => ({
+        status: "acquired" as const,
+        operationId: "operation_terminal_failure_0001",
+        current,
+      })),
+      completeTerminal: vi.fn(async () => undefined),
+      queueTerminal: vi.fn(async () => undefined),
+    };
+    const unavailable = new KeygenRequestError({
+      kind: "unavailable",
+      status: 503,
+      vendorCodes: [],
+      requestId: null,
+      retryable: true,
+      retryAfterSeconds: 5,
+    });
+    const recoverable = dependencies({
+      terminalStore,
+      gateway: {
+        ...dependencies().gateway,
+        revokeLicence: vi.fn(async () => {
+          throw unavailable;
+        }),
+      },
+    });
+    await expect(
+      processBillingEntitlementEvent(recoverable, billingEvent({ plan: null, status: "revoked" })),
+    ).resolves.toEqual({ status: "terminal_queued", reason: "vendor_unavailable" });
+
+    const terminal = new TypeError("test-only terminal programming failure");
+    const nonRecoverable = dependencies({
+      terminalStore,
+      gateway: {
+        ...dependencies().gateway,
+        revokeLicence: vi.fn(async () => {
+          throw terminal;
+        }),
+      },
+    });
+    await expect(
+      processBillingEntitlementEvent(
+        nonRecoverable,
+        billingEvent({ plan: null, status: "revoked", projectionVersion: "2" }),
+      ),
+    ).rejects.toBe(terminal);
   });
 });

@@ -9,7 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import {
+  TEST_ACCOUNT_ID,
   TEST_ENVIRONMENT_ID,
+  TEST_KEYGEN_PUBLIC_KEY,
   TEST_ONLY_RAW_LICENCE_KEY,
   TEST_POLICY_IDS,
   TEST_PRODUCT_ID,
@@ -19,6 +21,7 @@ import {
 import {
   KeygenLiveMutationDisabledError,
   assertKeygenMutationAllowed,
+  loadKeygenConfig,
   parseKeygenConfig,
 } from "../server/keygen/config";
 import { KeygenRequestError } from "../server/keygen/errors";
@@ -41,6 +44,7 @@ describe("Keygen configuration", () => {
 
   it("rejects environment crossover and duplicate plan policies", () => {
     expect(() => testKeygenConfig({ mode: "live", environmentCode: "sandbox" })).toThrow();
+    expect(() => testKeygenConfig({ mode: "sandbox", environmentCode: "production" })).toThrow();
     expect(() =>
       testKeygenConfig({
         policyIds: { ...TEST_POLICY_IDS, pro: TEST_POLICY_IDS.personal },
@@ -72,6 +76,32 @@ describe("Keygen configuration", () => {
       signaturePublicKey: "not-a-public-key",
     };
     expect(() => parseKeygenConfig(input)).toThrow();
+  });
+
+  it("loads safe operational defaults while keeping every authority identifier explicit", () => {
+    const config = loadKeygenConfig({
+      NODE_ENV: "test",
+      KEYGEN_MODE: "sandbox",
+      KEYGEN_ACCOUNT_ID: TEST_ACCOUNT_ID,
+      KEYGEN_PRODUCT_ID: TEST_PRODUCT_ID,
+      KEYGEN_ENVIRONMENT_ID: TEST_ENVIRONMENT_ID,
+      KEYGEN_ENVIRONMENT_CODE: "sandbox",
+      KEYGEN_ENVIRONMENT_TOKEN: "test-only-environment-token-00000000",
+      KEYGEN_TRIAL_POLICY_ID: TEST_POLICY_IDS.trial,
+      KEYGEN_PERSONAL_POLICY_ID: TEST_POLICY_IDS.personal,
+      KEYGEN_PRO_POLICY_ID: TEST_POLICY_IDS.pro,
+      KEYGEN_BUSINESS_POLICY_ID: TEST_POLICY_IDS.business,
+      KEYGEN_SIGNATURE_PUBLIC_KEY: TEST_KEYGEN_PUBLIC_KEY,
+      KEYGEN_WEBHOOK_HOST: "app.ipxease.test",
+    });
+
+    expect(config).toMatchObject({
+      signatureAlgorithm: "ed25519",
+      webhookPath: "/api/webhooks/keygen",
+      liveMutationsEnabled: false,
+      timeoutMs: 5_000,
+      maxResponseBytes: 1_048_576,
+    });
   });
 });
 

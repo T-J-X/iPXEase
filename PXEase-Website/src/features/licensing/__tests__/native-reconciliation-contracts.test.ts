@@ -210,4 +210,56 @@ describe("authoritative reconciliation", () => {
     ).rejects.toBe(unavailable);
     expect(store.markVendorRevoked).not.toHaveBeenCalled();
   });
+
+  it("preserves a stale revocation fence and rethrows non-not-found retrieval failures", async () => {
+    const stale = stores();
+    vi.mocked(stale.markVendorRevoked).mockResolvedValueOnce("stale_fence");
+    const missing = new KeygenRequestError({
+      kind: "not_found",
+      status: 404,
+      vendorCodes: [],
+      requestId: null,
+      retryable: false,
+      retryAfterSeconds: null,
+    });
+    await expect(
+      reconcileKeygenLicence(
+        {
+          gateway: {
+            retrieveLicence: vi.fn(async () => {
+              throw missing;
+            }),
+            listMachines: vi.fn(async () => []),
+          },
+          store: stale,
+          now: () => TEST_NOW,
+        },
+        { externalLicenceId: TEST_LICENCE_ID, reason: "scheduled" },
+      ),
+    ).resolves.toBe("stale_fence");
+
+    const unavailable = new KeygenRequestError({
+      kind: "unavailable",
+      status: 503,
+      vendorCodes: [],
+      requestId: null,
+      retryable: true,
+      retryAfterSeconds: 5,
+    });
+    await expect(
+      reconcileKeygenLicence(
+        {
+          gateway: {
+            retrieveLicence: vi.fn(async () => {
+              throw unavailable;
+            }),
+            listMachines: vi.fn(async () => []),
+          },
+          store: stores(),
+          now: () => TEST_NOW,
+        },
+        { externalLicenceId: TEST_LICENCE_ID, reason: "scheduled" },
+      ),
+    ).rejects.toBe(unavailable);
+  });
 });

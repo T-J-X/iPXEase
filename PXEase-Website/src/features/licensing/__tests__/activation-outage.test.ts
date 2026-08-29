@@ -100,6 +100,32 @@ describe("activation lifecycle", () => {
     expect(dependencies.gateway.activateMachine).not.toHaveBeenCalled();
   });
 
+  it("replays a terminal denied duplicate without provider work", async () => {
+    const dependencies = activationFakes({
+      store: {
+        claim: vi.fn(async () => ({
+          status: "duplicate" as const,
+          outcome: { status: "limit_reached" as const },
+        })),
+      },
+    });
+    await expect(activateDevice(dependencies, request())).resolves.toEqual({
+      status: "limit_reached",
+    });
+    expect(dependencies.gateway.activateMachine).not.toHaveBeenCalled();
+  });
+
+  it("queues an in-flight duplicate without provider work", async () => {
+    const dependencies = activationFakes({
+      store: { claim: vi.fn(async () => ({ status: "busy" as const })) },
+    });
+    await expect(activateDevice(dependencies, request())).resolves.toEqual({
+      status: "queued",
+      reason: "busy",
+    });
+    expect(dependencies.gateway.activateMachine).not.toHaveBeenCalled();
+  });
+
   it("rejects reuse of an idempotency key with a different payload", async () => {
     const dependencies = activationFakes({
       store: {
@@ -228,6 +254,43 @@ describe("activation lifecycle", () => {
       activateDevice(dependencies, request({ label: "Injected\nlabel", requestKey: "too-short" })),
     ).rejects.toBeInstanceOf(TypeError);
     expect(dependencies.gateway.activateMachine).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["external ID", { externalLicenceId: "invalid" }],
+    ["local ID", { localLicenceId: "invalid" }],
+    ["empty fingerprint", { fingerprint: "" }],
+    ["oversized fingerprint", { fingerprint: "x".repeat(4_097) }],
+    ["platform", { platform: "linux" as "macos" }],
+    ["architecture", { architecture: "arm64\nforged" }],
+    ["empty label", { label: "" }],
+  ])("rejects invalid activation %s authority before provider work", async (_label, override) => {
+    const dependencies = activationFakes();
+    await expect(activateDevice(dependencies, request(override))).rejects.toBeInstanceOf(TypeError);
+    expect(dependencies.gateway.activateMachine).not.toHaveBeenCalled();
+  });
+
+  it("rejects a short pseudonym secret and rethrows terminal vendor failures", async () => {
+    expect(() => pseudonymizeFingerprint("too-short", TEST_LICENCE_ID, "fingerprint")).toThrow(
+      "at least 32 bytes",
+    );
+
+    const terminal = new KeygenRequestError({
+      kind: "forbidden",
+      status: 403,
+      vendorCodes: [],
+      requestId: null,
+      retryable: false,
+      retryAfterSeconds: null,
+    });
+    const dependencies = activationFakes({
+      gateway: {
+        activateMachine: vi.fn(async () => {
+          throw terminal;
+        }),
+      },
+    });
+    await expect(activateDevice(dependencies, request())).rejects.toBe(terminal);
   });
 
   it("binds the pseudonym to both licence and fingerprint", () => {

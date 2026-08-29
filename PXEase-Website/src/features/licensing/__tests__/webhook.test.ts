@@ -43,24 +43,34 @@ function webhookBody(
     idempotencyToken?: string;
     occurredAt?: string;
     resourceUpdatedAt?: string;
+    omitResourceUpdatedAt?: boolean;
+    resourceType?: string;
+    relatedLicence?: { readonly type: string; readonly id: string } | null;
+    payloadText?: string;
     includeRawKey?: boolean;
   }> = {},
 ): string {
   const event = input.event ?? "license.updated";
   const machine = event.startsWith("machine.");
+  const resourceType = input.resourceType ?? (machine ? "machines" : "licenses");
   const payload = {
     data: {
       id: machine ? TEST_MACHINE_ID : TEST_LICENCE_ID,
-      type: machine ? "machines" : "licenses",
+      type: resourceType,
       attributes: {
-        updated: input.resourceUpdatedAt ?? "2026-08-29T11:59:00.000Z",
+        ...(input.omitResourceUpdatedAt
+          ? {}
+          : { updated: input.resourceUpdatedAt ?? "2026-08-29T11:59:00.000Z" }),
         ...(input.includeRawKey ? { key: TEST_ONLY_RAW_LICENCE_KEY } : {}),
       },
       ...(machine
         ? {
             relationships: {
               license: {
-                data: { type: "licenses", id: TEST_LICENCE_ID },
+                data:
+                  input.relatedLicence === undefined
+                    ? { type: "licenses", id: TEST_LICENCE_ID }
+                    : input.relatedLicence,
               },
             },
           }
@@ -76,7 +86,7 @@ function webhookBody(
       },
       attributes: {
         event,
-        payload: JSON.stringify(payload),
+        payload: input.payloadText ?? JSON.stringify(payload),
         created: input.occurredAt ?? "2026-08-29T11:59:00.000Z",
         updated: input.occurredAt ?? "2026-08-29T11:59:00.000Z",
       },
@@ -156,6 +166,85 @@ describe("Keygen webhook verification", () => {
       verifyAndSanitizeKeygenWebhook(testKeygenConfig(), signed.input, signed.now)
         .reconciliationLicenceId,
     ).toBe(TEST_LICENCE_ID);
+  });
+
+  it.each([
+    ["empty", new Uint8Array(), "WEBHOOK_BODY_SIZE_INVALID"],
+    ["oversized", new Uint8Array(1_000_001), "WEBHOOK_BODY_SIZE_INVALID"],
+  ] as const)("rejects a %s body before signature work", (_label, rawBody, code) => {
+    const signed = signedInput(webhookBody());
+    expect(() =>
+      verifyAndSanitizeKeygenWebhook(testKeygenConfig(), { ...signed.input, rawBody }, signed.now),
+    ).toThrowError(expect.objectContaining({ code }));
+  });
+
+  it("requires an accepted media type and exact configured request target", () => {
+    const signed = signedInput(webhookBody());
+    expect(() =>
+      verifyAndSanitizeKeygenWebhook(
+        testKeygenConfig(),
+        { ...signed.input, contentType: "text/plain" },
+        signed.now,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "WEBHOOK_CONTENT_TYPE_INVALID" }));
+    expect(() =>
+      verifyAndSanitizeKeygenWebhook(
+        testKeygenConfig(),
+        { ...signed.input, requestTarget: "/api/webhooks/other" },
+        signed.now,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "WEBHOOK_TARGET_INVALID" }));
+  });
+
+  it.each([
+    ["invalid JSON", "{{", "WEBHOOK_JSON_INVALID"],
+    ["invalid envelope", JSON.stringify({ data: {} }), "WEBHOOK_ENVELOPE_INVALID"],
+    ["invalid payload JSON", webhookBody({ payloadText: "{{" }), "WEBHOOK_PAYLOAD_JSON_INVALID"],
+    ["invalid payload shape", webhookBody({ payloadText: "{}" }), "WEBHOOK_PAYLOAD_INVALID"],
+    [
+      "event/resource mismatch",
+      webhookBody({ resourceType: "machines" }),
+      "WEBHOOK_RESOURCE_TYPE_MISMATCH",
+    ],
+    [
+      "licence relationship type",
+      webhookBody({
+        event: "machine.updated",
+        relatedLicence: {
+          type: "accounts",
+          id: TEST_LICENCE_ID,
+        },
+      }),
+      "WEBHOOK_LICENCE_RELATIONSHIP_INVALID",
+    ],
+    [
+      "future resource timestamp",
+      webhookBody({ resourceUpdatedAt: "2026-08-29T12:05:01.000Z" }),
+      "WEBHOOK_TIMESTAMP_IN_FUTURE",
+    ],
+  ] as const)("rejects %s with a stable verification class", (_label, body, code) => {
+    const signed = signedInput(body);
+    expect(() =>
+      verifyAndSanitizeKeygenWebhook(testKeygenConfig(), signed.input, signed.now),
+    ).toThrowError(expect.objectContaining({ code }));
+  });
+
+  it("accepts JSON parameters while keeping an unbound machine reconciliation-safe", () => {
+    const body = webhookBody({
+      event: "machine.updated",
+      relatedLicence: null,
+      omitResourceUpdatedAt: true,
+    });
+    const signed = signedInput(body);
+    const receipt = verifyAndSanitizeKeygenWebhook(
+      testKeygenConfig(),
+      { ...signed.input, contentType: "application/json; charset=utf-8" },
+      signed.now,
+    );
+    expect(receipt).toMatchObject({
+      resourceUpdatedAt: null,
+      reconciliationLicenceId: null,
+    });
   });
 
   it.each([
@@ -450,5 +539,96 @@ describe("Keygen webhook route", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("rejects non-POST methods with a no-store method contract", async () => {
+    const route = routeDependencies();
+    const response = await createKeygenWebhookRoute(route.dependencies)(
+      new Request("https://app.ipxease.test/api/webhooks/keygen", { method: "GET" }),
+    );
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
+    expect(route.events).toContainEqual(
+      expect.objectContaining({ event: "webhook.reject", reason: "origin_denied" }),
+    );
+  });
+
+  it("fails closed when a rejection audit cannot be recorded", async () => {
+    const route = routeDependencies({ auditFailure: true });
+    const response = await createKeygenWebhookRoute(route.dependencies)(
+      new Request("https://app.ipxease.test/api/webhooks/keygen", { method: "GET" }),
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("5");
+  });
+
+  it("maps bounded stream failures and unannounced oversized bodies before verification", async () => {
+    const route = routeDependencies();
+    const failedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("test-only request stream failure"));
+      },
+    });
+    const failedRequest = new Request("https://app.ipxease.test/api/webhooks/keygen", {
+      method: "POST",
+      body: failedStream,
+      duplex: "half",
+    } as RequestInit);
+    await expect(
+      createKeygenWebhookRoute(route.dependencies)(failedRequest),
+    ).resolves.toMatchObject({ status: 400 });
+
+    const oversizedRequest = new Request("https://app.ipxease.test/api/webhooks/keygen", {
+      method: "POST",
+      body: new Uint8Array(1_000_001),
+    });
+    oversizedRequest.headers.delete("content-length");
+    await expect(
+      createKeygenWebhookRoute(route.dependencies)(oversizedRequest),
+    ).resolves.toMatchObject({ status: 413 });
+  });
+
+  it("fails closed when verification dependencies or provider rate storage fail", async () => {
+    const route = routeDependencies();
+    const invalidClock = createKeygenWebhookRoute({
+      ...route.dependencies,
+      now: () => {
+        throw new Error("test-only clock failure");
+      },
+    });
+    await expect(invalidClock(requestFor(webhookBody()))).resolves.toMatchObject({ status: 503 });
+
+    const unavailableRateStore = createKeygenWebhookRoute({
+      ...route.dependencies,
+      getRateLimitSubjects: async () => {
+        throw new Error("test-only rate subject failure");
+      },
+    });
+    await expect(unavailableRateStore(requestFor(webhookBody()))).resolves.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it("fails closed when request identity or conflict auditing is unavailable", async () => {
+    const route = routeDependencies();
+    const missingIdentity = createKeygenWebhookRoute({
+      ...route.dependencies,
+      getRequestId: async () => {
+        throw new Error("test-only request identity failure");
+      },
+    });
+    await expect(missingIdentity(requestFor(webhookBody()))).resolves.toMatchObject({
+      status: 503,
+    });
+
+    const conflict = routeDependencies({
+      auditFailure: true,
+      store: {
+        persistReceiptAndEnqueueReconciliation: vi.fn(async () => "conflict" as const),
+      },
+    });
+    await expect(
+      createKeygenWebhookRoute(conflict.dependencies)(requestFor(webhookBody())),
+    ).resolves.toMatchObject({ status: 503 });
   });
 });

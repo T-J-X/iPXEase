@@ -121,4 +121,57 @@ describe("canonical Keygen webhook persistence adapter", () => {
       ),
     ).rejects.toThrow("cancelled");
   });
+
+  it("maps live authority to production and omits an absent resource update time", async () => {
+    const persistKeygenAcceptance = vi.fn<WebhookRepository["persistKeygenAcceptance"]>(async () =>
+      insertedResult(),
+    );
+    const store = createCanonicalKeygenWebhookStore(
+      testKeygenConfig({
+        mode: "live",
+        environmentCode: "production",
+        liveMutationsEnabled: true,
+      }),
+      { persistKeygenAcceptance },
+    );
+    await store.persistReceiptAndEnqueueReconciliation({
+      receipt: { ...RECEIPT, resourceUpdatedAt: null },
+      acceptanceAudit: ACCEPTANCE_AUDIT,
+    });
+    expect(persistKeygenAcceptance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        receipt: expect.not.objectContaining({ resourceUpdatedAt: expect.anything() }),
+        reconciliation: expect.objectContaining({ maxAttempts: 8 }),
+      }),
+      undefined,
+    );
+    expect(persistKeygenAcceptance.mock.calls[0]?.[0].receipt.environment).toBe("production");
+  });
+
+  it.each([
+    ["provider event ID", { receipt: { ...RECEIPT, providerEventId: "invalid" } }],
+    ["idempotency digest", { receipt: { ...RECEIPT, idempotencyTokenSha256: "invalid" } }],
+    ["payload digest", { receipt: { ...RECEIPT, rawBodySha256: "invalid" } }],
+    ["occurred time", { receipt: { ...RECEIPT, occurredAt: "invalid" } }],
+    ["received time", { receipt: { ...RECEIPT, receivedAt: "invalid" } }],
+    ["audit event ID", { receipt: RECEIPT, audit: { ...ACCEPTANCE_AUDIT, eventId: "invalid" } }],
+    [
+      "audit request ID",
+      { receipt: RECEIPT, audit: { ...ACCEPTANCE_AUDIT, requestId: "invalid" } },
+    ],
+  ] as const)("rejects an invalid %s before W05 persistence", async (_label, candidate) => {
+    const persistKeygenAcceptance = vi.fn<WebhookRepository["persistKeygenAcceptance"]>(async () =>
+      insertedResult(),
+    );
+    const store = createCanonicalKeygenWebhookStore(testKeygenConfig(), {
+      persistKeygenAcceptance,
+    });
+    await expect(
+      store.persistReceiptAndEnqueueReconciliation({
+        receipt: candidate.receipt,
+        acceptanceAudit: "audit" in candidate ? candidate.audit : ACCEPTANCE_AUDIT,
+      }),
+    ).rejects.toThrow("invalid");
+    expect(persistKeygenAcceptance).not.toHaveBeenCalled();
+  });
 });

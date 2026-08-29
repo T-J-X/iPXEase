@@ -276,4 +276,185 @@ describe("entitlement provisioning lifecycle", () => {
     });
     expect(dependencies.store.complete).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["payload_mismatch", { status: "manual_review", reason: "idempotency_payload_mismatch" }],
+    ["busy", { status: "queued", reason: "busy" }],
+  ] as const)("maps a durable %s claim without provider work", async (status, expected) => {
+    const dependencies = fakes({
+      store: { claim: vi.fn(async () => ({ status })) },
+    });
+    await expect(provisionEntitlement(dependencies, testEntitlement("pro"))).resolves.toEqual(
+      expected,
+    );
+    expect(dependencies.gateway.findLicenceByProvisioningKey).not.toHaveBeenCalled();
+  });
+
+  it.each([null, testLicenceProjection()] as const)(
+    "replays a duplicate with current projection %s",
+    async (current) => {
+      const dependencies = fakes({
+        store: { claim: vi.fn(async () => ({ status: "duplicate" as const, current })) },
+      });
+      await expect(provisionEntitlement(dependencies, testEntitlement("pro"))).resolves.toEqual({
+        status: "duplicate",
+        licence: current,
+      });
+      expect(dependencies.gateway.findLicenceByProvisioningKey).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([null, testLicenceProjection()] as const)(
+    "records source manual review with current projection %s",
+    async (current) => {
+      const dependencies = fakes({
+        store: {
+          claim: vi.fn(async () => ({
+            status: "acquired" as const,
+            operationId: "operation_manual_review_0001",
+            current,
+          })),
+        },
+      });
+      await expect(
+        provisionEntitlement(dependencies, testEntitlement("pro", { state: "manual_review" })),
+      ).resolves.toEqual({ status: "manual_review", reason: "source_manual_review" });
+      expect(dependencies.store.markManualReview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          externalLicenceIds: current === null ? [] : [current.externalLicenceId],
+        }),
+      );
+    },
+  );
+
+  it("handles terminal states without manufacturing a vendor licence", async () => {
+    await Promise.all(
+      (["refunded", "chargeback_hold", "expired", "revoked"] as const).map(async (state) => {
+        const dependencies = fakes();
+        await expect(
+          provisionEntitlement(dependencies, testEntitlement("pro", { state })),
+        ).resolves.toMatchObject({
+          status: state === "revoked" ? "revoked" : "expired_without_licence",
+          licence: null,
+        });
+        expect(dependencies.gateway.createLicence).not.toHaveBeenCalled();
+      }),
+    );
+  });
+
+  it("retains an already-suspended licence for a chargeback hold", async () => {
+    const current = testLicenceProjection({ suspended: true, status: "SUSPENDED" });
+    const dependencies = fakes({
+      store: {
+        claim: vi.fn(async () => ({
+          status: "acquired" as const,
+          operationId: "operation_suspended_0001",
+          current,
+        })),
+      },
+    });
+    await expect(
+      provisionEntitlement(dependencies, testEntitlement("pro", { state: "chargeback_hold" })),
+    ).resolves.toEqual({ status: "suspended", licence: current });
+    expect(dependencies.gateway.suspendLicence).not.toHaveBeenCalled();
+  });
+
+  it("updates drifted limits, reinstates paid access, and preserves the masked suffix", async () => {
+    const current = testLicenceProjection({
+      suspended: true,
+      status: "SUSPENDED",
+      maxDevices: 4,
+      keySuffix: "ABC123",
+    });
+    const updated = testLicenceProjection({
+      suspended: true,
+      status: "SUSPENDED",
+      maxDevices: 5,
+      keySuffix: null,
+    });
+    const reinstated = testLicenceProjection({
+      suspended: false,
+      status: "ACTIVE",
+      maxDevices: 5,
+      keySuffix: null,
+    });
+    const dependencies = fakes({
+      store: {
+        claim: vi.fn(async () => ({
+          status: "acquired" as const,
+          operationId: "operation_refresh_0001",
+          current,
+        })),
+      },
+      gateway: {
+        updateLicence: vi.fn(async () => updated),
+        reinstateLicence: vi.fn(async () => reinstated),
+      },
+    });
+    await expect(
+      provisionEntitlement(dependencies, testEntitlement("pro", { state: "past_due_grace" })),
+    ).resolves.toMatchObject({ status: "updated", licence: { keySuffix: "ABC123" } });
+    expect(dependencies.gateway.updateLicence).toHaveBeenCalledOnce();
+    expect(dependencies.gateway.reinstateLicence).toHaveBeenCalledOnce();
+  });
+
+  it("moves multiple post-timeout create matches to manual review", async () => {
+    const find = vi
+      .fn<ProvisioningGateway["findLicenceByProvisioningKey"]>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        testLicenceProjection(),
+        testLicenceProjection({
+          externalLicenceId: "00000000-0000-4000-8000-000000000099",
+        }),
+      ]);
+    const dependencies = fakes({
+      gateway: {
+        findLicenceByProvisioningKey: find,
+        createLicence: vi.fn(async () => {
+          throw new KeygenAmbiguousWriteError("request_ambiguous");
+        }),
+      },
+    });
+    await expect(provisionEntitlement(dependencies, testEntitlement("pro"))).resolves.toEqual({
+      status: "manual_review",
+      reason: "duplicate_vendor_licences",
+    });
+  });
+
+  it("queues an ambiguous revoke as a durable terminal action", async () => {
+    const current = testLicenceProjection();
+    const dependencies = fakes({
+      store: {
+        claim: vi.fn(async () => ({
+          status: "acquired" as const,
+          operationId: "operation_revoke_0001",
+          current,
+        })),
+      },
+      gateway: {
+        revokeLicence: vi.fn(async () => {
+          throw new KeygenAmbiguousWriteError("request_ambiguous");
+        }),
+      },
+    });
+    await expect(
+      provisionEntitlement(dependencies, testEntitlement("pro", { state: "revoked" })),
+    ).resolves.toEqual({ status: "queued", reason: "ambiguous_terminal_action" });
+  });
+
+  it.each([
+    ["source time", { sourceOccurredAt: "invalid" }],
+    ["valid from", { validFrom: "invalid" }],
+    ["valid until", { validUntil: "invalid" }],
+    ["fractional devices", { maxDevices: 5.5 }],
+    ["zero devices", { maxDevices: 0 }],
+    ["excess devices", { maxDevices: 10_001 }],
+  ])("rejects invalid entitlement %s before durable claim", async (_label, override) => {
+    const dependencies = fakes();
+    await expect(
+      provisionEntitlement(dependencies, testEntitlement("pro", override)),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(dependencies.store.claim).not.toHaveBeenCalled();
+  });
 });
