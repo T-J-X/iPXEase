@@ -1,6 +1,6 @@
-.header {
-  --boot-signal-pin-offset: 0rem;
+/* cspell:words colors */
 
+.header {
   position: relative;
   z-index: 20;
   border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-border);

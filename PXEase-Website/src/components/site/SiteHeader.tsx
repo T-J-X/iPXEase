@@ -1,3 +1,5 @@
+// cspell:words lockup
+
 import Link from "next/link";
 
 import { IPXEaseLockup } from "@/components/brand/IPXEaseWordmark";
