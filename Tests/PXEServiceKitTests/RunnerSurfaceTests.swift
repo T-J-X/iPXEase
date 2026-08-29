@@ -105,18 +105,18 @@ struct DataRootMigrationTests {
                 effectiveUserIdentifier: geteuid()
             )
         )
-        #expect(result.copiedFiles.contains("catalog.sqlite3"))
-        #expect(result.copiedFiles.contains("catalog.sqlite3-wal"))
+        #expect(result.copiedFiles.contains("Library/catalog.sqlite3"))
+        #expect(result.copiedFiles.contains("Library/catalog.sqlite3-wal"))
         // Relative paths are preserved: the State file lands in State/.
         #expect(result.copiedFiles.contains("State/management.sqlite3"))
         #expect(!result.sourceSHA256.isEmpty)
 
         let catalogExists = FileManager.default.fileExists(
-            atPath: target.appendingPathComponent("catalog.sqlite3").path
+            atPath: target.appendingPathComponent("Library/catalog.sqlite3").path
         )
         #expect(catalogExists)
         let walExists = FileManager.default.fileExists(
-            atPath: target.appendingPathComponent("catalog.sqlite3-wal").path
+            atPath: target.appendingPathComponent("Library/catalog.sqlite3-wal").path
         )
         #expect(walExists)
         let managementExists = FileManager.default.fileExists(
@@ -162,6 +162,42 @@ struct DataRootMigrationTests {
         }
     }
 
+    @Test("migration refuses populated targets before copying any file")
+    func migrationRefusesPopulatedTargetWithoutPartialCopy() async throws {
+        let source = try makeRoot("populated-source")
+        try seedLegacyCatalog(at: source)
+        let target = try makeRoot("populated-target")
+        let state = target.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let management = state.appendingPathComponent("management.sqlite3")
+        let retained = Data("existing-user-state".utf8)
+        try retained.write(to: management)
+        try Data("legacy-management".utf8).write(
+            to: source.appendingPathComponent("State/management.sqlite3")
+        )
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+
+        await #expect(throws: ServiceError.self) {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: target,
+                    targetUserIdentifier: geteuid()
+                ),
+                client: DaemonXPCClientIdentity(
+                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                    effectiveUserIdentifier: geteuid()
+                )
+            )
+        }
+        #expect(try Data(contentsOf: management) == retained)
+        #expect(!FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("Library/catalog.sqlite3").path
+        ))
+        #expect(!FileManager.default.fileExists(
+            atPath: target.appendingPathComponent("State/data-root-migration.json").path
+        ))
+    }
+
     @Test("migration adopts the data root it creates to the operator account")
     func migrationAdoptsCreatedRootToOperator() async throws {
         let source = try makeRoot("ownership-source")
@@ -191,12 +227,16 @@ struct DataRootMigrationTests {
                 effectiveUserIdentifier: geteuid()
             )
         )
-        #expect(result.copiedFiles.contains("catalog.sqlite3"))
+        #expect(result.copiedFiles.contains("Library/catalog.sqlite3"))
         // The created data root and its State directory belong to the
         // operator account with the phase-C group (staff), not to the
         // daemon-process defaults.
         let staffGID = getgrnam("staff")?.pointee.gr_gid ?? 20
-        for url in [target, target.appendingPathComponent("State", isDirectory: true)] {
+        for url in [
+            target,
+            target.appendingPathComponent("State", isDirectory: true),
+            target.appendingPathComponent("Library", isDirectory: true),
+        ] {
             var metadata = stat()
             #expect(lstat(url.path, &metadata) == 0)
             #expect(metadata.st_uid == geteuid())

@@ -767,10 +767,11 @@ public actor DaemonServiceRuntime {
     /// One-shot Phase B migration: copies the legacy data files (catalog,
     /// management policy, service events — including any SQLite WAL/SHM peers)
     /// into the user-owned target root and chowns them to the target user.
-    /// Refuses when the target already carries the migration marker, so the
-    /// migration can never clobber a live user root. SQLite recovers the WAL
+    /// Refuses when any destination already exists, so the migration can never
+    /// merge into or clobber a live user root. SQLite recovers the WAL
     /// automatically on first open, so the copy is consistent without a
-    /// checkpoint.
+    /// checkpoint. The legacy top-level catalog is mapped into the current
+    /// `Library/catalog.sqlite3` layout.
     public func migrateDataRoot(
         _ payload: DaemonDataRootMigrationPayload,
         client: DaemonXPCClientIdentity
@@ -784,60 +785,92 @@ public actor DaemonServiceRuntime {
         guard !fileManager.fileExists(atPath: markerURL.path) else {
             throw ServiceError.invalidConfiguration("The data root has already been migrated.")
         }
+
+        let sourceFiles: [(source: URL, destination: String)] = [
+            (baseRoot.appendingPathComponent("catalog.sqlite3"), "Library/catalog.sqlite3"),
+            (baseRoot.appendingPathComponent("State/management.sqlite3"), "State/management.sqlite3"),
+            (baseRoot.appendingPathComponent("State/service-events.sqlite3"), "State/service-events.sqlite3"),
+        ]
+        var plannedCopies: [(source: URL, destination: URL, relative: String)] = []
+        var sourceSHA256 = ""
+        for item in sourceFiles {
+            guard fileManager.fileExists(atPath: item.source.path) else { continue }
+            // SQLite peer files use hyphen separators (catalog.sqlite3-wal).
+            for suffix in ["", "-wal", "-shm"] {
+                let source = URL(fileURLWithPath: item.source.path + suffix)
+                guard fileManager.fileExists(atPath: source.path) else { continue }
+                let relative = item.destination + suffix
+                plannedCopies.append((
+                    source: source,
+                    destination: payload.targetRoot.appendingPathComponent(relative),
+                    relative: relative
+                ))
+            }
+            if item.source.lastPathComponent == "catalog.sqlite3" {
+                sourceSHA256 = Self.sha256Digest(of: item.source) ?? ""
+            }
+        }
+        guard !plannedCopies.isEmpty else {
+            throw ServiceError.invalidConfiguration("The legacy data root contains no migratable data.")
+        }
+        guard plannedCopies.allSatisfy({
+            !fileManager.fileExists(atPath: $0.destination.path)
+        }) else {
+            throw ServiceError.invalidConfiguration(
+                "The user data root already contains durable state and cannot be migrated automatically."
+            )
+        }
+
         let targetWasAbsent = !fileManager.fileExists(atPath: payload.targetRoot.path)
         let stateURL = payload.targetRoot.appendingPathComponent("State", isDirectory: true)
-        try fileManager.createDirectory(
-            at: stateURL,
-            withIntermediateDirectories: true
-        )
+        let libraryURL = payload.targetRoot.appendingPathComponent("Library", isDirectory: true)
+        for directory in [stateURL, libraryURL] {
+            try fileManager.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+        }
         // Phase-C ownership: the daemon created the data root on the
-        // operator's behalf, so the created root and its State directory
+        // operator's behalf, so the created root and durable directories
         // belong to the operator account — a root-created root breaks the
         // user-privilege write lane (EACCES on the operator's next save).
         if targetWasAbsent {
             try Self.adoptOwnership(of: payload.targetRoot, uid: payload.targetUserIdentifier)
         }
-        try Self.adoptOwnership(of: stateURL, uid: payload.targetUserIdentifier)
-        let sourceFiles = [
-            baseRoot.appendingPathComponent("catalog.sqlite3"),
-            baseRoot.appendingPathComponent("State/management.sqlite3"),
-            baseRoot.appendingPathComponent("State/service-events.sqlite3"),
-        ]
-        var copied: [String] = []
-        var sourceSHA256 = ""
-        for source in sourceFiles {
-            guard fileManager.fileExists(atPath: source.path) else { continue }
-            // SQLite peer files use hyphen separators (catalog.sqlite3-wal).
-            let candidates = [source.path, source.path + "-wal", source.path + "-shm"]
-            for candidatePath in candidates {
-                guard fileManager.fileExists(atPath: candidatePath) else { continue }
-                let relative = String(candidatePath.dropFirst(baseRoot.path.count + 1))
-                let destination = payload.targetRoot.appendingPathComponent(relative)
-                try fileManager.createDirectory(
-                    at: destination.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try fileManager.copyItem(atPath: candidatePath, toPath: destination.path)
-                try Self.adoptOwnership(of: destination, uid: payload.targetUserIdentifier)
-                copied.append(relative)
-            }
-            if source.lastPathComponent == "catalog.sqlite3" {
-                sourceSHA256 = Self.sha256Digest(of: source) ?? ""
-            }
+        for directory in [stateURL, libraryURL] {
+            try Self.adoptOwnership(of: directory, uid: payload.targetUserIdentifier)
         }
-        guard !copied.isEmpty else {
-            throw ServiceError.invalidConfiguration("The legacy data root contains no migratable data.")
-        }
+
+        let copied = plannedCopies.map(\.relative)
         let migratedAt = Date()
         let marker: [String: Any] = [
-            "version": 1,
+            "version": 2,
             "sourceSHA256": sourceSHA256,
             "migratedAt": ISO8601DateFormatter().string(from: migratedAt),
             "copiedFiles": copied,
         ]
-        let data = try JSONSerialization.data(withJSONObject: marker, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: markerURL, options: [.atomic])
-        try Self.adoptOwnership(of: markerURL, uid: payload.targetUserIdentifier)
+        let markerData = try JSONSerialization.data(
+            withJSONObject: marker,
+            options: [.prettyPrinted, .sortedKeys]
+        )
+        var copiedDestinations: [URL] = []
+        do {
+            for item in plannedCopies {
+                try fileManager.copyItem(at: item.source, to: item.destination)
+                copiedDestinations.append(item.destination)
+                try Self.adoptOwnership(of: item.destination, uid: payload.targetUserIdentifier)
+            }
+            try markerData.write(to: markerURL, options: [.atomic])
+            copiedDestinations.append(markerURL)
+            try Self.adoptOwnership(of: markerURL, uid: payload.targetUserIdentifier)
+        } catch {
+            // Every destination was proven absent before this transaction. An
+            // exact rollback can therefore remove only files created here.
+            for destination in copiedDestinations.reversed() {
+                try? fileManager.removeItem(at: destination)
+            }
+            throw error
+        }
         return PXECore.DataRootMigrationResult(
             copiedFiles: copied,
             sourceSHA256: sourceSHA256,

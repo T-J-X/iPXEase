@@ -70,6 +70,30 @@ struct InProcessStudioServiceTests {
         #expect(snapshot.phase == .offline)
     }
 
+    @Test("initialized user data roots never retrigger legacy migration")
+    func initializedDataRootSkipsMigration() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-inprocess-migration-sentinel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        #expect(InProcessStudioService.shouldAttemptDataRootMigration(at: root))
+
+        let catalog = root.appendingPathComponent("Library/catalog.sqlite3")
+        try FileManager.default.createDirectory(
+            at: catalog.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("catalog".utf8).write(to: catalog)
+        #expect(!InProcessStudioService.shouldAttemptDataRootMigration(at: root))
+    }
+
+    @Test("runner snapshots skip unsupported control-plane enrichment")
+    func runnerSnapshotsSkipControlPlaneEnrichment() {
+        let runner = ProductionStudioService(snapshotEnrichmentMode: .runnerSurface)
+        let fullControlPlane = ProductionStudioService()
+        #expect(!runner.includesControlPlaneSnapshotEnrichment)
+        #expect(fullControlPlane.includesControlPlaneSnapshotEnrichment)
+    }
+
     @Test("source-observation paths reject invalid source state")
     func sourceObservationPathsRejectInvalidState() async throws {
         let (service, _) = try makeService()

@@ -35,7 +35,9 @@ final class InProcessStudioService: StudioServiceFacade {
 
     init(
         baseRoot: URL? = nil,
-        runner: ProductionStudioService = ProductionStudioService()
+        runner: ProductionStudioService = ProductionStudioService(
+            snapshotEnrichmentMode: .runnerSurface
+        )
     ) {
         self.baseRoot = baseRoot ?? Self.defaultBaseRoot()
         self.runner = runner
@@ -72,15 +74,34 @@ final class InProcessStudioService: StudioServiceFacade {
 
     private var migrationAttempted = false
 
-    /// One-shot Phase B migration: when the user-owned root has no catalog,
-    /// ask the runner to copy the legacy root-owned data root in (best-effort;
-    /// a fresh root is a valid state until the runner is reachable).
+    /// One-shot Phase B migration: when the user-owned root has no durable
+    /// state, ask the runner to copy the legacy root-owned data root in. Once
+    /// the app has initialized fresh durable state, that root is authoritative
+    /// and a later migration must never merge into or overwrite it.
     private func ensureDataRootMigrated() async {
         guard !migrationAttempted else { return }
         migrationAttempted = true
-        let catalogURL = baseRoot.appendingPathComponent("catalog.sqlite3")
-        guard !FileManager.default.fileExists(atPath: catalogURL.path) else { return }
+        guard Self.shouldAttemptDataRootMigration(at: baseRoot) else { return }
         _ = try? await runner.migrateDataRoot(to: baseRoot)
+    }
+
+    static func shouldAttemptDataRootMigration(
+        at baseRoot: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        let durableState = [
+            baseRoot.appendingPathComponent("Library/catalog.sqlite3"),
+            baseRoot.appendingPathComponent("State/management.sqlite3"),
+            baseRoot.appendingPathComponent("State/service-events.sqlite3"),
+            baseRoot.appendingPathComponent("State/data-root-migration.json"),
+            // Build 96 and earlier incorrectly treated this legacy target path
+            // as current. Its presence still means the target is not empty and
+            // must not be merged into automatically.
+            baseRoot.appendingPathComponent("catalog.sqlite3"),
+        ]
+        return !durableState.contains {
+            fileManager.fileExists(atPath: $0.path)
+        }
     }
 
     private func ensureOwnerSeeded() async throws {

@@ -198,6 +198,11 @@ extension PXECore.ImageLocationMutationResult: StudioCommandMutationResult {
 /// user action and an enabled SMAppService registration.
 @MainActor
 final class ProductionStudioService: StudioServiceFacade {
+    enum SnapshotEnrichmentMode: Sendable {
+        case controlPlane
+        case runnerSurface
+    }
+
     private struct ReadOnlyISOAccess {
         let fileHandle: FileHandle
         let bookmarkData: Data?
@@ -218,6 +223,7 @@ final class ProductionStudioService: StudioServiceFacade {
     private static let maximumProjectedEvents = 4_096
     private static let maximumActivityEvents = 512
     private static let maximumSessionEvents = 128
+    private let snapshotEnrichmentMode: SnapshotEnrichmentMode
     private let registration = HelperServiceRegistration()
     private var client = ServiceXPCClient()
     private var isConnected = false
@@ -230,6 +236,14 @@ final class ProductionStudioService: StudioServiceFacade {
     private var sessionEventsBySessionID: [UUID: [PXECore.ClientSessionEvent]] = [:]
     private var sessionRatesBySessionID: [UUID: SessionRateObservation] = [:]
     private var diagnosticReportsByKind: [PXECore.DiagnosticKind: PXECore.DiagnosticReport] = [:]
+
+    init(snapshotEnrichmentMode: SnapshotEnrichmentMode = .controlPlane) {
+        self.snapshotEnrichmentMode = snapshotEnrichmentMode
+    }
+
+    var includesControlPlaneSnapshotEnrichment: Bool {
+        snapshotEnrichmentMode == .controlPlane
+    }
 
     var modeDescription: String {
         switch registration.status {
@@ -1659,6 +1673,9 @@ final class ProductionStudioService: StudioServiceFacade {
 
     private func decodeSnapshot(_ response: DaemonXPCResponsePayload) async throws -> StudioSnapshot {
         var backend = try decodeCoreSnapshot(response)
+        guard includesControlPlaneSnapshotEnrichment else {
+            return presentAndStore(backend)
+        }
         // The privileged runner lane does not serve catalog metadata or
         // service events (in-app carve-out); enrichment is best-effort there.
         do {
