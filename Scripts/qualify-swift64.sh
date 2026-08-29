@@ -120,6 +120,18 @@ require_retained_result_bundle() {
   fi
 }
 
+write_regular_file_manifest() {
+  local manifest_root="$1"
+  (
+    cd "$manifest_root" || exit 74
+    /usr/bin/find . -type f -print | LC_ALL=C /usr/bin/sort | while IFS= read -r relative_path; do
+      file_size="$(/usr/bin/stat -f '%z' "$relative_path")" || exit $?
+      file_digest="$(/usr/bin/shasum -a 256 "$relative_path" | /usr/bin/awk '{print $1}')" || exit $?
+      print -- "$file_digest\t$file_size\t$relative_path"
+    done
+  )
+}
+
 developer_security_output="$(/usr/sbin/DevToolsSecurity -status 2>&1)" || fail "Unable to query Developer Tools security policy"
 print -r -- "$developer_security_output" > "$evidence_dir/developer-tools-security.txt"
 if ! print -r -- "$developer_security_output" | /usr/bin/grep -Fqx "Developer mode is currently enabled."; then
@@ -149,6 +161,47 @@ if [[ -n "$staged_status" ]]; then
   fail "Isolated qualification source is not clean"
 fi
 
+gemma_payload_relative="Resources/App/ThirdParty/gemma-classifier"
+gemma_payload_source="$project_root/$gemma_payload_relative"
+gemma_payload_staged="$qualification_project_root/$gemma_payload_relative"
+for required_payload_path in \
+  "$gemma_payload_source/GemmaClassifier.mlmodelc" \
+  "$gemma_payload_source/gemma-vocab.json" \
+  "$gemma_payload_source/model-manifest.json" \
+  "$gemma_payload_source/tokenizer-test-vectors.json"; do
+  if [[ ! -e "$required_payload_path" || -L "$required_payload_path" ]]; then
+    fail "Required local Gemma qualification payload is missing or unsafe: $required_payload_path"
+  fi
+done
+if /usr/bin/find "$gemma_payload_source" -type l -print | /usr/bin/grep -q .; then
+  fail "Required local Gemma qualification payload contains a symbolic link"
+fi
+if [[ -e "$gemma_payload_staged" || -L "$gemma_payload_staged" ]]; then
+  fail "Isolated clone unexpectedly contains the ignored Gemma payload"
+fi
+if ! /usr/bin/git -C "$qualification_project_root" check-ignore -q "$gemma_payload_relative"; then
+  fail "Gemma qualification payload must remain explicitly ignored from Git"
+fi
+/usr/bin/ditto --norsrc --noextattr --noqtn --noacl --clone \
+  "$gemma_payload_source" "$gemma_payload_staged" || fail "Unable to stage the local Gemma qualification payload"
+
+gemma_source_manifest="$evidence_dir/gemma-payload-files.txt"
+gemma_staged_manifest="$qualification_stage_root/gemma-payload-files.txt"
+write_regular_file_manifest "$gemma_payload_source" > "$gemma_source_manifest" || fail "Unable to inventory the source Gemma payload"
+write_regular_file_manifest "$gemma_payload_staged" > "$gemma_staged_manifest" || fail "Unable to inventory the staged Gemma payload"
+if [[ ! -s "$gemma_source_manifest" || ! -s "$gemma_staged_manifest" ]] ||
+   ! /usr/bin/cmp -s "$gemma_source_manifest" "$gemma_staged_manifest" ||
+   ! /usr/bin/diff -qr "$gemma_payload_source" "$gemma_payload_staged" >/dev/null; then
+  fail "Staged Gemma qualification payload does not match the retained source manifest"
+fi
+{
+  print -- "copy-verification=PASS"
+  print -- "relative-path=$gemma_payload_relative"
+  print -- "regular-files=$(/usr/bin/wc -l < "$gemma_source_manifest" | /usr/bin/tr -d ' ')"
+  print -- "source-and-staged-manifests=identical"
+  print -- "recursive-content-diff=identical"
+} > "$evidence_dir/gemma-payload-copy-verification.txt"
+
 {
   print -- "source-head=$source_head"
   print -- "source-worktree=clean"
@@ -158,6 +211,7 @@ fi
   print -- "stage-root-policy=/private/tmp/pxe-swift64-qualification.XXXXXX"
   print -- "derived-data-policy=inside isolated stage root"
   print -- "result-bundle-policy=created outside protected folders then retained in evidence"
+  print -- "ignored-payload-policy=manifest-bound Gemma payload copied read-only into isolated source"
 } > "$evidence_dir/source-isolation.txt"
 
 xcode_version_output="$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version 2>&1)" || fail "Unable to query Xcode version"
