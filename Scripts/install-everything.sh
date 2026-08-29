@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Hash-bound whole-package installer for PXE Studio Build 89 and its helper.
+# Hash-bound whole-package installer for PXE Studio Build 90 and its helper.
 (( EUID == 0 )) || {
   print -u2 -- 'install-everything: run with sudo (sudo ./Scripts/install-everything.sh)'
   exit 64
@@ -10,12 +10,12 @@ set -euo pipefail
 project_root="${0:A:h:h}"
 dist_root="$project_root/dist/pass07-smb-ntlm-fix"
 
-pkg_path="$dist_root/PXEStudio-local-helper-0.1.0-89-20260829T024128Z.pkg"
-expected_pkg_sha256='b14185962383f153d9450bffe79b5d27b00fdb0947f74e0f4e2878db67eca0a6'
-[[ -f "$pkg_path" && ! -L "$pkg_path" ]] || { print -u2 -- "install-everything: Build 89 package not found or symbolic: $pkg_path"; exit 66; }
+pkg_path="$dist_root/PXEStudio-local-helper-0.1.0-90-20260829T041108Z.pkg"
+expected_pkg_sha256='0a5393f1c2a2ab5b52781783432848ca36cfe88dc197f447f4ed0cc9f9474fd3'
+[[ -f "$pkg_path" && ! -L "$pkg_path" ]] || { print -u2 -- "install-everything: Build 90 package not found or symbolic: $pkg_path"; exit 66; }
 observed_pkg_sha256="$(/usr/bin/shasum -a 256 "$pkg_path" | /usr/bin/awk '{print $1}')"
 [[ "$observed_pkg_sha256" == "$expected_pkg_sha256" ]] || {
-  print -u2 -- "install-everything: Build 89 package SHA-256 mismatch: $observed_pkg_sha256"
+  print -u2 -- "install-everything: Build 90 package SHA-256 mismatch: $observed_pkg_sha256"
   exit 66
 }
 
@@ -42,6 +42,19 @@ qemu_bin="/opt/homebrew/bin/qemu-system-x86_64"
   print -u2 -- "WARNING: qemu-system-x86_64 not found in /opt/homebrew/bin or PATH."
 }
 
+swtpm_bin="/opt/homebrew/bin/swtpm"
+[[ -x "$swtpm_bin" ]] || {
+  print -u2 -- "The Windows QEMU qualification lane requires: brew install swtpm"
+  exit 69
+}
+swtpm_bin="${swtpm_bin:A}"
+swtpm_sha256="$(/usr/bin/shasum -a 256 "$swtpm_bin" | /usr/bin/awk '{print $1}')"
+[[ "$swtpm_sha256" == '538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a' ]] || {
+  print -u2 -- "The installed swtpm executable does not match the pinned Q2 qualification tool."
+  exit 65
+}
+print "    TPM emulator: Found and hash verified ($swtpm_bin)"
+
 ovmf_root="/Users/terry/Documents/PXE-Evidence/2026-08-15/pass04-q0-uefi-q1-linux-manual-20260815T170430Z/firmware/qemu-v11.1.0-pc-bios/ubuntu-noble-ovmf/extract/data/usr/share/OVMF"
 if [[ -f "$ovmf_root/OVMF_CODE_4M.fd" && -f "$ovmf_root/OVMF_VARS_4M.fd" ]]; then
   print "    OVMF firmware: Found ($ovmf_root)"
@@ -51,8 +64,8 @@ fi
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
 installed_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$installed_app/Contents/Info.plist" 2>/dev/null || true)"
-[[ "$receipt_version" == 89 && "$installed_build" == 89 ]] || {
-  print -u2 -- "Expected installed receipt/app Build 89, got receipt='${receipt_version:-none}' app='${installed_build:-none}'."
+[[ "$receipt_version" == 90 && "$installed_build" == 90 ]] || {
+  print -u2 -- "Expected installed receipt/app Build 90, got receipt='${receipt_version:-none}' app='${installed_build:-none}'."
   exit 66
 }
 print "==> Installation complete! Installed receipt version: $receipt_version"
