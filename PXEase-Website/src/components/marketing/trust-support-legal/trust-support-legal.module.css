@@ -1,25 +1,25 @@
 /* cspell:ignore lede colors */
 
 .page {
-  color: var(--px-color-text);
-  background: var(--px-color-page);
+  color: var(--ipx-color-text);
+  background: var(--ipx-color-page);
 }
 
 .hero {
-  padding-block: clamp(var(--px-space-7), 9vw, var(--px-space-9));
-  border-block-end: var(--px-border-hairline) solid var(--px-color-border);
+  padding-block: clamp(var(--ipx-space-7), 9vw, var(--ipx-space-9));
+  border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-border);
   background:
     linear-gradient(
       135deg,
-      color-mix(in srgb, var(--px-color-signal) 10%, transparent),
+      color-mix(in srgb, var(--ipx-color-signal) 10%, transparent),
       transparent 55%
     ),
-    var(--px-color-page-raised);
+    var(--ipx-color-page-raised);
 }
 
 .heroGrid {
   display: grid;
-  gap: var(--px-space-5);
+  gap: var(--ipx-space-5);
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -29,16 +29,16 @@
 .claimMeta,
 .formMeta,
 .reference {
-  color: var(--px-color-text-muted);
-  font-family: var(--px-font-mono);
-  font-size: var(--px-type-telemetry-size);
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-mono);
+  font-size: var(--ipx-type-telemetry-size);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
 .eyebrow,
 .kicker {
-  color: var(--px-color-signal);
+  color: var(--ipx-color-signal);
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -47,11 +47,11 @@
 .title {
   max-width: 14ch;
   margin: 0;
-  font-family: var(--px-font-sans);
-  font-size: clamp(2.4rem, 7vw, var(--px-type-display-size));
-  font-weight: var(--px-type-display-weight);
+  font-family: var(--ipx-font-sans);
+  font-size: clamp(2.4rem, 7vw, var(--ipx-type-display-size));
+  font-weight: var(--ipx-type-display-weight);
   line-height: 0.98;
-  letter-spacing: var(--px-type-display-tracking);
+  letter-spacing: var(--ipx-type-display-tracking);
   text-wrap: balance;
 }
 
@@ -59,27 +59,27 @@
 .lede {
   max-width: 64ch;
   margin: 0;
-  color: var(--px-color-text-muted);
-  font-family: var(--px-font-sans);
-  font-size: var(--px-type-body-size);
-  line-height: var(--px-type-body-leading);
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-body-size);
+  line-height: var(--ipx-type-body-leading);
 }
 
 .body {
-  padding-block: clamp(var(--px-space-6), 7vw, var(--px-space-9));
+  padding-block: clamp(var(--ipx-space-6), 7vw, var(--ipx-space-9));
 }
 
 .contents {
-  padding: var(--px-space-4);
-  border: var(--px-border-hairline) solid var(--px-color-border);
-  border-radius: var(--px-radius-group);
-  background: var(--px-color-surface);
+  padding: var(--ipx-space-4);
+  border: var(--ipx-border-hairline) solid var(--ipx-color-border);
+  border-radius: var(--ipx-radius-group);
+  background: var(--ipx-color-surface);
 }
 
 .contentsTitle {
-  margin: 0 0 var(--px-space-3);
-  font-family: var(--px-font-sans);
-  font-size: var(--px-type-body-size);
+  margin: 0 0 var(--ipx-space-3);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-body-size);
 }
 
 .contentsList,
@@ -94,15 +94,16 @@
 .contentsList {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--px-space-2) var(--px-space-4);
+  gap: var(--ipx-space-2) var(--ipx-space-4);
 }
 
 .contents a,
 .inlineLink,
 .cardLink,
 .legalDocument a {
-  color: var(--px-color-text);
-  text-decoration-color: var(--px-color-signal);
+  color: var(--ipx-color-text);
+  text-decoration-line: underline;
+  text-decoration-color: var(--ipx-color-signal);
   text-decoration-thickness: 0.12em;
   text-underline-offset: 0.22em;
 }
@@ -111,13 +112,13 @@
 .inlineLink:hover,
 .cardLink:hover,
 .legalDocument a:hover {
-  color: var(--px-color-signal);
+  color: var(--ipx-color-signal);
 }
 
 .section {
-  scroll-margin-block-start: var(--px-space-6);
-  padding-block: clamp(var(--px-space-6), 6vw, var(--px-space-8));
-  border-block-end: var(--px-border-hairline) solid var(--px-color-border);
+  scroll-margin-block-start: var(--ipx-space-6);
+  padding-block: clamp(var(--ipx-space-6), 6vw, var(--ipx-space-8));
+  border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-border);
 }
 
 .section:last-child {
@@ -127,33 +128,33 @@
 .sectionHeading {
   max-width: 28ch;
   margin: 0;
-  font-family: var(--px-font-sans);
-  font-size: var(--px-type-heading-size);
-  line-height: var(--px-type-heading-leading);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-heading-size);
+  line-height: var(--ipx-type-heading-leading);
   text-wrap: balance;
 }
 
 .subheading {
   margin: 0;
-  font-family: var(--px-font-sans);
-  font-size: var(--px-type-title-size);
-  line-height: var(--px-type-title-leading);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-title-size);
+  line-height: var(--ipx-type-title-leading);
 }
 
 .cardGrid {
   display: grid;
-  gap: var(--px-space-4);
+  gap: var(--ipx-space-4);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 }
 
 .card {
   display: grid;
   align-content: start;
-  gap: var(--px-space-3);
+  gap: var(--ipx-space-3);
   min-width: 0;
-  padding: var(--px-space-4);
-  border-block-start: var(--px-border-emphasis) solid var(--px-color-signal);
-  background: var(--px-color-surface);
+  padding: var(--ipx-space-4);
+  border-block-start: var(--ipx-border-emphasis) solid var(--ipx-color-signal);
+  background: var(--ipx-color-surface);
 }
 
 .card p,
@@ -161,7 +162,7 @@
 .legalDocument p {
   max-width: 68ch;
   margin-block: 0;
-  line-height: var(--px-type-body-leading);
+  line-height: var(--ipx-type-body-leading);
 }
 
 .cardLink {
@@ -171,26 +172,26 @@
 
 .claimGroup {
   display: grid;
-  gap: var(--px-space-5);
+  gap: var(--ipx-space-5);
 }
 
 .boundary {
   display: grid;
-  gap: var(--px-space-3);
-  padding: var(--px-space-5);
-  border-inline-start: var(--px-border-emphasis) solid var(--px-color-warning);
-  background: var(--px-color-surface);
+  gap: var(--ipx-space-3);
+  padding: var(--ipx-space-5);
+  border-inline-start: var(--ipx-border-emphasis) solid var(--ipx-color-warning);
+  background: var(--ipx-color-surface);
 }
 
 .plainList {
   display: grid;
-  gap: var(--px-space-3);
+  gap: var(--ipx-space-3);
 }
 
 .plainList li {
   position: relative;
   padding-inline-start: 1.4em;
-  line-height: var(--px-type-body-leading);
+  line-height: var(--ipx-type-body-leading);
 }
 
 .plainList li::before {
@@ -199,33 +200,33 @@
   inset-inline-start: 0;
   width: 0.45rem;
   height: 0.45rem;
-  border: var(--px-border-hairline) solid var(--px-color-signal);
+  border: var(--ipx-border-hairline) solid var(--ipx-color-signal);
   border-radius: 50%;
   content: "";
 }
 
 .form {
   display: grid;
-  gap: var(--px-space-5);
-  max-width: var(--px-reading);
+  gap: var(--ipx-space-5);
+  max-width: var(--ipx-reading);
 }
 
 .textarea {
   width: 100%;
   min-height: 12rem;
   resize: vertical;
-  padding: var(--px-space-3);
-  border: var(--px-border-hairline) solid var(--px-field-border);
-  border-radius: var(--px-radius-control);
-  color: var(--px-field-text);
-  background: var(--px-field-bg);
+  padding: var(--ipx-space-3);
+  border: var(--ipx-border-hairline) solid var(--ipx-field-border);
+  border-radius: var(--ipx-radius-control);
+  color: var(--ipx-field-text);
+  background: var(--ipx-field-bg);
   font: inherit;
   line-height: 1.55;
 }
 
 .textarea:focus-visible,
 .honeypot input:focus-visible {
-  outline: var(--px-border-emphasis) solid var(--px-color-focus);
+  outline: var(--ipx-border-emphasis) solid var(--ipx-color-focus);
   outline-offset: 0.18rem;
 }
 
@@ -241,31 +242,31 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--px-space-3);
+  gap: var(--ipx-space-3);
 }
 
 .noscript {
   display: block;
-  padding: var(--px-space-3);
-  border-inline-start: var(--px-border-emphasis) solid var(--px-color-warning);
+  padding: var(--ipx-space-3);
+  border-inline-start: var(--ipx-border-emphasis) solid var(--ipx-color-warning);
 }
 
 .legalDocument {
   display: grid;
-  gap: clamp(var(--px-space-5), 5vw, var(--px-space-7));
-  max-width: var(--px-reading);
+  gap: clamp(var(--ipx-space-5), 5vw, var(--ipx-space-7));
+  max-width: var(--ipx-reading);
 }
 
 .legalMeta {
   display: grid;
-  gap: var(--px-space-2);
-  padding-block: var(--px-space-4);
-  border-block: var(--px-border-hairline) solid var(--px-color-border);
+  gap: var(--ipx-space-2);
+  padding-block: var(--ipx-space-4);
+  border-block: var(--ipx-border-hairline) solid var(--ipx-color-border);
 }
 
 .legalMeta li {
   display: grid;
-  gap: var(--px-space-1);
+  gap: var(--ipx-space-1);
   grid-template-columns: minmax(8rem, 0.4fr) minmax(0, 1fr);
 }
 
@@ -275,11 +276,11 @@
 
 .legalBody {
   display: grid;
-  gap: var(--px-space-5);
+  gap: var(--ipx-space-5);
 }
 
 .legalBody :is(h2, h3) {
-  scroll-margin-block-start: var(--px-space-6);
+  scroll-margin-block-start: var(--ipx-space-6);
   text-wrap: balance;
 }
 

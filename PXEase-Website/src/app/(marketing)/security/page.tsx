@@ -15,6 +15,8 @@ import { securityPageContent } from "@/content/support";
 
 import styles from "@/components/marketing/trust-support-legal/trust-support-legal.module.css";
 
+// cspell:ignore lede
+
 export const metadata = createRouteMetadata("security");
 
 const CONTENTS = [

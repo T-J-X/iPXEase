@@ -13,6 +13,8 @@ import { SUPPORT_TOPICS, type SupportTopic } from "@/features/support/public";
 
 import styles from "@/components/marketing/trust-support-legal/trust-support-legal.module.css";
 
+// cspell:ignore lede
+
 export const metadata = createRouteMetadata("support-contact");
 
 const CONTENTS = [
