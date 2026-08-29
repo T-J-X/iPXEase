@@ -32,6 +32,8 @@
   --type-telemetry: var(--ipx-type-telemetry-weight, 520)
     var(--ipx-type-telemetry-size, 0.8125rem) / var(--ipx-type-telemetry-leading, 1.45)
     var(--ipx-font-mono, monospace);
+  color: var(--ipx-color-text);
+  background: var(--ipx-color-page);
 }
 
 .page {
@@ -41,7 +43,8 @@
 .hero {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--space-8, 2rem);
+  column-gap: min(var(--space-8, 2rem), 2vw);
+  row-gap: var(--space-8, 2rem);
   padding-block: var(--space-20, 5rem) var(--space-16, 4rem);
   border-block-end: 1px solid
     var(--color-border-subtle, color-mix(in srgb, currentColor 18%, transparent));
@@ -54,6 +57,7 @@
 
 .heroAside {
   grid-column: 9 / -1;
+  min-width: 0;
   align-self: end;
   max-width: 32rem;
 }
@@ -90,7 +94,7 @@
 
 .sectionHeader {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(18rem, 4fr);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
   gap: var(--space-8, 2rem);
   align-items: end;
   margin-block-end: var(--space-10, 2.5rem);
@@ -112,6 +116,7 @@
 
 .termForm {
   display: grid;
+  min-width: 0;
   gap: var(--space-4, 1rem);
   margin-block-start: var(--space-10, 2.5rem);
 }
@@ -124,12 +129,16 @@
 
 .selectorSubmit,
 .actionControl {
+  min-width: 0;
+  max-width: 100%;
   justify-self: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .preview {
   display: grid;
-  grid-template-columns: minmax(10rem, 2fr) minmax(0, 7fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 7fr);
   gap: var(--space-5, 1.25rem);
   padding: var(--space-5, 1.25rem) 0;
   border-block: 1px solid
@@ -169,8 +178,8 @@
 .plan {
   display: grid;
   grid-template-columns:
-    minmax(4rem, 1fr) minmax(12rem, 3fr) minmax(9rem, 2fr)
-    minmax(16rem, 4fr) minmax(10rem, 2fr);
+    minmax(0, 1fr) minmax(0, 3fr) minmax(0, 2fr)
+    minmax(0, 4fr) minmax(0, 2fr);
   gap: var(--space-6, 1.5rem);
   align-items: start;
   padding-block: var(--space-8, 2rem);
@@ -180,6 +189,7 @@
 
 .planIdentity,
 .planPrice,
+.entitlements,
 .planAction {
   min-width: 0;
 }
@@ -232,7 +242,7 @@
 
 .entitlement {
   display: grid;
-  grid-template-columns: minmax(7rem, 2fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: var(--space-3, 0.75rem);
   padding-block: var(--space-2, 0.5rem);
   border-block-start: 1px solid
@@ -389,7 +399,7 @@
 
 .ledgerRow {
   display: grid;
-  grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: var(--space-8, 2rem);
   padding-block: var(--space-5, 1.25rem);
   border-block-start: 1px solid
@@ -412,7 +422,7 @@
 .procurementItem {
   counter-increment: procurement-step;
   display: grid;
-  grid-template-columns: minmax(4rem, 1fr) minmax(0, 8fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 8fr);
   gap: var(--space-5, 1.25rem);
   padding-block: var(--space-6, 1.5rem);
   border-block-start: 1px solid
@@ -427,7 +437,7 @@
 .offlinePanel,
 .ctaPanel {
   display: grid;
-  grid-template-columns: minmax(12rem, 3fr) minmax(0, 5fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
   gap: var(--space-8, 2rem);
   padding: var(--space-8, 2rem);
   border: 1px solid var(--color-border-strong, color-mix(in srgb, currentColor 36%, transparent));
@@ -500,13 +510,13 @@
 
   .plan {
     grid-template-columns:
-      minmax(3rem, 1fr) minmax(12rem, 3fr) minmax(9rem, 2fr)
-      minmax(14rem, 4fr);
+      minmax(0, 1fr) minmax(0, 3fr) minmax(0, 2fr)
+      minmax(0, 4fr);
   }
 
   .planAction {
     grid-column: 2 / -1;
-    grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr);
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     align-items: center;
   }
 }
@@ -546,7 +556,7 @@
   }
 
   .plan {
-    grid-template-columns: minmax(3rem, 1fr) minmax(0, 5fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 5fr);
   }
 
   .planPrice,
