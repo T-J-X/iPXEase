@@ -692,7 +692,8 @@ struct ReleaseToolingTests {
         #expect(bootstrap.contains("CreateFileW("))
         #expect(session.contains("X:\\\\setup.exe /installfrom %PXE_INSTALL_IMAGE%"))
         #expect(session.range(of: "X:\\\\sources\\\\setup.exe") == nil)
-        #expect(session.contains("Z:\\\\sources\\\\install.wim"))
+        #expect(session.contains(#"PXE_SOURCE_ROOT=\\\\\(serverAddress.rawValue)\\\(shareName)"#))
+        #expect(session.contains("%PXE_SOURCE_ROOT%\\\\sources\\\\install.wim"))
         #expect(session.range(of: "Z:\\\\setup.exe") == nil)
         #expect(session.components(separatedBy: " --host ").count == 2)
     }
