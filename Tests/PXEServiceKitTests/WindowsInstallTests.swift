@@ -506,11 +506,12 @@ struct WindowsInstallTests {
         #expect(script.contains("/runtime/wimboot"))
         #expect(script.contains("--name BCD"))
         #expect(script.contains("--name boot.sdi"))
-        #expect(script.contains("--name pxease-media.iso.wim"))
+        #expect(script.contains("--name pxease-media.iso"))
+        #expect(!script.contains("--name pxease-media.iso.wim"))
         #expect(script.contains("--name boot.wim"))
         #expect(script.contains("--name install.bat"))
         #expect(script.contains("--name winpeshl.ini"))
-        let mediaPosition = try #require(script.range(of: "--name pxease-media.iso.wim")?.lowerBound)
+        let mediaPosition = try #require(script.range(of: "--name pxease-media.iso")?.lowerBound)
         let bootWIMPosition = try #require(script.range(of: "--name boot.wim")?.lowerBound)
         let installScriptPosition = try #require(script.range(of: "--name install.bat")?.lowerBound)
         #expect(mediaPosition < bootWIMPosition)
@@ -590,11 +591,11 @@ struct WindowsInstallTests {
         ))
         #expect(sealedBatch == context.installScript)
         #expect(assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
-        #expect(assets.contains { $0.route.hasSuffix("/session/pxease-media.iso.wim") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/pxease-media.iso") })
         #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
         let sealedMediaBinding = generation.appendingPathComponent(
-            "Payloads/\(fixture.image.id.uuidString)/assets/session/pxease-media.iso.wim"
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/pxease-media.iso"
         )
         #expect(try Data(contentsOf: sealedMediaBinding) == Data(contentsOf: mediaBinding.containerURL))
 
@@ -611,7 +612,7 @@ struct WindowsInstallTests {
             $0.route == "/assets/\(fixture.image.id.uuidString)/source.iso"
         })
         #expect(manifest.assets.contains {
-            $0.route == "/assets/\(fixture.image.id.uuidString)/session/pxease-media.iso.wim"
+            $0.route == "/assets/\(fixture.image.id.uuidString)/session/pxease-media.iso"
         })
         #expect(!FileManager.default.fileExists(atPath: publication.generationURL.appendingPathComponent(
             "Payloads/\(fixture.image.id.uuidString)/source.iso"
@@ -623,7 +624,8 @@ struct WindowsInstallTests {
             encoding: .utf8
         )
         #expect(!imageScript.contains("/source.iso"))
-        #expect(imageScript.contains("/session/pxease-media.iso.wim"))
+        #expect(imageScript.contains("/session/pxease-media.iso"))
+        #expect(!imageScript.contains("pxease-media.iso.wim"))
     }
 
     @Test("the system media-binding builder emits a mountable WIM-free Setup layout")
@@ -886,7 +888,7 @@ struct WindowsInstallTests {
         ))
         #expect(sealedUnattend == unattendData)
         #expect(assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
-        #expect(assets.contains { $0.route.hasSuffix("/session/pxease-media.iso.wim") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/pxease-media.iso") })
         #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
         #expect(assets.contains { $0.route.hasSuffix("/session/unattend.xml") })
@@ -1174,7 +1176,8 @@ struct WindowsInstallTests {
         #expect(installScript.contains("deviceless authenticated UNC source"))
         #expect(installScript.contains(#"if not exist X:\setup.exe goto setup_engine_missing"#))
         #expect(installScript.contains(#"X:\setup.exe /installfrom %PXE_INSTALL_IMAGE%"#))
-        #expect(installScript.contains("--media pxease-media.iso.wim"))
+        #expect(installScript.contains("--media pxease-media.iso"))
+        #expect(!installScript.contains("--media pxease-media.iso.wim"))
         #expect(installScript.contains("--media-bytes \(contextMediaBinding.byteCount)"))
         #expect(installScript.contains("--media-sha256 \(contextMediaBinding.sha256)"))
         #expect(installScript.contains("--marker-bytes \(SystemWindowsSetupMediaBindingBuilder.markerData.count)"))

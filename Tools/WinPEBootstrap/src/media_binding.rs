@@ -6,6 +6,9 @@ use std::{fs, fs::File, io::Read, path::Path};
 
 const MAXIMUM_CONTAINER_BYTES: u64 = 1_024 * 1_024 * 1_024;
 const MINIMUM_ISO_BYTES: u64 = 34 * 1_024;
+const CANONICAL_CONTAINER_FILENAME: &str = "pxease-media.iso";
+#[cfg(any(windows, test))]
+const WIMBOOT_INJECT_DIRECTORY: &str = r"X:\Windows\System32";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ExpectedMediaBinding {
@@ -26,7 +29,8 @@ pub(super) struct MediaBindingObservation {
 
 impl ExpectedMediaBinding {
     pub(super) fn validate(&self) -> Result<(), String> {
-        if self.filename != "pxease-media.iso.wim"
+        if self.filename != CANONICAL_CONTAINER_FILENAME
+            || self.filename.to_ascii_lowercase().ends_with(".wim")
             || self.container_bytes < MINIMUM_ISO_BYTES
             || self.container_bytes > MAXIMUM_CONTAINER_BYTES
             || !self.container_bytes.is_multiple_of(2_048)
@@ -39,6 +43,14 @@ impl ExpectedMediaBinding {
         }
         Ok(())
     }
+}
+
+#[cfg(any(windows, test))]
+fn canonical_container_path(expected: &ExpectedMediaBinding) -> PathBuf {
+    PathBuf::from(format!(
+        r"{}\{}",
+        WIMBOOT_INJECT_DIRECTORY, expected.filename
+    ))
 }
 
 #[cfg(windows)]
@@ -122,29 +134,35 @@ pub(super) fn attach_and_verify(
 
 #[cfg(windows)]
 fn locate_container(expected: &ExpectedMediaBinding) -> Result<PathBuf, String> {
-    let mut matches = Vec::new();
-    for letter in b'C'..=b'Y' {
-        if letter == b'X' {
-            continue;
-        }
-        let path = PathBuf::from(format!("{}:\\{}", letter as char, expected.filename));
-        let Ok(metadata) = fs::metadata(&path) else {
-            continue;
-        };
-        if !metadata.is_file() || metadata.len() != expected.container_bytes {
-            continue;
-        }
-        if sha256_file(&path)? == expected.container_sha256 {
-            matches.push(path);
-        }
-    }
-    if matches.len() != 1 {
+    let path = canonical_container_path(expected);
+    let metadata = fs::metadata(&path).map_err(|error| {
+        format!(
+            "wimboot did not expose the canonical local Setup media container [{}] ({error})",
+            path.display()
+        )
+    })?;
+    if !metadata.is_file() {
         return Err(format!(
-            "WinPE found {} exact local Setup media containers; expected one",
-            matches.len()
+            "the canonical local Setup media container is not a regular file [{}]",
+            path.display()
         ));
     }
-    Ok(matches.remove(0))
+    if metadata.len() != expected.container_bytes {
+        return Err(format!(
+            "the canonical local Setup media container has the wrong size [{}] expected={} observed={}",
+            path.display(),
+            expected.container_bytes,
+            metadata.len()
+        ));
+    }
+    let observed_sha256 = sha256_file(&path)?;
+    if observed_sha256 != expected.container_sha256 {
+        return Err(format!(
+            "the canonical local Setup media container failed SHA-256 verification [{}]",
+            path.display()
+        ));
+    }
+    Ok(path)
 }
 
 #[cfg(windows)]
@@ -153,14 +171,9 @@ fn locate_attached_media_root(
     container_path: &Path,
     setup_host_sha256: &str,
 ) -> Result<Option<MediaBindingObservation>, String> {
-    let container_drive = container_path
-        .to_string_lossy()
-        .bytes()
-        .next()
-        .map(|value| value.to_ascii_uppercase());
     let mut matches = Vec::new();
     for letter in b'C'..=b'Y' {
-        if letter == b'X' || Some(letter) == container_drive {
+        if letter == b'X' {
             continue;
         }
         let root = format!("{}:", letter as char);
@@ -393,7 +406,7 @@ mod tests {
     fn expected_binding_rejects_noncanonical_container() {
         let valid_hash = "0".repeat(64);
         let expected = ExpectedMediaBinding {
-            filename: "pxease-media.iso.wim".into(),
+            filename: CANONICAL_CONTAINER_FILENAME.into(),
             container_bytes: 2_048 * 64,
             container_sha256: valid_hash.clone(),
             marker_bytes: 96,
@@ -405,8 +418,30 @@ mod tests {
         invalid.filename = "install.wim".into();
         assert!(invalid.validate().is_err());
 
+        let mut excluded_by_wimboot = expected.clone();
+        excluded_by_wimboot.filename = "pxease-media.iso.wim".into();
+        assert!(excluded_by_wimboot.validate().is_err());
+
         let mut invalid = expected;
         invalid.container_bytes += 1;
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn canonical_binding_uses_wimboot_injection_path() {
+        let valid_hash = "0".repeat(64);
+        let expected = ExpectedMediaBinding {
+            filename: CANONICAL_CONTAINER_FILENAME.into(),
+            container_bytes: 2_048 * 64,
+            container_sha256: valid_hash.clone(),
+            marker_bytes: 96,
+            marker_sha256: valid_hash,
+        };
+
+        assert_eq!(
+            canonical_container_path(&expected),
+            PathBuf::from(r"X:\Windows\System32\pxease-media.iso")
+        );
+        assert!(!expected.filename.to_ascii_lowercase().ends_with(".wim"));
     }
 }

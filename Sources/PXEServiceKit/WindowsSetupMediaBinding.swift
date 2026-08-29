@@ -43,7 +43,11 @@ public protocol WindowsSetupMediaBindingBuilding: Sendable {
 /// explicit protected `/InstallFrom` path is ever lost, the marker fails
 /// closed instead of becoming an alternate installation image.
 public struct SystemWindowsSetupMediaBindingBuilder: WindowsSetupMediaBindingBuilding {
-    public static let virtualFilename = "pxease-media.iso.wim"
+    // Stock wimboot injects ordinary initrd files into the boot WIM at
+    // `\\Windows\\System32`, but deliberately excludes names ending in
+    // `.wim`. Keep the transport name as a real ISO name so WinPE exposes the
+    // sealed container at `X:\\Windows\\System32\\pxease-media.iso`.
+    public static let virtualFilename = "pxease-media.iso"
     public static let markerRelativePath = "sources/install.wim"
     public static let maximumContainerByteCount: Int64 = 1_024 * 1_024 * 1_024
 

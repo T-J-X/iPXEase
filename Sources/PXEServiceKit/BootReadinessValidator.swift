@@ -374,11 +374,11 @@ enum BootImageScriptFactory {
                 ),
             ]
             if windowsSourceMode == .authenticatedSession {
-                // The path-preserving local Setup layout is an ISO whose
-                // virtual filename intentionally ends in `.wim`. Stock
-                // wimboot therefore excludes its 250+ MB payload from WIM
-                // injection. It must precede the real boot.wim so the latter
-                // remains wimboot's selected boot image.
+                // Stock wimboot injects ordinary initrd files into
+                // `X:\\Windows\\System32` and deliberately excludes `.wim`
+                // names. Publish the sealed ISO under its canonical `.iso`
+                // name before the real boot.wim so WinPE receives one
+                // deterministic local media-binding container.
                 files.append(try PXECore.WIMBootFile(
                     source: PXECore.ManagedRelativePath(
                         assetPrefix + "session/\(SystemWindowsSetupMediaBindingBuilder.virtualFilename)"
