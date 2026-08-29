@@ -17,9 +17,9 @@ export default defineProject({
     name: "integration",
     environment: "node",
     include: [
-      "tests/foundation/integration/**/*.test.ts",
-      "tests/integration/**/*.test.ts",
-      "src/**/*.integration.test.ts",
+      "tests/foundation/integration/**/*.test.{ts,tsx}",
+      "tests/integration/**/*.test.{ts,tsx}",
+      "src/**/*.integration.test.{ts,tsx}",
     ],
     setupFiles: ["tests/foundation/setup/integration.ts"],
     fileParallelism: false,
