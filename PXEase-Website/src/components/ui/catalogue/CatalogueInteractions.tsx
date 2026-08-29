@@ -10,7 +10,7 @@ import { SensitiveActionDialog } from "../SensitiveActionDialog";
 import { Stack } from "../Stack";
 import styles from "./catalogue.module.css";
 
-const syntheticSecret = "ipxe_test_7X4M-19AQ-2KPL-88BZ";
+const syntheticSecret = "ipxease_test_7X4M-19AQ-2KPL-88BZ";
 
 export function CatalogueInteractions() {
   const [dialogOpen, setDialogOpen] = useState(false);

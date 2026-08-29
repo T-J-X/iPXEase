@@ -1,3 +1,5 @@
+/* cspell:ignore colors */
+
 @layer ipxease.base {
   [data-motion="reduced"] *,
   [data-motion="reduced"] *::before,

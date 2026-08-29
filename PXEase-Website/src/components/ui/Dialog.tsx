@@ -1,5 +1,7 @@
 "use client";
 
+// cspell:ignore noninteractive
+
 import {
   type KeyboardEvent,
   type MouseEvent,

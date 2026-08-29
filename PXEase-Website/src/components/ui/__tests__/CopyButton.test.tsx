@@ -25,10 +25,10 @@ describe("CopyButton", () => {
       value: { writeText },
     });
 
-    render(<CopyButton value="ipxe_test_copy_value" />);
+    render(<CopyButton value="ipxease_test_copy_value" />);
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
 
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("ipxe_test_copy_value"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("ipxease_test_copy_value"));
     expect(screen.getByRole("status").textContent).toContain("Copied");
   });
 });
