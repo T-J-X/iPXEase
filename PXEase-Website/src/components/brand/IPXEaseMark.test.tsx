@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { DecorativeIPXEaseMark, IPXEaseMark } from "./IPXEaseMark";
-import { IPXEaseLockup } from "./IPXEaseWordmark";
+import { IPXEaseLockup, StackedIPXEaseLockup } from "./IPXEaseWordmark";
 
 describe("IPXEaseMark", () => {
   it("uses the canonical product name by default", () => {
@@ -30,6 +30,14 @@ describe("IPXEaseMark", () => {
     render(<IPXEaseLockup />);
 
     expect(screen.getByText("IPXEase")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("keeps the stacked lockup selectable while hiding its serial decoration", () => {
+    render(<StackedIPXEaseLockup data-testid="stacked-lockup" />);
+
+    expect(screen.getByTestId("stacked-lockup")).toHaveTextContent("IPXEase");
+    expect(screen.getByText("BOOT SIGNAL / 01")).toHaveAttribute("aria-hidden", "true");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 });
