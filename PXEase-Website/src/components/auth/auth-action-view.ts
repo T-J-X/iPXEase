@@ -227,5 +227,7 @@ export function authProblemCopy(view: AuthActionView): string | undefined {
       return "Account access is temporarily unavailable. Your details weren’t changed.";
     case "unknown":
       return "We couldn’t complete that action safely. Try again or use the recovery option on this page.";
+    default:
+      return undefined;
   }
 }
